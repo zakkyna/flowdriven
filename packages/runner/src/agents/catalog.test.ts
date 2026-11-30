@@ -1,0 +1,20 @@
+import { expect, test } from "vitest";
+import { AGENT_PROFILES } from "../test-helpers/agent-profiles.ts";
+import { AGENT_CATALOG } from "./catalog.ts";
+
+test("TC-j01-30 pins the real catalog install commands", () => {
+  expect(AGENT_CATALOG.map(({ id }) => id)).toEqual(["claude-code", "codex"]);
+  const expected = {
+    "claude-code": { program: "npm", args: ["install", "-g", "@anthropic-ai/claude-code"] },
+    codex: { program: "npm", args: ["install", "-g", "@openai/codex"] },
+  };
+  for (const agent of AGENT_CATALOG) {
+    expect(agent.install).toEqual(expected[agent.id]);
+    for (const arg of agent.install?.args ?? []) {
+      expect(arg).not.toMatch(/[;&|`$<>\n\r\\'"(){}[\]*?!~]/);
+      for (const refused of AGENT_PROFILES[agent.id].refusedValues) {
+        expect(arg).not.toContain(refused);
+      }
+    }
+  }
+});
