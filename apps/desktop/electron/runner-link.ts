@@ -114,7 +114,9 @@ export class RunnerLink {
             ? "store_newer"
             : code === 6
               ? "migration_failed"
-              : undefined;
+              : code === 7
+                ? "backup_failed"
+                : undefined;
       if (reason) this.fatal = new LinkError("unavailable", "The engine could not start.", reason);
       fail(false);
     });

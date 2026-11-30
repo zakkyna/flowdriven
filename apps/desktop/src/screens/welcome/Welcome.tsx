@@ -115,7 +115,10 @@ export function Welcome(): ReactElement {
                   setSelectedAgent(agent.id);
                   void action("agents.setUp", { agentId: agent.id });
                 }}
-                onSignIn={() => void action("agents.signIn", { agentId: agent.id })}
+                onSignIn={() => {
+                  setSelectedAgent(agent.id);
+                  void action("agents.signIn", { agentId: agent.id });
+                }}
                 onInstall={() => setInstallAgent(agent)}
               />
             ))}

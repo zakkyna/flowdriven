@@ -10,7 +10,16 @@ import { createChangeEmitter, wrapStore } from "./events.ts";
 import { type RpcServer, serveRpc } from "./server.ts";
 import { createRunnerService, type RunnerService } from "./service.ts";
 
-export const EXIT = { ok: 0, crash: 1, usage: 2, locked: 3, protocol: 4 } as const;
+export const EXIT = {
+  ok: 0,
+  crash: 1,
+  usage: 2,
+  locked: 3,
+  protocol: 4,
+  storeNewer: 5,
+  migrationFailed: 6,
+  backupFailed: 7,
+} as const;
 export type RunProcessOptions = {
   dataDir: string;
   demo: boolean;
@@ -73,8 +82,9 @@ export async function runProcess(options: RunProcessOptions): Promise<number> {
     const text = message(error);
     options.errors(text);
     const reason = error instanceof EngineError ? error.reason : undefined;
-    if (reason === "store_newer") return 5;
-    if (reason === "backup_failed" || reason === "migration_failed") return 6;
+    if (reason === "store_newer") return EXIT.storeNewer;
+    if (reason === "migration_failed") return EXIT.migrationFailed;
+    if (reason === "backup_failed") return EXIT.backupFailed;
     return reason === "data_folder_locked" || text === "Another FlowDriven runner is using this data folder."
       ? EXIT.locked
       : EXIT.crash;

@@ -1,6 +1,7 @@
 import type { Agent } from "@flowdriven/contracts";
 import type { ReactElement } from "react";
 import type { TranslationKey } from "../../i18n/t";
+import { SafeText } from "../../text/SafeText";
 import { Button } from "../../ui/Button";
 import { Badge, StatusBadge, ToneIcon } from "../../ui/StatusBadge";
 import styles from "./Welcome.module.css";
@@ -21,12 +22,13 @@ export function AgentCard({
   const problem = agent.problem;
   const message =
     problem?.code === "install_failed"
-      ? t("welcome.installFailed", { detail: problem.detail ?? "" })
+      ? t("welcome.installFailed")
       : problem?.code === "sign_in_timeout"
         ? t("welcome.signInTimedOut")
         : problem?.code === "too_old" || problem?.code === "unreadable"
           ? t("welcome.updateAgent", { name: agent.name })
           : undefined;
+  const detail = problem?.code === "install_failed" && problem.detail ? problem.detail : undefined;
   const busy = !!agent.setUp;
   return (
     <article className={styles.agentCard} aria-label={agent.name}>
@@ -38,6 +40,7 @@ export function AgentCard({
       </Badge>
       <StatusBadge kind="agent" code={agent.state} />
       {message && <p>{message}</p>}
+      {detail && <SafeText text={detail} outside />}
       <div className={styles.actions}>
         {agent.canSetUp && !busy && (
           <Button variant="primary" onClick={agent.state === "needs_login" ? onSignIn : onSetUp}>

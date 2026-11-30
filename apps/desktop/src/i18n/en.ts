@@ -236,7 +236,7 @@ const en = {
       nothingNewFound: "Nothing new found.",
       scanComplete: "Scanned. {n} AI agents found.",
       and: "and",
-      installFailed: "The install did not finish: {detail}.",
+      installFailed: "The install did not finish.",
       signInTimedOut: "The sign-in did not finish.",
       updateAgent: "Update {name} to use it with FlowDriven.",
       signInName: "Sign in to {name}",

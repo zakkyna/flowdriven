@@ -1,6 +1,7 @@
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { PassThrough } from "node:stream";
 import { CONTRACT_VERSION } from "@flowdriven/contracts";
 import type { RunnerEvent } from "@flowdriven/contracts/v1";
@@ -9,6 +10,7 @@ import { demoFlow } from "../demo/demo-flow.ts";
 import { openSqliteStore } from "../sqlite-store.ts";
 import { FAKE_CLAUDE_PATH, makeFakeHome } from "../test-helpers/fake-claude-script.ts";
 import { connectRpcClient } from "../test-helpers/rpc-client.ts";
+import { makeStoreV6 } from "../test-helpers/store-v6.ts";
 import { createNoticeSink, guardProcess, runProcess } from "./run-process.ts";
 import { DEMO_HASH } from "./service.ts";
 
@@ -232,4 +234,41 @@ test("TC-j24-04 clearing an early notice prevents it being sent after attach", (
   expect(sent).toEqual([]);
   sink.clear("approval:ap-2");
   expect(cleared).toEqual(["approval:ap-2"]);
+});
+
+test("B-21.T7(c) backup_failed exits with 7 and migration_failed keeps exit 6", {
+  timeout: 20_000,
+}, async () => {
+  const clock = () => new Date("2026-11-21T03:00:00Z");
+
+  const dir1 = temp();
+  const path1 = makeStoreV6(dir1);
+  const db1 = new DatabaseSync(path1);
+  db1.exec("CREATE TABLE flow_heads (id TEXT)");
+  db1.close();
+  expect(
+    await runProcess({
+      dataDir: dir1,
+      demo: false,
+      input: new PassThrough(),
+      output: new PassThrough(),
+      errors: () => {},
+      now: clock,
+    }),
+  ).toBe(6);
+
+  const dir2 = temp();
+  makeStoreV6(dir2);
+  mkdirSync(join(dir2, "backups"));
+  writeFileSync(join(dir2, "backups", "flowdriven-v6-20261121T030000Z.sqlite"), "existing");
+  expect(
+    await runProcess({
+      dataDir: dir2,
+      demo: false,
+      input: new PassThrough(),
+      output: new PassThrough(),
+      errors: () => {},
+      now: clock,
+    }),
+  ).toBe(7);
 });

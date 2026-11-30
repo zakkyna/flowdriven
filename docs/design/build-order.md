@@ -1021,6 +1021,8 @@ The register of decision 15 and `test-plan.md` section 1: an existing test whose
 
 | Existing file | What it pins today | The approved change | Task |
 |---|---|---|---|
+| `apps/desktop/src/screens/welcome/Welcome.test.tsx` (TC-j01-22) | Install failure detail is interpolated into FlowDriven's sentence | FlowDriven keeps its own sentence and draws the install detail under it with `SafeText` (`outside`) (B-21.T7) | B-21.T7 |
+| `packages/runner/src/migrate.test.ts` (TC-STO-06) | `backup_failed` exits with code 6 alongside `migration_failed` | `backup_failed` exits with code 7 while `migration_failed` keeps code 6 (B-21.T7) | B-21.T7 |
 | `packages/runner/src/exec/held.test.ts` (TC-SR1-12, hidden recipients) | `To` on a reply supplies its address place | Only exact `to`, `cc` and `bcc` keys are visible; misspelled recipient keys on reply or send hide the payload and place and leave fixedPlace false (FS-j24.S2, B-07.T11) | B-07.T11 |
 | `packages/runner/src/claude/decide-commands.test.ts` (TC-SR1-39, protected programs in argument words) | `printf source` is refused like a source command | Source commands stay refused; an argument named `source` is held when undeclared and runs under its exact declared rule (FS-j24.P15, B-07.T11) | B-07.T11 |
 | `packages/runner/src/agents/setup.test.ts` (TC-AGT-07) | Sign-in stop sends SIGTERM then SIGKILL | Stop sends SIGKILL immediately; timeout and ready retain SIGTERM then SIGKILL | B-07.T10 |

@@ -236,7 +236,7 @@ export default {
       nothingNewFound: "Tidak ada yang baru ditemukan.",
       scanComplete: "Pencarian selesai. {n} agen AI ditemukan.",
       and: "dan",
-      installFailed: "Pemasangan belum selesai: {detail}.",
+      installFailed: "Pemasangan belum selesai.",
       signInTimedOut: "Proses masuk belum selesai.",
       updateAgent: "Perbarui {name} agar dapat digunakan dengan FlowDriven.",
       signInName: "Masuk ke {name}",

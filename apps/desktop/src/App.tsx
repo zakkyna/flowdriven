@@ -47,6 +47,7 @@ function isLegacyRoute(route: Route): boolean {
 
 function routeTitle(route: Route, t: (key: TranslationKey) => string): string {
   switch (route.screen) {
+    case "start":
     case "chat":
       return t("rail.chats");
     case "flows":
@@ -167,13 +168,15 @@ function AppContent({ now, zone, secondaryItems, moreStorage }: AppProps): React
           />
         )}
         <main id="main-content" tabIndex={-1} ref={mainRef} className={styles.main}>
-          {route.screen === "settings" ? (
-            <Settings />
-          ) : route.screen === "welcome" ? (
-            <Welcome />
-          ) : (
-            <PlaceholderScreen route={route} />
-          )}
+          <StartRoute>
+            {route.screen === "settings" ? (
+              <Settings />
+            ) : route.screen === "welcome" ? (
+              <Welcome />
+            ) : (
+              <PlaceholderScreen route={route} />
+            )}
+          </StartRoute>
         </main>
         <SearchDialog open={searchOpen} onClose={closeSearch} />
       </div>
@@ -187,18 +190,14 @@ export function App(props: AppProps = {}): ReactElement {
     return (
       <VersionGate>
         <LanguageProvider>
-          <StartRoute>
-            <AppContent {...props} />
-          </StartRoute>
+          <AppContent {...props} />
         </LanguageProvider>
       </VersionGate>
     );
   }
   return (
     <VersionGate>
-      <StartRoute>
-        <AppContent {...props} />
-      </StartRoute>
+      <AppContent {...props} />
     </VersionGate>
   );
 }

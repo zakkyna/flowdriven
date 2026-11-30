@@ -331,6 +331,7 @@ test("TC-IPC-17 fatal exit codes retain their reason and never restart", async (
     [3, "data_folder_locked"],
     [5, "store_newer"],
     [6, "migration_failed"],
+    [7, "backup_failed"],
   ] as const) {
     let now = 0;
     const child = new FakeChild();

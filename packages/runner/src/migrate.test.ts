@@ -210,7 +210,7 @@ test("TC-STO-06 existing backup is refused", async () => {
   writeFileSync(backup(dir), "existing");
   await expect(openSqliteStore(path, { now: clock })).rejects.toMatchObject({ reason: "backup_failed" });
   expect(readFileSync(backup(dir), "utf8")).toBe("existing");
-  expect(await processExit(dir)).toBe(6);
+  expect(await processExit(dir)).toBe(7);
 });
 test("TC-STO-07 subsequent opens do not back up again", async () => {
   const dir = folder();

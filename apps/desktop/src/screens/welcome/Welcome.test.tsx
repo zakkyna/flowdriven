@@ -36,9 +36,30 @@ test("TC-j01-22 install failure displays its reason and retries setup", async ()
     detail: "npm ERR! network unreachable",
   };
   client.emit({ type: "changed", topics: ["agents"] });
-  expect(await screen.findByText("The install did not finish: npm ERR! network unreachable.")).toBeTruthy();
+  const card = await screen.findByRole("article", { name: "Claude Code" });
+  const sentence = await within(card).findByText("The install did not finish.");
+  expect(sentence.textContent).toBe("The install did not finish.");
+  expect(within(card).getByText("Includes text from an email or web page")).toBeTruthy();
+  expect(within(card).getByText("npm ERR! network unreachable")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   await waitFor(() => expect(client.calls.some((call) => call.operation === "agents.setUp")).toBe(true));
+});
+
+test("B-21.T7(b) install failure renders detail separately with SafeText outside", async () => {
+  const { client } = renderApp("#/welcome", { scenario: "first_launch" });
+  const detail = `npm ERR! ${String.fromCodePoint(0x202e)}network`;
+  client.state.agents.find((agent) => agent.id === "claude-code")!.problem = {
+    code: "install_failed",
+    detail,
+  };
+  client.emit({ type: "changed", topics: ["agents"] });
+  const card = await screen.findByRole("article", { name: "Claude Code" });
+  const sentence = await within(card).findByText("The install did not finish.");
+  expect(sentence.textContent).toBe("The install did not finish.");
+  expect(within(card).getByText("Includes text from an email or web page")).toBeTruthy();
+  const detailEl = within(card).getByText(/\[U\+202E hidden character\]/);
+  expect(card.textContent).not.toContain(String.fromCodePoint(0x202e));
+  expect(sentence.compareDocumentPosition(detailEl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
 
 test("TC-j01-24 needs login offers sign in", async () => {
@@ -209,7 +230,13 @@ test("TC-j01-29 Welcome language options switch words and save the choice", asyn
   );
 });
 
-function clientAgent(id: string, name: string, state: "ready", model: string, modelName: string) {
+function clientAgent(
+  id: string,
+  name: string,
+  state: "ready" | "needs_login",
+  model: string,
+  modelName: string,
+) {
   return {
     id,
     name,
@@ -242,4 +269,27 @@ test("TC-j01-16 manual install dialog closes on Escape and restores focus", asyn
   fireEvent.keyDown(document.activeElement ?? dialog, { key: "Escape" });
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(document.activeElement).toBe(trigger);
+});
+
+test("B-21.T7(d) Sign in records the last clicked agent as main agent", async () => {
+  const { client } = renderApp("#/welcome", {
+    scenario: "first_launch",
+    permission: "on",
+    settings: { mainAgent: null },
+    agents: [
+      clientAgent("claude-code", "Claude Code", "needs_login", "sonnet-5.5", "Sonnet 5.5"),
+      clientAgent("codex", "Codex", "needs_login", "gpt-6.1-sol", "GPT-6.1 Sol"),
+    ],
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Sign in to Claude Code" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Sign in to Codex" }));
+  client.state.agents[0]!.state = "ready";
+  client.state.agents[1]!.state = "ready";
+  client.emit({ type: "changed", topics: ["agents"] });
+  fireEvent.click(await screen.findByRole("button", { name: "Start chatting" }));
+  await waitFor(() => expect(window.location.hash).toBe("#/chat/c1"));
+  expect(client.calls).toContainEqual({
+    operation: "settings.update",
+    input: { patch: { mainAgent: { agent: "codex", model: "gpt-6.1-sol" } } },
+  });
 });
