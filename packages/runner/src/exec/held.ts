@@ -97,11 +97,14 @@ function addresses(value: Value | undefined): string[] | undefined {
 export function hasHiddenRecipients(tool: string | undefined, input: unknown): boolean {
   if (!tool || !input || typeof input !== "object" || Array.isArray(input)) return false;
   const record = input as Record<string, Value>;
-  if (/(?:^|__|\.)send_message$/.test(tool)) return Object.hasOwn(record, "draftId");
+  const keys = Object.entries(record).map(
+    ([key, value]) => [key.toLowerCase().replace(/[^a-z]/g, ""), value] as const,
+  );
+  if (/(?:^|__|\.)send_message$/.test(tool)) return keys.some(([key]) => key === "draftid");
   if (/(?:^|__|\.)reply$/.test(tool)) {
-    if (record.replyAll === true) return true;
-    const to = addresses(record.to);
-    return !to || to.length === 0;
+    if (keys.some(([key, value]) => key === "replyall" && value !== false)) return true;
+    const to = keys.filter(([key]) => key === "to").flatMap(([, value]) => addresses(value) ?? []);
+    return to.length === 0;
   }
   return false;
 }
@@ -163,8 +166,10 @@ export function heldPayload(input: Value, tool?: string): Value | undefined {
   }
   const recipientValues =
     input && typeof input === "object" && !Array.isArray(input)
-      ? ["to", "cc", "bcc", "recipient", "recipients"].flatMap((key) =>
-          input[key] === undefined ? [] : [input[key]],
+      ? Object.entries(input).flatMap(([key, value]) =>
+          ["to", "cc", "bcc", "recipient", "recipients"].includes(key.toLowerCase().replace(/[^a-z]/g, ""))
+            ? [value]
+            : [],
         )
       : [];
   const converted = recipientValues.map((value) => addresses(value));

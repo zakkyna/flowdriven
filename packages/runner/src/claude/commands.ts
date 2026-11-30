@@ -16,6 +16,8 @@ export function decideCommand(
   input: Record<string, unknown>,
   scope?: { roots: string[]; projectRoot?: string },
 ): { allow: true } | { allow: false; reason: string } {
+  if (scope && typeof input.command === "string" && input.command.length > 4000)
+    return { allow: false, reason: COMMAND_DENY.badInput };
   if (!scope && input.run_in_background === true) return { allow: false, reason: COMMAND_DENY.background };
   if (
     Object.keys(input).some(

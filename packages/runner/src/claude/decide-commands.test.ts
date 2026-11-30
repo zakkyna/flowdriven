@@ -337,3 +337,50 @@ test("TC-SR1-39 refuses protected folders after delimiters or zsh clobber and ne
     },
   });
 });
+
+test.each([
+  ["long command", `echo ${"x".repeat(3996)}`],
+  ["65 slashes", `echo ${"/a".repeat(65)}`],
+  ["ditto parent", "ditto out /tmp"],
+  ["cp parent", "cp -R out/ /tmp"],
+  ["rsync parent", "rsync -a out/ /tmp/"],
+  ["rm parent", "rm -r /tmp"],
+  ["nested script", "cat (README.md)(e:'security x':)"],
+  ["env split", "env --split='security x'"],
+  ["bash env", "BASH_ENV=evil.sh bash -c true"],
+  ["env", "ENV=evil.sh sh -c true"],
+  ["zdotdir", "ZDOTDIR=x zsh -c true"],
+])("TC-SR1-39 security refusal: %s", (_name, command) => {
+  expect(
+    decideCommand(undefined, { command }, { roots: ["/tmp/flowdriven-data"], projectRoot: "/tmp/project" }),
+  ).toEqual({ allow: false, reason: COMMAND_DENY.badInput });
+});
+
+test.each([
+  `echo ${"/a".repeat(500)}`,
+  `eval eval eval echo ${"/a".repeat(490)}`,
+  `${"eval ".repeat(9)}echo ${"/a".repeat(60)}`,
+])("TC-SR1-39 bounded command check %#", (command) => {
+  const start = performance.now();
+  decideCommand(undefined, { command }, { roots: ["/tmp/flowdriven-data"], projectRoot: "/tmp/project" });
+  expect(performance.now() - start).toBeLessThan(2000);
+});
+
+test.each(["sed -n s/a/b/p src/x.ts", "cp src/a.txt src/b.txt", "(echo a; echo b)"])(
+  "TC-SR1-39 safe shell syntax %#",
+  async (command) => {
+    const { unsafeShellLine } = await import("../router/commands-route.ts");
+    expect(unsafeShellLine(command, { roots: ["/tmp/flowdriven-data"], projectRoot: "/tmp/project" })).toBe(
+      false,
+    );
+  },
+);
+test("TC-SR1-39 declared command inside project remains allowed", () => {
+  expect(
+    decideCommand(
+      { patterns: ["cat /tmp/project/file"] },
+      { command: "cat /tmp/project/file" },
+      { roots: ["/tmp/project/private"], projectRoot: "/tmp/project" },
+    ),
+  ).toEqual({ allow: true });
+});

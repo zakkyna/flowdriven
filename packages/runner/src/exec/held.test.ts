@@ -192,8 +192,27 @@ test("hidden recipients on send_message (draftId) and reply (no to or replyAll) 
     if ("held" in res && res.held) expect("place" in res.held).toBe(false);
   }
 
+  expect(decide(policy, call(replyName, { To: ["sam@example.test"], body: "Thanks." }))).toMatchObject({
+    outcome: "hold",
+    held: { place: { kind: "address", value: "sam@example.test" } },
+  });
   expect(decide(policy, call(replyName, { to: ["sam@example.test"], body: "Thanks." }))).toMatchObject({
     outcome: "hold",
     held: { place: { kind: "address", value: "sam@example.test" } },
   });
+});
+
+test.each([
+  ["send draft_id", "mcp__gmail__send_message", { draft_id: "draft", to: "sam@example.test" }],
+  ["send DraftId", "mcp__gmail__send_message", { DraftId: "draft", to: "sam@example.test" }],
+  ["reply reply_all", "mcp__gmail__reply", { reply_all: true, to: "sam@example.test" }],
+  ["reply string", "mcp__gmail__reply", { replyAll: "true", to: "sam@example.test" }],
+  ["reply false string", "mcp__gmail__reply", { replyAll: "false", to: "sam@example.test" }],
+])("TC-SR1-12 hidden recipients: %s", (_name, tool, input) => {
+  expect(heldPayload(input, tool)).toBeUndefined();
+});
+test("TC-SR1-12 false replyAll retains the visible recipient", () => {
+  expect(heldPayload({ to: "sam@example.test", replyAll: false }, "mcp__gmail__reply")).toContain(
+    "sam@example.test",
+  );
 });

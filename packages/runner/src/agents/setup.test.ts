@@ -641,7 +641,7 @@ test("TC-j01-25 too-old agent signIn is refused with no spawn, no audit and prob
   }
 });
 
-test("sign-in child process group gets SIGTERM then SIGKILL on timeout, ready, and stop", {
+test("TC-AGT-07 sign-in child gets SIGTERM then SIGKILL on timeout and ready, SIGKILL at once on stop", {
   timeout: 20_000,
 }, async () => {
   for (const mode of ["timeout", "ready", "stop"] as const) {
@@ -712,13 +712,17 @@ if (args === "auth login") {
       } else {
         setup.stop();
       }
-      expect(signals[0]).toEqual([pid, "SIGTERM"]);
-      await expect
-        .poll(() => signals, { timeout: 5000 })
-        .toEqual([
-          [pid, "SIGTERM"],
-          [pid, "SIGKILL"],
-        ]);
+      if (mode === "stop") {
+        expect(signals).toEqual([[pid, "SIGKILL"]]);
+      } else {
+        expect(signals[0]).toEqual([pid, "SIGTERM"]);
+        await expect
+          .poll(() => signals, { timeout: 5000 })
+          .toEqual([
+            [pid, "SIGTERM"],
+            [pid, "SIGKILL"],
+          ]);
+      }
       await expect
         .poll(() => {
           try {

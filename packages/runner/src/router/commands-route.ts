@@ -63,7 +63,17 @@ export function unsafeShellLine(
   line: string,
   scope?: { roots: string[]; projectRoot?: string },
   depth = 0,
+  resolvedScope?: { roots: string[]; projectRoot?: string },
 ): boolean {
+  if (scope && !resolvedScope) {
+    const roots = scope.roots.map(resolveDeep);
+    const projectRoot = scope.projectRoot ? resolveDeep(scope.projectRoot) : undefined;
+    if (roots.some((root) => root === undefined) || (scope.projectRoot && !projectRoot)) return true;
+    resolvedScope = {
+      roots: roots.filter((root): root is string => root !== undefined).map((root) => root.toLowerCase()),
+      ...(projectRoot ? { projectRoot: projectRoot.toLowerCase() } : {}),
+    };
+  }
   if (depth > 12) return true;
   const tokens: string[] = [];
   let word = "";
@@ -107,7 +117,11 @@ export function unsafeShellLine(
       continue;
     }
     if (quote === undefined && ";&|()<>".includes(c)) {
-      if (c === "(" && started) return true;
+      if (
+        c === "(" &&
+        (started || (tokens.length > 0 && ![";", "&&", "||", "|", "&", "("].includes(tokens.at(-1) ?? "")))
+      )
+        return true;
       flush();
       let op = c;
       const next = line[i + 1];
@@ -171,32 +185,43 @@ export function unsafeShellLine(
       /dangerously|danger-full-access|bypasspermissions/.test(lower)
     )
       return true;
-    if (scope) {
-      const candidates: string[] = [];
+    if (/^(BASH_ENV|ENV|ZDOTDIR)=/.test(token)) return true;
+    if ((token.match(/\//g) ?? []).length > 64) return true;
+    if (resolvedScope) {
+      const candidates: { path: string; parent: boolean }[] = [];
       for (let idx = 0; idx < token.length; idx++) {
-        if (token[idx] === "/" && (idx === 0 || token[idx - 1] !== "/")) candidates.push(token.slice(idx));
+        if (token[idx] === "/" && (idx === 0 || token[idx - 1] !== "/"))
+          candidates.push({
+            path: token.slice(idx),
+            parent: idx === 0 || !/[a-zA-Z0-9_.-]/.test(token[idx - 1] ?? ""),
+          });
       }
-      for (let candidate of candidates) {
-        candidate = candidate.replace(/^\/+/, "/").replace(/^\/System\/Volumes\/Data(?=\/)/i, "");
+      for (const item of candidates) {
+        const candidate = item.path.replace(/^\/+/, "/").replace(/^\/System\/Volumes\/Data(?=\/)/i, "");
         const path = resolveDeep(candidate);
         if (!path) return true;
         const folded = path.toLowerCase();
-        const within = (root: string) => {
-          const resolvedRoot = resolveDeep(root);
-          return resolvedRoot !== undefined && isInside(resolvedRoot.toLowerCase(), folded);
-        };
-        if (scope.roots.some(within) && !(scope.projectRoot && within(scope.projectRoot))) return true;
+        const inProject =
+          resolvedScope.projectRoot !== undefined && isInside(resolvedScope.projectRoot, folded);
+        if (
+          !inProject &&
+          resolvedScope.roots.some(
+            (root) => isInside(root, folded) || (item.parent && isInside(folded, root)),
+          )
+        )
+          return true;
       }
     }
     if (agents.has(last) || ["source", ".", "cd", "pushd", "popd"].includes(last)) return true;
     if (last === "eval") {
-      if (unsafeShellLine(tokens.slice(i + 1).join(" "), scope, depth + 1)) return true;
+      if (unsafeShellLine(tokens.slice(i + 1).join(" "), scope, depth + 1, resolvedScope)) return true;
+      break;
     }
     if (last === "env") {
       for (let j = i + 1; j < tokens.length && !separators.has(tokens[j] ?? ""); j++) {
         const flag = tokens[j] ?? "";
         if (flag === "--") break;
-        if (flag === "--split-string" || flag.startsWith("--split-string=")) return true;
+        if (flag.startsWith("--s")) return true;
         if (flag.startsWith("-") && !flag.startsWith("--")) {
           if (flag.slice(1).includes("S")) return true;
           if (["-u", "-C", "-P", "-a"].includes(flag)) j++;
@@ -244,7 +269,8 @@ export function unsafeShellLine(
         }
         if (!flag.startsWith("-") && !flag.startsWith("+")) break;
       }
-      if (bad || script === undefined || unsafeShellLine(script, scope, depth + 1)) return true;
+      if (bad || script === undefined || unsafeShellLine(script, scope, depth + 1, resolvedScope))
+        return true;
     }
     if (redirect) redirect = false;
   }

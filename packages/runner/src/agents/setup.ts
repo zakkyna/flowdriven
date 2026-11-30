@@ -15,7 +15,7 @@ type Child = {
 type SignInChild = {
   pid?: number;
   kill?: (signal?: NodeJS.Signals) => unknown;
-  stop?: () => void;
+  stop?: (immediate?: boolean) => void;
 };
 type SpawnOptions = { shell: false; env: Record<string, string>; cwd: string };
 export type SetupOptions = RegistryOptions & {
@@ -42,13 +42,19 @@ export function createAgentSetup(o: SetupOptions) {
       /* The process group could not be signalled. */
     }
   };
-  const stopSignIn = (child: SignInChild | undefined) => {
+  const stopSignIn = (child: SignInChild | undefined, immediate = false) => {
     if (!child) return;
     if (child.stop) {
-      child.stop();
+      child.stop(immediate);
       return;
     }
     if (child.kill) {
+      if (immediate) {
+        try {
+          child.kill("SIGKILL");
+        } catch {}
+        return;
+      }
       try {
         child.kill("SIGTERM");
       } catch {}
@@ -62,6 +68,10 @@ export function createAgentSetup(o: SetupOptions) {
     }
     if (child.pid !== undefined) {
       const pid = child.pid;
+      if (immediate) {
+        signalGroup(pid, "SIGKILL");
+        return;
+      }
       signalGroup(pid, "SIGTERM");
       const timer = setTimeout(() => signalGroup(pid, "SIGKILL"), 1500);
       timer.unref?.();
@@ -117,8 +127,13 @@ export function createAgentSetup(o: SetupOptions) {
         get pid() {
           return child.pid;
         },
-        stop() {
+        stop(immediate = false) {
           if (closed) return;
+          if (immediate) {
+            clearTimeout(timer);
+            signalGroup(child.pid, "SIGKILL");
+            return;
+          }
           signalGroup(child.pid, "SIGTERM");
           if (timer === undefined) {
             timer = setTimeout(() => {
@@ -343,7 +358,7 @@ export function createAgentSetup(o: SetupOptions) {
         active.delete(id);
         current.cancel?.();
         current.child?.kill("SIGKILL");
-        stopSignIn(current.signIn);
+        stopSignIn(current.signIn, true);
       }
     },
   };
