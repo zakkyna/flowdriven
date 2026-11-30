@@ -9,7 +9,13 @@ import styles from "./AgentsSection.module.css";
 
 const INSTALLED_STATES = new Set(["ready", "needs_login", "waiting_login"]);
 
-export function AgentsSection({ agents: agentsProp }: { agents?: readonly Agent[] }): ReactElement {
+export function AgentsSection({
+  agents: agentsProp,
+  agentsState,
+}: {
+  agents?: readonly Agent[];
+  agentsState?: { loading: boolean; error?: Error; reload: () => void };
+}): ReactElement {
   const { t } = useLanguage();
   const action = useRunnerAction();
   const toast = useToast();
@@ -50,6 +56,23 @@ export function AgentsSection({ agents: agentsProp }: { agents?: readonly Agent[
       toast(t("welcome.scanComplete", { n: installed }));
     });
   };
+
+  const state = agentsState ?? agentsQuery;
+  if (state.loading)
+    return (
+      <p role="status" aria-busy="true">
+        Loading
+      </p>
+    );
+  if (state.error)
+    return (
+      <>
+        <p role="alert">{state.error.message}</p>
+        <Button variant="quiet" onClick={state.reload}>
+          {t("welcome.tryAgain")}
+        </Button>
+      </>
+    );
 
   return (
     <>

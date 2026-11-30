@@ -89,7 +89,11 @@ export function fakeFs(initial?: { files?: Record<string, string>; dirs?: string
       if (failure) throw failure;
       dirs.add(dirPath);
     },
-    async writeFile(filePath: string, data: string, _encoding?: "utf8"): Promise<void> {
+    async writeFile(
+      filePath: string,
+      data: string,
+      _encoding?: "utf8" | { encoding: "utf8"; flag: "wx" },
+    ): Promise<void> {
       log.push({ op: "writeFile", path: filePath });
       const failure = failures.get("writeFile");
       if (failure) throw failure;

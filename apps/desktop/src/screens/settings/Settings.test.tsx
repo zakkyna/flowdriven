@@ -222,3 +222,71 @@ test("TC-j31-32 Settings line under Main AI agent", async () => {
   });
   expect(client.calls.some((call) => call.operation === "agents.models")).toBe(false);
 });
+
+test.each(["pending", "failing"])("B-20.T9 permission remains usable with agents.list %s", async (state) => {
+  const client = createFixtureRunnerClient({ scenario: "story-v2", permission: "on" });
+  const originalCall = client.call.bind(client);
+  client.call = ((operation: string, input: unknown) => {
+    if (operation === "agents.list")
+      return state === "pending" ? new Promise(() => {}) : Promise.reject(new Error("Agents unavailable"));
+    return originalCall(
+      operation as Parameters<typeof originalCall>[0],
+      input as Parameters<typeof originalCall>[1],
+    );
+  }) as typeof client.call;
+  render(
+    <RunnerProvider client={client}>
+      <LanguageProvider language="en">
+        <ToastProvider>
+          <Settings />
+        </ToastProvider>
+      </LanguageProvider>
+    </RunnerProvider>,
+  );
+  const toggle = await screen.findByRole("switch", { name: "FlowDriven may run your AI agents" });
+  fireEvent.click(toggle);
+  const dialog = screen.getByRole("dialog", { name: "Stop FlowDriven from running AI agents?" });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Turn off" }));
+  await waitFor(() =>
+    expect(client.calls).toContainEqual({
+      operation: "settings.update",
+      input: { patch: { agentPermission: "off" } },
+    }),
+  );
+});
+
+test("B-20.T9 an agents.list failure keeps the open permission dialog", async () => {
+  const client = createFixtureRunnerClient({ scenario: "story-v2", permission: "on" });
+  const originalCall = client.call.bind(client);
+  let rejectAgents: (error: Error) => void = () => {};
+  const pendingAgents = new Promise<never>((_resolve, reject) => {
+    rejectAgents = reject;
+  });
+  client.call = ((operation: string, input: unknown) => {
+    if (operation === "agents.list") return pendingAgents;
+    return originalCall(
+      operation as Parameters<typeof originalCall>[0],
+      input as Parameters<typeof originalCall>[1],
+    );
+  }) as typeof client.call;
+  render(
+    <RunnerProvider client={client}>
+      <LanguageProvider language="en">
+        <ToastProvider>
+          <Settings />
+        </ToastProvider>
+      </LanguageProvider>
+    </RunnerProvider>,
+  );
+  fireEvent.click(await screen.findByRole("switch", { name: "FlowDriven may run your AI agents" }));
+  rejectAgents(new Error("Agents unavailable"));
+  expect(await screen.findAllByRole("alert")).toHaveLength(2);
+  const dialog = screen.getByRole("dialog", { name: "Stop FlowDriven from running AI agents?" });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Turn off" }));
+  await waitFor(() =>
+    expect(client.calls).toContainEqual({
+      operation: "settings.update",
+      input: { patch: { agentPermission: "off" } },
+    }),
+  );
+});

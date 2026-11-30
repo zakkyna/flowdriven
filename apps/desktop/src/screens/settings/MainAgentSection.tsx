@@ -2,6 +2,7 @@ import type { Agent, Settings } from "@flowdriven/contracts";
 import { type ReactElement, useEffect, useId, useRef, useState } from "react";
 import { useRunnerAction, useRunnerQuery } from "../../runner/runner-context";
 import { useLanguage } from "../../shell/language";
+import { Button } from "../../ui/Button";
 import { RadioGroup } from "../../ui/RadioGroup";
 import { useToast } from "../../ui/Toast";
 import styles from "./MainAgentSection.module.css";
@@ -9,9 +10,11 @@ import styles from "./MainAgentSection.module.css";
 export function MainAgentSection({
   settings: settingsProp,
   agents: agentsProp,
+  agentsState,
 }: {
   settings?: Settings;
   agents?: readonly Agent[];
+  agentsState?: { loading: boolean; error?: Error; reload: () => void };
 }): ReactElement {
   const { t } = useLanguage();
   const action = useRunnerAction();
@@ -101,6 +104,23 @@ export function MainAgentSection({
   const mainReady = readyAgents.find((agent) => agent.id === selectedAgent) ?? readyAgents[0];
   const otherReady = mainReady ? readyAgents.find((agent) => agent.id !== mainReady.id) : undefined;
   const showBusyToggle = readyAgents.length >= 2 && mainReady !== undefined && otherReady !== undefined;
+
+  const state = agentsState ?? agentsQuery;
+  if (state.loading)
+    return (
+      <p role="status" aria-busy="true">
+        Loading
+      </p>
+    );
+  if (state.error)
+    return (
+      <>
+        <p role="alert">{state.error.message}</p>
+        <Button variant="quiet" onClick={state.reload}>
+          {t("welcome.tryAgain")}
+        </Button>
+      </>
+    );
 
   return (
     <>

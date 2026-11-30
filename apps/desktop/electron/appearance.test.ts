@@ -100,15 +100,17 @@ test("TC-ELE-08 Color mode: the three values map to nativeTheme and are saved at
   expect(nativeTheme.themeSourceHistory).toEqual(["dark", "light", "system"]);
 
   const windowPath = path.join("U", "window.json");
-  const tempPath = path.join("U", "window.json.tmp");
   expect(fs.log.some((entry) => entry.op === "writeFile" && entry.path === windowPath)).toBe(false);
 
   const writes = fs.log
     .map((entry, index) => ({ entry, index }))
-    .filter(({ entry }) => entry.op === "writeFile" && entry.path === tempPath);
+    .filter(({ entry }) => entry.op === "writeFile" && entry.path.startsWith(`${windowPath}.`));
   const renames = fs.log
     .map((entry, index) => ({ entry, index }))
-    .filter(({ entry }) => entry.op === "rename" && entry.path === tempPath && entry.to === windowPath);
+    .filter(
+      ({ entry }) =>
+        entry.op === "rename" && entry.path.startsWith(`${windowPath}.`) && entry.to === windowPath,
+    );
 
   expect(writes).toHaveLength(3);
   expect(renames).toHaveLength(3);
@@ -117,15 +119,16 @@ test("TC-ELE-08 Color mode: the three values map to nativeTheme and are saved at
     const renameIndex = renames[i]?.index ?? -1;
     expect(writeIndex).toBeGreaterThanOrEqual(0);
     expect(renameIndex).toBeGreaterThan(writeIndex);
+    expect(writes[i]?.entry.path).toBe(renames[i]?.entry.path);
   }
 
   expect(JSON.parse(fs.files.get(windowPath) ?? "")).toEqual({ version: 1, colorMode: "system" });
-  expect(fs.files.has(tempPath)).toBe(false);
+  expect(new Set(writes.map(({ entry }) => entry.path)).size).toBe(3);
+  expect(writes.every(({ entry }) => !fs.files.has(entry.path))).toBe(true);
 });
 
 test("TC-ELE-09 A failed save leaves the old file and reports unavailable", async () => {
   const windowPath = path.join("U", "window.json");
-  const tempPath = path.join("U", "window.json.tmp");
   const fs = fakeFs({
     files: { [windowPath]: JSON.stringify({ version: 1, colorMode: "dark" }) },
   });
@@ -140,7 +143,9 @@ test("TC-ELE-09 A failed save leaves the old file and reports unavailable", asyn
   });
   expect(JSON.parse(fs.files.get(windowPath) ?? "")).toEqual({ version: 1, colorMode: "dark" });
   expect(nativeTheme.themeSource).toBe("dark");
-  expect(fs.files.has(tempPath)).toBe(false);
+  const tempPath = fs.log.find((entry) => entry.op === "writeFile")?.path;
+  expect(tempPath).toBeDefined();
+  expect(fs.files.has(tempPath ?? "")).toBe(false);
   expect(fs.log).toContainEqual({ op: "rm", path: tempPath });
 });
 
@@ -212,5 +217,65 @@ test("TC-ELE-12 The window background follows the theme", async () => {
     WINDOW_BACKGROUND.light,
     WINDOW_BACKGROUND.dark,
     WINDOW_BACKGROUND.light,
+  ]);
+});
+
+test("B-20.T9 overlapping appearance writes preserve the last choice", async () => {
+  await withTempDir(async (dir) => {
+    const appearance = createAppearance({
+      fs: { readFileSync, mkdir, writeFile, rename, rm },
+      nativeTheme: fakeNativeTheme(),
+      userDataDir: dir,
+    });
+    const modes: ColorMode[] = Array.from({ length: 20 }, (_, i) => (i === 19 ? "dark" : "light"));
+    await expect(Promise.all(modes.map((mode) => appearance.set(mode)))).resolves.toEqual(modes);
+    expect(JSON.parse(readFileSync(path.join(dir, "window.json"), "utf8"))).toEqual({
+      version: 1,
+      colorMode: "dark",
+    });
+  });
+});
+
+test("B-20.T9 appearance never follows the old temporary symlink", async () => {
+  await withTempDir(async (dir) => {
+    const { symlink } = await import("node:fs/promises");
+    const target = path.join(dir, "target");
+    await writeFile(target, "untouched");
+    await symlink(target, path.join(dir, "window.json.tmp"));
+    const appearance = createAppearance({
+      fs: { readFileSync, mkdir, writeFile, rename, rm },
+      nativeTheme: fakeNativeTheme(),
+      userDataDir: dir,
+    });
+    await appearance.set("dark");
+    expect(readFileSync(target, "utf8")).toBe("untouched");
+  });
+});
+
+test("B-20.T9 exclusive temporary writes clean up on failure and do not stall later saves", async () => {
+  const fs = fakeFs();
+  const optionsSeen: unknown[] = [];
+  const write = fs.writeFile.bind(fs);
+  const appearance = createAppearance({
+    fs: {
+      ...fs,
+      async writeFile(file, data, options) {
+        optionsSeen.push(options);
+        await write(file, data, options);
+      },
+    },
+    nativeTheme: fakeNativeTheme(),
+    userDataDir: "U",
+  });
+  fs.setFailure("writeFile", new Error("disk error"));
+  const failed = appearance.set("light");
+  await expect(failed).rejects.toMatchObject({ code: "unavailable" });
+  const failedPath = fs.log.find((entry) => entry.op === "writeFile")?.path;
+  expect(fs.log).toContainEqual({ op: "rm", path: failedPath });
+  fs.setFailure("writeFile", null);
+  await expect(appearance.set("dark")).resolves.toBe("dark");
+  expect(optionsSeen).toEqual([
+    { encoding: "utf8", flag: "wx" },
+    { encoding: "utf8", flag: "wx" },
   ]);
 });

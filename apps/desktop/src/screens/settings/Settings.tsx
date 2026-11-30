@@ -16,8 +16,8 @@ export function Settings(): ReactElement {
   const settingsQuery = useRunnerQuery("settings.get", {});
   const agentsQuery = useRunnerQuery("agents.list", {});
 
-  const error = settingsQuery.error ?? agentsQuery.error;
-  const ready = !settingsQuery.loading && !agentsQuery.loading && !error && Boolean(settingsQuery.data);
+  const error = settingsQuery.error;
+  const ready = !settingsQuery.loading && !error && Boolean(settingsQuery.data);
 
   return (
     <Page screen="settings" ready={ready} title={t("rail.settings")} size="narrow">
@@ -39,7 +39,7 @@ export function Settings(): ReactElement {
           </section>
           <section className={styles.section} aria-labelledby={`${baseId}-agents`}>
             <h2 id={`${baseId}-agents`}>{t("settings.agents")}</h2>
-            <AgentsSection agents={agentsQuery.data ?? []} />
+            <AgentsSection agents={agentsQuery.data ?? []} agentsState={agentsQuery} />
           </section>
           <section className={styles.section} aria-labelledby={`${baseId}-permission`}>
             <h2 id={`${baseId}-permission`}>{t("settings.permission")}</h2>
@@ -47,7 +47,11 @@ export function Settings(): ReactElement {
           </section>
           <section className={styles.section} aria-labelledby={`${baseId}-main-agent`}>
             <h2 id={`${baseId}-main-agent`}>{t("settings.mainAgent")}</h2>
-            <MainAgentSection settings={settingsQuery.data} agents={agentsQuery.data ?? []} />
+            <MainAgentSection
+              settings={settingsQuery.data}
+              agents={agentsQuery.data ?? []}
+              agentsState={agentsQuery}
+            />
           </section>
           <section className={styles.section} aria-labelledby={`${baseId}-spending-limit`}>
             <h2 id={`${baseId}-spending-limit`}>{t("settings.spendingLimit")}</h2>

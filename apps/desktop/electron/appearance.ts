@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { windowBackground } from "./window-colors";
 
@@ -17,7 +18,7 @@ export class AppearanceError extends Error {
 export type AppearanceFs = {
   readFileSync(path: string, encoding: "utf8"): string;
   mkdir(path: string, options?: { recursive?: boolean }): Promise<unknown>;
-  writeFile(path: string, data: string, encoding: "utf8"): Promise<void>;
+  writeFile(path: string, data: string, options: { encoding: "utf8"; flag: "wx" }): Promise<void>;
   rename(oldPath: string, newPath: string): Promise<void>;
   rm(path: string, options?: { force?: boolean }): Promise<void>;
 };
@@ -63,7 +64,7 @@ function parseWindowColorMode(raw: string): ColorMode {
 
 export function createAppearance({ fs, nativeTheme, userDataDir }: AppearanceDeps): Appearance {
   const filePath = path.join(userDataDir, "window.json");
-  const tempPath = path.join(userDataDir, "window.json.tmp");
+  let queue: Promise<void> = Promise.resolve();
   const tracked = new Set<AppearanceWindow>();
   let notified = false;
 
@@ -95,19 +96,28 @@ export function createAppearance({ fs, nativeTheme, userDataDir }: AppearanceDep
       if (!isColorMode(mode)) {
         throw new AppearanceError("invalid_input", "Invalid color mode.");
       }
-      const payload = `${JSON.stringify({ version: 1, colorMode: mode })}\n`;
-      try {
-        await fs.mkdir(userDataDir, { recursive: true });
-        await fs.writeFile(tempPath, payload, "utf8");
-        await fs.rename(tempPath, filePath);
-      } catch {
-        await fs.rm(tempPath, { force: true }).catch(() => {});
-        throw new AppearanceError("unavailable", "Could not save appearance.");
-      }
-      notified = false;
-      nativeTheme.themeSource = mode;
-      if (!notified) applyBackgrounds();
-      return mode;
+      const save = async (): Promise<ColorMode> => {
+        const tempPath = path.join(userDataDir, `window.json.${randomUUID()}.tmp`);
+        const payload = `${JSON.stringify({ version: 1, colorMode: mode })}\n`;
+        try {
+          await fs.mkdir(userDataDir, { recursive: true });
+          await fs.writeFile(tempPath, payload, { encoding: "utf8", flag: "wx" });
+          await fs.rename(tempPath, filePath);
+        } catch {
+          await fs.rm(tempPath, { force: true }).catch(() => {});
+          throw new AppearanceError("unavailable", "Could not save appearance.");
+        }
+        notified = false;
+        nativeTheme.themeSource = mode;
+        if (!notified) applyBackgrounds();
+        return mode;
+      };
+      const result = queue.then(save);
+      queue = result.then(
+        () => {},
+        () => {},
+      );
+      return result;
     },
     track(window: AppearanceWindow): void {
       if (window.isDestroyed()) return;
