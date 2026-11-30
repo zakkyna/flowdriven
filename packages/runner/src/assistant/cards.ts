@@ -20,6 +20,14 @@ export type AgentNeed = "permission" | "set_up" | "sign_in";
 
 export type AssistantCard =
   | {
+      type: "ask_run";
+      state: "open";
+      flowId: string;
+      name: string;
+      values: { label: string; text: string }[];
+    }
+  | { type: "choose"; state: "open"; purpose: "flow"; options: { value: string; label: string }[] }
+  | {
       type: "agent_needed";
       state: "open";
       need: AgentNeed;
@@ -58,6 +66,7 @@ export type StatusSnapshot = {
   running: { runId: string; flowName: string }[];
   latest?: { flowName: string; state: string; at: string };
   problems: { runId: string; flowName: string }[];
+  results?: { flowId: string; flowName: string; text: string }[];
 };
 
 export type PostedMessage = {
@@ -183,6 +192,31 @@ export function permissionNeededCardMessage(language: string): PostedMessage {
       type: "agent_needed",
       state: "open",
       need: "permission",
+    },
+  };
+}
+
+export function askRunMessage(flowId: string, name: string, language: string): PostedMessage {
+  return {
+    role: "flowdriven",
+    kind: "card",
+    outside: false,
+    language,
+    card: { type: "ask_run", state: "open", flowId, name, values: [] },
+  };
+}
+
+export function chooseFlowMessage(flows: { id: string; name?: string }[], language: string): PostedMessage {
+  return {
+    role: "flowdriven",
+    kind: "card",
+    outside: false,
+    language,
+    card: {
+      type: "choose",
+      state: "open",
+      purpose: "flow",
+      options: flows.map((flow) => ({ value: flow.id, label: flow.name ?? flow.id })),
     },
   };
 }

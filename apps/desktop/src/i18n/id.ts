@@ -330,6 +330,7 @@ export default {
       alreadyWaiting: "{flow} sudah menunggu jawaban Anda.",
       chainStopped: "Dihentikan. {names} tidak dimulai.",
       reportInActivity: "Selesai. Laporannya ada di Aktivitas.",
+      lastResult: "{flow}: {text}",
       useTheButtons: "Gunakan tombol pada kartu di atas.",
       fillInForm: "Isi formulir di atas, lalu pilih Mulai.",
       agentChanged: "Sekarang memakai {agent} · {model}",

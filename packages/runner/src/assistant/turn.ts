@@ -1,6 +1,8 @@
 import {
   type AssistantChip,
   answerReplyMessage,
+  askRunMessage,
+  chooseFlowMessage,
   noSuchFlowMessage,
   type PostedMessage,
   type StatusSnapshot,
@@ -184,6 +186,42 @@ export function isClearRunRequest(text: string, flowNames: readonly string[]): b
     }
   }
   return false;
+}
+
+const BLOCKING_CARDS = new Set([
+  "plan",
+  "ask_run",
+  "confirm",
+  "schedule",
+  "unschedule",
+  "stop",
+  "runs",
+  "repeat_offer",
+  "run_offer",
+  "decision",
+  "draft",
+  "change",
+]);
+const CARD_ANSWER_WORDS = new Set([
+  "yes",
+  "no",
+  "ok",
+  "start",
+  "confirm",
+  "approve",
+  "ya",
+  "mulai",
+  "setuju",
+  "tidak",
+  "it",
+]);
+export function isCardAnswerText(text: string): boolean {
+  const normalized = text
+    .toLowerCase()
+    .replace(/hanya\s+kali\s+ini/g, "ya")
+    .replace(/[,!.?]/g, " ")
+    .trim();
+  return normalized.length > 0 && normalized.split(/\s+/).every((word) => CARD_ANSWER_WORDS.has(word));
 }
 
 export function canDirectStart(input: {
@@ -373,6 +411,24 @@ async function runSingleTurn(
     onAttemptDone?: (usage: AttemptUsage) => void;
   },
 ): Promise<TurnOutcome | undefined> {
+  if (
+    isCardAnswerText(prep.personText) &&
+    prep.intentState.openCards?.some((card) => card.state === "open" && BLOCKING_CARDS.has(card.type))
+  ) {
+    return {
+      state: "done",
+      attempts: 0,
+      posted: [
+        {
+          role: "flowdriven",
+          kind: "line",
+          outside: false,
+          language: prep.chatLanguage,
+          line: { key: "chat.useTheButtons" },
+        },
+      ],
+    };
+  }
   const first = await invokeBrainAttempt(brain, prep.call, 1, {
     ...deps,
     canCall: prep.canCall,
@@ -435,16 +491,42 @@ async function runSingleTurn(
       attempts,
       intent: intent.intent,
       ...(language ? { language } : {}),
-      posted: [statusMessage(prep.statusSnapshot, effectiveLanguage)],
+      posted: [
+        statusMessage(prep.statusSnapshot, effectiveLanguage),
+        ...(prep.statusSnapshot.results
+          ?.filter(
+            (result) =>
+              intent.flowIds.includes(result.flowId) ||
+              (intent.flowName && result.flowName.toLowerCase() === intent.flowName.toLowerCase()),
+          )
+          .slice(-1)
+          .map((result) => ({
+            role: "flowdriven" as const,
+            kind: "line" as const,
+            outside: true,
+            language: effectiveLanguage,
+            line: { key: "chat.lastResult", params: { flow: result.flowName, text: result.text } },
+          })) ?? []),
+      ],
     };
   }
 
   if (intent.intent === "run") {
-    canDirectStart({
-      text: prep.personText,
-      flowNames: prep.flowNames,
-      outsideInContext: prep.outsideInContext,
-    });
+    const flows = prep.intentState.flows.filter((flow) => !flow.deleted && !flow.deletedAt);
+    const target = intent.flows[0];
+    const named = intent.flowName?.toLowerCase();
+    const matches = target
+      ? flows.filter((flow) => flow.id === target.flowId)
+      : flows.filter((flow) => named && (flow.name ?? flow.id).toLowerCase().includes(named));
+    const selected = matches[0];
+    const posted =
+      selected && matches.length === 1
+        ? [askRunMessage(selected.id, selected.name ?? selected.id, effectiveLanguage)]
+        : [
+            ...(matches.length === 0 ? [noSuchFlowMessage(effectiveLanguage)] : []),
+            chooseFlowMessage(matches.length ? matches : flows, effectiveLanguage),
+          ];
+    return { state: "done", attempts, intent: intent.intent, ...(language ? { language } : {}), posted };
   }
 
   return {

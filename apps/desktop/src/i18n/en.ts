@@ -330,6 +330,7 @@ const en = {
       alreadyWaiting: "{flow} is already waiting for your answer.",
       chainStopped: "Stopped. {names} did not start.",
       reportInActivity: "Done. The report is in Activity.",
+      lastResult: "{flow}: {text}",
       useTheButtons: "Use the buttons on the card above.",
       fillInForm: "Please fill in the form above, then choose Start.",
       agentChanged: "Now using {agent} · {model}",

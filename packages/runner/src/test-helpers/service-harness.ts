@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { createRunnerService, type ServiceOptions } from "../service/service.ts";
 import { openSqliteStore } from "../sqlite-store.ts";
@@ -36,6 +36,12 @@ export async function createServiceHarness(
         },
       };
       const newId = createIdGenerator();
+      // Without its own env, a test would scan this machine and start its real agents.
+      const bin = join(dataDir, ".test-bin");
+      if (!options.env) {
+        await mkdir(bin, { recursive: true });
+        await symlink(process.execPath, join(bin, "node")).catch(() => {});
+      }
       const service = createRunnerService({
         store,
         brain: options.brain,
@@ -45,8 +51,8 @@ export async function createServiceHarness(
         mode: options.mode ?? "demo",
         languages: options.languages ?? ["en", "id"],
         now: clock.now,
-        agents: options.agents,
-        env: options.env,
+        agents: { extraDirs: [], ...options.agents },
+        env: options.env ?? { PATH: `${bin}:/usr/bin:/bin`, HOME: dataDir },
         markChanged: options.markChanged,
         turns: options.turns ?? {
           every: (_ms, fn) => {

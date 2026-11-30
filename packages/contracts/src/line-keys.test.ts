@@ -32,6 +32,7 @@ test("TC-CON-38 lists the runner and notice keys without duplicates", () => {
     "chat.chainStopped",
     "chat.reportInActivity",
     "chat.useTheButtons",
+    "chat.lastResult",
     "chat.fillInForm",
     "chat.agentChanged",
     "chat.mainAgentNotReady",

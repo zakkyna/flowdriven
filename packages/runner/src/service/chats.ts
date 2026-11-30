@@ -396,6 +396,20 @@ export function createChatHandlers({
               ["queued", "checking", "running", "retrying", "waiting_approval"].includes(r.state),
             )
             .map((r) => ({ runId: r.id, flowName: r.flowName ?? flowNameOf(r.flowId) })),
+          results: allRuns.flatMap((run) => {
+            if (!run.result?.chatId || !run.result.messageId) return [];
+            const message = store
+              .listMessages(run.result.chatId)
+              .find((item) => item.id === run.result?.messageId);
+            const result = message?.result as { lines?: unknown } | undefined;
+            const text =
+              Array.isArray(result?.lines) && typeof result.lines[0] === "string"
+                ? result.lines[0]
+                : undefined;
+            return text
+              ? [{ flowId: run.flowId, flowName: run.flowName ?? flowNameOf(run.flowId), text }]
+              : [];
+          }),
           problems: allRuns
             .filter((r) => ["needs_login", "blocked", "failed", "interrupted"].includes(r.state))
             .map((r) => ({ runId: r.id, flowName: r.flowName ?? flowNameOf(r.flowId) })),

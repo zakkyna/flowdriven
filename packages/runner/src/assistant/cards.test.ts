@@ -188,3 +188,15 @@ test("agentNeededCardMessage, permissionNeededCardMessage and agentNeedForState"
   expect(agentNeedForState("unknown")).toBe("set_up");
   expect(agentNeedForState(undefined)).toBe("set_up");
 });
+
+test("TC-j20-41 status retains needs, running and problems", () => {
+  const snapshot = {
+    needsYou: [
+      { kind: "decision" as const, title: "Approve", runId: "run-1" },
+      { kind: "decision" as const, title: "Review", runId: "run-2" },
+    ],
+    running: [{ runId: "run-3", flowName: "Build APK" }],
+    problems: [{ runId: "run-4", flowName: "Email triage" }],
+  };
+  expect(statusMessage(snapshot, "en").card).toMatchObject({ type: "status", ...snapshot });
+});
