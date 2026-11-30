@@ -1,6 +1,10 @@
-import type { ReactElement } from "react";
+import { type ReactElement, useId } from "react";
 
 const paths = {
+  search: "M7.33 2.67a4.67 4.67 0 1 0 0 9.33a4.67 4.67 0 1 0 0-9.33M10.67 10.67l2.66 2.66",
+  flows: "M2.67 3.33h10.66M2.67 8h10.66M2.67 12.67h10.66",
+  activity: "M2.67 2.67h10.66v10.66H2.67zM2.67 9.33H6l1.33 2h1.34l1.33-2h3.33",
+  skills: "M8 2l1.33 4 4 1.33-4 1.34L8 12.67l-1.33-4-4-1.34 4-1.33z",
   builder:
     "M4.5 2.4a1.4 1.4 0 1 0 0 2.8a1.4 1.4 0 1 0 0-2.8zM4.5 10.8a1.4 1.4 0 1 0 0 2.8a1.4 1.4 0 1 0 0-2.8zM11.5 4.6a1.4 1.4 0 1 0 0 2.8a1.4 1.4 0 1 0 0-2.8zM4.5 5.2v5.6M11.5 7.4c0 2.4-2.2 2.9-5.6 3.4",
   inbox:
@@ -52,6 +56,30 @@ export function Icon({
   size?: number;
   spin?: boolean;
 }): ReactElement {
+  const gradientId = useId();
+  if (name === "mark") {
+    return (
+      <svg
+        viewBox="0 0 40 40"
+        width={size}
+        height={size}
+        aria-hidden="true"
+        focusable="false"
+        data-icon="mark"
+      >
+        <defs>
+          <linearGradient id={gradientId} gradientUnits="userSpaceOnUse" x1="4" y1="20" x2="36" y2="20">
+            <stop offset="0%" style={{ stopColor: "var(--current-a)" }} />
+            <stop offset="100%" style={{ stopColor: "var(--current-b)" }} />
+          </linearGradient>
+        </defs>
+        <path d="M6 20H29" stroke={`url(#${gradientId})`} strokeWidth="3" strokeLinecap="round" />
+        <circle cx="6" cy="20" r="4.5" fill={`url(#${gradientId})`} />
+        <circle cx="20" cy="20" r="4.5" fill={`url(#${gradientId})`} />
+        <circle cx="34" cy="20" r="4.5" fill="none" stroke={`url(#${gradientId})`} strokeWidth="3" />
+      </svg>
+    );
+  }
   return (
     <svg
       viewBox="0 0 16 16"

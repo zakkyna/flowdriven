@@ -47,7 +47,7 @@ function writeMorePreference(open: boolean, storage?: MorePreferenceStorage): vo
 function secondaryIcon(id: SecondaryNavId): IconName {
   switch (id) {
     case "skills":
-      return "list";
+      return "skills";
     case "memory":
       return "mark";
     case "marketplace":
@@ -176,7 +176,7 @@ export function Rail({
     <div className={styles.rail}>
       <div className={styles.brand}>
         <span className={styles.mark}>
-          <Icon name="mark" size={14} />
+          <Icon name="mark" size={24} />
         </span>
         {!compact && <span>{APP_NAME}</span>}
       </div>
@@ -190,9 +190,12 @@ export function Rail({
           </button>
           <button type="button" className={styles.actionItem} onClick={onOpenSearch} data-rail-item="true">
             <span className={styles.navIcon}>
-              <Icon name="ring" />
+              <Icon name="search" />
             </span>
             <span className={styles.itemLabel}>{t("rail.search")}</span>
+            <span className={styles.keycap} aria-hidden="true">
+              ⌘K
+            </span>
           </button>
           <AppLink
             to={{ screen: "flows" }}
@@ -201,7 +204,7 @@ export function Rail({
             data-rail-item="true"
           >
             <span className={styles.navIcon}>
-              <Icon name="builder" />
+              <Icon name="flows" />
             </span>
             <span className={styles.itemLabel}>{t("rail.flows")}</span>
           </AppLink>
@@ -212,7 +215,7 @@ export function Rail({
             data-rail-item="true"
           >
             <span className={styles.navIcon}>
-              <Icon name="runs" />
+              <Icon name="activity" />
             </span>
             <span className={styles.itemLabel}>{t("rail.activity")}</span>
             {needsYouCount > 0 && (

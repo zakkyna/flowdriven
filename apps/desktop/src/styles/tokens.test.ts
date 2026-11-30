@@ -16,32 +16,42 @@ const cssFiles = () =>
     .map((f) => [f, readFileSync(`${SRC}/${f}`, "utf8")] as const);
 
 const ROLES: [string, string, string][] = [
-  ["surface-app", "#ffffff", "#212121"],
-  ["surface-rail", "#f5f5f5", "#181818"],
-  ["surface-panel", "#ffffff", "#2a2a2a"],
-  ["surface-sunken", "#f4f4f4", "#1a1a1a"],
-  ["surface-hover", "#ececec", "#272727"],
-  ["surface-selected", "#e3e3e3", "#323232"],
-  ["surface-bubble", "#f0f0f0", "#2e2e2e"],
-  ["border", "#e4e4e4", "#353535"],
-  ["border-strong", "#8c8c8c", "#767676"],
-  ["text", "#171717", "#ececec"],
-  ["text-muted", "#5c5c5c", "#a9a9a9"],
-  ["ink", "#171717", "#ececec"],
-  ["ink-hover", "#343434", "#ffffff"],
-  ["on-ink", "#ffffff", "#161616"],
-  ["accent", "#5b46c8", "#a597ff"],
-  ["accent-text", "#5b46c8", "#a597ff"],
-  ["accent-soft", "#eeebfb", "#2d2850"],
-  ["on-accent", "#ffffff", "#16113a"],
-  ["ok", "#1b7440", "#6fcf97"],
-  ["ok-soft", "#e4f2ea", "#1d3326"],
-  ["info", "#1b5cab", "#7db4f5"],
-  ["info-soft", "#e4edf9", "#1e2d42"],
-  ["wait", "#8f5307", "#e8b04a"],
-  ["wait-soft", "#faefd9", "#392d16"],
-  ["bad", "#bd2f27", "#ff8f86"],
-  ["bad-soft", "#fbe8e6", "#3b2220"],
+  ["surface-app", "#f6f7fc", "#0f1122"],
+  ["surface-rail", "#eef0f8", "#0a0c19"],
+  ["surface-panel", "#ffffff", "#161932"],
+  ["surface-sunken", "#f1f3f9", "#0c0e1c"],
+  ["surface-hover", "#e7eaf5", "#1c2042"],
+  ["surface-selected", "#dde1f2", "#252a55"],
+  ["surface-bubble", "#ebeefa", "#1e2246"],
+  ["border", "#dce0ed", "#262a4c"],
+  ["border-strong", "#7a80a4", "#6a71a8"],
+  ["text", "#14163a", "#ecedfb"],
+  ["text-muted", "#5b6084", "#9ca0c8"],
+  ["ink", "#14163a", "#ecedfb"],
+  ["ink-hover", "#262a5c", "#ffffff"],
+  ["on-ink", "#ffffff", "#10122a"],
+  ["accent", "#4b50e6", "#9097ff"],
+  ["accent-text", "#3f44d6", "#a3a9ff"],
+  ["accent-soft", "#e7e8fd", "#232766"],
+  ["on-accent", "#ffffff", "#0f1122"],
+  ["ok", "#0e724f", "#4ade9b"], // surface-selected contrast
+  ["ok-soft", "#e1f4ec", "#102f26"],
+  ["info", "#2160c4", "#7db6ff"],
+  ["info-soft", "#e3ecfb", "#14284a"],
+  ["wait", "#8d5907", "#f2b84b"], // surface-selected contrast
+  ["wait-soft", "#fbf0da", "#33270f"],
+  ["bad", "#b9313b", "#ff7d88"], // surface-selected contrast
+  ["bad-soft", "#fbe6e8", "#3a1820"],
+  ["hue-aqua", "#087f83", "#66dedb"],
+  ["hue-aqua-soft", "#d9f4f2", "#123b40"],
+  ["hue-periwinkle", "#5459be", "#b5b9ff"],
+  ["hue-periwinkle-soft", "#e6e7fc", "#292b58"],
+  ["hue-violet", "#814bc0", "#d1a7ff"],
+  ["hue-violet-soft", "#f0e5fb", "#392350"],
+  ["hue-blue", "#2868b8", "#91c4ff"],
+  ["hue-blue-soft", "#e0edfc", "#192f50"],
+  ["hue-teal", "#087e6a", "#70dfbf"],
+  ["hue-teal-soft", "#dcf4ed", "#133c33"],
   ["current-a", "#5056f2", "#7f86ff"],
   ["current-b", "#0eb39f", "#3fe3cf"],
   ["current-ring", "#0a9a89", "#3fe3cf"],
@@ -52,8 +62,8 @@ test("the colour tokens have the approved values in both themes", () => {
     expect(dark[name], `dark ${name}`).toBe(d);
   }
   expect(Object.keys(hex(darkBlock)).sort()).toEqual(Object.keys(light).sort());
-  expect(lightBlock).toMatch(/--overlay:\s*rgba\(0, 0, 0, 0\.4\);/);
-  expect(darkBlock).toMatch(/--overlay:\s*rgba\(0, 0, 0, 0\.6\);/);
+  expect(lightBlock).toMatch(/--overlay:\s*rgba\(20, 22, 58, 0\.38\);/);
+  expect(darkBlock).toMatch(/--overlay:\s*rgba\(5, 6, 16, 0\.62\);/);
   expect(lightBlock).toMatch(/--glow:\s*rgba\(80, 86, 242, 0\.22\);/);
   expect(darkBlock).toMatch(/--glow:\s*rgba\(127, 134, 255, 0\.35\);/);
   expect(lightBlock).toMatch(
@@ -71,14 +81,14 @@ test("the size tokens have the approved values", () => {
     ["dock-width", "768px"],
     ["decision-width", "640px"],
     ["wide-width", "960px"],
-    ["text-read", "14.5px"],
-    ["text-title", "15px"],
-    ["text-xl", "18px"],
-    ["radius-s", "6px"],
-    ["radius-m", "8px"],
-    ["radius-l", "10px"],
-    ["radius-bubble", "16px"],
-    ["radius-composer", "18px"],
+    ["text-read", "15px"],
+    ["text-title", "16px"],
+    ["text-xl", "20px"],
+    ["radius-s", "8px"],
+    ["radius-m", "12px"],
+    ["radius-l", "16px"],
+    ["radius-bubble", "18px"],
+    ["radius-composer", "22px"],
   ];
   for (const [name, value] of px) expect(tokens, name).toMatch(new RegExp(`--${name}:\\s*${value}\\s*;`));
   expect(tokens).toMatch(
@@ -189,8 +199,15 @@ test("TC-ELE-02 narrow drawer breakpoint, rail width and minimum window match ar
   expect(tokens).not.toMatch(/--chat-width/);
 });
 
-test("no stylesheet uses a shadow: hairlines only", () => {
-  for (const [file, css] of cssFiles()) expect(css, file).not.toMatch(/box-shadow\s*:\s*(?!none)/);
+test("only approved floating surfaces use the prototype shadow", () => {
+  for (const [file, css] of cssFiles()) {
+    const shadows = [...css.matchAll(/box-shadow\s*:\s*([^;]+);/g)].map((m) => m[1]);
+    if (["ui/Dialog.module.css", "ui/Toast.module.css", "shell/SearchDialog.module.css"].includes(file)) {
+      expect(shadows, file).toEqual(["var(--shadow)"]);
+    } else {
+      expect(shadows, file).toEqual([]);
+    }
+  }
 });
 test("the tone accent is gone from the code", () => {
   const sources = (readdirSync(SRC, { recursive: true }) as string[]).filter(

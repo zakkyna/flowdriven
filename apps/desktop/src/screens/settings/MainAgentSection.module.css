@@ -44,23 +44,26 @@
   align-items: center;
   width: 36px;
   height: 20px;
-  padding: 2px;
+  padding: 1px;
   border-radius: 999px;
-  background: var(--border-strong);
+  background: var(--surface-sunken);
+  border: 1px solid var(--border-strong);
 }
 
 .switch[data-checked="true"] .track {
+  border-color: var(--accent);
   background: var(--accent);
 }
 
 .thumb {
-  width: 16px;
-  height: 16px;
+  width: 14px;
+  height: 14px;
   border-radius: 50%;
-  background: var(--surface-panel);
+  background: var(--border-strong);
 }
 
 .switch[data-checked="true"] .thumb {
+  background: var(--on-accent);
   transform: translateX(16px);
 }
 

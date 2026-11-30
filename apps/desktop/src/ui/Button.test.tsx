@@ -24,13 +24,13 @@ test("the defaults are secondary and default, and a quiet icon button is marked 
   render(<Button variant="quiet" icon="trash" aria-label="Delete" />);
   expect(screen.getByRole("button", { name: "Delete" }).getAttribute("data-icon-only")).toBe("true");
 });
-test("button styles follow the approved rules", () => {
+test("F-25.R1 button styles follow the approved prototype", () => {
   const button = css("ui/Button.module.css");
-  expect(button).toMatch(/\.button\s*\{[^}]*height:\s*32px/);
+  expect(button).toMatch(/\.button\s*\{[^}]*height:\s*36px/);
   expect(button).toMatch(/\[data-size="small"\]\s*\{[^}]*height:\s*28px/);
   expect(button).toMatch(/\[data-size="large"\]\s*\{[^}]*height:\s*36px/);
   expect(button).toMatch(
-    /\[data-variant="primary"\]\s*\{[^}]*background:\s*var\(--ink\)[^}]*color:\s*var\(--on-ink\)/s,
+    /\[data-variant="primary"\]\s*\{[^}]*background:\s*var\(--accent\)[^}]*color:\s*var\(--on-accent\)/s,
   );
   expect(button).toMatch(
     /\[data-variant="primary"\]:disabled\s*\{[^}]*background:\s*var\(--surface-selected\)/s,
@@ -44,9 +44,9 @@ test("form controls take the app font and the theme colours", () => {
   expect(base).toMatch(/:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--accent\)/);
   expect(base).toMatch(/accent-color:\s*var\(--accent\)/);
 });
-test("the dialog has a hairline edge and no shadow", () => {
+test("F-25.R1 the dialog has a hairline edge and the approved shadow", () => {
   const dialog = css("ui/Dialog.module.css");
-  expect(dialog).not.toMatch(/box-shadow/);
+  expect(dialog).toMatch(/box-shadow:\s*var\(--shadow\)/);
   expect(dialog).toMatch(/\.panel\s*\{[^}]*border:\s*1px solid var\(--border\)/s);
 });
 test("no stylesheet removes the focus ring except the composer, which replaces it", () => {

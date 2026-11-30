@@ -16,6 +16,7 @@ import { LanguageProvider, useHasLanguageProvider, useLanguage } from "./shell/l
 import { type MorePreferenceStorage, Rail, type SecondaryNavItem } from "./shell/Rail";
 import { SearchDialog } from "./shell/SearchDialog";
 import styles from "./shell/Shell.module.css";
+import { Page } from "./ui/Page";
 import { ToastProvider } from "./ui/Toast";
 
 export type AppProps = {
@@ -69,12 +70,7 @@ function PlaceholderScreen({ route }: { route: Route }): ReactElement {
   const { t } = useLanguage();
   const title = routeTitle(route, t);
   const description = route.screen === "not_found" ? t("rail.notFoundDescription") : undefined;
-  return (
-    <section data-screen={route.screen} data-screen-ready="true">
-      <h1 tabIndex={-1}>{title}</h1>
-      {description && <p>{description}</p>}
-    </section>
-  );
+  return <Page screen={route.screen} ready title={title} description={description} />;
 }
 
 function AppContent({ now, zone, secondaryItems, moreStorage }: AppProps): ReactElement {

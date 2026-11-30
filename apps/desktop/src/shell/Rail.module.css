@@ -4,29 +4,26 @@
   height: 100%;
   min-height: 0;
   background: var(--surface-rail);
+  padding: 16px;
+  gap: 8px;
   border-right: 1px solid var(--border);
 }
 
 .brand {
-  height: var(--bar-height);
+  height: 36px;
   flex: none;
   display: flex;
   align-items: center;
-  padding: 0 var(--space-4);
+  padding: 0;
   gap: 10px;
   font-size: var(--text-title);
-  font-weight: 600;
+  font-weight: 700;
 }
 
 .mark {
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
   flex: none;
-  display: grid;
-  place-items: center;
-  border-radius: var(--radius-s);
-  background: var(--accent);
-  color: var(--on-accent);
 }
 
 .nav {
@@ -41,7 +38,7 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: 0 var(--space-2) var(--space-2);
+  padding: 0 0 var(--space-2);
 }
 
 .item,
@@ -49,15 +46,16 @@
   position: relative;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   width: 100%;
   min-height: 34px;
-  padding: 6px 10px;
+  padding: 8px;
   border: 0;
-  border-radius: var(--radius-m);
+  border-radius: var(--radius-s);
   background: transparent;
   color: var(--text);
-  font-size: var(--text-s);
+  font-size: var(--text-m);
+  font-weight: 500;
   text-align: left;
   text-decoration: none;
   cursor: pointer;
@@ -71,16 +69,6 @@
 
 .item[aria-current="page"] {
   background: var(--surface-selected);
-}
-
-.item[aria-current="page"]::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: 9px;
-  bottom: 9px;
-  width: 2px;
-  background: var(--accent);
 }
 
 .navIcon {
@@ -167,4 +155,16 @@
   flex: none;
   border-top: 1px solid var(--border);
   padding: var(--space-2);
+}
+
+.keycap {
+  margin-left: auto;
+  padding: 0 5px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+.nav[data-compact="true"] .keycap {
+  display: none;
 }

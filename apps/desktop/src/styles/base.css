@@ -34,7 +34,7 @@ textarea {
 input,
 select,
 textarea {
-  padding: 5px 8px;
+  padding: 8px 12px;
 }
 input[type="checkbox"],
 input[type="radio"] {
@@ -51,7 +51,7 @@ input {
   background: var(--surface-panel);
   color: var(--text);
   border: 1px solid var(--border-strong);
-  border-radius: var(--radius-s);
+  border-radius: var(--radius-m);
 }
 a {
   color: var(--text);

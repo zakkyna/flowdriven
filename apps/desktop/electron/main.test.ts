@@ -60,7 +60,7 @@ function createFakeApp(options?: { singleInstanceLock?: boolean }) {
   return { app, listeners, quit };
 }
 
-test("TC-ELE-11 TC-j12-04 startMain loads saved color mode and sets themeSource before creating the first window", async () => {
+test("TC-ELE-12 TC-ELE-11 TC-j12-04 startMain loads saved color mode and sets themeSource before creating the first window", async () => {
   const windowPath = path.join("U", "window.json");
   const fs = fakeFs({
     files: { [windowPath]: JSON.stringify({ version: 1, colorMode: "dark" }) },
@@ -108,15 +108,15 @@ test("TC-ELE-11 TC-j12-04 startMain loads saved color mode and sets themeSource 
   expect(callLog).toEqual(["appearance.load", 'nativeTheme.themeSource = "dark"', "createWindow"]);
   expect(initialBackground).toBe(windowBackground(true));
   expect(createdWindows).toHaveLength(1);
-  expect(createdWindows[0]?.backgroundColors).toEqual(["#212121"]);
+  expect(createdWindows[0]?.backgroundColors).toEqual(["#0f1122"]);
   expect(linkCall).not.toHaveBeenCalled();
 
   nativeTheme.shouldUseDarkColors = false;
   nativeTheme.emitUpdated();
-  expect(createdWindows[0]?.backgroundColors).toEqual(["#212121", "#ffffff"]);
+  expect(createdWindows[0]?.backgroundColors).toEqual(["#0f1122", "#f6f7fc"]);
 });
 
-test("startMain keeps single-instance, activate, before-quit and window-all-closed lifecycle", async () => {
+test("TC-ELE-12 startMain keeps single-instance, activate, before-quit and window-all-closed lifecycle", async () => {
   const refused = createFakeApp({ singleInstanceLock: false });
   const refusedWhenReady = vi.fn(() => Promise.resolve());
   refused.app.whenReady = refusedWhenReady;
@@ -173,7 +173,7 @@ test("startMain keeps single-instance, activate, before-quit and window-all-clos
   windows.length = 0;
   listeners.activate[0]?.();
   expect(windows).toHaveLength(1);
-  expect(windows[0]?.backgroundColors).toEqual(["#ffffff"]);
+  expect(windows[0]?.backgroundColors).toEqual(["#f6f7fc"]);
 
   const preventDefault = vi.fn();
   listeners["before-quit"][0]?.({ preventDefault });

@@ -30,33 +30,33 @@ function ThemePreview({ mode }: { mode: ColorMode }): ReactElement {
     <svg className={styles.preview} viewBox="0 0 120 68" aria-hidden="true" focusable="false">
       {mode === "light" && (
         <>
-          <rect width="120" height="68" fill="#ffffff" />
-          <rect width="34" height="68" fill="#f5f5f5" />
-          <rect x="44" y="14" width="60" height="8" rx="3" fill="#e4e4e4" />
-          <rect x="44" y="28" width="46" height="6" rx="3" fill="#ececec" />
-          <rect x="44" y="42" width="32" height="10" rx="4" fill="#5b46c8" />
+          <rect width="120" height="68" fill="#f6f7fc" />
+          <rect width="34" height="68" fill="#eef0f8" />
+          <rect x="44" y="14" width="60" height="8" rx="3" fill="#dce0ed" />
+          <rect x="44" y="28" width="46" height="6" rx="3" fill="#ebeefa" />
+          <rect x="44" y="42" width="32" height="10" rx="4" fill="#5056f2" />
         </>
       )}
       {mode === "dark" && (
         <>
-          <rect width="120" height="68" fill="#212121" />
-          <rect width="34" height="68" fill="#181818" />
-          <rect x="44" y="14" width="60" height="8" rx="3" fill="#353535" />
-          <rect x="44" y="28" width="46" height="6" rx="3" fill="#2e2e2e" />
-          <rect x="44" y="42" width="32" height="10" rx="4" fill="#a597ff" />
+          <rect width="120" height="68" fill="#0f1122" />
+          <rect width="34" height="68" fill="#0a0c19" />
+          <rect x="44" y="14" width="60" height="8" rx="3" fill="#262a4c" />
+          <rect x="44" y="28" width="46" height="6" rx="3" fill="#1e2246" />
+          <rect x="44" y="42" width="32" height="10" rx="4" fill="#7f86ff" />
         </>
       )}
       {mode === "system" && (
         <>
-          <rect width="60" height="68" fill="#ffffff" />
-          <rect width="26" height="68" fill="#f5f5f5" />
-          <rect x="32" y="14" width="24" height="8" rx="2" fill="#e4e4e4" />
-          <rect x="32" y="28" width="20" height="6" rx="2" fill="#ececec" />
-          <rect x="32" y="42" width="18" height="10" rx="3" fill="#5b46c8" />
-          <rect x="60" width="60" height="68" fill="#212121" />
-          <rect x="68" y="14" width="40" height="8" rx="2" fill="#353535" />
-          <rect x="68" y="28" width="32" height="6" rx="2" fill="#2e2e2e" />
-          <rect x="68" y="42" width="24" height="10" rx="3" fill="#a597ff" />
+          <rect width="60" height="68" fill="#f6f7fc" />
+          <rect width="26" height="68" fill="#eef0f8" />
+          <rect x="32" y="14" width="24" height="8" rx="2" fill="#dce0ed" />
+          <rect x="32" y="28" width="20" height="6" rx="2" fill="#ebeefa" />
+          <rect x="32" y="42" width="18" height="10" rx="3" fill="#5056f2" />
+          <rect x="60" width="60" height="68" fill="#0f1122" />
+          <rect x="68" y="14" width="40" height="8" rx="2" fill="#262a4c" />
+          <rect x="68" y="28" width="32" height="6" rx="2" fill="#1e2246" />
+          <rect x="68" y="42" width="24" height="10" rx="3" fill="#7f86ff" />
         </>
       )}
     </svg>

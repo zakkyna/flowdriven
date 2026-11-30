@@ -59,7 +59,7 @@ test("TC-UI-23 lists the V1 menu in order and marks the current page", async () 
   const items1 = Array.from(nav1.querySelectorAll<HTMLElement>('[data-rail-item="true"]'));
   expect(items1.map((el) => el.textContent?.trim())).toEqual([
     "New chat",
-    "Search",
+    "Search⌘K",
     "Flows",
     "Activity",
     "Skills",
@@ -377,4 +377,13 @@ test("TC-UI-32 More preserves navigation, order, focus, attention, preference, a
       },
     );
   });
+});
+
+test("TC-UI-23 Search has its icon and an accessible shortcut", async () => {
+  renderApp("#/flows", { scenario: "story-v2" });
+  const nav = await screen.findByRole("navigation", { name: "Main menu" });
+  const search = within(nav).getByRole("button", { name: "Search" });
+  expect(search.querySelector('[data-icon="search"]')).not.toBeNull();
+  const keycap = within(search).getByText("⌘K");
+  expect(keycap.getAttribute("aria-hidden")).toBe("true");
 });

@@ -16,6 +16,7 @@
   max-width: 100%;
   max-height: calc(100vh - 112px);
   border-radius: var(--radius-l);
+  box-shadow: var(--shadow);
   background: var(--surface-panel);
   border: 1px solid var(--border);
   overflow: hidden;

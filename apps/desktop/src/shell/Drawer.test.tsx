@@ -29,7 +29,9 @@ test("TC-UI-28 narrow window uses a drawer with top bar, route close, Close menu
     (query) => query.includes("767px"),
     async () => {
       renderApp("#/chat", { scenario: "story-v2" });
-      const topBar = await screen.findByRole("banner");
+      const topBar = (await screen.findByRole("button", { name: "Menu" })).closest("header");
+      expect(topBar?.getAttribute("class")).toBeTruthy();
+      if (!topBar) throw new Error("Missing drawer top bar");
       const menuButton = within(topBar).getByRole("button", { name: "Menu" });
       expect(within(topBar).getByText("Chats")).toBeTruthy();
       expect(within(topBar).getByRole("link", { name: /^Activity/ })).toBeTruthy();
@@ -42,7 +44,7 @@ test("TC-UI-28 narrow window uses a drawer with top bar, route close, Close menu
       fireEvent.click(within(nav).getByRole("link", { name: "Flows" }));
       expect(window.location.hash).toBe("#/flows");
       expect(screen.queryByRole("dialog")).toBeNull();
-      expect(within(screen.getByRole("banner")).getByText("Flows")).toBeTruthy();
+      expect(within(topBar).getByText("Flows")).toBeTruthy();
 
       fireEvent.click(menuButton);
       const closeButton = within(screen.getByRole("dialog", { name: "Menu" })).getByRole("button", {
