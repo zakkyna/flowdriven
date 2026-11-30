@@ -9,7 +9,9 @@ import { AGENT_CATALOG } from "../agents/catalog.ts";
 import { createAgentRegistry, type RegistryOptions } from "../agents/registry.ts";
 import { createAgentSetup, type SetupOptions } from "../agents/setup.ts";
 import type { Brain } from "../assistant/turn.ts";
+import { createClaudeAdapter } from "../claude/adapter.ts";
 import { STOP } from "../claude/browser-post.ts";
+import { controlRoot } from "../claude/control.ts";
 import { visible } from "../claude/text.ts";
 import { demoFlow } from "../demo/demo-flow.ts";
 import { createEngine, type Engine } from "../engine.ts";
@@ -77,6 +79,7 @@ export type ServiceOptions = {
   notify?: (notice: Notice) => void;
   clearNotice?: (id: string) => void;
   triggers?: { every?: Every; watch?: TriggerDeps["watch"]; dayOf?: (date: Date) => string };
+  turns?: { every?: Every };
 };
 export type RunnerService = {
   engine: Engine;
@@ -124,7 +127,7 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
           dataDir: options.dataDir,
           projectDir,
           env: options.env ?? {},
-          claudePath: options.claudePath,
+          claudePath: options.claudePath ?? options.agents?.claudePath,
           now,
           dayOf,
           newId,
@@ -288,13 +291,60 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
     name === "Scripted harness" ? "scripted" : name.toLowerCase().replaceAll(/[^a-z0-9]+/g, "-"),
   );
   const flowReads = createFlowReadHandlers(store, engine, now);
+  const chatClaudeAdapter =
+    !hs && options.harness?.id !== "claude-code"
+      ? createClaudeAdapter({
+          claudePath: () => options.claudePath ?? options.agents?.claudePath,
+          env: () => options.env ?? {},
+          controlRoot: controlRoot(options.dataDir),
+          nowMs: () => now().getTime(),
+          newId,
+          audit: (kind, runId, detail) => {
+            try {
+              store.appendAudit({ at: now().toISOString(), kind, runId, detail });
+            } catch {}
+          },
+          allowed: () => (store.getSetting("agentPermission") === "on" ? undefined : "Permission is off."),
+        })
+      : undefined;
+  const adapterFor = (agentId: string): HarnessAdapter | undefined => {
+    if (options.harness?.id === agentId) return options.harness;
+    if (agentId === "claude-code") return hs?.adapter ?? chatClaudeAdapter;
+    return undefined;
+  };
+  const defaultBrain: Brain = {
+    async chat(call) {
+      const adapter = adapterFor(call.agent);
+      if (!adapter?.chat) {
+        return { exit: "failed", text: "No chat adapter for this agent.", noCall: true };
+      }
+      const controller = new AbortController();
+      const onAbort = () => controller.abort();
+      call.signal?.addEventListener("abort", onAbort, { once: true });
+      if (call.signal?.aborted) controller.abort();
+      try {
+        return await adapter.chat({
+          chatId: call.chatId,
+          messageId: call.messageId ?? "",
+          attempt: call.attempt ?? 1,
+          model: call.model,
+          schema: call.schema,
+          prompt: call.text,
+          signal: controller.signal,
+        });
+      } finally {
+        call.signal?.removeEventListener("abort", onAbort);
+      }
+    },
+  };
   const chats = createChatHandlers({
     store,
     registry,
-    brain: options.brain,
+    brain: options.brain ?? defaultBrain,
     catalog: options.agents?.catalog ?? AGENT_CATALOG,
     languages: options.languages ?? ["en"],
     now,
+    every: options.turns?.every,
     newId,
     markChanged: options.markChanged,
   });
@@ -312,6 +362,7 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
         },
         "chats.list": () => chats.list(),
         "chats.send": (input) => chats.send(input),
+        "chats.act": (input) => chats.act(input),
         "chats.setComposer": (input) => chats.setComposer(input),
         "chats.get": (input) => chats.get(input),
         "chats.setAgent": async (input) => {
@@ -434,6 +485,7 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
     knows: (name) => Object.hasOwn(operations, name),
     start() {
       prepareDataDir(projectDir);
+      chats.recoverTurns();
       const settled = hs
         ? hs.start().settled.then(async () => {
             try {
@@ -455,6 +507,7 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
     },
     stop: () => {
       chats.stop();
+      chatClaudeAdapter?.stop?.();
       triggers.stop();
       setup.stop();
       registry.stop();

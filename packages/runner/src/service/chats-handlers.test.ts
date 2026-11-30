@@ -2,13 +2,18 @@ import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync } from "node:f
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { ChatSummary, ChatView } from "@flowdriven/contracts";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { AGENT_CATALOG } from "../agents/catalog.ts";
 import { openSqliteStore } from "../sqlite-store.ts";
 import { AGENT_PROFILES } from "../test-helpers/agent-profiles.ts";
 import { pendingDecision, seedSampleFlow, standingRule } from "../test-helpers/builders.ts";
 import { createFakeBrain } from "../test-helpers/fake-brain.ts";
-import { FAKE_CLAUDE_PATH, makeFakeHome } from "../test-helpers/fake-claude-script.ts";
+import {
+  FAKE_CLAUDE_PATH,
+  makeFakeHome,
+  readFakeCalls,
+  writeFakeScript,
+} from "../test-helpers/fake-claude-script.ts";
 import { FAKE_CODEX_PATH, writeFakeCodexScript } from "../test-helpers/fake-codex-script.ts";
 import { cleanup, tempPath } from "../test-helpers/tmp.ts";
 import { createRunnerService } from "./service.ts";
@@ -200,6 +205,29 @@ test("TC-AST-26 a model that is no longer offered falls back to default once whi
       agent: "claude-code",
       model: "opus-5.5",
     });
+
+    writeFakeScript(f.home, {
+      plays: [
+        {
+          when: "next turn check",
+          actions: [
+            {
+              do: "result",
+              structured: { intent: "answer", reply: "Used fallback", language: "en" },
+            },
+          ],
+        },
+      ],
+    });
+    await f.service.call("chats.send", { chatId: c1.chatId, text: "next turn check" });
+    await vi.waitFor(() =>
+      expect(f.store.listMessages(c1.chatId).some((m) => m.text === "Used fallback")).toBe(true),
+    );
+    const playCalls = readFakeCalls(f.home).filter((c) => c.kind === "call" && c.args.includes("-p"));
+    expect(playCalls).toHaveLength(1);
+    const firstArgs = playCalls[0]?.kind === "call" ? playCalls[0].args : [];
+    expect(firstArgs[firstArgs.indexOf("--model") + 1]).toBe("sonnet-5.5");
+    expect(firstArgs[firstArgs.indexOf("--model") + 1]).not.toBe("opus-5.5");
   } finally {
     f.close();
   }
@@ -223,6 +251,12 @@ test("TC-SR4-06 unlisted model is refused and gone model falls back", async () =
       agent: "claude-code",
       model: "haiku-5.5",
     });
+    const c2 = await f.create();
+    await f.service.call("chats.setAgent", {
+      chatId: c2.chatId,
+      agent: "claude-code",
+      model: "haiku-5.5",
+    });
     const claude = f.catalog.find((entry) => entry.id === "claude-code");
     if (!claude) throw new Error("missing catalog");
     claude.models["2.1.318"] = (claude.models["2.1.318"] ?? []).filter((m) => m.id !== "haiku-5.5");
@@ -239,6 +273,34 @@ test("TC-SR4-06 unlisted model is refused and gone model falls back", async () =
         },
       },
     ]);
+
+    writeFakeScript(f.home, {
+      plays: [
+        {
+          when: "check model flag",
+          actions: [
+            {
+              do: "result",
+              structured: { intent: "answer", reply: "Fallback ok", language: "en" },
+            },
+          ],
+        },
+      ],
+    });
+    await f.service.call("chats.send", { chatId: c2.chatId, text: "check model flag" });
+    await vi.waitFor(() =>
+      expect(f.store.listMessages(c2.chatId).some((m) => m.text === "Fallback ok")).toBe(true),
+    );
+    expect(f.store.getChat(c2.chatId)).toMatchObject({ model: "sonnet-5.5", agentSource: "model_gone" });
+    expect(f.store.listMessages(c2.chatId).filter((m) => m.line?.key === "chat.modelGone")).toHaveLength(1);
+    const playCalls = readFakeCalls(f.home).filter((c) => c.kind === "call" && c.args.includes("-p"));
+    expect(playCalls).toHaveLength(1);
+    for (const call of playCalls) {
+      if (call.kind === "call") {
+        expect(call.args[call.args.indexOf("--model") + 1]).toBe("sonnet-5.5");
+        expect(call.args).not.toContain("haiku-5.5");
+      }
+    }
   } finally {
     f.close();
   }

@@ -11,6 +11,7 @@ import { type AgentAdapter, type CallInfo, HarnessCallError, type StepRequest } 
 import type { EffectEntry } from "../rules/effects.ts";
 import { type LoadedSkill, skillSource } from "../skills/skill-folder.ts";
 import type { Confirmation, ConsentPins, RuleRow } from "../storage.ts";
+import { runClaudeChat } from "./chat.ts";
 import { CONNECTOR_DENY } from "./connector.ts";
 import type { ConnectorFact } from "./connector-scan.ts";
 import type { PageCounter } from "./pages.ts";
@@ -492,6 +493,28 @@ export function createClaudeAdapter(options: ClaudeAdapterOptions): ClaudeAdapte
     },
     async probe() {
       return { ok: false, detail: "Probe checks are not connected yet." };
+    },
+    async chat(req) {
+      const reason = guard();
+      if (stopped) return { exit: "interrupted", text: "" };
+      if (reason !== undefined) return { exit: "failed", text: reason };
+      const path = options.claudePath();
+      if (path === undefined) return { exit: "failed", text: "Claude Code was not found." };
+      return runClaudeChat(req, {
+        claudePath: path,
+        env: options.env(),
+        controlRoot: options.controlRoot,
+        nowMs: options.nowMs ?? Date.now,
+        newSessionId: options.newSessionId ?? randomUUID,
+        graceMs: options.graceMs ?? 1000,
+        killGroup: options.killGroup,
+        exitWaitMs: options.exitWaitMs ?? 10000,
+        maxLineBytes: options.maxLineBytes ?? MAX_LINE_BYTES,
+        register: (stop) => {
+          active.add(stop);
+          return () => active.delete(stop);
+        },
+      });
     },
   };
 }

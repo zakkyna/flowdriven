@@ -73,6 +73,14 @@ test("TC-j30-08 each turn uses the app language instruction", async () => {
     const brain = createFakeBrain([{ answer: { intent: "answer", reply: "ok", language: "en" } }]);
     const h = await createServiceHarness(dirname(tempPath()), { brain });
     try {
+      h.store.putSetting("agentPermission", "on");
+      h.store.putSetting("mainAgent", { agent: "claude-code", model: "sonnet-5.5" });
+      h.store.putHarnessState({
+        id: "claude-code",
+        state: "ready",
+        stateAt: h.clock.now().toISOString(),
+        billing: "plan",
+      });
       await h.call("settings.update", { patch: { language } });
       const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
       const chat = h.store.getChat(chatId);
@@ -169,6 +177,14 @@ test("TC-SR5-01 turn records outside context and marks its reply", async () => {
   const brain = createFakeBrain([{ answer: { intent: "answer", reply: "reply", language: "en" } }]);
   const h = await createServiceHarness(dirname(tempPath()), { brain });
   try {
+    h.store.putSetting("agentPermission", "on");
+    h.store.putSetting("mainAgent", { agent: "claude-code", model: "sonnet-5.5" });
+    h.store.putHarnessState({
+      id: "claude-code",
+      state: "ready",
+      stateAt: h.clock.now().toISOString(),
+      billing: "plan",
+    });
     const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
     await h.call("chats.send", { chatId, text: "pasted", pasted: true });
     await vi.waitFor(() => expect(h.store.listMessages(chatId)).toHaveLength(2));

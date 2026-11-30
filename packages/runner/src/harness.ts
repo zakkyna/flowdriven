@@ -115,6 +115,21 @@ export type JudgeResult = {
 };
 export type ProbeRequest = { runId: string; stepId: string; tool: string; args: Record<string, Value> };
 export type ProbeResult = { ok: boolean; detail: string };
+export type ChatRequest = {
+  chatId: string;
+  messageId: string;
+  attempt: number;
+  model: string;
+  schema: object;
+  prompt: string;
+  signal: AbortSignal;
+};
+export type ChatResult = {
+  exit: ExitClass;
+  text: string;
+  structured?: unknown;
+  call?: CallInfo;
+};
 export interface HarnessAdapter {
   readonly id: string;
   readonly name: string;
@@ -123,6 +138,7 @@ export interface HarnessAdapter {
   replan(req: ReplanRequest): Promise<{ instructions: string } | undefined>;
   judge(req: JudgeRequest): Promise<JudgeResult>;
   probe(req: ProbeRequest): Promise<ProbeResult>;
+  chat?(req: ChatRequest): Promise<ChatResult>;
 }
 
 export interface AgentAdapter extends HarnessAdapter {

@@ -1,10 +1,20 @@
-import type { BrainCall } from "../assistant/turn.ts";
+import type {
+  BrainCall,
+  BrainCallInfo,
+  BrainCallWithSignal,
+  BrainExit,
+  BrainResponse,
+  BrainResult,
+} from "../assistant/turn.ts";
 
 type ScriptEntry = {
   when?: string;
-  answer: object | string;
+  answer?: object | string;
   hold?: Promise<void>;
+  hang?: true;
   times?: number | "always";
+  exit?: BrainExit;
+  call?: BrainCallInfo;
 };
 
 export function createFakeBrain(script: ScriptEntry[]) {
@@ -17,8 +27,16 @@ export function createFakeBrain(script: ScriptEntry[]) {
     get maxConcurrent() {
       return maxConcurrent;
     },
-    chat: (call: BrainCall): string | Promise<string> => {
-      calls.push(call);
+    chat: (call: BrainCallWithSignal): BrainResponse | Promise<BrainResponse> => {
+      calls.push({
+        chatId: call.chatId,
+        agent: call.agent,
+        model: call.model,
+        tools: call.tools,
+        schema: call.schema,
+        text: call.text,
+        parts: call.parts,
+      });
       const index = remaining.findIndex(
         (entry) => entry.when === undefined || call.text.includes(entry.when),
       );
@@ -28,16 +46,64 @@ export function createFakeBrain(script: ScriptEntry[]) {
         entry.times -= 1;
         if (entry.times <= 0) remaining.splice(index, 1);
       }
-      const answer = typeof entry.answer === "string" ? entry.answer : JSON.stringify(entry.answer);
+      const answer =
+        entry.answer === undefined
+          ? ""
+          : typeof entry.answer === "string"
+            ? entry.answer
+            : JSON.stringify(entry.answer);
       concurrent += 1;
       maxConcurrent = Math.max(maxConcurrent, concurrent);
-      if (entry.hold)
-        return entry.hold
-          .then(() => answer)
-          .finally(() => {
+      if (entry.hang) {
+        return new Promise<BrainResult>((resolve) => {
+          const finish = () => {
             concurrent -= 1;
+            resolve({ exit: "interrupted", text: "" });
+          };
+          if (call.signal?.aborted) {
+            finish();
+            return;
+          }
+          call.signal?.addEventListener("abort", finish, { once: true });
+        });
+      }
+      if (entry.hold) {
+        return new Promise<BrainResponse>((resolve) => {
+          let settled = false;
+          const done = (value: BrainResponse) => {
+            if (settled) return;
+            settled = true;
+            call.signal?.removeEventListener("abort", onAbort);
+            concurrent -= 1;
+            resolve(value);
+          };
+          const onAbort = () => done({ exit: "interrupted", text: "" });
+          if (call.signal?.aborted) {
+            onAbort();
+            return;
+          }
+          call.signal?.addEventListener("abort", onAbort, { once: true });
+          void entry.hold?.then(() => {
+            if (entry.exit !== undefined || entry.call !== undefined) {
+              done({
+                exit: entry.exit ?? "ok",
+                text: answer,
+                ...(entry.call ? { call: entry.call } : {}),
+              });
+            } else {
+              done(answer);
+            }
           });
+        });
+      }
       concurrent -= 1;
+      if (entry.exit !== undefined || entry.call !== undefined) {
+        return {
+          exit: entry.exit ?? "ok",
+          text: answer,
+          ...(entry.call ? { call: entry.call } : {}),
+        };
+      }
       return answer;
     },
   };

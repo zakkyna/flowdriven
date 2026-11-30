@@ -41,7 +41,23 @@ test("TC-j01-31 no FlowDriven network action before or after Set up", async () =
     await service.call("settings.get", {});
     await service.call("agents.list", {});
     await service.call("agents.rescan", {});
-    await service.call("chats.create", {});
+    const { chatId } = (await service.call("chats.create", {})) as { chatId: string };
+    store.putSetting("agentPermission", "on");
+    store.putHarnessState({
+      id: "claude-code",
+      state: "ready",
+      stateAt: "2026-11-19T10:00:00.000Z",
+      billing: "plan",
+    });
+    await service.call("chats.send", { chatId, text: "hello" });
+    await vi.waitFor(() =>
+      expect(store.listMessages(chatId).some((m) => m.card?.type === "turn_failed")).toBe(true),
+    );
+    expect(store.listMessages(chatId).find((m) => m.card?.type === "turn_failed")?.card).toMatchObject({
+      type: "turn_failed",
+      failure: "agent_failed",
+    });
+    await service.call("agents.rescan", {});
     expect(fetch).not.toHaveBeenCalled();
     for (const guard of guards) expect(guard).not.toHaveBeenCalled();
     expect(calls).toEqual([]);

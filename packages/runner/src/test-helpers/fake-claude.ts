@@ -165,18 +165,21 @@ else if (command === "auth") {
       "Checking MCP server health...\n\nclaude.ai Gmail: https://mail.example.test/mcp (HTTP) - ! Needs authentication\n",
   );
 else if (command === "play") {
-  const settingsPath = arg("--settings");
-  if (!settingsPath) throw new Error("Missing settings");
-  const settings = JSON.parse(readFileSync(settingsPath, "utf8")) as {
-    hooks: {
-      SessionStart: { hooks: Hook[] }[];
-      PreToolUse: { hooks: Hook[] }[];
+  const settingsArg = arg("--settings");
+  if (!settingsArg) throw new Error("Missing settings");
+  const settings = JSON.parse(
+    settingsArg.startsWith("{") ? settingsArg : readFileSync(settingsArg, "utf8"),
+  ) as {
+    disableAllHooks?: boolean;
+    hooks?: {
+      SessionStart?: { hooks: Hook[] }[];
+      PreToolUse?: { hooks: Hook[] }[];
       PostToolUse?: { matcher?: string; hooks: Hook[] }[];
     };
   };
-  const start = settings.hooks.SessionStart.at(0)?.hooks.at(0);
-  const pre = settings.hooks.PreToolUse.at(0)?.hooks.at(0);
-  if (!start || !pre) throw new Error("Missing hooks");
+  const start = settings.hooks?.SessionStart?.at(0)?.hooks.at(0);
+  const pre = settings.hooks?.PreToolUse?.at(0)?.hooks.at(0);
+  if (!settings.disableAllHooks && (!start || !pre)) throw new Error("Missing hooks");
   const play = script.plays?.find((entry) => (prompt ?? "").includes(entry.when));
   if (!play) {
     process.stderr.write("fake-claude: no play for this prompt");
@@ -224,7 +227,7 @@ else if (command === "play") {
     });
   }
   const session = arg("--session-id");
-  if (play.startHook !== false) {
+  if (play.startHook !== false && start) {
     const reply = await hook(start, "{}");
     const code = play.startExitCode ?? reply.code;
     const common = {
@@ -309,7 +312,7 @@ else if (command === "play") {
     log({ kind: "init" });
   }
   function postCommand(name: string): Hook | undefined {
-    return settings.hooks.PostToolUse?.find((entry) => {
+    return settings.hooks?.PostToolUse?.find((entry) => {
       try {
         return entry.matcher === undefined || new RegExp(`^(?:${entry.matcher})$`).test(name);
       } catch {
@@ -432,6 +435,7 @@ else if (command === "play") {
       let ran = true;
       let content: unknown = String(action.result ?? "ok");
       if (action.do === "tool") {
+        if (!pre) throw new Error("Missing hooks");
         const reply = await hook(
           pre,
           JSON.stringify({

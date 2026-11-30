@@ -1016,8 +1016,9 @@ A case moves only when its code, its file or the screen it checks belongs to ano
 | j20-20 (ask_run card and positive start clauses) | B-08.T4 | B-08.T7, B-10.T2 | T4 builds the guard and asserts no run or starts row; T7 adds ask_run and B-10.T2 adds the positive start. |
 | j20-21 (ask_run, plan card and chats.act run clauses) | B-08.T4 | B-08.T7, B-10.T2, B-10.T3 | T4 builds the outside rule and asserts no run, no starts row and outsideInContext; T7 and B-10 add the cards and run start. |
 | j31-26 (run start and fake claude argv clauses) | B-08.T4 | B-10.T2 | T4 asserts unchanged agent, model and notes; B-10.T2 adds the run start and argv check. |
+| j22-28 (draft-card clause) | B-08.T5 | B-13.T1 | T5 asserts retry_turn runs once and posts a reply; B-13.T1 adds the draft-card clause. |
 
-123 cases moved.
+124 cases moved.
 
 ### Tests that change
 
@@ -1025,6 +1026,7 @@ The register of decision 15 and `test-plan.md` section 1: an existing test whose
 
 | Existing file | What it pins today | The approved change | Task |
 |---|---|---|---|
+| `packages/runner/src/assistant/context.test.ts` (TC-j30-08, TC-SR5-01) | `chats.send` tests did not seed `agentPermission: "on"` and `claude-code` `ready` | Seed `agentPermission: "on"` and `claude-code` `ready` before `chats.send` while keeping every prompt-language and outside-mark assertion equally strict (B-08.T5 pre-call permission/readiness guard) | B-08.T5 |
 | `packages/runner/src/assistant/turn.test.ts` (TC-j20-42), `packages/runner/src/assistant/context.test.ts` (TC-j30-08, TC-SR5-01), `packages/runner/src/service/chats-handlers.test.ts` (TC-AST-13) | Fake brain fixtures return plain strings instead of JSON intent objects | Fake brain fixtures return valid `answer` JSON intent objects while keeping every queue, language, outside-mark and composer assertion equally strict (TC-AST-02, TC-SR2-05, AD-10) | B-08.T4 |
 | `apps/desktop/src/screens/welcome/Welcome.test.tsx` (TC-j01-22) | Install failure detail is interpolated into FlowDriven's sentence | FlowDriven keeps its own sentence and draws the install detail under it with `SafeText` (`outside`) (B-21.T7) | B-21.T7 |
 | `packages/runner/src/migrate.test.ts` (TC-STO-06) | `backup_failed` exits with code 6 alongside `migration_failed` | `backup_failed` exits with code 7 while `migration_failed` keeps code 6 (B-21.T7) | B-21.T7 |

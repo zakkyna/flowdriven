@@ -16,8 +16,42 @@ import {
   validateIntent,
 } from "./intents.ts";
 
+export const CHAT_TURN_TIMEOUT_MS = 120000;
+
+export type Every = (ms: number, fn: () => void) => () => void;
+
+export type BrainExit = "ok" | "failed" | "quota" | "auth" | "interrupted";
+
+export type BrainLimitWindow = { utilization?: number; resetsAt?: number; status?: string };
+
+export type BrainRateLimit = {
+  status: string;
+  type?: string;
+  utilization?: number;
+  resetsAt?: number;
+  windows: { five_hour?: BrainLimitWindow; seven_day?: BrainLimitWindow };
+};
+
+export type BrainModelUsage = {
+  model: string;
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+};
+
+export type BrainCallInfo = {
+  models: BrainModelUsage[];
+  turns: number;
+  costUsd?: number;
+  wallMs: number;
+  limits: BrainRateLimit[];
+};
+
 export type BrainCall = {
   chatId: string;
+  messageId?: string;
+  attempt?: number;
   agent: string;
   model: string;
   tools: string[];
@@ -25,7 +59,29 @@ export type BrainCall = {
   text: string;
   parts: { text: string; outside: boolean }[];
 };
-export type Brain = { chat(call: BrainCall): Promise<string> | string };
+
+export type BrainCallWithSignal = BrainCall & { signal?: AbortSignal };
+
+export type BrainResult = {
+  exit: BrainExit;
+  text: string;
+  structured?: unknown;
+  call?: BrainCallInfo;
+  noCall?: true;
+};
+
+export type BrainResponse = string | BrainResult;
+
+export type Brain =
+  | { chat(call: BrainCallWithSignal): Promise<BrainResponse> | BrainResponse }
+  | ((call: BrainCallWithSignal) => Promise<BrainResponse> | BrainResponse);
+
+export type AttemptUsage = {
+  attempt: number;
+  exit: BrainExit;
+  wallMs: number;
+  call?: BrainCallInfo;
+};
 
 export type PreparedTurn = {
   call: BrainCall;
@@ -40,14 +96,17 @@ export type PreparedTurn = {
   flowNames: readonly string[];
   statusSnapshot: StatusSnapshot;
   starterChips: AssistantChip[];
+  agentName?: string;
+  canCall?: () => boolean;
 };
 
 export type TurnOutcome = {
-  state: "done" | "failed";
+  state: "done" | "failed" | "interrupted";
   attempts: number;
   intent?: IntentName;
   failure?: TurnFailure;
   auditFailure?: TurnFailure;
+  until?: string;
   language?: string;
   posted: PostedMessage[];
 };
@@ -56,8 +115,53 @@ export type Turn = {
   chatId: string;
   start: () => PreparedTurn | undefined;
   onAttempt?: (attempt: number) => void;
+  onAttemptDone?: (usage: AttemptUsage) => void;
   complete: (outcome: TurnOutcome) => void;
 };
+
+export type TurnValue = string | number | boolean | null | TurnValue[] | { [key: string]: TurnValue };
+
+function isTurnRecord(turn: unknown): turn is { [key: string]: TurnValue } {
+  return typeof turn === "object" && turn !== null && !Array.isArray(turn);
+}
+
+export function isRecoverableTurn(turn: unknown): boolean {
+  if (!isTurnRecord(turn)) return false;
+  return turn.state === "queued" || turn.state === "running";
+}
+
+export function interruptTurnRecord(
+  turn: TurnValue | undefined,
+  endedAt: string,
+): { [key: string]: TurnValue } {
+  const base = isTurnRecord(turn) ? turn : {};
+  return {
+    ...base,
+    state: "interrupted",
+    failure: "interrupted",
+    endedAt,
+  };
+}
+
+export function resetTurnForRetry(
+  turn: TurnValue | undefined,
+  input: { agent: string; model: string; queuedAt: string },
+): { [key: string]: TurnValue } {
+  const base = isTurnRecord(turn) ? { ...turn } : {};
+  delete base.startedAt;
+  delete base.endedAt;
+  delete base.failure;
+  delete base.intent;
+  return {
+    ...base,
+    state: "queued",
+    agent: input.agent,
+    model: input.model,
+    queuedAt: input.queuedAt,
+    attempts: 0,
+    outsideInContext: false,
+  };
+}
 
 const NEGATION_RE = /\b(?:don't|dont|do\s+not|never|not|stop|cancel|jangan|tidak|bukan|batal)\b/i;
 const RUN_PREFIX_RE = /^(?:run|jalankan|mulai)\s+(.+)$/i;
@@ -91,111 +195,221 @@ export function canDirectStart(input: {
   return isClearRunRequest(input.text, input.flowNames);
 }
 
+function extractResetIso(call: BrainCallInfo | undefined): string | undefined {
+  const rejected = call?.limits.find((limit) => limit.status === "rejected");
+  const seconds =
+    rejected?.resetsAt ?? rejected?.windows.five_hour?.resetsAt ?? rejected?.windows.seven_day?.resetsAt;
+  if (typeof seconds === "number" && Number.isFinite(seconds)) {
+    return new Date(seconds * 1000).toISOString();
+  }
+  return undefined;
+}
+
+type AttemptInvokeResult =
+  | { kind: "stopped" }
+  | { kind: "interrupted_before_call" }
+  | { kind: "no_adapter" }
+  | { kind: "timeout" }
+  | { kind: "result"; exit: BrainExit; text: string; structured?: unknown; call?: BrainCallInfo };
+
+async function invokeBrainAttempt(
+  brain: Brain | undefined,
+  call: BrainCall,
+  attempt: number,
+  deps: {
+    now: () => Date;
+    every: Every;
+    timeoutMs: number;
+    isStopped: () => boolean;
+    canCall?: () => boolean;
+    registerAbort: (controller: AbortController) => () => void;
+    onAttempt?: (attempt: number) => void;
+    onAttemptDone?: (usage: AttemptUsage) => void;
+  },
+): Promise<AttemptInvokeResult> {
+  if (deps.isStopped()) return { kind: "stopped" };
+  if (deps.canCall && !deps.canCall()) return { kind: "interrupted_before_call" };
+  if (!brain) return { kind: "no_adapter" };
+
+  deps.onAttempt?.(attempt);
+
+  const controller = new AbortController();
+  const unregister = deps.registerAbort(controller);
+  const startedAt = deps.now().getTime();
+  let timedOut = false;
+  const cancelWatchdog = deps.every(1000, () => {
+    if (deps.now().getTime() - startedAt >= deps.timeoutMs) {
+      timedOut = true;
+      controller.abort();
+    }
+  });
+
+  try {
+    const callWithSignal: BrainCallWithSignal = { ...call, attempt, signal: controller.signal };
+    const raw = typeof brain === "function" ? await brain(callWithSignal) : await brain.chat(callWithSignal);
+    if (deps.isStopped()) return { kind: "stopped" };
+    const wallMs = Math.max(0, deps.now().getTime() - startedAt);
+    if (timedOut) {
+      deps.onAttemptDone?.({ attempt, exit: "failed", wallMs });
+      return { kind: "timeout" };
+    }
+    if (typeof raw === "string") {
+      deps.onAttemptDone?.({ attempt, exit: "ok", wallMs });
+      return { kind: "result", exit: "ok", text: raw };
+    }
+    if (raw.noCall) {
+      return { kind: "no_adapter" };
+    }
+    deps.onAttemptDone?.({
+      attempt,
+      exit: raw.exit,
+      wallMs: raw.call?.wallMs ?? wallMs,
+      ...(raw.call ? { call: raw.call } : {}),
+    });
+    return {
+      kind: "result",
+      exit: raw.exit,
+      text: raw.text,
+      ...(raw.structured !== undefined ? { structured: raw.structured } : {}),
+      ...(raw.call ? { call: raw.call } : {}),
+    };
+  } catch {
+    if (deps.isStopped()) return { kind: "stopped" };
+    const wallMs = Math.max(0, deps.now().getTime() - startedAt);
+    deps.onAttemptDone?.({ attempt, exit: "failed", wallMs });
+    if (timedOut) return { kind: "timeout" };
+    return { kind: "result", exit: "failed", text: "" };
+  } finally {
+    cancelWatchdog();
+    unregister();
+  }
+}
+
+function failedOutcome(
+  prep: PreparedTurn,
+  input: {
+    state: "failed" | "interrupted";
+    attempts: number;
+    failure: TurnFailure;
+    until?: string;
+    intent?: IntentName;
+  },
+): TurnOutcome {
+  return {
+    state: input.state,
+    attempts: input.attempts,
+    ...(input.intent ? { intent: input.intent } : {}),
+    failure: input.failure,
+    auditFailure: input.failure,
+    ...(input.until ? { until: input.until } : {}),
+    posted: [
+      turnFailedCardMessage({
+        forMessageId: prep.messageId,
+        failure: input.failure,
+        language: prep.chatLanguage,
+        ...(prep.agentName ? { agentName: prep.agentName } : {}),
+        ...(input.until ? { until: input.until } : {}),
+        chips: prep.starterChips,
+      }),
+    ],
+  };
+}
+
+function outcomeForInvokeError(
+  prep: PreparedTurn,
+  res: Exclude<AttemptInvokeResult, { kind: "result"; exit: "ok" }>,
+  priorAttempts: number,
+  currentAttempt: number,
+): TurnOutcome | undefined {
+  if (res.kind === "stopped") return undefined;
+  if (res.kind === "interrupted_before_call") {
+    return failedOutcome(prep, { state: "interrupted", attempts: priorAttempts, failure: "interrupted" });
+  }
+  if (res.kind === "no_adapter") {
+    return failedOutcome(prep, { state: "failed", attempts: priorAttempts, failure: "agent_failed" });
+  }
+  if (res.kind === "timeout") {
+    return failedOutcome(prep, { state: "failed", attempts: currentAttempt, failure: "timeout" });
+  }
+  if (res.exit === "quota") {
+    const until = extractResetIso(res.call);
+    return failedOutcome(prep, {
+      state: "failed",
+      attempts: currentAttempt,
+      failure: "no_usage",
+      ...(until ? { until } : {}),
+    });
+  }
+  if (res.exit === "interrupted") {
+    return failedOutcome(prep, {
+      state: "interrupted",
+      attempts: currentAttempt,
+      failure: "interrupted",
+    });
+  }
+  return failedOutcome(prep, { state: "failed", attempts: currentAttempt, failure: "agent_failed" });
+}
+
 async function runSingleTurn(
   brain: Brain | undefined,
   prep: PreparedTurn,
-  onAttempt?: (attempt: number) => void,
-): Promise<TurnOutcome> {
-  if (!brain) {
-    return {
-      state: "failed",
-      attempts: 1,
-      failure: "agent_failed",
-      auditFailure: "agent_failed",
-      posted: [
-        turnFailedCardMessage({
-          forMessageId: prep.messageId,
-          failure: "agent_failed",
-          language: prep.chatLanguage,
-          chips: prep.starterChips,
-        }),
-      ],
-    };
+  deps: {
+    now: () => Date;
+    every: Every;
+    timeoutMs: number;
+    isStopped: () => boolean;
+    registerAbort: (controller: AbortController) => () => void;
+    onAttempt?: (attempt: number) => void;
+    onAttemptDone?: (usage: AttemptUsage) => void;
+  },
+): Promise<TurnOutcome | undefined> {
+  const first = await invokeBrainAttempt(brain, prep.call, 1, {
+    ...deps,
+    canCall: prep.canCall,
+  });
+  if (first.kind !== "result" || first.exit !== "ok") {
+    return outcomeForInvokeError(prep, first, 0, 1);
   }
 
   let attempts = 1;
-  let raw: string | undefined;
-  try {
-    raw = await brain.chat(prep.call);
-  } catch {
-    return {
-      state: "failed",
-      attempts,
-      failure: "agent_failed",
-      auditFailure: "agent_failed",
-      posted: [
-        turnFailedCardMessage({
-          forMessageId: prep.messageId,
-          failure: "agent_failed",
-          language: prep.chatLanguage,
-          chips: prep.starterChips,
-        }),
-      ],
-    };
-  }
-
-  let parsed = parseIntent(raw);
+  let parsed = parseIntent(first.structured !== undefined ? first.structured : first.text);
   if (!parsed.ok) {
-    attempts = 2;
-    onAttempt?.(2);
-    try {
-      raw = await brain.chat(prep.call);
-    } catch {
-      return {
-        state: "failed",
-        attempts,
-        failure: "agent_failed",
-        auditFailure: "agent_failed",
-        posted: [
-          turnFailedCardMessage({
-            forMessageId: prep.messageId,
-            failure: "agent_failed",
-            language: prep.chatLanguage,
-            chips: prep.starterChips,
-          }),
-        ],
-      };
+    const retryCall: BrainCall = {
+      ...prep.call,
+      text: `${prep.call.text}\nYour last answer was not valid JSON matching the schema. Return valid JSON only.`,
+    };
+    const second = await invokeBrainAttempt(brain, retryCall, 2, {
+      ...deps,
+      canCall: prep.canCall,
+    });
+    if (second.kind !== "result" || second.exit !== "ok") {
+      return outcomeForInvokeError(prep, second, 1, 2);
     }
-    parsed = parseIntent(raw);
+    attempts = 2;
+    parsed = parseIntent(second.structured !== undefined ? second.structured : second.text);
     if (!parsed.ok) {
-      return {
-        state: "failed",
-        attempts,
-        failure: "not_understood",
-        auditFailure: "not_understood",
-        posted: [
-          turnFailedCardMessage({
-            forMessageId: prep.messageId,
-            failure: "not_understood",
-            language: prep.chatLanguage,
-            chips: prep.starterChips,
-          }),
-        ],
-      };
+      return failedOutcome(prep, { state: "failed", attempts, failure: "not_understood" });
     }
   }
 
   const validated = validateIntent(prep.intentState, parsed.intent);
   if (!validated.ok) {
-    const posted =
-      validated.reason === "unknown_flow" && prep.activeFlowCount === 0
-        ? [noSuchFlowMessage(prep.chatLanguage)]
-        : [
-            turnFailedCardMessage({
-              forMessageId: prep.messageId,
-              failure: "not_understood",
-              language: prep.chatLanguage,
-              chips: prep.starterChips,
-            }),
-          ];
-    return {
+    if (validated.reason === "unknown_flow" && prep.activeFlowCount === 0) {
+      return {
+        state: "failed",
+        attempts,
+        intent: parsed.intent.intent,
+        failure: "not_understood",
+        auditFailure: "not_understood",
+        posted: [noSuchFlowMessage(prep.chatLanguage)],
+      };
+    }
+    return failedOutcome(prep, {
       state: "failed",
       attempts,
       intent: parsed.intent.intent,
       failure: "not_understood",
-      auditFailure: "not_understood",
-      posted,
-    };
+    });
   }
 
   const intent = validated.intent;
@@ -234,31 +448,64 @@ async function runSingleTurn(
 
 export { INTENT_JSON_SCHEMA };
 
-export function createTurns(brain?: Brain) {
+export function createTurns(
+  options: { brain?: Brain; now?: () => Date; every?: Every; timeoutMs?: number } = {},
+) {
   const queues = new Map<string, Turn[]>();
   const running = new Set<string>();
+  const activeAborts = new Set<AbortController>();
   let stopped = false;
+  const now = options.now ?? (() => new Date());
+  const every: Every =
+    options.every ??
+    ((ms, fn) => {
+      const timer = setInterval(fn, ms);
+      timer.unref();
+      return () => clearInterval(timer);
+    });
+  const timeoutMs = options.timeoutMs ?? CHAT_TURN_TIMEOUT_MS;
+
   async function next(chatId: string): Promise<void> {
     if (stopped || running.has(chatId)) return;
     const turn = queues.get(chatId)?.shift();
     if (!turn) return;
     running.add(chatId);
-    const prep = turn.start();
-    if (prep) {
-      const outcome = await runSingleTurn(brain, prep, (attempt) => {
-        if (!stopped) turn.onAttempt?.(attempt);
-      });
-      if (!stopped) turn.complete(outcome);
+    try {
+      const prep = turn.start();
+      if (prep) {
+        const outcome = await runSingleTurn(options.brain, prep, {
+          now,
+          every,
+          timeoutMs,
+          isStopped: () => stopped,
+          registerAbort: (controller) => {
+            activeAborts.add(controller);
+            return () => activeAborts.delete(controller);
+          },
+          onAttempt: (attempt) => {
+            if (!stopped) turn.onAttempt?.(attempt);
+          },
+          onAttemptDone: (usage) => {
+            if (!stopped) turn.onAttemptDone?.(usage);
+          },
+        });
+        if (!stopped && outcome) turn.complete(outcome);
+      }
+    } finally {
+      running.delete(chatId);
+      void next(chatId);
     }
-    running.delete(chatId);
-    void next(chatId);
   }
+
   return {
     stop() {
       stopped = true;
       queues.clear();
+      for (const controller of activeAborts) controller.abort();
+      activeAborts.clear();
     },
     enqueue(turn: Turn) {
+      if (stopped) return;
       const queue = queues.get(turn.chatId) ?? [];
       queue.push(turn);
       queues.set(turn.chatId, queue);

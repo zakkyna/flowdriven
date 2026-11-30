@@ -10,10 +10,17 @@ import { parseManifest } from "@flowdriven/sdk";
 import { parseFlowYaml } from "@flowdriven/sdk/node";
 import { AGENT_CATALOG, type CatalogEntry } from "../agents/catalog.ts";
 import type { createAgentRegistry } from "../agents/registry.ts";
-import { nothingWaitingMessage, type StatusSnapshot } from "../assistant/cards.ts";
+import { nothingWaitingMessage, type StatusSnapshot, turnFailedCardMessage } from "../assistant/cards.ts";
 import { buildContext, renderPrompt } from "../assistant/context.ts";
 import { INTENT_JSON_SCHEMA } from "../assistant/intents.ts";
-import { type Brain, createTurns } from "../assistant/turn.ts";
+import {
+  type Brain,
+  createTurns,
+  type Every,
+  interruptTurnRecord,
+  isRecoverableTurn,
+  resetTurnForRetry,
+} from "../assistant/turn.ts";
 import type { ChatRow, MessageRow, Store, StoredAgentRow } from "../storage.ts";
 import { toDecision } from "./map-decision.ts";
 import { toFlowDetail } from "./map-flow.ts";
@@ -26,6 +33,7 @@ type ChatHandlerDeps = {
   catalog: CatalogEntry[];
   languages: readonly string[];
   now: () => Date;
+  every?: Every;
   newId: (prefix: string) => string;
   markChanged?: (topic: RunnerTopic) => void;
 };
@@ -72,14 +80,57 @@ export function createChatHandlers({
   catalog,
   languages,
   now,
+  every,
   newId,
   markChanged,
 }: ChatHandlerDeps) {
-  const turns = createTurns(brain);
+  const turns = createTurns({ brain, now, every });
   const starters = () => [
     { index: 0, label: { key: "common.makeNewFlow" }, code: "make_flow" as const },
     { index: 1, label: { key: "chat.needsMe" }, code: "status" as const },
   ];
+  const starterChips = () =>
+    starters().map((s) => ({
+      kind: "suggestion" as const,
+      index: s.index,
+      label: s.label,
+    }));
+  const agentDisplayName = (agentId: string): string =>
+    catalog.find((entry) => entry.id === agentId)?.name ??
+    AGENT_CATALOG.find((entry) => entry.id === agentId)?.name ??
+    agentId;
+  const reconcileModel = (chat: ChatRow): ChatRow => {
+    const agentRow = store.getHarnessState(chat.agent);
+    const listed = agentRow?.state === "ready" ? agentRow.models?.list : undefined;
+    if (!listed?.length || listed.some((m) => m.id === chat.model)) return chat;
+    const fallback = listed.find((m) => m.isDefault) ?? listed[0];
+    if (!fallback) return chat;
+    const oldName = modelDisplayName(catalog, chat.agent, chat.model);
+    const at = now().toISOString();
+    const language = appLanguage(store, languages);
+    const updated = store.transaction(() => {
+      const next: ChatRow = { ...chat, model: fallback.id, agentSource: "model_gone" };
+      store.putChat(next);
+      const seq = (store.listMessages(next.id).at(-1)?.seq ?? 0) + 1;
+      store.putMessage({
+        id: newId("msg"),
+        chatId: next.id,
+        seq,
+        at,
+        role: "flowdriven",
+        kind: "note",
+        line: {
+          key: "chat.modelGone",
+          params: { old: oldName, agent: next.agent, model: fallback.id },
+        },
+        language,
+        outside: false,
+      });
+      return next;
+    });
+    markChanged?.("chats");
+    return updated;
+  };
   const resolveInitialAgent = (): {
     agent: string;
     model: string;
@@ -256,8 +307,267 @@ export function createChatHandlers({
     };
   };
 
+  const enqueueMessageTurn = (chatId: string, messageId: string) => {
+    turns.enqueue({
+      chatId,
+      start() {
+        const rawChat = store.getChat(chatId);
+        if (!rawChat) return undefined;
+        const currentChat = reconcileModel(rawChat);
+        const allMessages = store.listMessages(chatId);
+        const message = allMessages.find((item) => item.id === messageId);
+        if (!message) return undefined;
+        const text = message.text ?? "";
+        const allFlows = store.listFlows();
+        const activeFlows = allFlows.filter((flow) => !store.getFlowHead(flow.id)?.deletedAt);
+        const openQuestions = store.listQuestions().filter((q) => q.state === "open");
+        const pendingApprovals = store.listApprovals({ state: "pending" });
+        const allRuns = store.listRuns();
+        const context = buildContext({
+          chat: currentChat,
+          messages: allMessages.filter((item) => item.seq <= message.seq),
+          flows: activeFlows,
+          remembered: allFlows.flatMap((flow) => store.listRemembered(flow.id)),
+          runs: allRuns,
+          decisions: pendingApprovals,
+          now: now(),
+        });
+        const existingTurn =
+          typeof message.turn === "object" && message.turn !== null && !Array.isArray(message.turn)
+            ? (message.turn as Record<string, unknown>)
+            : {};
+        store.putMessage({
+          ...message,
+          turn: {
+            ...existingTurn,
+            state: "running",
+            agent: currentChat.agent,
+            model: currentChat.model,
+            startedAt: now().toISOString(),
+            outsideInContext: context.hasOutside,
+          },
+        });
+        const flowNameOf = (flowId: string) => {
+          const head = store.getFlowHead(flowId);
+          if (head?.name) return head.name;
+          const flow = store.getFlow(flowId);
+          const manifest = flow?.manifest as { name?: string } | undefined;
+          return manifest?.name ?? flowId;
+        };
+        const flowNames = activeFlows
+          .map((flow) => (flow.manifest as { name?: string } | undefined)?.name)
+          .filter((name): name is string => typeof name === "string" && name.length > 0);
+        const statusSnapshot: StatusSnapshot = {
+          needsYou: [
+            ...openQuestions.map((q) => ({
+              kind: "question" as const,
+              title: flowNameOf(q.flowId),
+              chatId: q.chatId,
+            })),
+            ...pendingApprovals.map((a) => ({
+              kind: "decision" as const,
+              title: a.summary,
+              runId: a.runId,
+              ...(a.chatId ? { chatId: a.chatId } : {}),
+            })),
+          ],
+          running: allRuns
+            .filter((r) =>
+              ["queued", "checking", "running", "retrying", "waiting_approval"].includes(r.state),
+            )
+            .map((r) => ({ runId: r.id, flowName: r.flowName ?? flowNameOf(r.flowId) })),
+          problems: allRuns
+            .filter((r) => ["needs_login", "blocked", "failed", "interrupted"].includes(r.state))
+            .map((r) => ({ runId: r.id, flowName: r.flowName ?? flowNameOf(r.flowId) })),
+        };
+        const openCards = allMessages
+          .filter((m) => m.card?.state === "open")
+          .map((m) => {
+            const rawCard = m.card as { type?: string; state?: string; flowId?: unknown };
+            return {
+              type: rawCard.type ?? "",
+              state: rawCard.state ?? "open",
+              ...(typeof rawCard.flowId === "string" ? { flowId: rawCard.flowId } : {}),
+            };
+          });
+        return {
+          call: {
+            chatId,
+            messageId,
+            agent: currentChat.agent,
+            model: currentChat.model,
+            tools: [],
+            schema: INTENT_JSON_SCHEMA,
+            text: renderPrompt(context, appLanguage(store, languages)),
+            parts: context.parts,
+          },
+          messageId,
+          personText: text,
+          fromChip: message.fromChip === true,
+          outsideInContext: context.hasOutside,
+          chatLanguage: currentChat.language,
+          registeredLanguages: languages,
+          agentName: agentDisplayName(currentChat.agent),
+          canCall: () => {
+            if (store.getSetting("agentPermission") !== "on") return false;
+            return store.getHarnessState(currentChat.agent)?.state === "ready";
+          },
+          intentState: {
+            flows: allFlows.map((flow) => {
+              const manifest = flow.manifest as { name?: string; inputs?: { id?: string }[] } | undefined;
+              const deletedAt = store.getFlowHead(flow.id)?.deletedAt;
+              return {
+                id: flow.id,
+                ...(manifest?.name ? { name: manifest.name } : {}),
+                inputs:
+                  manifest?.inputs
+                    ?.map((item) => item.id)
+                    .filter((item): item is string => typeof item === "string") ?? [],
+                ...(deletedAt ? { deletedAt } : {}),
+              };
+            }),
+            agent: currentChat.agent,
+            openQuestions: openQuestions.map((q) => ({ id: q.id, flowId: q.flowId, state: q.state })),
+            openCards,
+          },
+          activeFlowCount: store.listFlowHeads().filter((head) => !head.deletedAt).length,
+          flowNames,
+          statusSnapshot,
+          starterChips: starterChips(),
+        };
+      },
+      onAttempt(attempt) {
+        const message = store.listMessages(chatId).find((item) => item.id === messageId);
+        if (!message) return;
+        store.putMessage({
+          ...message,
+          turn: {
+            ...(message.turn as object),
+            attempts: attempt,
+          },
+        });
+      },
+      onAttemptDone(usage) {
+        const current = store.getChat(chatId);
+        if (!current) return;
+        const agentRow = store.getHarnessState(current.agent);
+        const billing =
+          agentRow?.billing === "plan" || agentRow?.billing === "per_use" ? agentRow.billing : undefined;
+        store.addUsage({
+          at: now().toISOString(),
+          runId: chatId,
+          stepId: messageId,
+          itemKey: "",
+          attempt: usage.attempt,
+          kind: "brain",
+          harness: current.agent,
+          models: usage.call?.models ?? [],
+          turns: usage.call?.turns ?? 0,
+          wallMs: usage.call?.wallMs ?? usage.wallMs,
+          queuedMs: 0,
+          exit: usage.exit,
+          ...(usage.call?.costUsd !== undefined ? { costUsd: usage.call.costUsd } : {}),
+          ...(billing ? { billing } : {}),
+        });
+      },
+      complete(outcome) {
+        const current = store.getChat(chatId);
+        const message = store.listMessages(chatId).find((item) => item.id === messageId);
+        if (!current || !message) return;
+        const endedAt = now().toISOString();
+        store.transaction(() => {
+          if (outcome.language) {
+            store.putChat({ ...current, language: outcome.language, languageSource: "typed" });
+          }
+          store.putMessage({
+            ...message,
+            turn: {
+              ...(message.turn as object),
+              state: outcome.state,
+              attempts: outcome.attempts,
+              ...(outcome.intent ? { intent: outcome.intent } : {}),
+              ...(outcome.failure ? { failure: outcome.failure } : {}),
+              endedAt,
+            },
+          });
+          let seq = store.listMessages(chatId).at(-1)?.seq ?? 0;
+          for (const post of outcome.posted) {
+            seq += 1;
+            store.putMessage({
+              id: newId("msg"),
+              chatId,
+              seq,
+              at: endedAt,
+              ...post,
+            });
+          }
+          if (outcome.auditFailure) {
+            store.appendAudit({
+              at: endedAt,
+              kind: "chat_turn_failed",
+              detail: {
+                chatId,
+                messageId,
+                agent: current.agent,
+                model: current.model,
+                failure: outcome.auditFailure,
+              },
+            });
+          }
+        });
+        markChanged?.("chats");
+      },
+    });
+  };
+
   return {
     stop: turns.stop,
+    recoverTurns() {
+      const at = now().toISOString();
+      const chips = starterChips();
+      let recovered = false;
+      for (const chat of store.listChats()) {
+        const messages = store.listMessages(chat.id);
+        const pending = messages.filter((message) => isRecoverableTurn(message.turn));
+        if (pending.length === 0) continue;
+        recovered = true;
+        store.transaction(() => {
+          let seq = store.listMessages(chat.id).at(-1)?.seq ?? 0;
+          for (const message of pending) {
+            store.putMessage({
+              ...message,
+              turn: interruptTurnRecord(message.turn, at),
+            });
+            seq += 1;
+            store.putMessage({
+              id: newId("msg"),
+              chatId: chat.id,
+              seq,
+              at,
+              ...turnFailedCardMessage({
+                forMessageId: message.id,
+                failure: "interrupted",
+                language: chat.language,
+                agentName: agentDisplayName(chat.agent),
+                chips,
+              }),
+            });
+            store.appendAudit({
+              at,
+              kind: "chat_turn_failed",
+              detail: {
+                chatId: chat.id,
+                messageId: message.id,
+                agent: chat.agent,
+                model: chat.model,
+                failure: "interrupted",
+              },
+            });
+          }
+        });
+      }
+      if (recovered) markChanged?.("chats");
+    },
     create(input: OperationInput<"chats.create">) {
       if (input.subject?.kind === "improve") {
         const flow = store.getFlow(input.subject.flowId);
@@ -361,10 +671,11 @@ export function createChatHandlers({
       return {};
     },
     send(input: OperationInput<"chats.send">) {
-      const chat = store.getChat(input.chatId);
-      if (!chat) throw new RunnerError("not_found", "Chat not found.");
+      const existingChat = store.getChat(input.chatId);
+      if (!existingChat) throw new RunnerError("not_found", "Chat not found.");
       const starter = "starter" in input ? starters()[input.starter] : undefined;
       if ("starter" in input && !starter) throw new RunnerError("invalid_input", "Unknown starter.");
+      const chat = starter ? existingChat : reconcileModel(existingChat);
       const text = "text" in input ? input.text : "";
       const at = now().toISOString();
       const id = newId("msg");
@@ -430,221 +741,74 @@ export function createChatHandlers({
           });
         }
       } else {
-        turns.enqueue({
-          chatId: chat.id,
-          start() {
-            const currentChat = store.getChat(chat.id) ?? chat;
-            const allMessages = store.listMessages(chat.id);
-            const message = allMessages.find((item) => item.id === id);
-            if (!message) return undefined;
-            const allFlows = store.listFlows();
-            const activeFlows = allFlows.filter((flow) => !store.getFlowHead(flow.id)?.deletedAt);
-            const openQuestions = store.listQuestions().filter((q) => q.state === "open");
-            const pendingApprovals = store.listApprovals({ state: "pending" });
-            const allRuns = store.listRuns();
-            const context = buildContext({
-              chat: currentChat,
-              messages: allMessages.filter((item) => item.seq <= message.seq),
-              flows: activeFlows,
-              remembered: allFlows.flatMap((flow) => store.listRemembered(flow.id)),
-              runs: allRuns,
-              decisions: pendingApprovals,
-              now: now(),
-            });
-            store.putMessage({
-              ...message,
-              turn: {
-                ...(message.turn as object),
-                state: "running",
-                startedAt: now().toISOString(),
-                attempts: 1,
-                outsideInContext: context.hasOutside,
-              },
-            });
-            const flowNameOf = (flowId: string) => {
-              const head = store.getFlowHead(flowId);
-              if (head?.name) return head.name;
-              const flow = store.getFlow(flowId);
-              const manifest = flow?.manifest as { name?: string } | undefined;
-              return manifest?.name ?? flowId;
-            };
-            const flowNames = activeFlows
-              .map((flow) => (flow.manifest as { name?: string } | undefined)?.name)
-              .filter((name): name is string => typeof name === "string" && name.length > 0);
-            const statusSnapshot: StatusSnapshot = {
-              needsYou: [
-                ...openQuestions.map((q) => ({
-                  kind: "question" as const,
-                  title: flowNameOf(q.flowId),
-                  chatId: q.chatId,
-                })),
-                ...pendingApprovals.map((a) => ({
-                  kind: "decision" as const,
-                  title: a.summary,
-                  runId: a.runId,
-                  ...(a.chatId ? { chatId: a.chatId } : {}),
-                })),
-              ],
-              running: allRuns
-                .filter((r) =>
-                  ["queued", "checking", "running", "retrying", "waiting_approval"].includes(r.state),
-                )
-                .map((r) => ({ runId: r.id, flowName: r.flowName ?? flowNameOf(r.flowId) })),
-              problems: allRuns
-                .filter((r) => ["needs_login", "blocked", "failed", "interrupted"].includes(r.state))
-                .map((r) => ({ runId: r.id, flowName: r.flowName ?? flowNameOf(r.flowId) })),
-            };
-            const openCards = allMessages
-              .filter((m) => m.card?.state === "open")
-              .map((m) => {
-                const rawCard = m.card as { type?: string; state?: string; flowId?: unknown };
-                return {
-                  type: rawCard.type ?? "",
-                  state: rawCard.state ?? "open",
-                  ...(typeof rawCard.flowId === "string" ? { flowId: rawCard.flowId } : {}),
-                };
-              });
-            return {
-              call: {
-                chatId: chat.id,
-                agent: currentChat.agent,
-                model: currentChat.model,
-                tools: [],
-                schema: INTENT_JSON_SCHEMA,
-                text: renderPrompt(context, appLanguage(store, languages)),
-                parts: context.parts,
-              },
-              messageId: id,
-              personText: text,
-              fromChip: message.fromChip === true,
-              outsideInContext: context.hasOutside,
-              chatLanguage: currentChat.language,
-              registeredLanguages: languages,
-              intentState: {
-                flows: allFlows.map((flow) => {
-                  const manifest = flow.manifest as { name?: string; inputs?: { id?: string }[] } | undefined;
-                  const deletedAt = store.getFlowHead(flow.id)?.deletedAt;
-                  return {
-                    id: flow.id,
-                    ...(manifest?.name ? { name: manifest.name } : {}),
-                    inputs:
-                      manifest?.inputs
-                        ?.map((item) => item.id)
-                        .filter((item): item is string => typeof item === "string") ?? [],
-                    ...(deletedAt ? { deletedAt } : {}),
-                  };
-                }),
-                agent: currentChat.agent,
-                openQuestions: openQuestions.map((q) => ({ id: q.id, flowId: q.flowId, state: q.state })),
-                openCards,
-              },
-              activeFlowCount: store.listFlowHeads().filter((head) => !head.deletedAt).length,
-              flowNames,
-              statusSnapshot,
-              starterChips: starters().map((s) => ({
-                kind: "suggestion" as const,
-                index: s.index,
-                label: s.label,
-              })),
-            };
-          },
-          onAttempt(attempt) {
-            const message = store.listMessages(chat.id).find((item) => item.id === id);
-            if (!message) return;
-            store.putMessage({
-              ...message,
-              turn: {
-                ...(message.turn as object),
-                attempts: attempt,
-              },
-            });
-          },
-          complete(outcome) {
-            const current = store.getChat(chat.id);
-            const message = store.listMessages(chat.id).find((item) => item.id === id);
-            if (!current || !message) return;
-            const endedAt = now().toISOString();
-            store.transaction(() => {
-              if (outcome.language) {
-                store.putChat({ ...current, language: outcome.language, languageSource: "typed" });
-              }
-              store.putMessage({
-                ...message,
-                turn: {
-                  ...(message.turn as object),
-                  state: outcome.state,
-                  attempts: outcome.attempts,
-                  ...(outcome.intent ? { intent: outcome.intent } : {}),
-                  ...(outcome.failure ? { failure: outcome.failure } : {}),
-                  endedAt,
-                },
-              });
-              let seq = store.listMessages(chat.id).at(-1)?.seq ?? 0;
-              for (const post of outcome.posted) {
-                seq += 1;
-                store.putMessage({
-                  id: newId("msg"),
-                  chatId: chat.id,
-                  seq,
-                  at: endedAt,
-                  ...post,
-                });
-              }
-              if (outcome.auditFailure) {
-                store.appendAudit({
-                  at: endedAt,
-                  kind: "chat_turn_failed",
-                  detail: {
-                    chatId: chat.id,
-                    messageId: id,
-                    agent: current.agent,
-                    model: current.model,
-                    failure: outcome.auditFailure,
-                  },
-                });
-              }
-            });
-            markChanged?.("chats");
-          },
-        });
+        enqueueMessageTurn(chat.id, id);
       }
       return { messageId: id, turn: "queued" as const };
     },
-    get(input: OperationInput<"chats.get">) {
-      let chat = store.getChat(input.chatId);
+    act(input: OperationInput<"chats.act">) {
+      const chat = store.getChat(input.chatId);
       if (!chat) throw new RunnerError("not_found", "Chat not found.");
-      const agentRow = store.getHarnessState(chat.agent);
-      const listed = agentRow?.state === "ready" ? agentRow.models?.list : undefined;
-      if (listed?.length && !listed.some((m) => m.id === chat?.model)) {
-        const fallback = listed.find((m) => m.isDefault) ?? listed[0];
-        if (fallback) {
-          const oldName = modelDisplayName(catalog, chat.agent, chat.model);
-          const at = now().toISOString();
-          const language = appLanguage(store, languages);
-          const current = chat;
-          chat = store.transaction(() => {
-            const updated: ChatRow = { ...current, model: fallback.id, agentSource: "model_gone" };
-            store.putChat(updated);
-            const seq = (store.listMessages(updated.id).at(-1)?.seq ?? 0) + 1;
-            store.putMessage({
-              id: newId("msg"),
-              chatId: updated.id,
-              seq,
-              at,
-              role: "flowdriven",
-              kind: "note",
-              line: {
-                key: "chat.modelGone",
-                params: { old: oldName, agent: updated.agent, model: fallback.id },
-              },
-              language,
-              outside: false,
-            });
-            return updated;
-          });
-          markChanged?.("chats");
-        }
+      const cardMsg = store.listMessages(chat.id).find((item) => item.id === input.messageId);
+      if (!cardMsg?.card) throw new RunnerError("not_found", "Card not found.");
+      if (input.action !== "retry_turn" || cardMsg.card.type !== "turn_failed") {
+        throw new RunnerError("invalid_input", "Unknown action.", { reason: "unknown_action" });
       }
+      if (cardMsg.card.state !== "open") {
+        const reason = cardMsg.card.state === "replaced" ? "card_replaced" : "card_answered";
+        throw new RunnerError("conflict", "Card already answered.", { reason });
+      }
+      if (store.getSetting("agentPermission") !== "on") {
+        throw new RunnerError("not_allowed", "Permission is off.", { reason: "permission_off" });
+      }
+      const forMessageId =
+        "forMessageId" in cardMsg.card && typeof cardMsg.card.forMessageId === "string"
+          ? cardMsg.card.forMessageId
+          : undefined;
+      if (!forMessageId) throw new RunnerError("not_found", "Message not found.");
+      const targetMsg = store.listMessages(chat.id).find((item) => item.id === forMessageId);
+      if (!targetMsg) throw new RunnerError("not_found", "Message not found.");
+
+      const currentChat = reconcileModel(chat);
+      const at = now().toISOString();
+      const answeredCard = store.transaction(() => {
+        const freshCardMsg = store.getMessage(cardMsg.id);
+        const freshTarget = store.getMessage(forMessageId);
+        if (
+          !freshCardMsg?.card ||
+          freshCardMsg.chatId !== chat.id ||
+          !freshTarget ||
+          freshTarget.chatId !== chat.id
+        ) {
+          throw new RunnerError("not_found", "Card not found.");
+        }
+        if (freshCardMsg.card.state !== "open") {
+          const reason = freshCardMsg.card.state === "replaced" ? "card_replaced" : "card_answered";
+          throw new RunnerError("conflict", "Card already answered.", { reason });
+        }
+        const updatedCard = {
+          ...freshCardMsg.card,
+          state: "answered" as const,
+          answer: { action: "retry_turn" as const, at },
+        };
+        store.putMessage({ ...freshCardMsg, card: updatedCard });
+        store.putMessage({
+          ...freshTarget,
+          turn: resetTurnForRetry(freshTarget.turn, {
+            agent: currentChat.agent,
+            model: currentChat.model,
+            queuedAt: at,
+          }),
+        });
+        return updatedCard;
+      });
+      enqueueMessageTurn(chat.id, forMessageId);
+      markChanged?.("chats");
+      return { card: CardView.parse(answeredCard), posted: [] };
+    },
+    get(input: OperationInput<"chats.get">) {
+      const existing = store.getChat(input.chatId);
+      if (!existing) throw new RunnerError("not_found", "Chat not found.");
+      const chat = reconcileModel(existing);
       const all = store.listMessages(chat.id);
       const before = input.before;
       const filtered = before === undefined ? all : all.filter((m) => m.seq < before);

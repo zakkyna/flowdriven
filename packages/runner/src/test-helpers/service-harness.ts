@@ -8,7 +8,10 @@ export async function createServiceHarness(
   testFolder: string,
   options: {
     dataDir?: string;
+    mode?: ServiceOptions["mode"];
     brain?: ServiceOptions["brain"];
+    harness?: ServiceOptions["harness"];
+    claudePath?: ServiceOptions["claudePath"];
     caller?: "window" | "tool" | "phone";
     instant?: string;
     zone?: string;
@@ -16,24 +19,41 @@ export async function createServiceHarness(
     agents?: ServiceOptions["agents"];
     env?: ServiceOptions["env"];
     markChanged?: ServiceOptions["markChanged"];
+    turns?: ServiceOptions["turns"];
   } = {},
 ) {
   const dataDir = options.dataDir ?? (await mkdtemp(join(testFolder, "runner-")));
   try {
     const store = await openSqliteStore(join(dataDir, "flowdriven.sqlite"));
     try {
-      const clock = createClock(options.instant ?? "2026-11-19T10:00:00.000Z", options.zone);
+      const baseClock = createClock(options.instant ?? "2026-11-19T10:00:00.000Z", options.zone);
+      const turnTicks = new Set<() => void>();
+      const clock = {
+        ...baseClock,
+        advance(milliseconds: number) {
+          baseClock.advance(milliseconds);
+          for (const fn of [...turnTicks]) fn();
+        },
+      };
       const newId = createIdGenerator();
       const service = createRunnerService({
         store,
         brain: options.brain,
+        harness: options.harness,
+        claudePath: options.claudePath,
         dataDir,
-        mode: "demo",
+        mode: options.mode ?? "demo",
         languages: options.languages ?? ["en", "id"],
         now: clock.now,
         agents: options.agents,
         env: options.env,
         markChanged: options.markChanged,
+        turns: options.turns ?? {
+          every: (_ms, fn) => {
+            turnTicks.add(fn);
+            return () => turnTicks.delete(fn);
+          },
+        },
         newId,
       });
       try {

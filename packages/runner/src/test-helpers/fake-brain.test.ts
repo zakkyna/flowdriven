@@ -51,3 +51,34 @@ test("a held scripted answer tracks concurrency and repeated entries", async () 
   release();
   expect(await first).toBe("held");
 });
+
+test("additive hang, exit, call and abort signal support on fake brain", async () => {
+  const controller = new AbortController();
+  const brain = createFakeBrain([
+    { hang: true },
+    {
+      answer: { intent: "answer", reply: "Limited", language: "en" },
+      exit: "quota",
+      call: {
+        models: [{ model: "sonnet-5.5", input: 1, output: 2, cacheRead: 0, cacheWrite: 0 }],
+        turns: 1,
+        costUsd: 0.01,
+        wallMs: 25,
+        limits: [{ status: "rejected", resetsAt: 1795073400, windows: {} }],
+      },
+    },
+  ]);
+  const hung = brain.chat({ ...call, signal: controller.signal });
+  expect(brain.maxConcurrent).toBe(1);
+  controller.abort();
+  await expect(hung).resolves.toMatchObject({ exit: "interrupted", text: "" });
+  const quotaResult = brain.chat(call);
+  expect(quotaResult).toMatchObject({
+    exit: "quota",
+    text: JSON.stringify({ intent: "answer", reply: "Limited", language: "en" }),
+    call: {
+      costUsd: 0.01,
+      limits: [{ status: "rejected", resetsAt: 1795073400 }],
+    },
+  });
+});

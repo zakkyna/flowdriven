@@ -393,6 +393,7 @@ export function createHarnessService(options: {
         options.store.appendAudit({ at: options.now().toISOString(), kind, runId, detail });
       } catch {}
     },
+    nowMs: () => options.now().getTime(),
     newId: options.newId,
     connectors: () => cache?.inventory.connectors ?? [],
     grants: createGrantBook(options.store),

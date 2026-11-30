@@ -1,11 +1,22 @@
-import { dirname } from "node:path";
-import { operations } from "@flowdriven/contracts";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { type ChatView, operations } from "@flowdriven/contracts";
 import { afterEach, expect, test, vi } from "vitest";
+import { createRunnerService } from "../service/service.ts";
+import { openSqliteStore } from "../sqlite-store.ts";
 import { pendingDecision, seedSampleFlow } from "../test-helpers/builders.ts";
+import { createClock, createIdGenerator } from "../test-helpers/clock.ts";
 import { createFakeBrain } from "../test-helpers/fake-brain.ts";
+import {
+  FAKE_CLAUDE_PATH,
+  type FakeScript,
+  makeFakeHome,
+  readFakeCalls,
+} from "../test-helpers/fake-claude-script.ts";
 import { createServiceHarness } from "../test-helpers/service-harness.ts";
 import { cleanup, tempPath } from "../test-helpers/tmp.ts";
-import { INTENTS } from "./intents.ts";
+import { INTENT_JSON_SCHEMA, INTENTS } from "./intents.ts";
 import { canDirectStart, isClearRunRequest } from "./turn.ts";
 
 afterEach(() => cleanup());
@@ -506,6 +517,955 @@ test("TC-j31-26 outside text cannot change the agent or model", async () => {
     expect(h.store.listMessages(chatId).filter((m) => m.kind === "note")).toEqual([]);
     const personMessage = h.store.listMessages(chatId).find((m) => m.role === "person");
     expect(personMessage?.turn).toMatchObject({ outsideInContext: true });
+  } finally {
+    await h.close();
+  }
+});
+
+async function setupFakeClaudeHarness(
+  script: FakeScript,
+  options: { instant?: string; zone?: string; billing?: "plan" | "per_use" } = {},
+) {
+  const home = makeFakeHome(script);
+  const bin = join(home, "bin");
+  mkdirSync(bin);
+  symlinkSync(FAKE_CLAUDE_PATH, join(bin, "claude"));
+  const claudePath = join(bin, "claude");
+  const h = await createServiceHarness(dirname(tempPath()), {
+    claudePath,
+    env: { HOME: home, PATH: `${bin}:${process.env.PATH}` },
+    agents: { extraDirs: [], claudePath },
+    ...(options.instant ? { instant: options.instant } : {}),
+    ...(options.zone ? { zone: options.zone } : {}),
+  });
+  h.store.putSetting("agentPermission", "on");
+  h.store.putSetting("mainAgent", { agent: "claude-code", model: "sonnet-5.5" });
+  const existing = h.store.getHarnessState("claude-code");
+  h.store.putHarnessState({
+    ...existing,
+    id: "claude-code",
+    state: "ready",
+    stateAt: h.clock.now().toISOString(),
+    billing: options.billing ?? existing?.billing ?? "plan",
+  });
+  return {
+    home,
+    h,
+    async close() {
+      await h.close();
+      rmSync(home, { recursive: true, force: true });
+    },
+  };
+}
+
+test("TC-j20-06 chat turn runs one call with no tools, JSON schema, chat agent and model", async () => {
+  const f = await setupFakeClaudeHarness({
+    plays: [
+      {
+        when: "hello",
+        actions: [
+          {
+            do: "result",
+            structured: { intent: "answer", flowIds: [], values: {}, reply: "Hello", language: "en" },
+          },
+        ],
+      },
+    ],
+  });
+  try {
+    const { chatId } = (await f.h.call("chats.create", {})) as { chatId: string };
+    await f.h.call("chats.send", { chatId, text: "hello" });
+    await vi.waitFor(() =>
+      expect(f.h.store.listMessages(chatId).some((m) => m.kind === "reply" && m.text === "Hello")).toBe(true),
+    );
+    const calls = readFakeCalls(f.home);
+    const playCalls = calls.filter((c) => c.kind === "call" && c.args.includes("-p"));
+    expect(playCalls).toHaveLength(1);
+    const call = playCalls[0];
+    if (!call || call.kind !== "call") throw new Error("missing call");
+    expect(call.args[call.args.indexOf("--tools") + 1]).toBe("");
+    expect(call.args[call.args.indexOf("--model") + 1]).toBe("sonnet-5.5");
+    expect(call.args[call.args.indexOf("--settings") + 1]).toBe('{"disableAllHooks":true}');
+    expect(JSON.parse(call.args[call.args.indexOf("--json-schema") + 1] ?? "{}")).toEqual(INTENT_JSON_SCHEMA);
+    for (const refused of [
+      "--dangerously-skip-permissions",
+      "--allowedTools",
+      "--permission-mode",
+      "--add-dir",
+      "--chrome",
+    ]) {
+      expect(call.args).not.toContain(refused);
+    }
+    expect(call.cwd.startsWith(realpathSync(f.h.dataDir))).toBe(true);
+    expect(call.cwd).not.toBe(join(realpathSync(f.h.dataDir), "demo-project"));
+    expect(calls.filter((c) => c.kind === "tool")).toEqual([]);
+  } finally {
+    await f.close();
+  }
+});
+
+test("TC-AST-01 chat turn uses no tools, 12-intent schema, stdin prompt and records usage", async () => {
+  const f = await setupFakeClaudeHarness({
+    plays: [
+      {
+        when: "What can you do?",
+        actions: [
+          {
+            do: "result",
+            structured: { intent: "answer", reply: "I can help with your flows.", language: "en" },
+            usage: {
+              models: [{ model: "opus-5.5", input: 12, output: 8, cacheRead: 0, cacheWrite: 0 }],
+              turns: 1,
+              costUsd: 0.01,
+            },
+          },
+        ],
+      },
+    ],
+  });
+  try {
+    const { chatId } = (await f.h.call("chats.create", {})) as { chatId: string };
+    await f.h.call("chats.setAgent", { chatId, agent: "claude-code", model: "opus-5.5" });
+    await f.h.call("chats.send", { chatId, text: "What can you do?" });
+    await vi.waitFor(() =>
+      expect(
+        f.h.store
+          .listMessages(chatId)
+          .some((m) => m.kind === "reply" && m.text === "I can help with your flows."),
+      ).toBe(true),
+    );
+    const playCalls = readFakeCalls(f.home).filter((c) => c.kind === "call" && c.args.includes("-p"));
+    expect(playCalls).toHaveLength(1);
+    const call = playCalls[0];
+    if (!call || call.kind !== "call") throw new Error("missing call");
+    expect(call.args[call.args.indexOf("--tools") + 1]).toBe("");
+    expect(call.args[call.args.indexOf("--model") + 1]).toBe("opus-5.5");
+    expect(call.args).toContain("--strict-mcp-config");
+    expect(call.args[call.args.indexOf("--mcp-config") + 1]).toBe('{"mcpServers":{}}');
+    const schema = JSON.parse(call.args[call.args.indexOf("--json-schema") + 1] ?? "{}") as {
+      properties?: { intent?: { enum?: string[] } };
+    };
+    expect(schema.properties?.intent?.enum).toEqual([...INTENTS]);
+    for (const forbidden of [
+      "--add-dir",
+      "--chrome",
+      "--dangerously-skip-permissions",
+      "--permission-mode",
+    ]) {
+      expect(call.args).not.toContain(forbidden);
+    }
+    expect(call.prompt).toContain("What can you do?");
+    expect(f.h.store.listUsage({ runId: chatId })).toMatchObject([
+      { kind: "brain", runId: chatId, harness: "claude-code", exit: "ok", turns: 1, costUsd: 0.01 },
+    ]);
+  } finally {
+    await f.close();
+  }
+});
+
+test("TC-j20-09 unusable assistant answers start nothing, post turn_failed and audit", async () => {
+  // (a) invalid json, (b) unknown flow (no retry), (c) unknown intent, (d) hang + timeout
+  const brain = createFakeBrain([
+    { answer: "not json {", times: 2 },
+    {
+      answer: {
+        intent: "run",
+        flowIds: ["example.nope"],
+        values: {},
+        reply: "Starting.",
+        language: "en",
+      },
+    },
+    { answer: { intent: "format_disk", reply: "Formatting.", language: "en" }, times: 2 },
+    { hang: true },
+  ]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain });
+  try {
+    seedReadyChatAgent(h);
+    seedSampleFlow(h.store, "example.fill-timesheet");
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+
+    // (a)
+    const s1 = (await h.call("chats.send", { chatId, text: "case a" })) as { messageId: string };
+    await vi.waitFor(() =>
+      expect(h.store.listMessages(chatId).filter((m) => m.card?.type === "turn_failed")).toHaveLength(1),
+    );
+    expect(brain.calls).toHaveLength(2);
+
+    // (b) valid JSON with unknown flow -> fails on attempt 1 without retry
+    const s2 = (await h.call("chats.send", { chatId, text: "case b" })) as { messageId: string };
+    await vi.waitFor(() =>
+      expect(h.store.listMessages(chatId).filter((m) => m.card?.type === "turn_failed")).toHaveLength(2),
+    );
+    expect(brain.calls).toHaveLength(3);
+
+    // (c) unknown intent -> retried once, then fails
+    const s3 = (await h.call("chats.send", { chatId, text: "case c" })) as { messageId: string };
+    await vi.waitFor(() =>
+      expect(h.store.listMessages(chatId).filter((m) => m.card?.type === "turn_failed")).toHaveLength(3),
+    );
+    expect(brain.calls).toHaveLength(5);
+
+    // (d) hang + 120s timeout
+    const s4 = (await h.call("chats.send", { chatId, text: "case d" })) as { messageId: string };
+    await vi.waitFor(() => expect(brain.calls).toHaveLength(6));
+    h.clock.advance(120000);
+    await vi.waitFor(() =>
+      expect(h.store.listMessages(chatId).filter((m) => m.card?.type === "turn_failed")).toHaveLength(4),
+    );
+    expect(brain.calls).toHaveLength(6);
+
+    const cards = h.store.listMessages(chatId).filter((m) => m.card?.type === "turn_failed");
+    expect(cards).toMatchObject([
+      {
+        card: {
+          type: "turn_failed",
+          forMessageId: s1.messageId,
+          failure: "not_understood",
+          agentName: "Claude Code",
+        },
+        chips: [
+          { kind: "suggestion", label: { key: "common.makeNewFlow" } },
+          { kind: "suggestion", label: { key: "chat.needsMe" } },
+        ],
+      },
+      {
+        card: {
+          type: "turn_failed",
+          forMessageId: s2.messageId,
+          failure: "not_understood",
+          agentName: "Claude Code",
+        },
+      },
+      {
+        card: {
+          type: "turn_failed",
+          forMessageId: s3.messageId,
+          failure: "not_understood",
+          agentName: "Claude Code",
+        },
+      },
+      {
+        card: {
+          type: "turn_failed",
+          forMessageId: s4.messageId,
+          failure: "timeout",
+          agentName: "Claude Code",
+        },
+      },
+    ]);
+    expect(h.store.listAudit().filter((a) => a.kind === "chat_turn_failed")).toMatchObject([
+      { detail: { chatId, messageId: s1.messageId, failure: "not_understood" } },
+      { detail: { chatId, messageId: s2.messageId, failure: "not_understood" } },
+      { detail: { chatId, messageId: s3.messageId, failure: "not_understood" } },
+      { detail: { chatId, messageId: s4.messageId, failure: "timeout" } },
+    ]);
+    expect(await h.call("runs.list", {})).toEqual([]);
+  } finally {
+    await h.close();
+  }
+
+  // (e) fake claude quota exit
+  const f = await setupFakeClaudeHarness({
+    plays: [
+      {
+        when: "case e",
+        actions: [
+          { do: "rate_limit", status: "rejected" },
+          { do: "exit", code: 1 },
+        ],
+      },
+    ],
+  });
+  try {
+    const { chatId } = (await f.h.call("chats.create", {})) as { chatId: string };
+    const s5 = (await f.h.call("chats.send", { chatId, text: "case e" })) as { messageId: string };
+    await vi.waitFor(() =>
+      expect(f.h.store.listMessages(chatId).filter((m) => m.card?.type === "turn_failed")).toHaveLength(1),
+    );
+    expect(readFakeCalls(f.home).filter((c) => c.kind === "call" && c.args.includes("-p"))).toHaveLength(1);
+    expect(f.h.store.listMessages(chatId).find((m) => m.card?.type === "turn_failed")).toMatchObject({
+      card: {
+        type: "turn_failed",
+        forMessageId: s5.messageId,
+        failure: "no_usage",
+        agentName: "Claude Code",
+      },
+      chips: [
+        { kind: "suggestion", label: { key: "common.makeNewFlow" } },
+        { kind: "suggestion", label: { key: "chat.needsMe" } },
+      ],
+    });
+    expect(f.h.store.listAudit().filter((a) => a.kind === "chat_turn_failed")).toMatchObject([
+      { detail: { chatId, messageId: s5.messageId, failure: "no_usage" } },
+    ]);
+    expect(await f.h.call("runs.list", {})).toEqual([]);
+  } finally {
+    await f.close();
+  }
+});
+
+test("TC-j22-24 turn cut off by stop becomes interrupted and Try again runs it once", async () => {
+  const dbPath = tempPath();
+  const dataDir = dirname(dbPath);
+  const hold = new Promise<void>(() => {});
+  const brain1 = createFakeBrain([{ answer: { intent: "answer", reply: "never", language: "en" }, hold }]);
+  const store1 = await openSqliteStore(dbPath);
+  const clock = createClock("2026-11-19T10:00:00.000Z");
+  const newId = createIdGenerator();
+  const service1 = createRunnerService({
+    store: store1,
+    brain: brain1,
+    dataDir,
+    mode: "demo",
+    languages: ["en", "id"],
+    now: clock.now,
+    newId,
+  });
+  let chatId = "";
+  let sentMsgId = "";
+  try {
+    await service1.start().settled;
+    store1.putSetting("agentPermission", "on");
+    store1.putSetting("mainAgent", { agent: "claude-code", model: "sonnet-5.5" });
+    store1.putHarnessState({
+      id: "claude-code",
+      state: "ready",
+      stateAt: clock.now().toISOString(),
+      billing: "plan",
+    });
+    chatId = ((await service1.call("chats.create", {})) as { chatId: string }).chatId;
+    sentMsgId = (
+      (await service1.call("chats.send", { chatId, text: "make an invoice flow" })) as {
+        messageId: string;
+      }
+    ).messageId;
+    await vi.waitFor(() => expect(brain1.calls).toHaveLength(1));
+    expect(store1.getMessage(sentMsgId)?.turn).toMatchObject({ state: "running" });
+  } finally {
+    service1.stop();
+    store1.close();
+  }
+
+  const brain2 = createFakeBrain([
+    { answer: { intent: "answer", reply: "Recovered reply", language: "en" } },
+  ]);
+  const store2 = await openSqliteStore(dbPath);
+  const service2 = createRunnerService({
+    store: store2,
+    brain: brain2,
+    dataDir,
+    mode: "demo",
+    languages: ["en", "id"],
+    now: clock.now,
+    newId,
+  });
+  try {
+    await service2.start().settled;
+    store2.putHarnessState({
+      id: "claude-code",
+      state: "ready",
+      stateAt: clock.now().toISOString(),
+      billing: "plan",
+    });
+    const view = (await service2.call("chats.get", { chatId })) as ChatView;
+    const personMsg = view.messages.find((m) => m.id === sentMsgId);
+    expect(personMsg?.text).toBe("make an invoice flow");
+    expect(store2.getMessage(sentMsgId)?.turn).toMatchObject({
+      state: "interrupted",
+      failure: "interrupted",
+    });
+    const cardMsg = view.messages.find((m) => m.card?.type === "turn_failed");
+    expect(cardMsg?.card).toMatchObject({
+      type: "turn_failed",
+      state: "open",
+      forMessageId: sentMsgId,
+      failure: "interrupted",
+    });
+    expect(store2.listDrafts(chatId)).toEqual([]);
+    expect(
+      ((await service2.call("flows.list", {})) as { id: string }[]).filter(
+        (fl) => fl.id !== "local.sample-job-review",
+      ),
+    ).toEqual([]);
+    expect(brain2.calls).toHaveLength(0);
+
+    if (!cardMsg) throw new Error("missing turn_failed card");
+    const actResult = (await service2.call("chats.act", {
+      chatId,
+      messageId: cardMsg.id,
+      action: "retry_turn",
+    })) as { card: { state: string; answer?: { action: string } } };
+    expect(actResult.card).toMatchObject({ state: "answered", answer: { action: "retry_turn" } });
+
+    await vi.waitFor(() => expect(brain2.calls).toHaveLength(1));
+    await vi.waitFor(() =>
+      expect(
+        store2.listMessages(chatId).some((m) => m.kind === "reply" && m.text === "Recovered reply"),
+      ).toBe(true),
+    );
+    await expect(
+      service2.call("chats.act", { chatId, messageId: cardMsg.id, action: "retry_turn" }),
+    ).rejects.toMatchObject({ code: "conflict", reason: "card_answered" });
+  } finally {
+    service2.stop();
+    store2.close();
+  }
+});
+
+test("TC-j22-28 failed turn leaves turn_failed card and Try again runs again", async () => {
+  const brain = createFakeBrain([
+    { answer: "not valid json" },
+    { answer: '{"reply":"missing intent","language":"en"}' },
+    { answer: { intent: "answer", reply: "Here is your reply.", language: "en" } },
+  ]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain });
+  try {
+    seedReadyChatAgent(h);
+    const initialFlows = await h.call("flows.list", {});
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    const text = "Every Friday, collect the invoices from my email into a spreadsheet";
+    const { messageId } = (await h.call("chats.send", { chatId, text })) as { messageId: string };
+    await vi.waitFor(() =>
+      expect(h.store.listMessages(chatId).some((m) => m.card?.type === "turn_failed")).toBe(true),
+    );
+    expect(brain.calls).toHaveLength(2);
+    const cardMsg = h.store.listMessages(chatId).find((m) => m.card?.type === "turn_failed");
+    expect(cardMsg?.card).toMatchObject({
+      type: "turn_failed",
+      state: "open",
+      forMessageId: messageId,
+      failure: "not_understood",
+    });
+    expect(h.store.getMessage(messageId)?.text).toBe(text);
+    expect(h.store.listDrafts(chatId)).toEqual([]);
+    expect(await h.call("flows.list", {})).toEqual(initialFlows);
+
+    if (!cardMsg) throw new Error("missing turn_failed card");
+    await h.call("chats.act", { chatId, messageId: cardMsg.id, action: "retry_turn" });
+    await vi.waitFor(() => expect(brain.calls).toHaveLength(3));
+    await vi.waitFor(() =>
+      expect(
+        h.store.listMessages(chatId).some((m) => m.kind === "reply" && m.text === "Here is your reply."),
+      ).toBe(true),
+    );
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-j22-29 usage limit stops the turn with optional resetsAt and does not retry", async () => {
+  const resetsAtSec = Math.floor(Date.parse("2026-11-19T07:30:00.000Z") / 1000);
+  const f1 = await setupFakeClaudeHarness(
+    {
+      plays: [
+        {
+          when: "make a new flow to collect invoices",
+          actions: [
+            { do: "rate_limit", status: "rejected", limit: { resetsAt: resetsAtSec } },
+            { do: "exit", code: 1 },
+          ],
+        },
+      ],
+    },
+    { instant: "2026-11-19T06:00:00.000Z", zone: "Asia/Bangkok" },
+  );
+  try {
+    const { chatId } = (await f1.h.call("chats.create", {})) as { chatId: string };
+    await f1.h.call("chats.send", { chatId, text: "make a new flow to collect invoices" });
+    await vi.waitFor(() =>
+      expect(f1.h.store.listMessages(chatId).some((m) => m.card?.type === "turn_failed")).toBe(true),
+    );
+    f1.h.clock.advance(10 * 60 * 1000);
+    await Promise.resolve();
+    const cardMsg = f1.h.store.listMessages(chatId).find((m) => m.card?.type === "turn_failed");
+    expect(cardMsg?.card).toMatchObject({
+      type: "turn_failed",
+      failure: "no_usage",
+      agentName: "Claude Code",
+      until: "2026-11-19T07:30:00.000Z",
+    });
+    expect(readFakeCalls(f1.home).filter((c) => c.kind === "call" && c.args.includes("-p"))).toHaveLength(1);
+    expect(f1.h.store.listDrafts(chatId)).toEqual([]);
+    expect(
+      ((await f1.h.call("flows.list", {})) as { id: string }[]).filter(
+        (fl) => fl.id !== "local.sample-job-review",
+      ),
+    ).toEqual([]);
+    expect(f1.h.store.listUsage({ runId: chatId })).toMatchObject([{ kind: "brain", exit: "quota" }]);
+  } finally {
+    await f1.close();
+  }
+
+  const f2 = await setupFakeClaudeHarness(
+    {
+      plays: [
+        {
+          when: "make a new flow",
+          actions: [
+            { do: "rate_limit", status: "rejected" },
+            { do: "exit", code: 1 },
+          ],
+        },
+      ],
+    },
+    { instant: "2026-11-19T06:00:00.000Z", zone: "Asia/Bangkok" },
+  );
+  try {
+    const { chatId } = (await f2.h.call("chats.create", {})) as { chatId: string };
+    await f2.h.call("chats.send", { chatId, text: "make a new flow" });
+    await vi.waitFor(() =>
+      expect(f2.h.store.listMessages(chatId).some((m) => m.card?.type === "turn_failed")).toBe(true),
+    );
+    const cardMsg = f2.h.store.listMessages(chatId).find((m) => m.card?.type === "turn_failed");
+    expect(cardMsg?.card).toMatchObject({
+      type: "turn_failed",
+      failure: "no_usage",
+      agentName: "Claude Code",
+    });
+    expect((cardMsg?.card as { until?: string } | undefined)?.until).toBeUndefined();
+  } finally {
+    await f2.close();
+  }
+});
+
+test("TC-SR8-10 and TC-AST-33 crash recovery interrupts running and queued turns without calling brain", async () => {
+  const dbPath = tempPath();
+  const dataDir = dirname(dbPath);
+  const store = await openSqliteStore(dbPath);
+  const at = "2026-11-19T10:00:00.000Z";
+  const chatId = "chat-recover-01";
+  store.putSetting("agentPermission", "on");
+  store.putSetting("mainAgent", { agent: "claude-code", model: "sonnet-5.5" });
+  store.putHarnessState({ id: "claude-code", state: "ready", stateAt: at, billing: "plan" });
+  store.putChat({
+    id: chatId,
+    title: "Recover",
+    titleSource: "first_message",
+    createdAt: at,
+    updatedAt: at,
+    from: "person",
+    language: "en",
+    languageSource: "app",
+    agent: "claude-code",
+    model: "sonnet-5.5",
+    agentSource: "main_default",
+  });
+  store.putMessage({
+    id: "msg-running-1",
+    chatId,
+    seq: 1,
+    at,
+    role: "person",
+    kind: "text",
+    outside: false,
+    text: "first message",
+    turn: {
+      state: "running",
+      agent: "claude-code",
+      model: "sonnet-5.5",
+      queuedAt: at,
+      startedAt: at,
+      attempts: 1,
+      outsideInContext: false,
+      skillId: "claude-code:timesheet-skill",
+    },
+  });
+  store.putMessage({
+    id: "msg-queued-2",
+    chatId,
+    seq: 2,
+    at,
+    role: "person",
+    kind: "text",
+    outside: false,
+    text: "second message",
+    turn: {
+      state: "queued",
+      agent: "claude-code",
+      model: "sonnet-5.5",
+      queuedAt: at,
+      attempts: 0,
+      outsideInContext: false,
+    },
+  });
+
+  let observedSkillIdDuringRetry: unknown;
+  const fakeBrain = createFakeBrain([{ answer: { intent: "answer", reply: "After retry", language: "en" } }]);
+  const brain = {
+    calls: fakeBrain.calls,
+    chat(call: Parameters<typeof fakeBrain.chat>[0]) {
+      observedSkillIdDuringRetry = (
+        store.getMessage("msg-running-1")?.turn as { skillId?: string } | undefined
+      )?.skillId;
+      return fakeBrain.chat(call);
+    },
+  };
+  const clock = createClock(at);
+  const service = createRunnerService({
+    store,
+    brain,
+    dataDir,
+    mode: "demo",
+    languages: ["en", "id"],
+    now: clock.now,
+    newId: createIdGenerator(),
+  });
+  try {
+    await service.start().settled;
+    store.putHarnessState({ id: "claude-code", state: "ready", stateAt: at, billing: "plan" });
+    expect(brain.calls).toHaveLength(0);
+    expect(await service.call("runs.list", {})).toEqual([]);
+    expect(store.getMessage("msg-running-1")?.turn).toMatchObject({
+      state: "interrupted",
+      failure: "interrupted",
+      skillId: "claude-code:timesheet-skill",
+    });
+    expect(store.getMessage("msg-queued-2")?.turn).toMatchObject({
+      state: "interrupted",
+      failure: "interrupted",
+    });
+    const failedCards = store.listMessages(chatId).filter((m) => m.card?.type === "turn_failed");
+    expect(failedCards).toHaveLength(2);
+    expect(failedCards).toMatchObject([
+      { card: { type: "turn_failed", state: "open", forMessageId: "msg-running-1", failure: "interrupted" } },
+      { card: { type: "turn_failed", state: "open", forMessageId: "msg-queued-2", failure: "interrupted" } },
+    ]);
+
+    const firstCard = failedCards[0];
+    if (!firstCard) throw new Error("missing card");
+    await expect(
+      service.call("chats.act", { chatId, messageId: firstCard.id, action: "retry_turn" }, "tool"),
+    ).rejects.toMatchObject({ code: "not_allowed", reason: "caller_not_allowed" });
+
+    store.putSetting("agentPermission", "off");
+    await expect(
+      service.call("chats.act", { chatId, messageId: firstCard.id, action: "retry_turn" }, "window"),
+    ).rejects.toMatchObject({ code: "not_allowed", reason: "permission_off" });
+    expect(store.getMessage(firstCard.id)?.card?.state).toBe("open");
+
+    store.putSetting("agentPermission", "on");
+    await service.call("chats.act", { chatId, messageId: firstCard.id, action: "retry_turn" }, "window");
+    await vi.waitFor(() => expect(brain.calls).toHaveLength(1));
+    await vi.waitFor(() =>
+      expect(store.listMessages(chatId).some((m) => m.kind === "reply" && m.text === "After retry")).toBe(
+        true,
+      ),
+    );
+    expect(observedSkillIdDuringRetry).toBe("claude-code:timesheet-skill");
+    expect(store.getMessage("msg-running-1")?.turn).toMatchObject({
+      state: "done",
+      attempts: 1,
+      skillId: "claude-code:timesheet-skill",
+    });
+  } finally {
+    service.stop();
+    store.close();
+  }
+});
+
+test("TC-AST-10 invalid answer asks for valid JSON once more then fails", async () => {
+  const brain = createFakeBrain([{ answer: "I will do it!", times: 2 }]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain });
+  try {
+    seedReadyChatAgent(h);
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    const text = "Run Fill timesheet";
+    const { messageId } = (await h.call("chats.send", { chatId, text })) as { messageId: string };
+    await vi.waitFor(() =>
+      expect(h.store.listMessages(chatId).some((m) => m.card?.type === "turn_failed")).toBe(true),
+    );
+    expect(brain.calls).toHaveLength(2);
+    expect(brain.calls[1]?.text).toMatch(/valid JSON only/i);
+    expect(h.store.getMessage(messageId)?.turn).toMatchObject({
+      state: "failed",
+      attempts: 2,
+      failure: "not_understood",
+    });
+    const cardMsg = h.store.listMessages(chatId).find((m) => m.card?.type === "turn_failed");
+    expect(cardMsg?.card).toMatchObject({
+      type: "turn_failed",
+      forMessageId: messageId,
+      failure: "not_understood",
+    });
+    expect(h.store.listAudit().filter((a) => a.kind === "chat_turn_failed")).toEqual([
+      expect.objectContaining({
+        kind: "chat_turn_failed",
+        detail: {
+          chatId,
+          messageId,
+          agent: "claude-code",
+          model: "sonnet-5.5",
+          failure: "not_understood",
+        },
+      }),
+    ]);
+    expect(JSON.stringify(h.store.listAudit())).not.toContain(text);
+    expect(await h.call("runs.list", {})).toEqual([]);
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-AST-11 second valid attempt posts one reply and records two usage rows", async () => {
+  const brain = createFakeBrain([
+    { answer: "oops" },
+    { answer: { intent: "answer", reply: "Hello.", language: "en" } },
+  ]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain });
+  try {
+    seedReadyChatAgent(h);
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    const { messageId } = (await h.call("chats.send", { chatId, text: "hi" })) as { messageId: string };
+    await vi.waitFor(() =>
+      expect(h.store.listMessages(chatId).some((m) => m.kind === "reply" && m.text === "Hello.")).toBe(true),
+    );
+    expect(brain.calls).toHaveLength(2);
+    expect(h.store.getMessage(messageId)?.turn).toMatchObject({ state: "done", attempts: 2 });
+    expect(h.store.listMessages(chatId).filter((m) => m.kind === "reply")).toHaveLength(1);
+    expect(h.store.listMessages(chatId).some((m) => m.card?.type === "turn_failed")).toBe(false);
+    const usage = h.store.listUsage({ runId: chatId });
+    expect(usage).toHaveLength(2);
+    expect(usage).toMatchObject([
+      { kind: "brain", runId: chatId, stepId: messageId, attempt: 1, models: [], turns: 0, exit: "ok" },
+      { kind: "brain", runId: chatId, stepId: messageId, attempt: 2, models: [], turns: 0, exit: "ok" },
+    ]);
+    expect(usage[0]?.costUsd).toBeUndefined();
+    expect(usage[1]?.costUsd).toBeUndefined();
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-AST-12 one turn at a time per chat while different chats run in parallel", async () => {
+  let releaseC1First = () => {};
+  let releaseC1Second = () => {};
+  let releaseC2First = () => {};
+  const holdC1First = new Promise<void>((r) => {
+    releaseC1First = r;
+  });
+  const holdC1Second = new Promise<void>((r) => {
+    releaseC1Second = r;
+  });
+  const holdC2First = new Promise<void>((r) => {
+    releaseC2First = r;
+  });
+  const brain = createFakeBrain([
+    { when: "one", answer: { intent: "answer", reply: "reply-one", language: "en" }, hold: holdC1First },
+    { when: "two", answer: { intent: "answer", reply: "reply-two", language: "en" }, hold: holdC1Second },
+    { when: "three", answer: { intent: "answer", reply: "reply-three", language: "en" }, hold: holdC2First },
+  ]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain });
+  try {
+    seedReadyChatAgent(h);
+    const c1 = ((await h.call("chats.create", {})) as { chatId: string }).chatId;
+    await h.call("chats.send", { chatId: c1, text: "one" });
+    await h.call("chats.send", { chatId: c1, text: "two" });
+    const c2 = ((await h.call("chats.create", {})) as { chatId: string }).chatId;
+    await h.call("chats.send", { chatId: c2, text: "three" });
+
+    await vi.waitFor(() => expect(brain.calls).toHaveLength(2));
+    expect((await h.call("chats.get", { chatId: c1 })) as ChatView).toMatchObject({
+      turn: { state: "thinking", queued: 1 },
+    });
+    expect(brain.calls.map((c) => c.chatId).sort()).toEqual([c1, c2].sort());
+
+    releaseC2First();
+    await vi.waitFor(() =>
+      expect(h.store.listMessages(c2).some((m) => m.kind === "reply" && m.text === "reply-three")).toBe(true),
+    );
+    expect((await h.call("chats.get", { chatId: c1 })) as ChatView).toMatchObject({
+      turn: { state: "thinking", queued: 1 },
+    });
+
+    releaseC1First();
+    await vi.waitFor(() => expect(brain.calls).toHaveLength(3));
+    releaseC1Second();
+    await vi.waitFor(() =>
+      expect(
+        h.store
+          .listMessages(c1)
+          .filter((m) => m.kind === "reply")
+          .map((m) => m.text),
+      ).toEqual(["reply-one", "reply-two"]),
+    );
+  } finally {
+    releaseC1First();
+    releaseC1Second();
+    releaseC2First();
+    await h.close();
+  }
+});
+
+test("TC-AST-32 each turn writes one usage row on the chat id", async () => {
+  const f = await setupFakeClaudeHarness(
+    {
+      plays: [
+        {
+          when: "hi",
+          actions: [
+            {
+              do: "result",
+              structured: { intent: "answer", reply: "Done.", language: "en" },
+              usage: {
+                models: [{ model: "sonnet-5.5", input: 10, output: 5, cacheRead: 0, cacheWrite: 0 }],
+                turns: 1,
+                costUsd: 0.02,
+              },
+            },
+          ],
+        },
+      ],
+    },
+    { billing: "per_use" },
+  );
+  try {
+    const { chatId } = (await f.h.call("chats.create", {})) as { chatId: string };
+    expect(chatId).toBe("chat-000000000001");
+    const { messageId } = (await f.h.call("chats.send", { chatId, text: "hi" })) as { messageId: string };
+    expect(messageId).toBe("msg-000000000001");
+    await vi.waitFor(() =>
+      expect(f.h.store.listMessages(chatId).some((m) => m.kind === "reply" && m.text === "Done.")).toBe(true),
+    );
+    expect(f.h.store.listUsage({ runId: "chat-000000000001" })).toMatchObject([
+      {
+        kind: "brain",
+        runId: "chat-000000000001",
+        stepId: "msg-000000000001",
+        itemKey: "",
+        billing: "per_use",
+        costUsd: 0.02,
+        harness: "claude-code",
+        exit: "ok",
+      },
+    ]);
+  } finally {
+    await f.close();
+  }
+});
+
+test("TC-AST-34 prompts and raw agent output are never stored", async () => {
+  const dbPath = tempPath();
+  const promptMarker = "zq-prompt-marker-5521";
+  const rawMarker = "zq-raw-marker-7730";
+  const brain = createFakeBrain([
+    { answer: { intent: "answer", reply: "All done.", language: "en", description: rawMarker } },
+  ]);
+  const store = await openSqliteStore(dbPath);
+  const clock = createClock("2026-11-19T10:00:00.000Z");
+  const service = createRunnerService({
+    store,
+    brain,
+    dataDir: dirname(dbPath),
+    mode: "demo",
+    languages: ["en", "id"],
+    now: clock.now,
+    newId: createIdGenerator(),
+  });
+  try {
+    await service.start().settled;
+    store.putSetting("agentPermission", "on");
+    store.putSetting("mainAgent", { agent: "claude-code", model: "sonnet-5.5" });
+    store.putHarnessState({
+      id: "claude-code",
+      state: "ready",
+      stateAt: clock.now().toISOString(),
+      billing: "plan",
+    });
+    const { chatId } = (await service.call("chats.create", {})) as { chatId: string };
+    const longText = `Please help me summarize this long note about ${promptMarker}`;
+    await service.call("chats.send", { chatId, text: longText });
+    await vi.waitFor(() =>
+      expect(store.listMessages(chatId).some((m) => m.kind === "reply" && m.text === "All done.")).toBe(true),
+    );
+
+    const db = new DatabaseSync(dbPath);
+    try {
+      db.prepare("PRAGMA wal_checkpoint(TRUNCATE)").all();
+      const messages = store.listMessages(chatId);
+      expect(messages[0]?.text).toContain(promptMarker);
+      expect(messages[1]?.text).not.toContain(promptMarker);
+      expect(JSON.stringify(messages)).not.toContain(rawMarker);
+      for (const table of ["chats", "audit_log", "usage_events", "drafts", "runs", "starts"]) {
+        const rows = db.prepare(`SELECT * FROM ${table}`).all();
+        expect(JSON.stringify(rows)).not.toContain(promptMarker);
+        expect(JSON.stringify(rows)).not.toContain(rawMarker);
+      }
+    } finally {
+      db.close();
+    }
+    expect(readFileSync(dbPath).includes(Buffer.from(rawMarker))).toBe(false);
+    if (existsSync(`${dbPath}-wal`)) {
+      expect(readFileSync(`${dbPath}-wal`).includes(Buffer.from(rawMarker))).toBe(false);
+    }
+  } finally {
+    service.stop();
+    store.close();
+  }
+});
+
+test("pre-call guard and missing adapter fail closed without calling brain", async () => {
+  const brain = createFakeBrain([
+    { answer: "oops" },
+    { answer: { intent: "answer", reply: "hi", language: "en" } },
+  ]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain });
+  try {
+    seedReadyChatAgent(h);
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    // Turn permission off after attempt 1 returns invalid JSON -> attempt 2 must not run
+    const origChat = brain.chat;
+    const guardedBrain = {
+      chat(call: Parameters<typeof origChat>[0]) {
+        const res = origChat(call);
+        h2.store.putSetting("agentPermission", "off");
+        return res;
+      },
+    };
+    const h2 = await createServiceHarness(dirname(tempPath()), { brain: guardedBrain });
+    try {
+      seedReadyChatAgent(h2);
+      const c2 = ((await h2.call("chats.create", {})) as { chatId: string }).chatId;
+      const sent = (await h2.call("chats.send", { chatId: c2, text: "hello" })) as { messageId: string };
+      await vi.waitFor(() =>
+        expect(h2.store.listMessages(c2).some((m) => m.card?.type === "turn_failed")).toBe(true),
+      );
+      expect(brain.calls).toHaveLength(1);
+      expect(h2.store.getMessage(sent.messageId)?.turn).toMatchObject({
+        state: "interrupted",
+        failure: "interrupted",
+      });
+    } finally {
+      await h2.close();
+    }
+
+    // Codex has no chat adapter -> ends agent_failed with no call and no usage row
+    const hNoBrain = await createServiceHarness(dirname(tempPath()));
+    try {
+      hNoBrain.store.putSetting("agentPermission", "on");
+      hNoBrain.store.putHarnessState({
+        id: "codex",
+        state: "ready",
+        stateAt: hNoBrain.clock.now().toISOString(),
+        billing: "plan",
+      });
+      hNoBrain.store.putSetting("mainAgent", { agent: "codex", model: "gpt-6.1-sol" });
+      const cCodex = ((await hNoBrain.call("chats.create", {})) as { chatId: string }).chatId;
+      await hNoBrain.call("chats.send", { chatId: cCodex, text: "hello codex" });
+      await vi.waitFor(() =>
+        expect(hNoBrain.store.listMessages(cCodex).some((m) => m.card?.type === "turn_failed")).toBe(true),
+      );
+      expect(
+        hNoBrain.store.listMessages(cCodex).find((m) => m.card?.type === "turn_failed")?.card,
+      ).toMatchObject({
+        type: "turn_failed",
+        failure: "agent_failed",
+      });
+      expect(hNoBrain.store.listUsage({ runId: cCodex })).toEqual([]);
+    } finally {
+      await hNoBrain.close();
+    }
+    expect(chatId).toBeTruthy();
   } finally {
     await h.close();
   }
