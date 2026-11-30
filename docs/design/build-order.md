@@ -935,7 +935,7 @@ A case moves only when its code, its file or the screen it checks belongs to ano
 | j29-18 | B-12 | B-15 | the skill pin it tests is built in B-15 |
 | j29-23 | B-08 | B-15 | the skill draft it stops is built in B-15 |
 | j30-02 | B-06 | B-16 | the window language provider is part of the renderer shell (B-16) |
-| j30-10 | B-06 | B-08 | its file is `assistant/turn.test.ts`, which B-08 creates |
+| j30-10 (new chat and scheduled-question clauses) | B-06 | B-08.T2, B-12.T8 | T2 checks the new chat; the proactive scheduled question is built in B-12.T8. |
 | j30-12 | B-06 | B-17 | its file is `apps/desktop/src/screens/chat/Lines.test.tsx`, a renderer part built with the chat screen (B-17) |
 | j31-07 | B-08 | B-22 | it sends a chat turn to the fake codex, so it needs the Codex adapter (B-22) |
 | j31-20 | B-07 | B-22 | it uses the conformance suite, built in B-22.T5 |
@@ -977,7 +977,7 @@ A case moves only when its code, its file or the screen it checks belongs to ano
 | ENG-14 | B-04 | B-05 | the engine skip path is built in B-05.T3 and the case calls `approvals.resolve` |
 | ENG-21 | B-04 | B-05 | the engine skip path is built in B-05.T3 and the case calls `approvals.resolve` |
 | ENG-22 | B-19 | B-05 | the run read model is built early, because cases of B-05 to B-12 read `runs.status` and `runs.list` |
-| AST-18 | B-06 | B-08 | its file is `assistant/turn.test.ts`, which B-08 creates |
+| AST-18 (typed, starter and FlowDriven Line clauses) | B-06 | B-08.T2, B-08.T4, B-08.T8 | T2 checks typed and starter language; T4 adds the Line and T8 the unregistered-code case. |
 | INP-25 | B-09 | B-12 | it starts a run again through `flows.start`, built in B-10, with the rest of the Run again cases in B-12.T2 |
 | RES-09 | B-19 | B-05 | the run read model is built early, because cases of B-05 to B-12 read `runs.status` and `runs.list` |
 | STR-26 | B-19 | B-05 | the runner read model of `activity.summary` is built early, because cases of B-05 to B-12 read it |

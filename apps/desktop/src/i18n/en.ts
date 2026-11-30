@@ -319,6 +319,12 @@ const en = {
       },
     },
     chat: {
+      tellMe: "Tell me what it should do, in your own words.",
+      whatToChange: "What should change in {flow}?",
+      exampleMake: "Every Friday, collect the invoices from my email into a spreadsheet",
+      improveSummary: "Also email me a summary",
+      improveWeekday: "Run it every weekday at 17:00",
+
       itsTime: "It is {time}. Time for {flow}.",
       dueAt: "This was due at {time}. Time for {flow}.",
       alreadyWaiting: "{flow} is already waiting for your answer.",

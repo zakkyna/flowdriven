@@ -319,6 +319,12 @@ export default {
       },
     },
     chat: {
+      tellMe: "Ceritakan apa yang harus dilakukan, dengan kata-kata Anda sendiri.",
+      whatToChange: "Apa yang ingin Anda ubah dari {flow}?",
+      exampleMake: "Setiap Jumat, kumpulkan faktur dari email saya ke spreadsheet",
+      improveSummary: "Kirim juga ringkasannya melalui email",
+      improveWeekday: "Jalankan setiap hari kerja jam 17:00",
+
       itsTime: "Sekarang {time}. Saatnya {flow}.",
       dueAt: "Ini dijadwalkan pada {time}. Saatnya {flow}.",
       alreadyWaiting: "{flow} sudah menunggu jawaban Anda.",

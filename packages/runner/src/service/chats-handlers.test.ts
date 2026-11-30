@@ -6,7 +6,8 @@ import { afterEach, expect, test } from "vitest";
 import { AGENT_CATALOG } from "../agents/catalog.ts";
 import { openSqliteStore } from "../sqlite-store.ts";
 import { AGENT_PROFILES } from "../test-helpers/agent-profiles.ts";
-import { seedSampleFlow, standingRule } from "../test-helpers/builders.ts";
+import { pendingDecision, seedSampleFlow, standingRule } from "../test-helpers/builders.ts";
+import { createFakeBrain } from "../test-helpers/fake-brain.ts";
 import { FAKE_CLAUDE_PATH, makeFakeHome } from "../test-helpers/fake-claude-script.ts";
 import { FAKE_CODEX_PATH, writeFakeCodexScript } from "../test-helpers/fake-codex-script.ts";
 import { cleanup, tempPath } from "../test-helpers/tmp.ts";
@@ -14,7 +15,11 @@ import { createRunnerService } from "./service.ts";
 
 afterEach(() => cleanup());
 
-async function fixture(dbPath = ":memory:") {
+async function fixture(
+  dbPath = ":memory:",
+  brain?: ReturnType<typeof createFakeBrain>,
+  markChanged?: (topic: string) => void,
+) {
   const home = makeFakeHome();
   const bin = join(home, "bin");
   mkdirSync(bin);
@@ -27,6 +32,8 @@ async function fixture(dbPath = ":memory:") {
   const catalog = structuredClone(AGENT_CATALOG);
   const service = createRunnerService({
     store,
+    brain,
+    markChanged,
     dataDir: home,
     mode: "demo",
     env: { HOME: home, PATH: `${bin}:${process.env.PATH}` },
@@ -40,6 +47,7 @@ async function fixture(dbPath = ":memory:") {
     newId: (prefix) => `${prefix}-${String(++n).padStart(12, "0")}`,
   });
   await service.start().settled;
+  store.putSetting("agentPermission", "on");
   await service.call("settings.update", {
     patch: { mainAgent: { agent: "claude-code", model: "sonnet-5.5" } },
   });
@@ -410,6 +418,224 @@ test("TC-SR7-11 deleting a flow and a chat leaves prior audit and removes chat b
     expect(readFileSync(dbPath).includes(Buffer.from(marker))).toBe(false);
     if (existsSync(`${dbPath}-wal`)) {
       expect(readFileSync(`${dbPath}-wal`).includes(Buffer.from(marker))).toBe(false);
+    }
+  } finally {
+    f.close();
+  }
+});
+
+test("TC-AST-13 send stores the message and clears the composer immediately", async () => {
+  let release = () => {};
+  const hold = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const brain = createFakeBrain([{ answer: "reply", hold }]);
+  const events: string[] = [];
+  const f = await fixture(":memory:", brain, (topic) => events.push(topic));
+  try {
+    const { chatId } = await f.create();
+    await f.service.call("chats.setComposer", { chatId, text: "draft" });
+    expect(await f.service.call("chats.send", { chatId, text: "hi" })).toMatchObject({ turn: "queued" });
+    expect(f.store.listMessages(chatId)).toMatchObject([{ role: "person", kind: "text", text: "hi" }]);
+    expect((await f.get(chatId)).composerText).toBe("");
+    expect(brain.calls).toHaveLength(1);
+    expect((await f.get(chatId)).turn.state).toBe("thinking");
+    expect(events).toContain("chats");
+  } finally {
+    release();
+    await Promise.resolve();
+    f.close();
+  }
+});
+
+test("TC-AST-17 first message sets a stable title and moves the chat up", async () => {
+  const f = await fixture();
+  try {
+    const a = await f.create();
+    f.addMessage(a.chatId, "agent", "existing");
+    const b = await f.create();
+    const text = "Please build the app for the staging server and upload it now";
+    await f.service.call("chats.send", { chatId: a.chatId, text });
+    expect(f.store.getChat(a.chatId)).toMatchObject({
+      title: text.slice(0, 40),
+      titleSource: "first_message",
+    });
+    expect(((await f.service.call("chats.list", {})) as ChatSummary[])[0]?.id).toBe(a.chatId);
+    await f.service.call("chats.send", { chatId: a.chatId, text: "second" });
+    expect(f.store.getChat(a.chatId)?.title).toBe(text.slice(0, 40));
+    expect(b.chatId).not.toBe(a.chatId);
+    const flowDriven = f.store.getChat(b.chatId);
+    if (!flowDriven) throw new Error("missing chat");
+    f.store.putChat({ ...flowDriven, title: "Scheduled", titleSource: "flowdriven", from: "flowdriven" });
+    await f.service.call("chats.send", { chatId: b.chatId, text: "new message" });
+    expect(f.store.getChat(b.chatId)).toMatchObject({ title: "Scheduled", titleSource: "flowdriven" });
+  } finally {
+    f.close();
+  }
+});
+
+test("TC-AST-24 subject creation posts the make prompt and rejects a deleted flow", async () => {
+  const f = await fixture();
+  try {
+    const a = await f.create();
+    expect(await f.create()).toEqual({ chatId: a.chatId, reused: true });
+    const made = (await f.service.call("chats.create", { subject: { kind: "make" } })) as { chatId: string };
+    expect((await f.get(made.chatId)).messages).toMatchObject([
+      { line: { key: "chat.tellMe" }, chips: [{ kind: "suggestion", label: { key: "chat.exampleMake" } }] },
+    ]);
+    const { hash } = seedSampleFlow(f.store, "example.fill-timesheet");
+    const improved = (await f.service.call("chats.create", {
+      subject: { kind: "improve", flowId: "example.fill-timesheet" },
+    })) as { chatId: string };
+    expect((await f.get(improved.chatId)).messages).toMatchObject([
+      {
+        line: { key: "chat.whatToChange", params: { flow: "Fill timesheet" } },
+        chips: [{ label: { key: "chat.improveSummary" } }, { label: { key: "chat.improveWeekday" } }],
+      },
+    ]);
+    f.store.putSchedule({
+      flowId: "example.fill-timesheet",
+      type: "weekdays",
+      time: "17:00",
+      whenItsTime: "ask",
+      setAt: "2026-11-23T00:00:00.000Z",
+      setBy: "window",
+      confirmedHash: hash,
+    });
+    const scheduled = (await f.service.call("chats.create", {
+      subject: { kind: "improve", flowId: "example.fill-timesheet" },
+    })) as { chatId: string };
+    expect((await f.get(scheduled.chatId)).messages[0]?.chips).toHaveLength(1);
+    await expect(
+      f.service.call("chats.create", { subject: { kind: "improve", flowId: "deleted" } }),
+    ).rejects.toMatchObject({ code: "not_found", reason: "flow_deleted" });
+  } finally {
+    f.close();
+  }
+});
+
+test("TC-AST-27 chats.get exposes thinking and pages messages", async () => {
+  const f = await fixture();
+  try {
+    const { chatId } = await f.create();
+    f.addMessage(chatId, "person", "one");
+    f.addMessage(chatId, "person", "two");
+    f.addMessage(chatId, "person", "three");
+    const { hash: fillHash } = seedSampleFlow(f.store, "example.fill-timesheet");
+    const { hash: buildHash } = seedSampleFlow(f.store, "example.build-apk");
+    const at = "2026-11-23T00:00:00.000Z";
+    f.store.putDraft({
+      id: "draft-1",
+      chatId,
+      messageId: "draft-card",
+      kind: "change",
+      state: "drafted",
+      createdAt: at,
+      updatedAt: at,
+      files: f.store.getFlow("example.build-apk")?.files ?? {},
+      hash: buildHash,
+      name: "Build APK",
+      nameAdjusted: false,
+      lists: { onItsOwn: [], asksFirst: [], never: [] },
+      outside: false,
+      assumptions: [],
+      flowId: "example.build-apk",
+      baseHash: buildHash,
+    });
+    const confirmCard = {
+      type: "confirm",
+      state: "open" as const,
+      flowId: "example.fill-timesheet",
+      name: "Fill timesheet",
+      hash: fillHash,
+      // biome-ignore lint/suspicious/noThenProperty: This is the contract field.
+      then: "start",
+    };
+    const changeCard = { type: "change", state: "open" as const, draftId: "draft-1" };
+    f.store.putMessage({
+      id: "confirm-card",
+      chatId,
+      seq: 4,
+      at,
+      role: "flowdriven",
+      kind: "card",
+      outside: false,
+      card: confirmCard,
+    });
+    f.store.putMessage({
+      id: "draft-card",
+      chatId,
+      seq: 5,
+      at,
+      role: "flowdriven",
+      kind: "card",
+      outside: false,
+      card: changeCard,
+    });
+    const decision = pendingDecision(f.store, { id: "ap-000000000001", createdAt: at });
+    const decisionCard = { type: "decision", state: "open" as const, approvalId: decision.id };
+    f.store.putMessage({
+      id: "decision-card",
+      chatId,
+      seq: 6,
+      at,
+      role: "flowdriven",
+      kind: "card",
+      outside: false,
+      card: decisionCard,
+    });
+    await f.service.call("approvals.resolve", { approvalId: decision.id, decision: "approve" });
+    const fillHead = f.store.getFlowHead("example.fill-timesheet");
+    const buildHead = f.store.getFlowHead("example.build-apk");
+    if (!fillHead || !buildHead) throw new Error("missing heads");
+    f.store.putFlowHead({ ...fillHead, deletedAt: at });
+    f.store.putFlowHead({ ...buildHead, headHash: `sha256:${"f".repeat(64)}` });
+    const joined = await f.get(chatId);
+    expect(joined.messages.find((m) => m.id === "decision-card")?.card).toMatchObject({
+      type: "decision",
+      decision: { state: "approved" },
+    });
+    expect(joined.messages.find((m) => m.id === "confirm-card")?.card).toMatchObject({
+      type: "confirm",
+      state: "flow_deleted",
+    });
+    expect(joined.messages.find((m) => m.id === "draft-card")?.card).toMatchObject({
+      type: "change",
+      state: "stale",
+      draft: { id: "draft-1", state: "stale" },
+    });
+    const page = (await f.service.call("chats.get", { chatId, before: 4, limit: 2 })) as ChatView;
+    expect(page.more).toBe(true);
+    expect(page.messages.map((m) => m.text)).toEqual(["two", "three"]);
+    expect(
+      (
+        (await f.service.call("chats.get", { chatId, before: page.messages[0]?.seq, limit: 2 })) as ChatView
+      ).messages.map((m) => m.text),
+    ).toEqual(["one"]);
+  } finally {
+    f.close();
+  }
+});
+
+test("TC-AST-28 composer is saved silently and cleared by send", async () => {
+  const events: string[] = [];
+  const f = await fixture(":memory:", undefined, (topic) => events.push(topic));
+  try {
+    const { chatId } = await f.create();
+    events.length = 0;
+    expect(await f.service.call("chats.setComposer", { chatId, text: "Run Fill timesheet for" })).toEqual({});
+    expect(events).toEqual([]);
+    f.service.stop();
+    const restarted = createRunnerService({ store: f.store, dataDir: f.home, mode: "demo" });
+    try {
+      await restarted.start().settled;
+      expect(((await restarted.call("chats.get", { chatId })) as ChatView).composerText).toBe(
+        "Run Fill timesheet for",
+      );
+      await restarted.call("chats.send", { chatId, text: "hello" });
+      expect(((await restarted.call("chats.get", { chatId })) as ChatView).composerText).toBe("");
+    } finally {
+      restarted.stop();
     }
   } finally {
     f.close();

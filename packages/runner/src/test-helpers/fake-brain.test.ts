@@ -31,3 +31,23 @@ test("fake brain consumes unconditional answers and returns raw strings", () => 
   expect(() => brain.chat(call)).toThrow();
   expect(brain.calls.length).toBe(3);
 });
+
+test("a held scripted answer tracks concurrency and repeated entries", async () => {
+  let release = () => {};
+  const hold = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const brain = createFakeBrain([
+    { answer: "held", hold },
+    { answer: "again", times: 2 },
+    { answer: "always", times: "always" },
+  ]);
+  const first = brain.chat(call);
+  expect(brain.chat(call)).toBe("again");
+  expect(brain.chat(call)).toBe("again");
+  expect(brain.chat(call)).toBe("always");
+  expect(brain.chat(call)).toBe("always");
+  expect(brain.maxConcurrent).toBe(2);
+  release();
+  expect(await first).toBe("held");
+});

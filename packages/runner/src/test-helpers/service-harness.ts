@@ -8,6 +8,7 @@ export async function createServiceHarness(
   testFolder: string,
   options: {
     dataDir?: string;
+    brain?: ServiceOptions["brain"];
     caller?: "window" | "tool" | "phone";
     instant?: string;
     zone?: string;
@@ -25,6 +26,7 @@ export async function createServiceHarness(
       const newId = createIdGenerator();
       const service = createRunnerService({
         store,
+        brain: options.brain,
         dataDir,
         mode: "demo",
         languages: options.languages ?? ["en", "id"],

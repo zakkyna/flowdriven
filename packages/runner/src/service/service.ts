@@ -8,6 +8,7 @@ import { CONTRACT_VERSION, operations, RunnerError, type RunnerTopic } from "@fl
 import { AGENT_CATALOG } from "../agents/catalog.ts";
 import { createAgentRegistry, type RegistryOptions } from "../agents/registry.ts";
 import { createAgentSetup, type SetupOptions } from "../agents/setup.ts";
+import type { Brain } from "../assistant/turn.ts";
 import { STOP } from "../claude/browser-post.ts";
 import { visible } from "../claude/text.ts";
 import { demoFlow } from "../demo/demo-flow.ts";
@@ -50,6 +51,7 @@ import { createWeekly } from "./weekly-limit.ts";
 
 export type ServiceOptions = {
   store: Store;
+  brain?: Brain;
   languages?: readonly string[];
   /** Keeps the Mac awake during a long step; tests pass their own so no real caffeinate runs. */
   keepAwake?: (pid: number) => void;
@@ -289,6 +291,7 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
   const chats = createChatHandlers({
     store,
     registry,
+    brain: options.brain,
     catalog: options.agents?.catalog ?? AGENT_CATALOG,
     languages: options.languages ?? ["en"],
     now,
@@ -307,6 +310,9 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
           options.markChanged?.("chats");
           return result;
         },
+        "chats.list": () => chats.list(),
+        "chats.send": (input) => chats.send(input),
+        "chats.setComposer": (input) => chats.setComposer(input),
         "chats.get": (input) => chats.get(input),
         "chats.setAgent": async (input) => {
           const result = await chats.setAgent(input);
@@ -448,6 +454,7 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
       return { settled: Promise.all([settled, registry.list()]) };
     },
     stop: () => {
+      chats.stop();
       triggers.stop();
       setup.stop();
       registry.stop();
