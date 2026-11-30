@@ -195,6 +195,16 @@ export function canDirectStart(input: {
   return isClearRunRequest(input.text, input.flowNames);
 }
 
+export function agentNeedForState(
+  state: string | undefined,
+  problemCode?: string,
+): "set_up" | "sign_in" | undefined {
+  if (problemCode === "too_old") return "set_up";
+  if (state === "ready") return undefined;
+  if (state === "needs_login" || state === "waiting_login") return "sign_in";
+  return "set_up";
+}
+
 function extractResetIso(call: BrainCallInfo | undefined): string | undefined {
   const rejected = call?.limits.find((limit) => limit.status === "rejected");
   const seconds =

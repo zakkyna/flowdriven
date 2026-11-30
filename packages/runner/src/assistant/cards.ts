@@ -16,7 +16,16 @@ export type TurnFailure =
   | "timeout"
   | "interrupted";
 
+export type AgentNeed = "permission" | "set_up" | "sign_in";
+
 export type AssistantCard =
+  | {
+      type: "agent_needed";
+      state: "open";
+      need: AgentNeed;
+      agentId?: string;
+      agentName?: string;
+    }
   | {
       type: "turn_failed";
       state: "open";
@@ -139,5 +148,41 @@ export function turnFailedCardMessage(input: {
       ...(input.until !== undefined ? { until: input.until } : {}),
     },
     ...(input.chips && input.chips.length > 0 ? { chips: input.chips } : {}),
+  };
+}
+
+export function agentNeededCardMessage(input: {
+  need: "set_up" | "sign_in";
+  agentId: string;
+  agentName: string;
+  language: string;
+}): PostedMessage {
+  return {
+    role: "flowdriven",
+    kind: "card",
+    outside: false,
+    language: input.language,
+    card: {
+      type: "agent_needed",
+      state: "open",
+      need: input.need,
+      agentId: input.agentId,
+      agentName: input.agentName,
+    },
+  };
+}
+
+export function permissionNeededCardMessage(language: string): PostedMessage {
+  return {
+    role: "flowdriven",
+    kind: "card",
+    outside: false,
+    language,
+    line: { key: "chat.permissionOff" },
+    card: {
+      type: "agent_needed",
+      state: "open",
+      need: "permission",
+    },
   };
 }

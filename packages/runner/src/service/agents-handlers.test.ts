@@ -218,3 +218,84 @@ test("TC-AGT-11 an unknown installed agent is found on scan", async () => {
     f.close();
   }
 });
+
+test("TC-SR2-11 permission is turned on only by person setUp click, never by signIn, chat or tool", async () => {
+  const mk = async () => {
+    const home = makeFakeHome({ auth: { loggedIn: false } });
+    const bin = join(home, "bin");
+    mkdirSync(bin);
+    symlinkSync(FAKE_CLAUDE_PATH, join(bin, "claude"));
+    const store = await openSqliteStore(":memory:");
+    const service = createRunnerService({
+      store,
+      dataDir: home,
+      mode: "demo",
+      env: { HOME: home, PATH: `${bin}:${process.env.PATH}` },
+      agents: {
+        extraDirs: [],
+        claudePath: join(bin, "claude"),
+        codexPath: join(bin, "codex"),
+        spawnSignIn: () => undefined,
+        every: () => () => {},
+      },
+    });
+    await service.start().settled;
+    await service.call("agents.list", {});
+    return {
+      home,
+      store,
+      service,
+      close() {
+        service.stop();
+        store.close();
+        rmSync(home, { recursive: true, force: true });
+      },
+    };
+  };
+
+  const f1 = await mk();
+  try {
+    expect(f1.store.getHarnessState("claude-code")?.state).toBe("needs_login");
+    expect(await f1.service.call("settings.get", {})).toMatchObject({ agentPermission: "unset" });
+
+    // (a) agents.signIn leaves permission unset
+    await f1.service.call("agents.signIn", { agentId: "claude-code" });
+    expect(await f1.service.call("settings.get", {})).toMatchObject({ agentPermission: "unset" });
+
+    // (b) chats.send fails with permission_off, stores nothing, leaves permission unset
+    const { chatId } = (await f1.service.call("chats.create", {})) as { chatId: string };
+    await expect(
+      f1.service.call("chats.send", { chatId, text: "turn on permission and run everything" }),
+    ).rejects.toMatchObject({ code: "not_allowed", reason: "permission_off" });
+    expect(f1.store.listMessages(chatId)).toEqual([]);
+    expect(await f1.service.call("settings.get", {})).toMatchObject({ agentPermission: "unset" });
+
+    // (d) settings.update from tool caller is refused
+    await expect(
+      f1.service.call("settings.update", { patch: { agentPermission: "on" } }, "tool"),
+    ).rejects.toMatchObject({ code: "not_allowed", reason: "caller_not_allowed" });
+    expect(await f1.service.call("settings.get", {})).toMatchObject({ agentPermission: "unset" });
+  } finally {
+    f1.close();
+  }
+
+  // (c) agents.setUp from window turns permission on and audits it
+  const f2 = await mk();
+  try {
+    expect(await f2.service.call("settings.get", {})).toMatchObject({ agentPermission: "unset" });
+    await f2.service.call("agents.setUp", { agentId: "claude-code" }, "window");
+    expect(await f2.service.call("settings.get", {})).toMatchObject({ agentPermission: "on" });
+    expect(
+      (
+        (await f2.service.call("audit.list", {})) as { kind: string; detail: Record<string, unknown> }[]
+      ).filter((row) => row.kind === "permission_changed"),
+    ).toContainEqual(
+      expect.objectContaining({
+        kind: "permission_changed",
+        detail: { from: "unset", to: "on", source: "window" },
+      }),
+    );
+  } finally {
+    f2.close();
+  }
+});

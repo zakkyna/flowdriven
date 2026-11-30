@@ -10,10 +10,16 @@ import { parseManifest } from "@flowdriven/sdk";
 import { parseFlowYaml } from "@flowdriven/sdk/node";
 import { AGENT_CATALOG, type CatalogEntry } from "../agents/catalog.ts";
 import type { createAgentRegistry } from "../agents/registry.ts";
-import { nothingWaitingMessage, type StatusSnapshot, turnFailedCardMessage } from "../assistant/cards.ts";
+import {
+  agentNeededCardMessage,
+  nothingWaitingMessage,
+  type StatusSnapshot,
+  turnFailedCardMessage,
+} from "../assistant/cards.ts";
 import { buildContext, renderPrompt } from "../assistant/context.ts";
 import { INTENT_JSON_SCHEMA } from "../assistant/intents.ts";
 import {
+  agentNeedForState,
   type Brain,
   createTurns,
   type Every,
@@ -280,6 +286,20 @@ export function createChatHandlers({
             },
           };
         }
+      } else if (row.card.type === "agent_needed") {
+        const agentId =
+          "agentId" in row.card && typeof row.card.agentId === "string" ? row.card.agentId : undefined;
+        const agentName =
+          "agentName" in row.card && typeof row.card.agentName === "string"
+            ? row.card.agentName
+            : agentId
+              ? agentDisplayName(agentId)
+              : undefined;
+        const parsed = CardView.safeParse({
+          ...row.card,
+          ...(agentName !== undefined ? { agentName } : {}),
+        });
+        if (parsed.success) card = parsed.data;
       } else {
         const head =
           row.card.type === "confirm" && "flowId" in row.card && typeof row.card.flowId === "string"
@@ -410,7 +430,8 @@ export function createChatHandlers({
           agentName: agentDisplayName(currentChat.agent),
           canCall: () => {
             if (store.getSetting("agentPermission") !== "on") return false;
-            return store.getHarnessState(currentChat.agent)?.state === "ready";
+            const row = store.getHarnessState(currentChat.agent);
+            return agentNeedForState(row?.state, row?.problem?.code) === undefined;
           },
           intentState: {
             flows: allFlows.map((flow) => {
@@ -675,7 +696,12 @@ export function createChatHandlers({
       if (!existingChat) throw new RunnerError("not_found", "Chat not found.");
       const starter = "starter" in input ? starters()[input.starter] : undefined;
       if ("starter" in input && !starter) throw new RunnerError("invalid_input", "Unknown starter.");
+      if (store.getSetting("agentPermission") !== "on") {
+        throw new RunnerError("not_allowed", "Permission is off.", { reason: "permission_off" });
+      }
       const chat = starter ? existingChat : reconcileModel(existingChat);
+      const agentRow = starter ? undefined : store.getHarnessState(chat.agent);
+      const need = starter ? undefined : agentNeedForState(agentRow?.state, agentRow?.problem?.code);
       const text = "text" in input ? input.text : "";
       const at = now().toISOString();
       const id = newId("msg");
@@ -691,10 +717,11 @@ export function createChatHandlers({
           composerText: "",
           ...(starter?.code === "make_flow" ? { subject: { kind: "make" } } : {}),
         });
+        let seq = (store.listMessages(chat.id).at(-1)?.seq ?? 0) + 1;
         store.putMessage({
           id,
           chatId: chat.id,
-          seq: (store.listMessages(chat.id).at(-1)?.seq ?? 0) + 1,
+          seq,
           at,
           role: "person",
           kind: starter ? "line" : "text",
@@ -704,18 +731,40 @@ export function createChatHandlers({
             : {
                 text,
                 pasted: "pasted" in input && input.pasted === true,
-                turn: {
-                  state: "queued",
-                  agent: chat.agent,
-                  model: chat.model,
-                  queuedAt: at,
-                  attempts: 0,
-                  outsideInContext: false,
-                },
+                ...(need
+                  ? {}
+                  : {
+                      turn: {
+                        state: "queued",
+                        agent: chat.agent,
+                        model: chat.model,
+                        queuedAt: at,
+                        attempts: 0,
+                        outsideInContext: false,
+                      },
+                    }),
               }),
         });
+        if (need) {
+          seq += 1;
+          store.putMessage({
+            id: newId("msg"),
+            chatId: chat.id,
+            seq,
+            at,
+            ...agentNeededCardMessage({
+              need,
+              agentId: chat.agent,
+              agentName: agentDisplayName(chat.agent),
+              language: chat.language,
+            }),
+          });
+        }
       });
       markChanged?.("chats");
+      if (need) {
+        return { messageId: id, turn: "not_ready" as const };
+      }
       if (starter) {
         if (starter.code === "make_flow") {
           store.putMessage({

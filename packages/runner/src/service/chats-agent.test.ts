@@ -6,8 +6,17 @@ import { AGENT_CATALOG } from "../agents/catalog.ts";
 import { openSqliteStore } from "../sqlite-store.ts";
 import { AGENT_PROFILES } from "../test-helpers/agent-profiles.ts";
 import { seedSampleFlow } from "../test-helpers/builders.ts";
-import { FAKE_CLAUDE_PATH, FAKE_HELP, makeFakeHome } from "../test-helpers/fake-claude-script.ts";
-import { FAKE_CODEX_PATH, writeFakeCodexScript } from "../test-helpers/fake-codex-script.ts";
+import {
+  FAKE_CLAUDE_PATH,
+  FAKE_HELP,
+  makeFakeHome,
+  readFakeCalls,
+} from "../test-helpers/fake-claude-script.ts";
+import {
+  FAKE_CODEX_PATH,
+  readFakeCodexCalls,
+  writeFakeCodexScript,
+} from "../test-helpers/fake-codex-script.ts";
 import { createRunnerService } from "./service.ts";
 
 async function fixture() {
@@ -382,5 +391,98 @@ if (args === "--version") {
     service.stop();
     store.close();
     rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("TC-j31-17 an agent that is not ready cannot be chosen and nothing is sent to it", async () => {
+  const f = await fixture();
+  try {
+    f.store.putSetting("agentPermission", "on");
+    const c1 = await f.create();
+    await f.service.call("chats.setAgent", {
+      chatId: c1.chatId,
+      agent: "codex",
+      model: "gpt-6.1-sol",
+    });
+    const other = await f.create();
+    expect((await f.get(other.chatId)).chat.agent).toBe("claude-code");
+
+    writeFakeCodexScript(f.home, { profile: AGENT_PROFILES.codex, signedIn: false });
+    await f.service.call("agents.rescan", {});
+    expect(f.store.getHarnessState("codex")?.state).toBe("needs_login");
+
+    const claudeCallsBefore = readFakeCalls(f.home).length;
+    const codexCallsBefore = readFakeCodexCalls(f.home).length;
+
+    await expect(
+      f.service.call("chats.setAgent", {
+        chatId: other.chatId,
+        agent: "codex",
+        model: "gpt-6.1-sol",
+      }),
+    ).rejects.toMatchObject({ code: "not_allowed", reason: "agent_not_ready" });
+    expect((await f.get(other.chatId)).chat).toMatchObject({
+      agent: "claude-code",
+      model: "sonnet-5.5",
+    });
+
+    const sent = (await f.service.call("chats.send", {
+      chatId: c1.chatId,
+      text: "run fill timesheet",
+    })) as { messageId: string; turn: string };
+    expect(sent.turn).toBe("not_ready");
+
+    const personMsg = f.store.getMessage(sent.messageId);
+    expect(personMsg).toMatchObject({ role: "person", kind: "text", text: "run fill timesheet" });
+    expect(personMsg?.turn).toBeUndefined();
+
+    const view = await f.get(c1.chatId);
+    expect(view.messages.at(-1)?.card).toMatchObject({
+      type: "agent_needed",
+      state: "open",
+      need: "sign_in",
+      agentId: "codex",
+      agentName: "Codex",
+    });
+
+    expect(readFakeCalls(f.home)).toHaveLength(claudeCallsBefore);
+    expect(readFakeCodexCalls(f.home)).toHaveLength(codexCallsBefore);
+    expect(await f.service.call("runs.list", {})).toEqual([]);
+    expect(f.store.listStarts()).toEqual([]);
+  } finally {
+    f.close();
+  }
+});
+
+test("TC-j31-18 permission off allows agent listing but refuses chats.send without calling agents", async () => {
+  const f = await fixture();
+  try {
+    f.store.putSetting("agentPermission", "off");
+    expect(await f.service.call("agents.list", {})).toMatchObject([
+      { id: "claude-code", state: "ready" },
+      { id: "codex", state: "ready" },
+    ]);
+    expect(await f.service.call("agents.models", { agentId: "claude-code" })).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: "sonnet-5.5" })]),
+    );
+    expect(await f.service.call("agents.models", { agentId: "codex" })).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: "gpt-6.1-sol" })]),
+    );
+
+    const claudeCallsBefore = readFakeCalls(f.home).length;
+    const codexCallsBefore = readFakeCodexCalls(f.home).length;
+
+    const { chatId } = await f.create();
+    await expect(f.service.call("chats.send", { chatId, text: "hello" })).rejects.toMatchObject({
+      code: "not_allowed",
+      reason: "permission_off",
+    });
+    expect(f.store.listMessages(chatId)).toEqual([]);
+    expect(readFakeCalls(f.home)).toHaveLength(claudeCallsBefore);
+    expect(readFakeCodexCalls(f.home)).toHaveLength(codexCallsBefore);
+    expect(await f.service.call("runs.list", {})).toEqual([]);
+    expect(f.store.listStarts()).toEqual([]);
+  } finally {
+    f.close();
   }
 });

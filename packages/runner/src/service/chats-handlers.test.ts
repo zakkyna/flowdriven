@@ -703,3 +703,133 @@ test("TC-AST-28 composer is saved silently and cleared by send", async () => {
     f.close();
   }
 });
+
+test("TC-AST-14 with permission off or unset nothing is stored and composerText stays", async () => {
+  for (const permission of ["off", "unset"] as const) {
+    const brain = createFakeBrain([{ answer: { intent: "answer", reply: "nope", language: "en" } }]);
+    const f = await fixture(":memory:", brain);
+    try {
+      const { chatId } = await f.create();
+      f.store.putSetting("agentPermission", permission);
+      await f.service.call("chats.setComposer", { chatId, text: "Run Fill timesheet" });
+
+      await expect(
+        f.service.call("chats.send", { chatId, text: "Run Fill timesheet" }),
+      ).rejects.toMatchObject({ code: "not_allowed", reason: "permission_off" });
+
+      const view = await f.get(chatId);
+      expect(view.messages).toEqual([]);
+      expect(view.composerText).toBe("Run Fill timesheet");
+      expect(f.store.listMessages(chatId)).toEqual([]);
+      expect(brain.calls).toEqual([]);
+      expect(f.store.listStarts()).toEqual([]);
+      expect(await f.service.call("runs.list", {})).toEqual([]);
+    } finally {
+      f.close();
+    }
+  }
+});
+
+test("TC-AST-15 an agent that is not ready posts agent_needed and runs no turn", async () => {
+  // Pass 1: needs_login -> sign_in
+  const brain1 = createFakeBrain([{ answer: { intent: "answer", reply: "nope", language: "en" } }]);
+  const f1 = await fixture(":memory:", brain1);
+  try {
+    const { chatId } = await f1.create();
+    expect(f1.store.getChat(chatId)?.agent).toBe("claude-code");
+    writeFakeScript(f1.home, { auth: { loggedIn: false } });
+    await f1.service.call("agents.rescan", {});
+    expect(f1.store.getHarnessState("claude-code")?.state).toBe("needs_login");
+
+    const res = (await f1.service.call("chats.send", { chatId, text: "hello" })) as {
+      messageId: string;
+      turn: string;
+    };
+    expect(res.turn).toBe("not_ready");
+
+    const stored = f1.store.listMessages(chatId);
+    expect(stored).toHaveLength(2);
+    expect(stored[0]).toMatchObject({ id: res.messageId, role: "person", kind: "text", text: "hello" });
+    expect(stored[0]?.turn).toBeUndefined();
+    expect(stored[1]).toMatchObject({
+      role: "flowdriven",
+      kind: "card",
+      card: {
+        type: "agent_needed",
+        state: "open",
+        need: "sign_in",
+        agentId: "claude-code",
+        agentName: "Claude Code",
+      },
+    });
+    expect((await f1.get(chatId)).messages[1]?.card).toMatchObject({
+      type: "agent_needed",
+      state: "open",
+      need: "sign_in",
+      agentId: "claude-code",
+      agentName: "Claude Code",
+    });
+    expect(brain1.calls).toEqual([]);
+  } finally {
+    f1.close();
+  }
+
+  // Pass 2: not_installed -> set_up
+  const brain2 = createFakeBrain([{ answer: { intent: "answer", reply: "nope", language: "en" } }]);
+  const f2 = await fixture(":memory:", brain2);
+  try {
+    const { chatId } = await f2.create();
+    expect(f2.store.getChat(chatId)?.agent).toBe("claude-code");
+    rmSync(join(f2.home, "bin", "claude"));
+    await f2.service.call("agents.rescan", {});
+    expect(f2.store.getHarnessState("claude-code")?.state).toBe("not_installed");
+
+    const res = (await f2.service.call("chats.send", { chatId, text: "hello" })) as {
+      messageId: string;
+      turn: string;
+    };
+    expect(res.turn).toBe("not_ready");
+
+    const stored = f2.store.listMessages(chatId);
+    expect(stored).toHaveLength(2);
+    expect(stored[0]).toMatchObject({ id: res.messageId, role: "person", kind: "text", text: "hello" });
+    expect(stored[0]?.turn).toBeUndefined();
+    expect(stored[1]).toMatchObject({
+      role: "flowdriven",
+      kind: "card",
+      card: {
+        type: "agent_needed",
+        state: "open",
+        need: "set_up",
+        agentId: "claude-code",
+        agentName: "Claude Code",
+      },
+    });
+    expect((await f2.get(chatId)).messages[1]?.card).toMatchObject({
+      type: "agent_needed",
+      state: "open",
+      need: "set_up",
+      agentId: "claude-code",
+      agentName: "Claude Code",
+    });
+    expect(brain2.calls).toEqual([]);
+  } finally {
+    f2.close();
+  }
+
+  // Pass 3: ready agent + agentPermission: "unset" -> not_allowed: permission_off, stores nothing
+  const brain3 = createFakeBrain([{ answer: { intent: "answer", reply: "nope", language: "en" } }]);
+  const f3 = await fixture(":memory:", brain3);
+  try {
+    const { chatId } = await f3.create();
+    f3.store.putSetting("agentPermission", "unset");
+    await expect(f3.service.call("chats.send", { chatId, text: "hello" })).rejects.toMatchObject({
+      code: "not_allowed",
+      reason: "permission_off",
+    });
+    expect(f3.store.listMessages(chatId)).toEqual([]);
+    expect(brain3.calls).toEqual([]);
+  } finally {
+    f3.close();
+  }
+});

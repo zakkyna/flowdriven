@@ -5,6 +5,7 @@ import { type ChatView, operations } from "@flowdriven/contracts";
 import { afterEach, expect, test, vi } from "vitest";
 import { createRunnerService } from "../service/service.ts";
 import { openSqliteStore } from "../sqlite-store.ts";
+import { AGENT_PROFILES } from "../test-helpers/agent-profiles.ts";
 import { pendingDecision, seedSampleFlow } from "../test-helpers/builders.ts";
 import { createClock, createIdGenerator } from "../test-helpers/clock.ts";
 import { createFakeBrain } from "../test-helpers/fake-brain.ts";
@@ -13,7 +14,9 @@ import {
   type FakeScript,
   makeFakeHome,
   readFakeCalls,
+  writeFakeScript,
 } from "../test-helpers/fake-claude-script.ts";
+import { FAKE_CODEX_PATH, writeFakeCodexScript } from "../test-helpers/fake-codex-script.ts";
 import { createServiceHarness } from "../test-helpers/service-harness.ts";
 import { cleanup, tempPath } from "../test-helpers/tmp.ts";
 import { INTENT_JSON_SCHEMA, INTENTS } from "./intents.ts";
@@ -1466,6 +1469,237 @@ test("pre-call guard and missing adapter fail closed without calling brain", asy
       await hNoBrain.close();
     }
     expect(chatId).toBeTruthy();
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-j20-43 chat agent not set up or signed out stores message, posts agent_needed card and makes no agent call", async () => {
+  // Pass 1: Claude Code needs_login -> sign_in
+  const home1 = makeFakeHome({ auth: { loggedIn: false } });
+  const bin1 = join(home1, "bin");
+  mkdirSync(bin1);
+  symlinkSync(FAKE_CLAUDE_PATH, join(bin1, "claude"));
+  const claude1 = join(bin1, "claude");
+  const h1 = await createServiceHarness(dirname(tempPath()), {
+    claudePath: claude1,
+    env: { HOME: home1, PATH: `${bin1}:${process.env.PATH}` },
+    agents: { extraDirs: [], claudePath: claude1 },
+  });
+  try {
+    h1.store.putSetting("agentPermission", "on");
+    h1.store.putSetting("mainAgent", { agent: "claude-code", model: "sonnet-5.5" });
+    await h1.call("agents.rescan", {});
+    expect(h1.store.getHarnessState("claude-code")?.state).toBe("needs_login");
+
+    const { chatId } = (await h1.call("chats.create", {})) as { chatId: string };
+    expect(h1.store.getChat(chatId)?.agent).toBe("claude-code");
+    const sent = (await h1.call("chats.send", {
+      chatId,
+      text: "run weekly supplier report",
+    })) as { messageId: string; turn: string };
+    expect(sent.turn).toBe("not_ready");
+
+    const personMsg = h1.store.getMessage(sent.messageId);
+    expect(personMsg).toMatchObject({ role: "person", kind: "text", text: "run weekly supplier report" });
+    expect(personMsg?.turn).toBeUndefined();
+    const view = (await h1.call("chats.get", { chatId })) as ChatView;
+    expect(view.messages[1]?.card).toMatchObject({
+      type: "agent_needed",
+      state: "open",
+      need: "sign_in",
+      agentId: "claude-code",
+      agentName: "Claude Code",
+    });
+    expect(readFakeCalls(home1).filter((c) => c.kind === "call" && c.args.includes("-p"))).toEqual([]);
+    expect(await h1.call("runs.list", {})).toEqual([]);
+  } finally {
+    await h1.close();
+    rmSync(home1, { recursive: true, force: true });
+  }
+
+  // Pass 2: Claude Code not_installed -> set_up
+  const home2 = makeFakeHome({});
+  const bin2 = join(home2, "bin");
+  mkdirSync(bin2);
+  symlinkSync(FAKE_CLAUDE_PATH, join(bin2, "claude"));
+  const claude2 = join(bin2, "claude");
+  const brain2 = createFakeBrain([{ answer: { intent: "answer", reply: "never", language: "en" } }]);
+  const h2 = await createServiceHarness(dirname(tempPath()), {
+    brain: brain2,
+    claudePath: claude2,
+    env: { HOME: home2, PATH: `${bin2}:${process.env.PATH}` },
+    agents: { extraDirs: [], claudePath: claude2 },
+  });
+  try {
+    h2.store.putSetting("agentPermission", "on");
+    h2.store.putSetting("mainAgent", { agent: "claude-code", model: "sonnet-5.5" });
+    const { chatId } = (await h2.call("chats.create", {})) as { chatId: string };
+    expect(h2.store.getChat(chatId)?.agent).toBe("claude-code");
+
+    rmSync(claude2);
+    await h2.call("agents.rescan", {});
+    expect(h2.store.getHarnessState("claude-code")?.state).toBe("not_installed");
+
+    const sent = (await h2.call("chats.send", {
+      chatId,
+      text: "run weekly supplier report",
+    })) as { messageId: string; turn: string };
+    expect(sent.turn).toBe("not_ready");
+
+    const personMsg = h2.store.getMessage(sent.messageId);
+    expect(personMsg).toMatchObject({ role: "person", kind: "text", text: "run weekly supplier report" });
+    expect(personMsg?.turn).toBeUndefined();
+    const view = (await h2.call("chats.get", { chatId })) as ChatView;
+    expect(view.messages[1]?.card).toMatchObject({
+      type: "agent_needed",
+      state: "open",
+      need: "set_up",
+      agentId: "claude-code",
+      agentName: "Claude Code",
+    });
+    expect(brain2.calls).toEqual([]);
+    expect(readFakeCalls(home2).filter((c) => c.kind === "call" && c.args.includes("-p"))).toEqual([]);
+    expect(await h2.call("runs.list", {})).toEqual([]);
+  } finally {
+    await h2.close();
+    rmSync(home2, { recursive: true, force: true });
+  }
+
+  // Pass 3: Codex needs_login -> sign_in
+  const home3 = makeFakeHome({});
+  const bin3 = join(home3, "bin");
+  mkdirSync(bin3);
+  symlinkSync(FAKE_CLAUDE_PATH, join(bin3, "claude"));
+  symlinkSync(FAKE_CODEX_PATH, join(bin3, "codex"));
+  writeFakeCodexScript(home3, { profile: AGENT_PROFILES.codex, signedIn: true });
+  const brain3 = createFakeBrain([{ answer: { intent: "answer", reply: "never", language: "en" } }]);
+  const h3 = await createServiceHarness(dirname(tempPath()), {
+    brain: brain3,
+    claudePath: join(bin3, "claude"),
+    env: { HOME: home3, PATH: `${bin3}:${process.env.PATH}` },
+    agents: { extraDirs: [], claudePath: join(bin3, "claude"), codexPath: join(bin3, "codex") },
+  });
+  try {
+    h3.store.putSetting("agentPermission", "on");
+    const { chatId } = (await h3.call("chats.create", {})) as { chatId: string };
+    await h3.call("chats.setAgent", { chatId, agent: "codex", model: "gpt-6.1-sol" });
+
+    writeFakeCodexScript(home3, { profile: AGENT_PROFILES.codex, signedIn: false });
+    await h3.call("agents.rescan", {});
+    expect(h3.store.getHarnessState("codex")?.state).toBe("needs_login");
+
+    const sent = (await h3.call("chats.send", {
+      chatId,
+      text: "run weekly supplier report",
+    })) as { messageId: string; turn: string };
+    expect(sent.turn).toBe("not_ready");
+
+    const view = (await h3.call("chats.get", { chatId })) as ChatView;
+    expect(view.messages.at(-1)?.card).toMatchObject({
+      type: "agent_needed",
+      state: "open",
+      need: "sign_in",
+      agentId: "codex",
+      agentName: "Codex",
+    });
+    expect(brain3.calls).toEqual([]);
+    expect(await h3.call("runs.list", {})).toEqual([]);
+  } finally {
+    await h3.close();
+    rmSync(home3, { recursive: true, force: true });
+  }
+});
+
+test("TC-j22-20 agent not ready in make chat keeps message, posts agent_needed and runs once ready", async () => {
+  const brain = createFakeBrain([{ answer: { intent: "answer", reply: "Ready now.", language: "en" } }]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain });
+  try {
+    h.store.putSetting("agentPermission", "on");
+    h.store.putSetting("mainAgent", { agent: "claude-code", model: "sonnet-5.5" });
+    const { chatId } = (await h.call("chats.create", { subject: { kind: "make" } })) as { chatId: string };
+    const text = "Every Friday, collect the invoices from my email into a spreadsheet";
+
+    for (const [state, need] of [
+      ["not_installed", "set_up"],
+      ["needs_login", "sign_in"],
+      ["waiting_login", "sign_in"],
+    ] as const) {
+      h.store.putHarnessState({
+        id: "claude-code",
+        state,
+        stateAt: h.clock.now().toISOString(),
+        billing: "unknown",
+      });
+      const sent = (await h.call("chats.send", { chatId, text })) as {
+        messageId: string;
+        turn: string;
+      };
+      expect(sent.turn).toBe("not_ready");
+      const personMsg = h.store.getMessage(sent.messageId);
+      expect(personMsg).toMatchObject({ role: "person", kind: "text", text });
+      expect(personMsg?.turn).toBeUndefined();
+      expect(h.store.listMessages(chatId).at(-1)?.card).toMatchObject({
+        type: "agent_needed",
+        state: "open",
+        need,
+        agentId: "claude-code",
+        agentName: "Claude Code",
+      });
+      expect(brain.calls).toEqual([]);
+      expect(h.store.listDrafts(chatId)).toEqual([]);
+      expect(
+        ((await h.call("flows.list", {})) as { id: string }[]).filter(
+          (fl) => fl.id !== "local.sample-job-review",
+        ),
+      ).toEqual([]);
+      expect(h.store.listSchedules()).toEqual([]);
+    }
+
+    h.store.putHarnessState({
+      id: "claude-code",
+      state: "ready",
+      stateAt: h.clock.now().toISOString(),
+      billing: "plan",
+    });
+    const sentReady = (await h.call("chats.send", { chatId, text })) as { turn: string };
+    expect(sentReady.turn).toBe("queued");
+    await vi.waitFor(() => expect(brain.calls).toHaveLength(1));
+    await vi.waitFor(() =>
+      expect(h.store.listMessages(chatId).some((m) => m.kind === "reply" && m.text === "Ready now.")).toBe(
+        true,
+      ),
+    );
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-j22-21 permission off refuses make message and stores nothing", async () => {
+  const brain = createFakeBrain([{ answer: { intent: "answer", reply: "never", language: "en" } }]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain });
+  try {
+    h.store.putSetting("agentPermission", "off");
+    h.store.putSetting("mainAgent", { agent: "claude-code", model: "sonnet-5.5" });
+    h.store.putHarnessState({
+      id: "claude-code",
+      state: "ready",
+      stateAt: h.clock.now().toISOString(),
+      billing: "plan",
+    });
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await expect(
+      h.call("chats.send", { chatId, text: "make a new flow to collect invoices" }),
+    ).rejects.toMatchObject({ code: "not_allowed", reason: "permission_off" });
+    expect(h.store.listMessages(chatId)).toEqual([]);
+    expect(brain.calls).toEqual([]);
+    expect(h.store.listDrafts(chatId)).toEqual([]);
+    expect(
+      ((await h.call("flows.list", {})) as { id: string }[]).filter(
+        (fl) => fl.id !== "local.sample-job-review",
+      ),
+    ).toEqual([]);
+    expect(h.store.listSchedules()).toEqual([]);
   } finally {
     await h.close();
   }

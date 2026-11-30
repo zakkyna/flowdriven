@@ -1,6 +1,8 @@
 import { chmodSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, expect, test } from "vitest";
+import { createRunnerService } from "../service/service.ts";
+import { openSqliteStore } from "../sqlite-store.ts";
 import {
   FAKE_CLAUDE_PATH,
   FAKE_HELP,
@@ -115,4 +117,56 @@ test("scan commands run in the given folder", { timeout: 20_000 }, async () => {
     expect.arrayContaining([["--version"], ["--help"], ["auth", "status", "--json"]]),
   );
   for (const call of calls) expect(call.cwd).toBe(realpathSync(h));
+});
+
+test("TC-SR4-12 Claude Code lacking a required flag is too_old and never runs on chats.send", {
+  timeout: 20_000,
+}, async () => {
+  for (const flag of ["--restricted", "--permission-prompts"]) {
+    const h = home();
+    writeFakeScript(h, { help: FAKE_HELP.replace(`${flag}\n`, "") });
+    const store = await openSqliteStore(":memory:");
+    const service = createRunnerService({
+      store,
+      dataDir: h,
+      mode: "demo",
+      env: { HOME: h, PATH: process.env.PATH },
+      claudePath: FAKE_CLAUDE_PATH,
+      agents: { extraDirs: [], claudePath: FAKE_CLAUDE_PATH },
+    });
+    try {
+      await service.start().settled;
+      store.putSetting("agentPermission", "on");
+      const listed = (await service.call("agents.list", {})) as Array<{
+        id: string;
+        state: string;
+        problem?: { code: string };
+      }>;
+      const claude = listed.find((agent) => agent.id === "claude-code");
+      expect(claude?.state).not.toBe("ready");
+      expect(claude?.problem?.code).toBe("too_old");
+
+      const { chatId } = (await service.call("chats.create", {})) as { chatId: string };
+      const sent = (await service.call("chats.send", { chatId, text: "hello" })) as {
+        messageId: string;
+        turn: string;
+      };
+      expect(sent.turn).toBe("not_ready");
+
+      const view = (await service.call("chats.get", { chatId })) as {
+        messages: Array<{ card?: unknown }>;
+      };
+      expect(view.messages.at(-1)?.card).toMatchObject({
+        type: "agent_needed",
+        state: "open",
+        need: "set_up",
+        agentId: "claude-code",
+        agentName: "Claude Code",
+      });
+      expect(readFakeCalls(h).filter((c) => c.kind === "call" && c.args.includes("-p"))).toEqual([]);
+    } finally {
+      service.stop();
+      store.close();
+    }
+  }
 });

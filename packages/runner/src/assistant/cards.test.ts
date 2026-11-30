@@ -1,15 +1,19 @@
 import { dirname } from "node:path";
+import { CardView, MessageView } from "@flowdriven/contracts";
 import { afterEach, expect, test, vi } from "vitest";
 import { createFakeBrain } from "../test-helpers/fake-brain.ts";
 import { createServiceHarness } from "../test-helpers/service-harness.ts";
 import { cleanup, tempPath } from "../test-helpers/tmp.ts";
 import {
+  agentNeededCardMessage,
   answerReplyMessage,
   noSuchFlowMessage,
   nothingWaitingMessage,
+  permissionNeededCardMessage,
   statusMessage,
   turnFailedCardMessage,
 } from "./cards.ts";
+import { agentNeedForState } from "./turn.ts";
 
 afterEach(() => cleanup());
 
@@ -107,4 +111,80 @@ test("cards builders emit Line and store card shapes without contracts imports",
       needsYou: [{ kind: "decision", title: "Approve send", runId: "run-1" }],
     },
   });
+});
+
+test("agentNeededCardMessage, permissionNeededCardMessage and agentNeedForState", () => {
+  const setUpMsg = agentNeededCardMessage({
+    need: "set_up",
+    agentId: "claude-code",
+    agentName: "Claude Code",
+    language: "en",
+  });
+  expect(setUpMsg).toEqual({
+    role: "flowdriven",
+    kind: "card",
+    outside: false,
+    language: "en",
+    card: {
+      type: "agent_needed",
+      state: "open",
+      need: "set_up",
+      agentId: "claude-code",
+      agentName: "Claude Code",
+    },
+  });
+  expect(CardView.safeParse(setUpMsg.card).success).toBe(true);
+
+  const signInMsg = agentNeededCardMessage({
+    need: "sign_in",
+    agentId: "codex",
+    agentName: "Codex",
+    language: "id",
+  });
+  expect(signInMsg).toEqual({
+    role: "flowdriven",
+    kind: "card",
+    outside: false,
+    language: "id",
+    card: {
+      type: "agent_needed",
+      state: "open",
+      need: "sign_in",
+      agentId: "codex",
+      agentName: "Codex",
+    },
+  });
+  expect(CardView.safeParse(signInMsg.card).success).toBe(true);
+
+  const permMsg = permissionNeededCardMessage("en");
+  expect(permMsg).toEqual({
+    role: "flowdriven",
+    kind: "card",
+    outside: false,
+    language: "en",
+    line: { key: "chat.permissionOff" },
+    card: {
+      type: "agent_needed",
+      state: "open",
+      need: "permission",
+    },
+  });
+  expect(
+    MessageView.safeParse({
+      id: "msg-000000000001",
+      seq: 1,
+      at: "2026-11-19T10:00:00.000Z",
+      ...permMsg,
+    }).success,
+  ).toBe(true);
+
+  expect(agentNeedForState("ready")).toBeUndefined();
+  expect(agentNeedForState("ready", "too_old")).toBe("set_up");
+  expect(agentNeedForState("needs_login")).toBe("sign_in");
+  expect(agentNeedForState("waiting_login")).toBe("sign_in");
+  expect(agentNeedForState("not_installed")).toBe("set_up");
+  expect(agentNeedForState("installing")).toBe("set_up");
+  expect(agentNeedForState("too_old")).toBe("set_up");
+  expect(agentNeedForState("unknown")).toBe("set_up");
+  expect(agentNeedForState(undefined)).toBe("set_up");
 });
