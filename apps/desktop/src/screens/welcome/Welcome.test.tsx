@@ -5,6 +5,85 @@ import { renderApp, renderAppBoth } from "../../test/render";
 
 afterEach(cleanup);
 
+test("TC-j01-16 Install it yourself shows the injected command without starting setup", async () => {
+  const { client } = renderApp("#/welcome", { scenario: "first_launch" });
+  fireEvent.click(await screen.findByRole("link", { name: "Install it yourself" }));
+  const dialog = await screen.findByRole("dialog");
+  expect(within(dialog).getByText("npm install -g @anthropic-ai/claude-code")).toBeTruthy();
+  expect(within(dialog).getByText("Open Terminal on your Mac.")).toBeTruthy();
+  expect(client.calls.some((call) => call.operation === "agents.setUp")).toBe(false);
+});
+
+test("TC-j01-17 Scan again uses the rescan result", async () => {
+  const { client } = renderApp("#/welcome", { scenario: "first_launch" });
+  client.state.agents.find((agent) => agent.id === "claude-code")!.state = "ready";
+  const baseCall = client.call.bind(client);
+  client.call = (async (operation, input) => {
+    const result = await baseCall(operation, input);
+    return operation === "agents.rescan" ? { agents: client.state.agents, found: ["claude-code"] } : result;
+  }) as typeof client.call;
+  fireEvent.click(await screen.findByRole("button", { name: "Already installed one? Scan again" }));
+  await waitFor(() =>
+    expect(client.calls.filter((call) => call.operation === "agents.rescan")).toHaveLength(1),
+  );
+  expect(await screen.findByText("Found Claude Code. Choose Set up Claude Code to finish.")).toBeTruthy();
+});
+
+test("TC-j01-22 install failure displays its reason and retries setup", async () => {
+  const { client } = renderApp("#/welcome", { scenario: "first_launch" });
+  client.state.agents.find((agent) => agent.id === "claude-code")!.problem = {
+    code: "install_failed",
+    detail: "npm ERR! network unreachable",
+  };
+  client.emit({ type: "changed", topics: ["agents"] });
+  expect(await screen.findByText("The install did not finish: npm ERR! network unreachable.")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await waitFor(() => expect(client.calls.some((call) => call.operation === "agents.setUp")).toBe(true));
+});
+
+test("TC-j01-24 needs login offers sign in", async () => {
+  const { client } = renderApp("#/welcome", { scenario: "first_launch" });
+  client.state.agents.find((agent) => agent.id === "claude-code")!.state = "needs_login";
+  client.emit({ type: "changed", topics: ["agents"] });
+  const button = await screen.findByRole("button", { name: "Sign in to Claude Code" });
+  expect(
+    within(screen.getByRole("article", { name: "Claude Code" })).getByText("Not signed in"),
+  ).toBeTruthy();
+  fireEvent.click(button);
+  await waitFor(() => expect(client.calls.some((call) => call.operation === "agents.signIn")).toBe(true));
+});
+
+test("TC-j01-26 catalog agent without install command has no setup button", async () => {
+  const { client } = renderApp("#/welcome", { scenario: "first_launch" });
+  const exampleAgent = client.state.agents.find((agent) => agent.id === "claude-code")!;
+  exampleAgent.installCommand = undefined;
+  exampleAgent.canSetUp = false;
+  exampleAgent.name = "Example Agent";
+  client.emit({ type: "changed", topics: ["agents"] });
+  const card = await screen.findByRole("article", { name: "Example Agent" });
+  expect(within(card).queryByRole("button", { name: "Set up Example Agent" })).toBeNull();
+  expect(within(card).getByRole("link", { name: "Install it yourself" })).toBeTruthy();
+});
+
+test("Welcome shows installation and sign-in progress without a card action", async () => {
+  for (const phase of ["installing", "waiting_login"] as const) {
+    const { client } = renderApp("#/welcome", {
+      scenario: "first_launch",
+      setup(runner) {
+        const agent = runner.state.agents.find((item) => item.id === "claude-code");
+        if (!agent) throw new Error("Missing Claude Code fixture");
+        agent.state = phase;
+        agent.setUp = { phase, since: "2026-01-01T00:00:00.000Z" };
+      },
+    });
+    const card = await screen.findByRole("article", { name: "Claude Code" });
+    expect(within(card).getByText(phase === "installing" ? "Installing..." : "Signing in...")).toBeTruthy();
+    expect(within(card).queryByRole("button", { name: "Set up Claude Code" })).toBeNull();
+    expect(client.calls.some((call) => call.operation === "agents.setUp")).toBe(false);
+    cleanup();
+  }
+});
+
 test("TC-j01-03 Welcome shows one card per catalog agent without consent dialog", async () => {
   const { client } = renderApp("#/welcome", { scenario: "first_launch" });
   const claude = await screen.findByRole("article", { name: "Claude Code" });

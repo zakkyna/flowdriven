@@ -1,7 +1,9 @@
+import type { Agent } from "@flowdriven/contracts";
 import { type ReactElement, useState } from "react";
 import { listLanguages } from "../../i18n/languages";
 import { useRunnerAction, useRunnerQuery } from "../../runner/runner-context";
 import { useLanguage } from "../../shell/language";
+import { AgentCard } from "./AgentCard";
 
 export function Welcome(): ReactElement {
   const { language, setLanguage, t } = useLanguage();
@@ -10,6 +12,8 @@ export function Welcome(): ReactElement {
   const action = useRunnerAction();
   const [selectedAgent, setSelectedAgent] = useState<string>();
   const [savingLanguage, setSavingLanguage] = useState(false);
+  const [installAgent, setInstallAgent] = useState<Agent | undefined>();
+  const [scanMessage, setScanMessage] = useState<string>();
   const readyAgents = agents.data?.filter((agent) => agent.state === "ready") ?? [];
   const ready = readyAgents.length > 0 && settings.data?.agentPermission === "on";
 
@@ -32,6 +36,28 @@ export function Welcome(): ReactElement {
     const result = await action("settings.update", { patch: { language: code } });
     setSavingLanguage(false);
     if (!result.ok) setLanguage(language);
+  }
+
+  async function scanAgain(): Promise<void> {
+    const result = await action("agents.rescan", {});
+    if (!result.ok) return;
+    const newlyFound = result.data.found.flatMap((id) => {
+      const agent = result.data.agents.find((item) => item.id === id);
+      return agent ? [agent] : [];
+    });
+    const main = settings.data?.mainAgent;
+    setScanMessage(
+      main
+        ? t("welcome.scanComplete", {
+            n: result.data.agents.filter((a) => a.state !== "not_installed").length,
+          })
+        : newlyFound.length
+          ? t("welcome.agentsFound", {
+              names: newlyFound.map((a) => a.name).join(` ${t("welcome.and")} `),
+              name: newlyFound[0]?.name ?? "",
+            })
+          : t("welcome.nothingNewFound"),
+    );
   }
 
   return (
@@ -71,32 +97,47 @@ export function Welcome(): ReactElement {
           </p>
           <h2>{t("welcome.getStarted")}</h2>
           <p>{t("welcome.permissionExplanation")}</p>
+          {scanMessage && <p role="status">{scanMessage}</p>}
           <div>
             {agents.data?.map((agent) => (
-              <article key={agent.id} aria-label={agent.name}>
-                <h3>{agent.name}</h3>
-                <p>{agent.maker}</p>
-                <p>{t(agent.id === "codex" ? "agents.accountCodex" : "agents.accountClaude")}</p>
-                <p>{t(agent.risk === "gray" ? "agents.riskGray" : "agents.riskOfficial")}</p>
-                <p>{t(`agentState.${agent.state}`)}</p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSelectedAgent(agent.id);
-                    void action("agents.setUp", { agentId: agent.id });
-                  }}
-                >
-                  {t("common.setUpName", { name: agent.name })}
-                </button>
-                {agent.id === "claude-code" && (
-                  <a href="#welcome-install">{t("welcome.installItYourself")}</a>
-                )}
-              </article>
+              <AgentCard
+                key={agent.id}
+                agent={agent}
+                t={t}
+                onSetUp={() => {
+                  setSelectedAgent(agent.id);
+                  void action("agents.setUp", { agentId: agent.id });
+                }}
+                onSignIn={() => void action("agents.signIn", { agentId: agent.id })}
+                onInstall={() => setInstallAgent(agent)}
+              />
             ))}
           </div>
-          <button type="button" onClick={() => {}}>
+          <button type="button" onClick={() => void scanAgain()}>
             {t("welcome.scanAgain")}
           </button>
+          {installAgent && (
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label={t("welcome.installNameYourself", { name: installAgent.name })}
+            >
+              <h2>{t("welcome.installNameYourself", { name: installAgent.name })}</h2>
+              <ol>
+                <li>{t("welcome.openTerminal")}</li>
+                <li>{t("welcome.runThisCommand")}</li>
+                <li>{t("welcome.returnAndScan")}</li>
+              </ol>
+              {installAgent.installCommand && (
+                <pre>
+                  <code>{installAgent.installCommand}</code>
+                </pre>
+              )}
+              <button type="button" onClick={() => setInstallAgent(undefined)}>
+                {t("common.close")}
+              </button>
+            </div>
+          )}
         </>
       )}
     </section>

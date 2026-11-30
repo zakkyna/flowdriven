@@ -1,6 +1,25 @@
 import { operations } from "@flowdriven/contracts";
-import { expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { createFixtureRunnerClient } from "./client";
+
+afterEach(() => vi.useRealTimers());
+
+test("TC-j01 fixture first-launch setup advances through its visible phases", async () => {
+  vi.useFakeTimers();
+  const client = createFixtureRunnerClient({ scenario: "first_launch" });
+  await client.call("agents.setUp", { agentId: "claude-code" });
+  expect(client.state.agents.find((agent) => agent.id === "claude-code")).toMatchObject({
+    state: "installing",
+    setUp: { phase: "installing" },
+  });
+  await vi.advanceTimersByTimeAsync(5);
+  expect(client.state.agents.find((agent) => agent.id === "claude-code")).toMatchObject({
+    state: "waiting_login",
+    setUp: { phase: "waiting_login" },
+  });
+  await vi.advanceTimersByTimeAsync(5);
+  expect(client.state.agents.find((agent) => agent.id === "claude-code")?.state).toBe("ready");
+});
 
 test("TC-IPC-22 fixture reports version 2 and sample mode", async () => {
   const client = createFixtureRunnerClient({ scenario: "story-v2" });

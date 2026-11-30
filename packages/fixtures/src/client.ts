@@ -143,6 +143,20 @@ export function createFixtureRunnerClient(
     "agents.setUp": ({ agentId }) => {
       const agent = find(state.agents, (a) => a.id === agentId);
       state.settings.agentPermission = "on";
+      if (options.scenario === "first_launch" && agent.state === "not_installed") {
+        agent.state = "installing";
+        agent.setUp = { phase: "installing", since: now() };
+        setTimeout(() => {
+          agent.state = "waiting_login";
+          agent.setUp = { phase: "waiting_login", since: now() };
+          for (const listener of listeners) listener({ type: "changed", topics: ["agents"] });
+          setTimeout(() => {
+            agent.state = "ready";
+            delete agent.setUp;
+            for (const listener of listeners) listener({ type: "changed", topics: ["agents"] });
+          }, 5);
+        }, 5);
+      }
       return agent;
     },
     "agents.signIn": ({ agentId }) => {
