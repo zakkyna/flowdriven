@@ -7,61 +7,62 @@ import { RunnerProvider } from "../runner/runner-context";
 import { renderApp, renderAppBoth } from "../test/render";
 import { LanguageProvider, useLanguage } from "./language";
 
-function withNavigatorLanguage<T>(value: string, fn: () => T): T {
+async function withNavigatorLanguage<T>(value: string, fn: () => Promise<T>): Promise<T> {
   const original = Object.getOwnPropertyDescriptor(navigator, "language");
   Object.defineProperty(navigator, "language", { value, configurable: true });
   try {
-    return fn();
+    return await fn();
   } finally {
     if (original) Object.defineProperty(navigator, "language", original);
     else Reflect.deleteProperty(navigator, "language");
   }
 }
 
-function withDocumentLang<T>(initial: string | null, fn: () => T): T {
+async function withDocumentLang<T>(initial: string | null, fn: () => Promise<T>): Promise<T> {
   const original = document.documentElement.getAttribute("lang");
   if (initial === null) document.documentElement.removeAttribute("lang");
   else document.documentElement.lang = initial;
   try {
-    return fn();
+    return await fn();
   } finally {
     if (original === null) document.documentElement.removeAttribute("lang");
     else document.documentElement.lang = original;
   }
 }
 
-test("TC-j30-02 sets document.documentElement.lang to en whatever navigator.language says", () => {
-  withDocumentLang(null, () => {
-    withNavigatorLanguage("id-ID", () => {
+test("TC-j30-02 sets document.documentElement.lang to en whatever navigator.language says", async () => {
+  await withDocumentLang(null, async () => {
+    await withNavigatorLanguage("id-ID", async () => {
       const view = renderApp("#/settings", { scenario: "story-v2" });
+      expect(await screen.findByRole("heading", { level: 1, name: "Settings" })).toBeTruthy();
       expect(document.documentElement.lang).toBe("en");
-      expect(screen.getByRole("heading", { level: 1, name: "Settings" })).toBeTruthy();
       expect(screen.getByRole("link", { name: "Skip to content" })).toBeTruthy();
       view.unmount();
     });
   });
 
-  withDocumentLang("id", () => {
-    withNavigatorLanguage("id-ID", () => {
+  await withDocumentLang("id", async () => {
+    await withNavigatorLanguage("id-ID", async () => {
       const view = renderApp("#/settings", { scenario: "story-v2" });
+      await screen.findByRole("heading", { level: 1, name: "Settings" });
       expect(document.documentElement.lang).toBe("en");
       view.unmount();
     });
   });
 });
 
-test("TC-j30-02 renderApp language option sets document.documentElement.lang and translates app words", () => {
-  withDocumentLang(null, () => {
+test("TC-j30-02 renderApp language option sets document.documentElement.lang and translates app words", async () => {
+  await withDocumentLang(null, async () => {
     const idView = renderApp("#/settings", { scenario: "story-v2", language: "id" });
     expect(document.documentElement.lang).toBe("id");
-    expect(screen.getByRole("heading", { level: 1, name: "Pengaturan" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { level: 1, name: "Pengaturan" })).toBeTruthy();
     expect(screen.getByRole("link", { name: "Lewati ke konten" })).toBeTruthy();
     expect(document.title).toBe("Pengaturan - FlowDriven");
     idView.unmount();
 
     const unknownView = renderApp("#/settings", { scenario: "story-v2", language: "xx" });
     expect(document.documentElement.lang).toBe("en");
-    expect(screen.getByRole("heading", { level: 1, name: "Settings" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { level: 1, name: "Settings" })).toBeTruthy();
     unknownView.unmount();
   });
 });
@@ -87,9 +88,9 @@ function LanguageProbe() {
   return <output data-language={language}>{t("rail.settings")}</output>;
 }
 
-test("TC-j30-02 LanguageProvider, useLanguage, and App default provider resolve English and fallback safely", () => {
-  withDocumentLang(null, () => {
-    withNavigatorLanguage("id-ID", () => {
+test("TC-j30-02 LanguageProvider, useLanguage, and App default provider resolve English and fallback safely", async () => {
+  await withDocumentLang(null, async () => {
+    await withNavigatorLanguage("id-ID", async () => {
       const view = render(
         <LanguageProvider>
           <LanguageProbe />
@@ -120,8 +121,8 @@ test("TC-j30-02 LanguageProvider, useLanguage, and App default provider resolve 
     });
   });
 
-  withDocumentLang("id", () => {
-    withNavigatorLanguage("id-ID", () => {
+  await withDocumentLang("id", async () => {
+    await withNavigatorLanguage("id-ID", async () => {
       const originalHash = window.location.hash;
       try {
         window.location.hash = "#/settings";
@@ -134,8 +135,8 @@ test("TC-j30-02 LanguageProvider, useLanguage, and App default provider resolve 
             <App />
           </RunnerProvider>,
         );
+        expect(await screen.findByRole("heading", { level: 1, name: "Settings" })).toBeTruthy();
         expect(document.documentElement.lang).toBe("en");
-        expect(screen.getByRole("heading", { level: 1, name: "Settings" })).toBeTruthy();
         view.unmount();
       } finally {
         window.location.hash = originalHash;

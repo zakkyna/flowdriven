@@ -6,6 +6,16 @@ export default {
   name: "Bahasa Indonesia",
   words: {
     notice: noticeWords.id,
+    startup: {
+      mismatch: "FlowDriven perlu diperbarui: aplikasi dan mesinnya tidak cocok.",
+      locked: "FlowDriven sudah terbuka di tempat lain.",
+      newer: "Data ini dibuat oleh FlowDriven yang lebih baru. Perbarui FlowDriven untuk membukanya.",
+      backup: "FlowDriven tidak dapat mencadangkan datanya, jadi tidak ada yang diubah.",
+      migration:
+        "FlowDriven tidak dapat memperbarui datanya. Tidak ada yang diubah, dan salinannya ada di folder cadangan.",
+      restart: "Mesin berhenti dan tidak dapat dimulai ulang. Mulai ulang FlowDriven.",
+      quit: "Keluar",
+    },
     hold: {
       tooLarge: "Panggilan ini terlalu besar untuk ditampilkan agar Anda setujui.",
       tooMany: "Terlalu banyak panggilan menunggu persetujuan Anda.",

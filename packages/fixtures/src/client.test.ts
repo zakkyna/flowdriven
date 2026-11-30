@@ -538,3 +538,21 @@ test("fixture client supports initial permission and failSettingsUpdate options"
   });
   expect((await failing.call("settings.get", {})).busyFallback).toBe(false);
 });
+
+test("TC-j01-01 first launch fixture has empty work and unconfigured agents", async () => {
+  const client = createFixtureRunnerClient({ scenario: "first_launch" });
+  expect(await client.call("settings.get", {})).toMatchObject({
+    agentPermission: "unset",
+    mainAgent: null,
+    language: "en",
+  });
+  expect(await client.call("chats.list", {})).toEqual([]);
+  expect(await client.call("flows.list", {})).toEqual([]);
+  expect(await client.call("runs.list", {})).toEqual([]);
+  const agents = await client.call("agents.list", {});
+  expect(operations["agents.list"].output.safeParse(agents).success).toBe(true);
+  expect(agents.map(({ id, state, installCommand }) => ({ id, state, installCommand }))).toEqual([
+    { id: "claude-code", state: "not_installed", installCommand: "npm install -g @anthropic-ai/claude-code" },
+    { id: "codex", state: "not_installed", installCommand: "npm install -g @openai/codex" },
+  ]);
+});

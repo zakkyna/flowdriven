@@ -35,3 +35,9 @@ export function windowApi(): WindowApi | undefined {
     ? (api as WindowApi)
     : undefined;
 }
+
+export function quit(): void {
+  const api = (window as Window & { flowdrivenShell?: { window?: { quit?: () => unknown } } }).flowdrivenShell
+    ?.window;
+  void api?.quit?.();
+}

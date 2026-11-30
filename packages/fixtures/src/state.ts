@@ -1,17 +1,30 @@
 import type { AuditRecord } from "@flowdriven/contracts";
 import { buildStoryV2, STORY_V2_NOW } from "./story-v2";
 
-export type Scenario = "story-v2" | "empty";
+export type Scenario = "story-v2" | "empty" | "first_launch";
 export const FIXTURE_NOW = STORY_V2_NOW;
 export function buildState(scenario: Scenario = "story-v2") {
   const story = buildStoryV2();
-  if (scenario === "empty") {
+  if (scenario === "empty" || scenario === "first_launch") {
     story.flows = [];
     story.chats = [];
     story.runs = [];
     story.runSummaries = [];
     story.decisions = [];
     story.rules = [];
+  }
+  if (scenario === "first_launch") {
+    story.settings.agentPermission = "unset";
+    story.settings.mainAgent = null;
+    story.settings.language = "en";
+    story.agents = story.agents.map((agent) => ({
+      ...agent,
+      state: "not_installed",
+      installCommand:
+        agent.id === "claude-code"
+          ? "npm install -g @anthropic-ai/claude-code"
+          : "npm install -g @openai/codex",
+    }));
   }
   return {
     ...story,

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 export type Route =
+  | { screen: "start" }
   | { screen: "chat"; chatId?: string }
   | { screen: "flows" }
   | { screen: "flow"; flowId: string }
@@ -17,7 +18,7 @@ export type Route =
   | { screen: "settings" }
   | { screen: "not_found"; hash: string };
 export function parseRoute(hash: string): Route {
-  if (hash === "" || hash === "#/") return { screen: "builder" };
+  if (hash === "" || hash === "#/") return { screen: "start" };
   if (!hash.startsWith("#/")) return { screen: "not_found", hash };
   try {
     const parts = hash.slice(2).split("/").map(decodeURIComponent);
@@ -54,6 +55,8 @@ export function parseRoute(hash: string): Route {
 }
 export function routeToHash(route: Route): string {
   switch (route.screen) {
+    case "start":
+      return "#/";
     case "not_found":
       return route.hash;
     case "chat":

@@ -10,7 +10,7 @@ function oldRouteLinks(): string[] {
     .filter((href) => oldHashPattern.test(href));
 }
 
-test("TC-UI-30 renders the nine new routes with placeholders, no old-route links, and no redirects", () => {
+test("TC-UI-30 renders the nine new routes with placeholders, no old-route links, and TC-j01-02 redirects bare chat", async () => {
   const cases: [string, string][] = [
     ["#/chat", "Chats"],
     ["#/chat/chat-1", "Chats"],
@@ -24,8 +24,13 @@ test("TC-UI-30 renders the nine new routes with placeholders, no old-route links
   ];
   for (const [hash, title] of cases) {
     const view = renderApp(hash);
-    expect(window.location.hash, hash).toBe(hash);
-    const heading = screen.getByRole("heading", { level: 1, name: title });
+    const heading = await screen.findByRole("heading", { level: 1, name: title });
+    if (hash === "#/chat") {
+      const newest = [...view.client.state.chats].sort((a, b) =>
+        b.chat.updatedAt.localeCompare(a.chat.updatedAt),
+      )[0];
+      expect(window.location.hash).toBe(`#/chat/${newest?.chat.id}`);
+    } else expect(window.location.hash, hash).toBe(hash);
     expect(heading.getAttribute("tabindex"), hash).toBe("-1");
     expect(document.activeElement, hash).toBe(heading);
     expect(document.title, hash).toBe(`${title} - FlowDriven`);
@@ -37,10 +42,10 @@ test("TC-UI-30 renders the nine new routes with placeholders, no old-route links
   }
 });
 
-test("TC-UI-30 renders the not-found page for unknown hashes with no old-route link and no redirect", () => {
+test("TC-UI-30 renders the not-found page for unknown hashes with no old-route link and no redirect", async () => {
   renderApp("#/nowhere");
   expect(window.location.hash).toBe("#/nowhere");
-  const heading = screen.getByRole("heading", { level: 1, name: "Page not found" });
+  const heading = await screen.findByRole("heading", { level: 1, name: "Page not found" });
   expect(heading.getAttribute("tabindex")).toBe("-1");
   expect(document.activeElement).toBe(heading);
   expect(document.title).toBe("Page not found - FlowDriven");
@@ -48,9 +53,9 @@ test("TC-UI-30 renders the not-found page for unknown hashes with no old-route l
   expect(oldRouteLinks()).toEqual([]);
 });
 
-test("skip link is first, targets main without an extra landmark, and route changes move heading focus", () => {
+test("skip link is first, targets main without an extra landmark, and route changes move heading focus", async () => {
   renderApp("#/flows");
-  const skip = screen.getByRole("link", { name: "Skip to content" });
+  const skip = await screen.findByRole("link", { name: "Skip to content" });
   expect(document.querySelector("a")).toBe(skip);
   expect(skip.getAttribute("href")).toBe("#main-content");
   const main = screen.getByRole("main");
@@ -71,7 +76,7 @@ test("skip link is first, targets main without an extra landmark, and route chan
   expect(document.title).toBe("Activity - FlowDriven");
 });
 
-test("TC-UI-30 renders LegacyApp under the legacy provider for old routes, empty hash, and root hash without redirecting", async () => {
+test("TC-UI-30 renders LegacyApp under the legacy provider for old routes and TC-j01-02 redirects empty and root hashes", async () => {
   const legacyHashes = [
     "",
     "#/",
@@ -83,8 +88,15 @@ test("TC-UI-30 renders LegacyApp under the legacy provider for old routes, empty
   ];
   for (const hash of legacyHashes) {
     const view = renderApp(hash);
+    if (hash === "" || hash === "#/") {
+      expect(await screen.findByRole("heading", { level: 1, name: "Chats" })).toBeTruthy();
+      expect(window.location.hash).toMatch(/^#\/chat\//);
+      expect(screen.queryByRole("navigation", { name: "Main" })).toBeNull();
+      view.unmount();
+      continue;
+    }
     expect(window.location.hash, hash).toBe(hash);
-    const nav = screen.getByRole("navigation", { name: "Main" });
+    const nav = await screen.findByRole("navigation", { name: "Main" });
     expect(nav, hash).toBeTruthy();
     if (hash === "#/runs") {
       expect(await within(nav).findByRole("link", { name: "Inbox, 5 waiting" })).toBeTruthy();

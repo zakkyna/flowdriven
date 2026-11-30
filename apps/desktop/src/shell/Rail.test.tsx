@@ -2,18 +2,18 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { type MorePreferenceStorage, renderApp, renderAppBoth, type SecondaryNavItem } from "../test/render";
 
-function withNavigatorLanguage<T>(value: string, fn: () => T): T {
+async function withNavigatorLanguage<T>(value: string, fn: () => Promise<T>): Promise<T> {
   const original = Object.getOwnPropertyDescriptor(navigator, "language");
   Object.defineProperty(navigator, "language", { value, configurable: true });
   try {
-    return fn();
+    return await fn();
   } finally {
     if (original) Object.defineProperty(navigator, "language", original);
     else Reflect.deleteProperty(navigator, "language");
   }
 }
 
-function withMatchMedia(matcher: (query: string) => boolean, fn: () => void): void {
+async function withMatchMedia(matcher: (query: string) => boolean, fn: () => Promise<void>): Promise<void> {
   const original = window.matchMedia;
   Object.defineProperty(window, "matchMedia", {
     configurable: true,
@@ -29,7 +29,7 @@ function withMatchMedia(matcher: (query: string) => boolean, fn: () => void): vo
     }),
   });
   try {
-    fn();
+    await fn();
   } finally {
     Object.defineProperty(window, "matchMedia", { configurable: true, value: original });
   }
@@ -53,9 +53,9 @@ afterEach(() => {
   window.localStorage.clear();
 });
 
-test("TC-UI-23 lists the V1 menu in order and marks the current page", () => {
+test("TC-UI-23 lists the V1 menu in order and marks the current page", async () => {
   const first = renderApp("#/flows", { scenario: "story-v2" });
-  const nav1 = screen.getByRole("navigation", { name: "Main menu" });
+  const nav1 = await screen.findByRole("navigation", { name: "Main menu" });
   const items1 = Array.from(nav1.querySelectorAll<HTMLElement>('[data-rail-item="true"]'));
   expect(items1.map((el) => el.textContent?.trim())).toEqual([
     "New chat",
@@ -75,7 +75,7 @@ test("TC-UI-23 lists the V1 menu in order and marks the current page", () => {
   first.unmount();
 
   renderApp("#/settings", { scenario: "story-v2" });
-  const nav2 = screen.getByRole("navigation", { name: "Main menu" });
+  const nav2 = await screen.findByRole("navigation", { name: "Main menu" });
   const current2 = nav2.querySelectorAll('[aria-current="page"]');
   expect(current2).toHaveLength(1);
   expect(current2[0]?.textContent?.trim()).toBe("Settings");
@@ -88,7 +88,7 @@ test("TC-UI-24 shows the Activity count from decisions plus waiting questions an
       client.state.decisions = [];
     },
   });
-  const nav0 = screen.getByRole("navigation", { name: "Main menu" });
+  const nav0 = await screen.findByRole("navigation", { name: "Main menu" });
   await waitFor(() => {
     const link = within(nav0).getByRole("link", { name: "Activity" });
     expect(link.textContent?.trim()).toBe("Activity");
@@ -96,7 +96,7 @@ test("TC-UI-24 shows the Activity count from decisions plus waiting questions an
   zero.unmount();
 
   const one = renderApp("#/flows", { scenario: "story-v2" });
-  const nav1 = screen.getByRole("navigation", { name: "Main menu" });
+  const nav1 = await screen.findByRole("navigation", { name: "Main menu" });
   const activity1 = await within(nav1).findByRole("link", { name: "Activity 1" });
   expect(activity1.textContent).toContain("1");
   one.unmount();
@@ -146,7 +146,7 @@ test("TC-UI-24 shows the Activity count from decisions plus waiting questions an
       });
     },
   });
-  const nav12 = screen.getByRole("navigation", { name: "Main menu" });
+  const nav12 = await screen.findByRole("navigation", { name: "Main menu" });
   const activity12 = await within(nav12).findByRole("link", { name: "Activity 12" });
   expect(activity12.textContent).toContain("12");
 
@@ -161,7 +161,7 @@ test("TC-UI-24 shows the Activity count from decisions plus waiting questions an
 
 test("TC-UI-27 New chat calls chats.create {} once and routes to the returned chatId", async () => {
   const reusedView = renderApp("#/flows", { scenario: "story-v2" });
-  const navReused = screen.getByRole("navigation", { name: "Main menu" });
+  const navReused = await screen.findByRole("navigation", { name: "Main menu" });
   fireEvent.click(within(navReused).getByRole("button", { name: "New chat" }));
   await waitFor(() => expect(window.location.hash).toBe("#/chat/c-empty"));
   expect(reusedView.client.calls.filter((call) => call.operation === "chats.create")).toEqual([
@@ -175,7 +175,7 @@ test("TC-UI-27 New chat calls chats.create {} once and routes to the returned ch
       client.state.chats = client.state.chats.filter((entry) => entry.messages.length > 0);
     },
   });
-  const navCreated = screen.getByRole("navigation", { name: "Main menu" });
+  const navCreated = await screen.findByRole("navigation", { name: "Main menu" });
   fireEvent.click(within(navCreated).getByRole("button", { name: "New chat" }));
   await waitFor(() => expect(window.location.hash).toBe("#/chat/chat-fixture-1"));
   expect(createdView.client.calls.filter((call) => call.operation === "chats.create")).toEqual([
@@ -183,9 +183,9 @@ test("TC-UI-27 New chat calls chats.create {} once and routes to the returned ch
   ]);
 });
 
-test("TC-UI-30 no rail item leads to an old route", () => {
+test("TC-UI-30 no rail item leads to an old route", async () => {
   renderApp("#/flows", { scenario: "story-v2" });
-  const nav = screen.getByRole("navigation", { name: "Main menu" });
+  const nav = await screen.findByRole("navigation", { name: "Main menu" });
   const oldPattern = /^#\/(builder|inbox|runs|readiness|harnesses)(\/|$)/;
   const links = within(nav).getAllByRole("link");
   for (const link of links) {
@@ -197,11 +197,11 @@ test("TC-UI-30 no rail item leads to an old route", () => {
   }
 });
 
-test("TC-j30-02 renders the six rail words in English regardless of navigator.language", () => {
-  withNavigatorLanguage("id-ID", () => {
+test("TC-j30-02 renders the six rail words in English regardless of navigator.language", async () => {
+  await withNavigatorLanguage("id-ID", async () => {
     const enView = renderApp("#/settings", { scenario: "story-v2" });
     expect(document.documentElement.lang).toBe("en");
-    const nav = screen.getByRole("navigation", { name: "Main menu" });
+    const nav = await screen.findByRole("navigation", { name: "Main menu" });
     expect(within(nav).getByRole("button", { name: "New chat" })).toBeTruthy();
     expect(within(nav).getByRole("button", { name: "Search" })).toBeTruthy();
     expect(within(nav).getByRole("link", { name: "Flows" })).toBeTruthy();
@@ -233,7 +233,7 @@ test("TC-UI-32 More preserves navigation, order, focus, attention, preference, a
     { id: "skills", href: "#/skills" },
   ];
 
-  await renderAppBoth("#/flows", { scenario: "story-v2" }, ({ language, unmount }) => {
+  await renderAppBoth("#/flows", { scenario: "story-v2" }, async ({ language, unmount }) => {
     const storage = memoryStorage();
     unmount();
 
@@ -268,7 +268,7 @@ test("TC-UI-32 More preserves navigation, order, focus, attention, preference, a
       secondaryItems: laterItems,
       moreStorage: storage,
     });
-    const nav1 = screen.getByRole("navigation", { name: labels.nav });
+    const nav1 = await screen.findByRole("navigation", { name: labels.nav });
     const moreBtn1 = within(nav1).getByRole("button", { name: new RegExp(labels.showMore) });
     expect(moreBtn1.getAttribute("aria-expanded")).toBe("false");
     const controlsId = moreBtn1.getAttribute("aria-controls");
@@ -322,7 +322,7 @@ test("TC-UI-32 More preserves navigation, order, focus, attention, preference, a
       secondaryItems: laterItems,
       moreStorage: storage,
     });
-    const nav2 = screen.getByRole("navigation", { name: labels.nav });
+    const nav2 = await screen.findByRole("navigation", { name: labels.nav });
     const moreBtn2 = within(nav2).getByRole("button", { name: new RegExp(labels.showLess) });
     expect(moreBtn2.getAttribute("aria-expanded")).toBe("true");
     moreBtn2.focus();
@@ -346,24 +346,24 @@ test("TC-UI-32 More preserves navigation, order, focus, attention, preference, a
       secondaryItems: laterItems,
       moreStorage: brokenStorage,
     });
-    const nav3 = screen.getByRole("navigation", { name: labels.nav });
+    const nav3 = await screen.findByRole("navigation", { name: labels.nav });
     const moreBtn3 = within(nav3).getByRole("button", { name: new RegExp(labels.showMore) });
     expect(moreBtn3.getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(moreBtn3);
     expect(moreBtn3.getAttribute("aria-expanded")).toBe("true");
     view3.unmount();
 
-    withMatchMedia(
+    await withMatchMedia(
       (query) => query.includes("767px"),
-      () => {
+      async () => {
         const narrowView = renderApp("#/flows", {
           scenario: "story-v2",
           language,
           secondaryItems: laterItems,
           moreStorage: memoryStorage(),
         });
-        fireEvent.click(screen.getByRole("button", { name: labels.menu }));
-        const drawerNav = screen.getByRole("navigation", { name: labels.nav });
+        fireEvent.click(await screen.findByRole("button", { name: labels.menu }));
+        const drawerNav = await screen.findByRole("navigation", { name: labels.nav });
         const drawerMore = within(drawerNav).getByRole("button", { name: new RegExp(labels.showMore) });
         expect(drawerMore.getAttribute("aria-expanded")).toBe("false");
         expect(drawerMore.textContent).toContain(labels.needsYou);

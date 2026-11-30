@@ -28,7 +28,7 @@ vi.mock("electron", () => ({
 
 import { createAppearance } from "./appearance";
 import { type MainAppLike, startMain } from "./main";
-import type { FrameLike } from "./runner-ipc";
+import { type FrameLike, RUNNER_CALL_CHANNEL, registerRunnerIpc } from "./runner-ipc";
 import { fakeFs, fakeNativeTheme, fakeWindow } from "./test-helpers/fakes";
 import { WINDOW_CHANNELS } from "./window-api";
 import { windowBackground } from "./window-colors";
@@ -244,4 +244,56 @@ test("TC-ELE-26 startMain registers the four window API channels once, not per w
   const ownFrame: FrameLike = { url: "app://flowdriven/index.html", parent: null };
   expect(await quitHandler({ senderFrame: ownFrame })).toEqual({ ok: true, result: {} });
   expect(quit).toHaveBeenCalledOnce();
+});
+
+test("TC-ELE-17 main starts the link without extra runner calls across window lifecycle", async () => {
+  const { app, listeners } = createFakeApp();
+  const windows: ReturnType<typeof fakeWindow>[] = [];
+  const calls: string[] = [];
+  const handlers = new Map<string, (event: { senderFrame: FrameLike }, ...args: unknown[]) => unknown>();
+  const ipc = {
+    handle: (
+      channel: string,
+      listener: (event: { senderFrame: FrameLike }, ...args: unknown[]) => unknown,
+    ) => {
+      handlers.set(channel, listener);
+    },
+  };
+  await startMain({
+    app,
+    BrowserWindow: { getAllWindows: () => windows },
+    nativeTheme: fakeNativeTheme(),
+    appearance: createAppearance({ fs: fakeFs(), nativeTheme: fakeNativeTheme(), userDataDir: "U" }),
+    createWindow: () => {
+      const win = fakeWindow();
+      windows.push(win);
+      return win;
+    },
+    startBridge: () => {
+      calls.push("runner.info");
+      registerRunnerIpc({
+        ipc,
+        link: {
+          call: async (method, input) => {
+            calls.push(method);
+            return input;
+          },
+        },
+      });
+      return { stop: async () => {} };
+    },
+    platform: "darwin",
+  });
+  windows.length = 0;
+  listeners.activate[0]?.();
+  expect(calls).toEqual(["runner.info"]);
+  const relay = handlers.get(RUNNER_CALL_CHANNEL);
+  if (!relay) throw new Error("Missing runner handler");
+  const input = {};
+  expect(
+    await relay({ senderFrame: { url: "app://flowdriven/index.html", parent: null } }, "settings.get", input),
+  ).toEqual({ ok: true, result: input });
+  expect(calls).toEqual(["runner.info", "settings.get"]);
+  listeners["before-quit"][0]?.({ preventDefault() {} });
+  expect(calls).toEqual(["runner.info", "settings.get"]);
 });

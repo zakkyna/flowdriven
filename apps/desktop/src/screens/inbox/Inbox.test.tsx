@@ -1,11 +1,13 @@
 import { readFileSync } from "node:fs";
 import { Approval } from "@flowdriven/contracts/v1";
+import { createFixtureRunnerClient as createV2FixtureRunnerClient } from "@flowdriven/fixtures";
 import { createFixtureRunnerClient } from "@flowdriven/fixtures/v1";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, test, vi } from "vitest";
 import { App } from "../../App";
 import { readyState, renderApp } from "../../legacy/render-legacy";
 import { RunnerProvider } from "../../legacy/runner-context";
+import { RunnerProvider as V2RunnerProvider } from "../../runner/runner-context";
 import { PayloadView } from "./PayloadView";
 
 const css = readFileSync("apps/desktop/src/screens/inbox/Inbox.module.css", "utf8");
@@ -296,9 +298,11 @@ test.each(["approve", "edit", "reject"] as const)(
     );
     const spy = vi.spyOn(client, "call");
     render(
-      <RunnerProvider client={client}>
-        <App />
-      </RunnerProvider>,
+      <V2RunnerProvider client={createV2FixtureRunnerClient()}>
+        <RunnerProvider client={client}>
+          <App />
+        </RunnerProvider>
+      </V2RunnerProvider>,
     );
     await screen.findByRole("button", { name: "Approve" });
     if (decision === "edit") {

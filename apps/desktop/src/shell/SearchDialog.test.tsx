@@ -158,6 +158,7 @@ test("TC-UI-31 draws outside snippets with SafeText, keeps titles plain text, sk
     },
   });
 
+  await screen.findByRole("navigation", { name: "Main menu" });
   fireEvent.keyDown(document, { key: "k", metaKey: true });
   const dialog = screen.getByRole("dialog", { name: "Search" });
   const input = within(dialog).getByRole("combobox", { name: "Search chats and flows" });
@@ -191,7 +192,7 @@ test("TC-UI-31 draws outside snippets with SafeText, keeps titles plain text, sk
     (query) => query.includes("767px"),
     async () => {
       renderApp("#/chat", { scenario: "story-v2" });
-      const menuButton = screen.getByRole("button", { name: "Menu" });
+      const menuButton = await screen.findByRole("button", { name: "Menu" });
       fireEvent.click(menuButton);
       const drawer = screen.getByRole("dialog", { name: "Menu" });
       fireEvent.click(within(drawer).getByRole("button", { name: "Search" }));

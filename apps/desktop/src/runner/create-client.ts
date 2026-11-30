@@ -6,7 +6,7 @@ import { IpcRunnerClient } from "./ipc-client";
 
 export function scenarioFromSearch(search: string): Scenario {
   const value = new URLSearchParams(search).get("scenario");
-  return value === "empty" ? "empty" : "story-v2";
+  return value === "empty" || value === "first_launch" ? value : "story-v2";
 }
 
 export function createRunnerClient(search?: string): RunnerClient {

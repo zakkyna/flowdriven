@@ -6,6 +6,16 @@ const en = {
   name: "English",
   words: {
     notice: noticeWords.en,
+    startup: {
+      mismatch: "FlowDriven needs an update: the app and its engine do not match.",
+      locked: "FlowDriven is already open somewhere else.",
+      newer: "This data was made by a newer FlowDriven. Update FlowDriven to open it.",
+      backup: "FlowDriven could not back up its data, so it changed nothing.",
+      migration:
+        "FlowDriven could not update its data. Nothing was changed, and a copy is in the backups folder.",
+      restart: "The engine stopped and cannot be restarted. Restart FlowDriven.",
+      quit: "Quit",
+    },
     hold: {
       tooLarge: "This call is too large to show for your approval.",
       tooMany: "Too many calls are waiting for your approval.",

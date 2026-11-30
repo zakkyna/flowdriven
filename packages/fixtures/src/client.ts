@@ -68,9 +68,15 @@ export function createFixtureRunnerClient(
     languages?: readonly string[];
     permission?: "on" | "off" | "unset";
     failSettingsUpdate?: boolean;
+    contractVersion?: number;
+    infoError?: import("@flowdriven/contracts").ErrorReason;
+    settings?: Partial<FixtureStateV2["settings"]>;
+    agents?: FixtureStateV2["agents"];
   } = {},
 ): FixtureRunnerClient {
   const state = buildState(options.scenario);
+  if (options.settings) Object.assign(state.settings, options.settings);
+  if (options.agents) state.agents = structuredClone(options.agents);
   if (options.permission !== undefined) state.settings.agentPermission = options.permission;
   const allowedLanguages = options.languages ?? ["en", "id"];
   const calls: FixtureRunnerClient["calls"] = [];
@@ -807,12 +813,16 @@ export function createFixtureRunnerClient(
       });
       return { chatId: result.chatId };
     },
-    "runner.info": () => ({
-      contractVersion: CONTRACT_VERSION,
-      appVersion: "0.1.0",
-      storeVersion: 7,
-      mode: "sample",
-    }),
+    "runner.info": () => {
+      if (options.infoError)
+        throw new RunnerError("unavailable", "Engine unavailable.", { reason: options.infoError });
+      return {
+        contractVersion: options.contractVersion ?? CONTRACT_VERSION,
+        appVersion: "0.1.0",
+        storeVersion: 7,
+        mode: "sample",
+      };
+    },
     "settings.get": () => state.settings,
     "settings.update": ({ patch }) => {
       if (options.failSettingsUpdate) throw new RunnerError("unavailable", "Could not save.");

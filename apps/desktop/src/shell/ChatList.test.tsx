@@ -63,7 +63,7 @@ test("TC-j20-03 groups chats into Today, Yesterday, and Earlier in the person's 
       client.state.chats = makeChats();
     },
   });
-  const navBkk = screen.getByRole("navigation", { name: "Main menu" });
+  const navBkk = await screen.findByRole("navigation", { name: "Main menu" });
   const scrollerBkk = navBkk.querySelector<HTMLElement>('[data-scroll="chats"]');
   expect(scrollerBkk).toBeTruthy();
   if (!scrollerBkk) throw new Error("Missing chat scroller");
@@ -112,7 +112,7 @@ test("TC-j20-03 groups chats into Today, Yesterday, and Earlier in the person's 
       ];
     },
   });
-  const navUtc = screen.getByRole("navigation", { name: "Main menu" });
+  const navUtc = await screen.findByRole("navigation", { name: "Main menu" });
   const scrollerUtc = navUtc.querySelector<HTMLElement>('[data-scroll="chats"]');
   if (!scrollerUtc) throw new Error("Missing UTC chat scroller");
   await within(scrollerUtc).findByText("Today");
@@ -160,7 +160,7 @@ test("TC-UI-25 only the chat list scrolls, every chat is listed, and empty group
     },
   });
 
-  const nav = screen.getByRole("navigation", { name: "Main menu" });
+  const nav = await screen.findByRole("navigation", { name: "Main menu" });
   const scrollables = nav.querySelectorAll<HTMLElement>('[data-scroll="chats"]');
   expect(scrollables).toHaveLength(1);
   const scroller = scrollables[0];
@@ -192,7 +192,7 @@ test("TC-UI-26 marks the open chat as current and renders a long HTML-like title
     },
   });
 
-  const nav = screen.getByRole("navigation", { name: "Main menu" });
+  const nav = await screen.findByRole("navigation", { name: "Main menu" });
   const link = await within(nav).findByRole("link", { name: fullTitle });
   expect(link.getAttribute("href")).toBe("#/chat/c-outside");
   expect(link.getAttribute("aria-current")).toBe("page");

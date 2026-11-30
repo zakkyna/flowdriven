@@ -1,5 +1,5 @@
 import { createFixtureRunnerClient, type FixtureRunnerClient, type Scenario } from "@flowdriven/fixtures";
-import { cleanup, type RenderResult, render } from "@testing-library/react";
+import { cleanup, type RenderResult, render, waitFor } from "@testing-library/react";
 import { App } from "../App";
 import { languages } from "../i18n/languages";
 import { RunnerProvider } from "../runner/runner-context";
@@ -16,6 +16,11 @@ export type MorePreferenceStorage = Pick<Storage, "getItem" | "setItem">;
 
 export type RenderAppOptions = {
   scenario?: Scenario;
+  contractVersion?: number;
+  infoError?: import("@flowdriven/contracts").ErrorReason;
+  settings?: Partial<FixtureRunnerClient["state"]["settings"]>;
+  agents?: FixtureRunnerClient["state"]["agents"];
+  quit?: () => void;
   language?: string;
   permission?: "on" | "off" | "unset";
   failSettingsUpdate?: boolean;
@@ -31,8 +36,13 @@ export function renderApp(
   options?: RenderAppOptions,
 ): RenderResult & { client: FixtureRunnerClient } {
   window.location.hash = hash;
+  if (options?.quit) Object.assign(window, { flowdrivenShell: { window: { quit: options.quit } } });
   const client = createFixtureRunnerClient({
     scenario: options?.scenario,
+    contractVersion: options?.contractVersion,
+    infoError: options?.infoError,
+    settings: options?.settings,
+    agents: options?.agents,
     languages: languages.map((language) => language.code),
     permission: options?.permission,
     failSettingsUpdate: options?.failSettingsUpdate,
@@ -41,14 +51,23 @@ export function renderApp(
   return {
     ...render(
       <RunnerProvider client={client}>
-        <LanguageProvider language={options?.language}>
+        {options?.language ? (
+          <LanguageProvider language={options.language}>
+            <App
+              now={options?.now}
+              zone={options?.zone}
+              secondaryItems={options?.secondaryItems}
+              moreStorage={options?.moreStorage}
+            />
+          </LanguageProvider>
+        ) : (
           <App
             now={options?.now}
             zone={options?.zone}
             secondaryItems={options?.secondaryItems}
             moreStorage={options?.moreStorage}
           />
-        </LanguageProvider>
+        )}
       </RunnerProvider>,
     ),
     client,
@@ -144,7 +163,11 @@ export async function renderAppBoth(
     for (const { code: language } of languages) {
       document.documentElement.lang = language;
       try {
-        await body({ language, ...renderApp(hash, { ...options, language }) });
+        const result = renderApp(hash, { ...options, language });
+        await waitFor(() => {
+          if (!result.container.querySelector("[data-screen]")) throw new Error("Screen not ready");
+        });
+        await body({ language, ...result });
       } catch (error) {
         throw new Error(`${language}: ${error instanceof Error ? error.message : String(error)}`, {
           cause: error,

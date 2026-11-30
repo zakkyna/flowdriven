@@ -13,8 +13,8 @@ test("#/builder/new is the new-flow state and round-trips", () => {
 });
 
 test("parses every screen", () => {
-  expect(parseRoute("")).toEqual({ screen: "builder" });
-  expect(parseRoute("#/")).toEqual({ screen: "builder" });
+  expect(parseRoute("")).toEqual({ screen: "start" });
+  expect(parseRoute("#/")).toEqual({ screen: "start" });
   expect(parseRoute("#/builder/dev.example.figma-to-flutter")).toEqual({
     screen: "builder",
     flowId: "dev.example.figma-to-flutter",

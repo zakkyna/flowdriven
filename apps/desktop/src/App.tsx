@@ -7,6 +7,8 @@ import {
   useHasRunnerProvider as useHasLegacyRunnerProvider,
 } from "./legacy/runner-context";
 import { type Route, routeToHash, useRoute } from "./nav/route";
+import { StartRoute } from "./nav/start-route";
+import { VersionGate } from "./runner/version-gate";
 import { Settings } from "./screens/settings/Settings";
 import { COMPACT_QUERY, Drawer, NARROW_QUERY, useMediaQuery } from "./shell/Drawer";
 import { LanguageProvider, useHasLanguageProvider, useLanguage } from "./shell/language";
@@ -180,10 +182,20 @@ export function App(props: AppProps = {}): ReactElement {
   const hasLanguageProvider = useHasLanguageProvider();
   if (!hasLanguageProvider) {
     return (
-      <LanguageProvider>
-        <AppContent {...props} />
-      </LanguageProvider>
+      <VersionGate>
+        <LanguageProvider>
+          <StartRoute>
+            <AppContent {...props} />
+          </StartRoute>
+        </LanguageProvider>
+      </VersionGate>
     );
   }
-  return <AppContent {...props} />;
+  return (
+    <VersionGate>
+      <StartRoute>
+        <AppContent {...props} />
+      </StartRoute>
+    </VersionGate>
+  );
 }
