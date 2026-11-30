@@ -225,3 +225,21 @@ function clientAgent(id: string, name: string, state: "ready", model: string, mo
     capability: { tier: "label_only" as const, accountTools: false },
   };
 }
+
+test("TC-j01-01 Welcome reads agents once after becoming ready", async () => {
+  const { client } = renderApp("#/welcome", { scenario: "first_launch" });
+  await screen.findByRole("article", { name: "Claude Code" });
+  expect(client.calls.filter((call) => call.operation === "agents.list")).toHaveLength(1);
+});
+
+test("TC-j01-16 manual install dialog closes on Escape and restores focus", async () => {
+  renderApp("#/welcome", { scenario: "first_launch" });
+  const trigger = await screen.findByRole("link", { name: "Install it yourself" });
+  trigger.focus();
+  fireEvent.click(trigger);
+  const dialog = screen.getByRole("dialog");
+  expect(dialog.contains(document.activeElement)).toBe(true);
+  fireEvent.keyDown(document.activeElement ?? dialog, { key: "Escape" });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(document.activeElement).toBe(trigger);
+});

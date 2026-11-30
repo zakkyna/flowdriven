@@ -3,7 +3,12 @@ import { type ReactElement, useState } from "react";
 import { listLanguages } from "../../i18n/languages";
 import { useRunnerAction, useRunnerQuery } from "../../runner/runner-context";
 import { useLanguage } from "../../shell/language";
+import { Button } from "../../ui/Button";
+import { Dialog } from "../../ui/Dialog";
+import { Icon } from "../../ui/icons";
+import { RadioGroup } from "../../ui/RadioGroup";
 import { AgentCard } from "./AgentCard";
+import styles from "./Welcome.module.css";
 
 export function Welcome(): ReactElement {
   const { language, setLanguage, t } = useLanguage();
@@ -61,44 +66,46 @@ export function Welcome(): ReactElement {
   }
 
   return (
-    <section data-screen="welcome" data-screen-ready={agents.loading ? "false" : "true"}>
-      <div role="radiogroup" aria-label={t("settings.language")}>
-        {listLanguages().map((item) => (
-          <label key={item.code}>
-            <input
-              type="radio"
-              name="language"
-              value={item.code}
-              checked={language === item.code}
-              disabled={savingLanguage}
-              onChange={() => void changeLanguage(item.code)}
-            />
-            {item.name}
-          </label>
-        ))}
-      </div>
+    <section
+      className={styles.welcome}
+      data-screen="welcome"
+      data-screen-ready={agents.loading ? "false" : "true"}
+    >
+      <Icon name="mark" size={48} />
+      <RadioGroup
+        label={t("settings.language")}
+        options={listLanguages().map((item) => ({
+          value: item.code,
+          label: item.name,
+          disabled: savingLanguage,
+        }))}
+        value={language}
+        onChange={(code) => void changeLanguage(code)}
+        orientation="horizontal"
+        className={styles.languages}
+      />
       <h1 tabIndex={-1}>{t("welcome.title")}</h1>
+      <p>
+        {[
+          t("welcome.introduction"),
+          ...(agents.data?.every((agent) => agent.state === "not_installed") ? [t("welcome.noneFound")] : []),
+        ].join(" ")}
+      </p>
       {ready ? (
-        <>
+        <div className={styles.panel}>
           <h2>{t("welcome.ready")}</h2>
-          <button type="button" onClick={() => void startChat()}>
+          <Button variant="primary" onClick={() => void startChat()}>
             {t("welcome.startChatting")}
-          </button>
-        </>
+          </Button>
+        </div>
       ) : (
         <>
-          <p>
-            {[
-              t("welcome.introduction"),
-              ...(agents.data?.every((agent) => agent.state === "not_installed")
-                ? [t("welcome.noneFound")]
-                : []),
-            ].join(" ")}
-          </p>
-          <h2>{t("welcome.getStarted")}</h2>
-          <p>{t("welcome.permissionExplanation")}</p>
+          <div className={styles.panel}>
+            <h2>{t("welcome.getStarted")}</h2>
+            <p>{t("welcome.permissionExplanation")}</p>
+          </div>
           {scanMessage && <p role="status">{scanMessage}</p>}
-          <div>
+          <div className={styles.grid}>
             {agents.data?.map((agent) => (
               <AgentCard
                 key={agent.id}
@@ -113,29 +120,28 @@ export function Welcome(): ReactElement {
               />
             ))}
           </div>
-          <button type="button" onClick={() => void scanAgain()}>
+          <Button variant="quiet" onClick={() => void scanAgain()}>
             {t("welcome.scanAgain")}
-          </button>
+          </Button>
           {installAgent && (
-            <div
-              role="dialog"
-              aria-modal="true"
-              aria-label={t("welcome.installNameYourself", { name: installAgent.name })}
-            >
-              <h2>{t("welcome.installNameYourself", { name: installAgent.name })}</h2>
-              <ol>
-                <li>{t("welcome.openTerminal")}</li>
-                <li>{t("welcome.runThisCommand")}</li>
-                <li>{t("welcome.returnAndScan")}</li>
-              </ol>
-              {installAgent.installCommand && (
-                <pre>
-                  <code>{installAgent.installCommand}</code>
-                </pre>
-              )}
-              <button type="button" onClick={() => setInstallAgent(undefined)}>
-                {t("common.close")}
-              </button>
+            <div className={styles.dialog}>
+              <Dialog
+                title={t("welcome.installNameYourself", { name: installAgent.name })}
+                confirmLabel={t("common.close")}
+                onConfirm={() => setInstallAgent(undefined)}
+                onCancel={() => setInstallAgent(undefined)}
+              >
+                <ol>
+                  <li>{t("welcome.openTerminal")}</li>
+                  <li>{t("welcome.runThisCommand")}</li>
+                  <li>{t("welcome.returnAndScan")}</li>
+                </ol>
+                {installAgent.installCommand && (
+                  <pre className={styles.command}>
+                    <code>{installAgent.installCommand}</code>
+                  </pre>
+                )}
+              </Dialog>
             </div>
           )}
         </>

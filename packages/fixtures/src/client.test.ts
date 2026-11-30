@@ -575,3 +575,13 @@ test("TC-j01-01 first launch fixture has empty work and unconfigured agents", as
     { id: "codex", state: "not_installed", installCommand: "npm install -g @openai/codex" },
   ]);
 });
+
+test("TC-j01-01 agents.list does not notify listeners", async () => {
+  const client = createFixtureRunnerClient({ scenario: "first_launch" });
+  let notifications = 0;
+  client.subscribe(() => {
+    notifications += 1;
+  });
+  await client.call("agents.list", {});
+  expect(notifications).toBe(0);
+});

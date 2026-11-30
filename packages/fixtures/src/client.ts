@@ -1241,7 +1241,7 @@ export function createFixtureRunnerClient(
       const handler = handlers[name] as ((value: OperationInput<N>) => OperationOutput<N>) | undefined;
       if (!handler) throw new RunnerError("unavailable", "Not available yet.");
       const result = handler(parsed.data as OperationInput<N>);
-      if (operation.writes.length)
+      if (name !== "agents.list" && operation.writes.length)
         for (const listener of listeners)
           listener({ type: "changed", topics: [...operation.writes] as RunnerTopic[] });
       return structuredClone(result);
