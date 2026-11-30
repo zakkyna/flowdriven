@@ -429,7 +429,7 @@ test("TC-AST-13 send stores the message and clears the composer immediately", as
   const hold = new Promise<void>((resolve) => {
     release = resolve;
   });
-  const brain = createFakeBrain([{ answer: "reply", hold }]);
+  const brain = createFakeBrain([{ answer: { intent: "answer", reply: "reply", language: "en" }, hold }]);
   const events: string[] = [];
   const f = await fixture(":memory:", brain, (topic) => events.push(topic));
   try {

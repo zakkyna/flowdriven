@@ -35,6 +35,8 @@ export const LINE_KEYS = [
   "chat.agentCannotRunFlow",
   "flows.empty",
   "chat.nothingWaiting",
+  "chat.noSuchFlow",
+  "chat.makeNewFlow",
   "chat.tellMe",
   "chat.whatToChange",
   "chat.exampleMake",

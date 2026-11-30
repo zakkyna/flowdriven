@@ -1,0 +1,694 @@
+export const INTENTS = [
+  "answer",
+  "run",
+  "run_together",
+  "run_chain",
+  "stop",
+  "status",
+  "schedule",
+  "unschedule",
+  "make_flow",
+  "make_flow_from_skill",
+  "improve_flow",
+  "fill_inputs",
+] as const;
+
+export type IntentName = (typeof INTENTS)[number];
+
+export type FlowTarget = {
+  flowId: string;
+  values: Record<string, string>;
+};
+
+export type ScheduleDraft = {
+  type: "daily" | "weekdays" | "weekly" | "after";
+  time?: string;
+  day?: string;
+  afterFlowId?: string;
+  whenItsTime?: "ask" | "last";
+};
+
+export type ParsedIntent =
+  | { intent: "answer"; reply: string; language: string }
+  | {
+      intent: "run";
+      flows: FlowTarget[];
+      flowIds: string[];
+      values: Record<string, Record<string, string>>;
+      flowName?: string;
+      reply: string;
+      language: string;
+    }
+  | {
+      intent: "run_together" | "run_chain";
+      flows: FlowTarget[];
+      flowIds: string[];
+      values: Record<string, Record<string, string>>;
+      reply: string;
+      language: string;
+    }
+  | {
+      intent: "stop";
+      flows: FlowTarget[];
+      flowIds: string[];
+      flowName?: string;
+      runIds?: string[];
+      reply: string;
+      language: string;
+    }
+  | {
+      intent: "status";
+      flows: FlowTarget[];
+      flowIds: string[];
+      flowName?: string;
+      reply: string;
+      language: string;
+    }
+  | {
+      intent: "schedule";
+      flows: FlowTarget[];
+      flowIds: string[];
+      flowName?: string;
+      schedule?: ScheduleDraft;
+      reply: string;
+      language: string;
+    }
+  | {
+      intent: "unschedule";
+      flows: FlowTarget[];
+      flowIds: string[];
+      flowName?: string;
+      reply: string;
+      language: string;
+    }
+  | {
+      intent: "make_flow";
+      description?: string;
+      question?: string;
+      draft?: Record<string, unknown>;
+      reply: string;
+      language: string;
+    }
+  | {
+      intent: "make_flow_from_skill";
+      skillId?: string;
+      skillName?: string;
+      description?: string;
+      draft?: Record<string, unknown>;
+      reply: string;
+      language: string;
+    }
+  | {
+      intent: "improve_flow";
+      flows: FlowTarget[];
+      flowIds: string[];
+      flowName?: string;
+      change?: string;
+      draft?: Record<string, unknown>;
+      reply: string;
+      language: string;
+    }
+  | {
+      intent: "fill_inputs";
+      flowId?: string;
+      values: Record<string, string>;
+      useLast?: boolean;
+      cancel?: boolean;
+      reply: string;
+      language: string;
+    };
+
+export type ParseFailureReason = "invalid_json" | "unknown_intent" | "shape";
+export type ValidateFailureReason =
+  | ParseFailureReason
+  | "unknown_flow"
+  | "duplicate_flow"
+  | "too_few_flows"
+  | "too_many_flows"
+  | "unknown_input";
+
+export type ParseIntentResult =
+  | { ok: true; intent: ParsedIntent }
+  | { ok: false; reason: ParseFailureReason };
+
+export type ValidateIntentResult =
+  | { ok: true; intent: ParsedIntent }
+  | { ok: false; reason: ValidateFailureReason };
+
+export type IntentFlowState = {
+  id: string;
+  name?: string;
+  inputs?: readonly string[];
+  deleted?: boolean;
+  deletedAt?: string;
+};
+
+export type IntentQuestionState = {
+  id: string;
+  flowId: string;
+  state: string;
+};
+
+export type IntentOpenCardState = {
+  type: string;
+  state: string;
+  flowId?: string;
+};
+
+export type IntentState = {
+  flows: readonly IntentFlowState[];
+  agent?: string;
+  openQuestions?: readonly IntentQuestionState[];
+  openCards?: readonly IntentOpenCardState[];
+};
+
+export const INTENT_JSON_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["intent", "reply", "language"],
+  properties: {
+    intent: { type: "string", enum: [...INTENTS] },
+    reply: { type: "string", maxLength: 4000 },
+    language: { type: "string", pattern: "^[a-z]{2,3}(?:-[A-Z]{2})?$" },
+    flowId: { type: "string", minLength: 1, maxLength: 100 },
+    flowIds: { type: "array", items: { type: "string", minLength: 1, maxLength: 100 } },
+    flows: {
+      type: "array",
+      items: {
+        anyOf: [
+          { type: "string", minLength: 1, maxLength: 100 },
+          {
+            type: "object",
+            additionalProperties: false,
+            required: ["flowId"],
+            properties: {
+              flowId: { type: "string", minLength: 1, maxLength: 100 },
+              values: { type: "object", additionalProperties: { type: "string" } },
+            },
+          },
+        ],
+      },
+    },
+    flowName: { type: "string", minLength: 1, maxLength: 200 },
+    values: { type: "object" },
+    useLast: { type: "boolean" },
+    cancel: { type: "boolean" },
+    runIds: { type: "array", items: { type: "string", minLength: 1, maxLength: 100 } },
+    schedule: {
+      type: "object",
+      additionalProperties: false,
+      required: ["type"],
+      properties: {
+        type: { type: "string", enum: ["daily", "weekdays", "weekly", "after"] },
+        time: { type: "string" },
+        day: { type: "string" },
+        afterFlowId: { type: "string", minLength: 1, maxLength: 100 },
+        whenItsTime: { type: "string", enum: ["ask", "last"] },
+      },
+    },
+    description: { type: "string", maxLength: 4000 },
+    question: { type: "string", maxLength: 4000 },
+    change: { type: "string", maxLength: 4000 },
+    skillId: { type: "string", minLength: 1, maxLength: 100 },
+    skillName: { type: "string", minLength: 1, maxLength: 200 },
+    draft: { type: "object" },
+  },
+} as const;
+
+const INTENT_SET = new Set<string>(INTENTS);
+const LANGUAGE_RE = /^[a-z]{2,3}(?:-[A-Z]{2})?$/;
+const SCHEDULE_TYPES = new Set(["daily", "weekdays", "weekly", "after"]);
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isNonEmptyString(value: unknown, max = 200): value is string {
+  return typeof value === "string" && value.length >= 1 && value.length <= max;
+}
+
+function parseFlatStringRecord(value: unknown): Record<string, string> | undefined {
+  if (!isRecord(value)) return undefined;
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(value)) {
+    if (typeof v !== "string") return undefined;
+    out[k] = v;
+  }
+  return out;
+}
+
+function parseValuesMap(
+  rawValues: unknown,
+  flowIds: readonly string[],
+): Record<string, Record<string, string>> | undefined {
+  if (rawValues === undefined) return {};
+  if (!isRecord(rawValues)) return undefined;
+  const entries = Object.entries(rawValues);
+  if (entries.length === 0) return {};
+  const allStrings = entries.every(([, v]) => typeof v === "string");
+  if (allStrings) {
+    if (flowIds.length !== 1) return undefined;
+    const flat: Record<string, string> = {};
+    for (const [k, v] of entries) {
+      if (typeof v !== "string") return undefined;
+      flat[k] = v;
+    }
+    const targetId = flowIds[0];
+    return targetId ? { [targetId]: flat } : undefined;
+  }
+  const keyed: Record<string, Record<string, string>> = {};
+  for (const [flowId, item] of entries) {
+    const flat = parseFlatStringRecord(item);
+    if (!flat) return undefined;
+    keyed[flowId] = flat;
+  }
+  return keyed;
+}
+
+function parseFlowTargets(
+  raw: Record<string, unknown>,
+  allowValues: boolean,
+): { targets: FlowTarget[]; valuesByFlow: Record<string, Record<string, string>> } | undefined {
+  const targets: FlowTarget[] = [];
+  if (raw.flowIds !== undefined) {
+    if (!Array.isArray(raw.flowIds)) return undefined;
+    for (const id of raw.flowIds) {
+      if (!isNonEmptyString(id, 100)) return undefined;
+      targets.push({ flowId: id, values: {} });
+    }
+  } else if (raw.flows !== undefined) {
+    if (!Array.isArray(raw.flows)) return undefined;
+    for (const entry of raw.flows) {
+      if (isNonEmptyString(entry, 100)) {
+        targets.push({ flowId: entry, values: {} });
+      } else if (isRecord(entry) && isNonEmptyString(entry.flowId, 100)) {
+        const itemValues = entry.values === undefined ? {} : parseFlatStringRecord(entry.values);
+        if (!itemValues) return undefined;
+        targets.push({ flowId: entry.flowId, values: itemValues });
+      } else {
+        return undefined;
+      }
+    }
+  } else if (raw.flowId !== undefined) {
+    if (!isNonEmptyString(raw.flowId, 100)) return undefined;
+    targets.push({ flowId: raw.flowId, values: {} });
+  }
+
+  const valuesByFlow: Record<string, Record<string, string>> = {};
+  if (allowValues && raw.values !== undefined) {
+    const parsedValues = parseValuesMap(
+      raw.values,
+      targets.map((t) => t.flowId),
+    );
+    if (!parsedValues) return undefined;
+    for (const [id, vals] of Object.entries(parsedValues)) {
+      valuesByFlow[id] = vals;
+    }
+  } else if (!allowValues && raw.values !== undefined) {
+    return undefined;
+  }
+
+  const normalized = targets.map((t) => {
+    const merged = { ...t.values, ...(valuesByFlow[t.flowId] ?? {}) };
+    if (Object.keys(merged).length > 0 || valuesByFlow[t.flowId]) {
+      valuesByFlow[t.flowId] = merged;
+    }
+    return { flowId: t.flowId, values: merged };
+  });
+
+  return { targets: normalized, valuesByFlow };
+}
+
+function parseScheduleDraft(raw: unknown): ScheduleDraft | undefined {
+  if (!isRecord(raw) || typeof raw.type !== "string" || !SCHEDULE_TYPES.has(raw.type)) {
+    return undefined;
+  }
+  const type = raw.type as ScheduleDraft["type"];
+  if (raw.time !== undefined && typeof raw.time !== "string") return undefined;
+  if (raw.day !== undefined && typeof raw.day !== "string") return undefined;
+  if (raw.afterFlowId !== undefined && !isNonEmptyString(raw.afterFlowId, 100)) return undefined;
+  if (raw.whenItsTime !== undefined && raw.whenItsTime !== "ask" && raw.whenItsTime !== "last") {
+    return undefined;
+  }
+  return {
+    type,
+    ...(raw.time !== undefined ? { time: raw.time } : {}),
+    ...(raw.day !== undefined ? { day: raw.day } : {}),
+    ...(raw.afterFlowId !== undefined ? { afterFlowId: raw.afterFlowId } : {}),
+    ...(raw.whenItsTime !== undefined ? { whenItsTime: raw.whenItsTime } : {}),
+  };
+}
+
+function parseStringArray(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: string[] = [];
+  for (const item of raw) {
+    if (!isNonEmptyString(item, 100)) return undefined;
+    out.push(item);
+  }
+  return out;
+}
+
+export function parseIntent(raw: unknown): ParseIntentResult {
+  let data: unknown = raw;
+  if (typeof raw === "string") {
+    try {
+      data = JSON.parse(raw);
+    } catch {
+      return { ok: false, reason: "invalid_json" };
+    }
+  }
+  if (!isRecord(data)) return { ok: false, reason: "shape" };
+  if (typeof data.intent !== "string") return { ok: false, reason: "shape" };
+  if (!INTENT_SET.has(data.intent)) return { ok: false, reason: "unknown_intent" };
+  if (typeof data.reply !== "string" || data.reply.length > 4000) {
+    return { ok: false, reason: "shape" };
+  }
+  const language = data.language === undefined ? "und" : data.language;
+  if (typeof language !== "string" || !LANGUAGE_RE.test(language)) {
+    return { ok: false, reason: "shape" };
+  }
+  const intent = data.intent as IntentName;
+  const reply = data.reply;
+
+  if (intent === "answer") {
+    return { ok: true, intent: { intent: "answer", reply, language } };
+  }
+
+  if (intent === "run" || intent === "run_together" || intent === "run_chain") {
+    const parsedFlows = parseFlowTargets(data, true);
+    if (!parsedFlows) return { ok: false, reason: "shape" };
+    if (intent === "run") {
+      if (data.flowName !== undefined && !isNonEmptyString(data.flowName, 200)) {
+        return { ok: false, reason: "shape" };
+      }
+      return {
+        ok: true,
+        intent: {
+          intent: "run",
+          flows: parsedFlows.targets,
+          flowIds: parsedFlows.targets.map((t) => t.flowId),
+          values: parsedFlows.valuesByFlow,
+          ...(data.flowName !== undefined ? { flowName: data.flowName } : {}),
+          reply,
+          language,
+        },
+      };
+    }
+    return {
+      ok: true,
+      intent: {
+        intent,
+        flows: parsedFlows.targets,
+        flowIds: parsedFlows.targets.map((t) => t.flowId),
+        values: parsedFlows.valuesByFlow,
+        reply,
+        language,
+      },
+    };
+  }
+
+  if (intent === "stop") {
+    const parsedFlows = parseFlowTargets(data, false);
+    if (!parsedFlows) return { ok: false, reason: "shape" };
+    if (data.flowName !== undefined && !isNonEmptyString(data.flowName, 200)) {
+      return { ok: false, reason: "shape" };
+    }
+    const runIds = data.runIds === undefined ? undefined : parseStringArray(data.runIds);
+    if (data.runIds !== undefined && !runIds) return { ok: false, reason: "shape" };
+    return {
+      ok: true,
+      intent: {
+        intent: "stop",
+        flows: parsedFlows.targets,
+        flowIds: parsedFlows.targets.map((t) => t.flowId),
+        ...(data.flowName !== undefined ? { flowName: data.flowName } : {}),
+        ...(runIds !== undefined ? { runIds } : {}),
+        reply,
+        language,
+      },
+    };
+  }
+
+  if (intent === "status") {
+    const parsedFlows = parseFlowTargets(data, false);
+    if (!parsedFlows) return { ok: false, reason: "shape" };
+    if (data.flowName !== undefined && !isNonEmptyString(data.flowName, 200)) {
+      return { ok: false, reason: "shape" };
+    }
+    return {
+      ok: true,
+      intent: {
+        intent: "status",
+        flows: parsedFlows.targets,
+        flowIds: parsedFlows.targets.map((t) => t.flowId),
+        ...(data.flowName !== undefined ? { flowName: data.flowName } : {}),
+        reply,
+        language,
+      },
+    };
+  }
+
+  if (intent === "schedule") {
+    const parsedFlows = parseFlowTargets(data, false);
+    if (!parsedFlows) return { ok: false, reason: "shape" };
+    if (data.flowName !== undefined && !isNonEmptyString(data.flowName, 200)) {
+      return { ok: false, reason: "shape" };
+    }
+    const schedule = data.schedule === undefined ? undefined : parseScheduleDraft(data.schedule);
+    if (data.schedule !== undefined && !schedule) return { ok: false, reason: "shape" };
+    return {
+      ok: true,
+      intent: {
+        intent: "schedule",
+        flows: parsedFlows.targets,
+        flowIds: parsedFlows.targets.map((t) => t.flowId),
+        ...(data.flowName !== undefined ? { flowName: data.flowName } : {}),
+        ...(schedule !== undefined ? { schedule } : {}),
+        reply,
+        language,
+      },
+    };
+  }
+
+  if (intent === "unschedule") {
+    const parsedFlows = parseFlowTargets(data, false);
+    if (!parsedFlows) return { ok: false, reason: "shape" };
+    if (data.flowName !== undefined && !isNonEmptyString(data.flowName, 200)) {
+      return { ok: false, reason: "shape" };
+    }
+    return {
+      ok: true,
+      intent: {
+        intent: "unschedule",
+        flows: parsedFlows.targets,
+        flowIds: parsedFlows.targets.map((t) => t.flowId),
+        ...(data.flowName !== undefined ? { flowName: data.flowName } : {}),
+        reply,
+        language,
+      },
+    };
+  }
+
+  if (intent === "make_flow") {
+    if (data.description !== undefined && typeof data.description !== "string") {
+      return { ok: false, reason: "shape" };
+    }
+    if (data.question !== undefined && typeof data.question !== "string") {
+      return { ok: false, reason: "shape" };
+    }
+    if (data.draft !== undefined && !isRecord(data.draft)) return { ok: false, reason: "shape" };
+    return {
+      ok: true,
+      intent: {
+        intent: "make_flow",
+        ...(data.description !== undefined ? { description: data.description } : {}),
+        ...(data.question !== undefined ? { question: data.question } : {}),
+        ...(data.draft !== undefined ? { draft: data.draft } : {}),
+        reply,
+        language,
+      },
+    };
+  }
+
+  if (intent === "make_flow_from_skill") {
+    if (data.skillId !== undefined && !isNonEmptyString(data.skillId, 100)) {
+      return { ok: false, reason: "shape" };
+    }
+    if (data.skillName !== undefined && !isNonEmptyString(data.skillName, 200)) {
+      return { ok: false, reason: "shape" };
+    }
+    if (data.description !== undefined && typeof data.description !== "string") {
+      return { ok: false, reason: "shape" };
+    }
+    if (data.draft !== undefined && !isRecord(data.draft)) return { ok: false, reason: "shape" };
+    return {
+      ok: true,
+      intent: {
+        intent: "make_flow_from_skill",
+        ...(data.skillId !== undefined ? { skillId: data.skillId } : {}),
+        ...(data.skillName !== undefined ? { skillName: data.skillName } : {}),
+        ...(data.description !== undefined ? { description: data.description } : {}),
+        ...(data.draft !== undefined ? { draft: data.draft } : {}),
+        reply,
+        language,
+      },
+    };
+  }
+
+  if (intent === "improve_flow") {
+    const parsedFlows = parseFlowTargets(data, false);
+    if (!parsedFlows) return { ok: false, reason: "shape" };
+    if (data.flowName !== undefined && !isNonEmptyString(data.flowName, 200)) {
+      return { ok: false, reason: "shape" };
+    }
+    if (data.change !== undefined && typeof data.change !== "string") {
+      return { ok: false, reason: "shape" };
+    }
+    if (data.draft !== undefined && !isRecord(data.draft)) return { ok: false, reason: "shape" };
+    return {
+      ok: true,
+      intent: {
+        intent: "improve_flow",
+        flows: parsedFlows.targets,
+        flowIds: parsedFlows.targets.map((t) => t.flowId),
+        ...(data.flowName !== undefined ? { flowName: data.flowName } : {}),
+        ...(data.change !== undefined ? { change: data.change } : {}),
+        ...(data.draft !== undefined ? { draft: data.draft } : {}),
+        reply,
+        language,
+      },
+    };
+  }
+
+  // fill_inputs
+  let flowId: string | undefined;
+  if (data.flowId !== undefined) {
+    if (!isNonEmptyString(data.flowId, 100)) return { ok: false, reason: "shape" };
+    flowId = data.flowId;
+  } else if (data.flowIds !== undefined) {
+    const ids = parseStringArray(data.flowIds);
+    if (!ids || ids.length > 1) return { ok: false, reason: "shape" };
+    flowId = ids[0];
+  }
+  const values = data.values === undefined ? {} : parseFlatStringRecord(data.values);
+  if (!values) return { ok: false, reason: "shape" };
+  if (data.useLast !== undefined && typeof data.useLast !== "boolean") {
+    return { ok: false, reason: "shape" };
+  }
+  if (data.cancel !== undefined && typeof data.cancel !== "boolean") {
+    return { ok: false, reason: "shape" };
+  }
+  return {
+    ok: true,
+    intent: {
+      intent: "fill_inputs",
+      ...(flowId !== undefined ? { flowId } : {}),
+      values,
+      ...(data.useLast !== undefined ? { useLast: data.useLast } : {}),
+      ...(data.cancel !== undefined ? { cancel: data.cancel } : {}),
+      reply,
+      language,
+    },
+  };
+}
+
+function checkFlowInputs(
+  flow: IntentFlowState,
+  values: Record<string, string>,
+): ValidateFailureReason | undefined {
+  const keys = Object.keys(values);
+  if (keys.length === 0) return undefined;
+  const known = new Set(flow.inputs ?? []);
+  for (const key of keys) {
+    if (!known.has(key)) return "unknown_input";
+  }
+  return undefined;
+}
+
+export function validateIntent(state: IntentState, input: unknown): ValidateIntentResult {
+  const parsed = parseIntent(input);
+  if (!parsed.ok) return { ok: false, reason: parsed.reason };
+  const intent = parsed.intent;
+
+  const activeFlows = new Map<string, IntentFlowState>();
+  for (const flow of state.flows) {
+    if (flow.deleted || flow.deletedAt) continue;
+    activeFlows.set(flow.id, flow);
+  }
+
+  if (
+    intent.intent === "answer" ||
+    intent.intent === "make_flow" ||
+    intent.intent === "make_flow_from_skill"
+  ) {
+    return { ok: true, intent };
+  }
+
+  if (intent.intent === "status" || intent.intent === "stop") {
+    const seen = new Set<string>();
+    for (const flowId of intent.flowIds) {
+      if (seen.has(flowId)) return { ok: false, reason: "duplicate_flow" };
+      seen.add(flowId);
+      if (!activeFlows.has(flowId)) return { ok: false, reason: "unknown_flow" };
+    }
+    return { ok: true, intent };
+  }
+
+  if (intent.intent === "run") {
+    if (intent.flows.length > 1 || (intent.flows.length === 0 && !intent.flowName)) {
+      return { ok: false, reason: "shape" };
+    }
+    const target = intent.flows[0];
+    if (target) {
+      const flow = activeFlows.get(target.flowId);
+      if (!flow) return { ok: false, reason: "unknown_flow" };
+      const inputError = checkFlowInputs(flow, target.values);
+      if (inputError) return { ok: false, reason: inputError };
+    }
+    return { ok: true, intent };
+  }
+
+  if (intent.intent === "run_together" || intent.intent === "run_chain") {
+    if (intent.flows.length < 2) return { ok: false, reason: "too_few_flows" };
+    if (intent.flows.length > 5) return { ok: false, reason: "too_many_flows" };
+    const seen = new Set<string>();
+    for (const target of intent.flows) {
+      if (seen.has(target.flowId)) return { ok: false, reason: "duplicate_flow" };
+      seen.add(target.flowId);
+      const flow = activeFlows.get(target.flowId);
+      if (!flow) return { ok: false, reason: "unknown_flow" };
+      const inputError = checkFlowInputs(flow, target.values);
+      if (inputError) return { ok: false, reason: inputError };
+    }
+    return { ok: true, intent };
+  }
+
+  if (intent.intent === "schedule" || intent.intent === "unschedule" || intent.intent === "improve_flow") {
+    if (intent.flows.length > 1 || (intent.flows.length === 0 && !intent.flowName)) {
+      return { ok: false, reason: "shape" };
+    }
+    const target = intent.flows[0];
+    if (target && !activeFlows.has(target.flowId)) {
+      return { ok: false, reason: "unknown_flow" };
+    }
+    if (intent.intent === "schedule" && intent.schedule?.type === "after" && intent.schedule.afterFlowId) {
+      if (!activeFlows.has(intent.schedule.afterFlowId)) return { ok: false, reason: "unknown_flow" };
+      if (target && intent.schedule.afterFlowId === target.flowId) return { ok: false, reason: "shape" };
+    }
+    return { ok: true, intent };
+  }
+
+  if (intent.intent !== "fill_inputs") return { ok: false, reason: "shape" };
+  const openQuestion = [...(state.openQuestions ?? [])].reverse().find((q) => q.state === "open");
+  const openCard = [...(state.openCards ?? [])]
+    .reverse()
+    .find((c) => c.state === "open" && (c.type === "inputs_ask" || c.type === "form") && c.flowId);
+  const targetFlowId = intent.flowId ?? openQuestion?.flowId ?? openCard?.flowId;
+  if (!targetFlowId) return { ok: false, reason: "shape" };
+  const flow = activeFlows.get(targetFlowId);
+  if (!flow) return { ok: false, reason: "unknown_flow" };
+  const inputError = checkFlowInputs(flow, intent.values);
+  if (inputError) return { ok: false, reason: inputError };
+  return { ok: true, intent: { ...intent, flowId: targetFlowId } };
+}

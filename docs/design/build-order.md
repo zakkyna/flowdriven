@@ -1012,8 +1012,12 @@ A case moves only when its code, its file or the screen it checks belongs to ano
 | j30-04 (first launch screen radios clause) | B-20.T5 | B-21.T2 | T5 checks Settings' Language group, English and Bahasa Indonesia order, checked state, and explanation line; the Welcome screen is built in B-21.T2. |
 | j30-33 (open chat line drawing clause) | B-20.T5 | B-17.T1 | T5 checks switching to Bahasa Indonesia with Claude Code needs_login, settings.update, window lang, Claude Code unchanged, and chat c1 keeping language en; opening c1 and drawing chat.agentSignedOut moves to B-17.T1 where Thread.tsx and Lines.tsx are built. |
 | j30-34 (chat permission-off line and button rendering clause) | B-20.T5 | B-17.T2 | T5 checks switching to Bahasa Indonesia with agentPermission off, settings.update, window lang, permission staying off, and chat.permissionOff having distinct Indonesian text; drawing chat.permissionOff with Turn on permission in a chat moves to B-17.T2 where Composer.tsx is built. |
+| j12-35 (turn 3 Open Settings card clause), j30-25 (Open Settings card clause) | B-08.T4 | after V1 | Action-less open_settings card requires a contract change not in V1; T4 asserts the text reply and unchanged settings and language. |
+| j20-20 (ask_run card and positive start clauses) | B-08.T4 | B-08.T7, B-10.T2 | T4 builds the guard and asserts no run or starts row; T7 adds ask_run and B-10.T2 adds the positive start. |
+| j20-21 (ask_run, plan card and chats.act run clauses) | B-08.T4 | B-08.T7, B-10.T2, B-10.T3 | T4 builds the outside rule and asserts no run, no starts row and outsideInContext; T7 and B-10 add the cards and run start. |
+| j31-26 (run start and fake claude argv clauses) | B-08.T4 | B-10.T2 | T4 asserts unchanged agent, model and notes; B-10.T2 adds the run start and argv check. |
 
-119 cases moved.
+123 cases moved.
 
 ### Tests that change
 
@@ -1021,6 +1025,7 @@ The register of decision 15 and `test-plan.md` section 1: an existing test whose
 
 | Existing file | What it pins today | The approved change | Task |
 |---|---|---|---|
+| `packages/runner/src/assistant/turn.test.ts` (TC-j20-42), `packages/runner/src/assistant/context.test.ts` (TC-j30-08, TC-SR5-01), `packages/runner/src/service/chats-handlers.test.ts` (TC-AST-13) | Fake brain fixtures return plain strings instead of JSON intent objects | Fake brain fixtures return valid `answer` JSON intent objects while keeping every queue, language, outside-mark and composer assertion equally strict (TC-AST-02, TC-SR2-05, AD-10) | B-08.T4 |
 | `apps/desktop/src/screens/welcome/Welcome.test.tsx` (TC-j01-22) | Install failure detail is interpolated into FlowDriven's sentence | FlowDriven keeps its own sentence and draws the install detail under it with `SafeText` (`outside`) (B-21.T7) | B-21.T7 |
 | `packages/runner/src/migrate.test.ts` (TC-STO-06) | `backup_failed` exits with code 6 alongside `migration_failed` | `backup_failed` exits with code 7 while `migration_failed` keeps code 6 (B-21.T7) | B-21.T7 |
 | `packages/runner/src/exec/held.test.ts` (TC-SR1-12, hidden recipients) | `To` on a reply supplies its address place | Only exact `to`, `cc` and `bcc` keys are visible; misspelled recipient keys on reply or send hide the payload and place and leave fixedPlace false (FS-j24.S2, B-07.T11) | B-07.T11 |

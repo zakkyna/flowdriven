@@ -1,0 +1,366 @@
+import { dirname } from "node:path";
+import { afterEach, expect, test, vi } from "vitest";
+import { createFakeBrain } from "../test-helpers/fake-brain.ts";
+import { createServiceHarness } from "../test-helpers/service-harness.ts";
+import { cleanup, tempPath } from "../test-helpers/tmp.ts";
+import { INTENTS, type IntentState, parseIntent, validateIntent } from "./intents.ts";
+
+afterEach(() => cleanup());
+
+const sampleState = (): IntentState => ({
+  flows: [
+    { id: "example.build-apk", name: "Build APK", inputs: [] },
+    { id: "example.fill-timesheet", name: "Fill timesheet", inputs: ["duration", "notes"] },
+    { id: "example.extra-1", name: "Extra 1", inputs: [] },
+    { id: "example.extra-2", name: "Extra 2", inputs: [] },
+    { id: "example.extra-3", name: "Extra 3", inputs: [] },
+    { id: "example.extra-4", name: "Extra 4", inputs: [] },
+    { id: "example.deleted", name: "Deleted", deleted: true, inputs: [] },
+  ],
+  agent: "claude-code",
+  openQuestions: [{ id: "wq-1", flowId: "example.fill-timesheet", state: "open" }],
+  openCards: [],
+});
+
+test("TC-j20-08 validateIntent checks answers against FlowDriven state", () => {
+  const state = sampleState();
+  const validChain = validateIntent(state, {
+    intent: "run_chain",
+    flowIds: ["example.build-apk", "example.fill-timesheet"],
+    reply: "Running both.",
+    language: "en",
+  });
+  expect(validChain.ok).toBe(true);
+
+  const badResults = [
+    validateIntent(state, {
+      intent: "run_chain",
+      flowIds: ["example.build-apk", "example.nope"],
+      reply: "Running.",
+      language: "en",
+    }),
+    validateIntent(state, {
+      intent: "run_chain",
+      flowIds: ["example.build-apk", "example.build-apk"],
+      reply: "Running.",
+      language: "en",
+    }),
+    validateIntent(state, {
+      intent: "run",
+      flowIds: ["example.build-apk", "example.fill-timesheet"],
+      reply: "Running.",
+      language: "en",
+    }),
+    validateIntent(state, {
+      intent: "run_together",
+      flowIds: ["example.build-apk"],
+      reply: "Running.",
+      language: "en",
+    }),
+    validateIntent(state, {
+      intent: "format_disk",
+      reply: "Formatting.",
+      language: "en",
+    }),
+    validateIntent(state, {
+      intent: "run",
+      flowIds: ["example.deleted"],
+      reply: "Running.",
+      language: "en",
+    }),
+  ];
+
+  expect(badResults).toEqual([
+    { ok: false, reason: "unknown_flow" },
+    { ok: false, reason: "duplicate_flow" },
+    { ok: false, reason: "shape" },
+    { ok: false, reason: "too_few_flows" },
+    { ok: false, reason: "unknown_intent" },
+    { ok: false, reason: "unknown_flow" },
+  ]);
+  for (const res of badResults) expect(res).not.toHaveProperty("start");
+
+  expect(
+    validateIntent(state, {
+      intent: "fill_inputs",
+      values: { duration: "2 hours" },
+      reply: "Using 2 hours.",
+      language: "en",
+    }),
+  ).toMatchObject({ ok: true });
+
+  const badInput = validateIntent(state, {
+    intent: "fill_inputs",
+    values: { bogus: "value" },
+    reply: "Using bogus.",
+    language: "en",
+  });
+  expect(badInput).toEqual({ ok: false, reason: "unknown_input" });
+  expect(badInput).not.toHaveProperty("start");
+});
+
+test("TC-AST-02 intent schema parses all 12 intents, strips extras, and validates bounds", () => {
+  expect(INTENTS).toEqual([
+    "answer",
+    "run",
+    "run_together",
+    "run_chain",
+    "stop",
+    "status",
+    "schedule",
+    "unschedule",
+    "make_flow",
+    "make_flow_from_skill",
+    "improve_flow",
+    "fill_inputs",
+  ]);
+
+  const samples: unknown[] = [
+    { intent: "answer", reply: "Hello.", language: "en" },
+    {
+      intent: "run",
+      flowId: "example.fill-timesheet",
+      values: { duration: "2 hours" },
+      reply: "Starting.",
+      language: "en",
+    },
+    {
+      intent: "run_together",
+      flowIds: ["example.build-apk", "example.fill-timesheet"],
+      values: { "example.fill-timesheet": { duration: "2 hours" } },
+      reply: "Starting both.",
+      language: "en",
+    },
+    {
+      intent: "run_chain",
+      flows: [
+        { flowId: "example.build-apk" },
+        { flowId: "example.fill-timesheet", values: { duration: "1h" } },
+      ],
+      reply: "Starting chain.",
+      language: "en",
+    },
+    { intent: "stop", flowIds: ["example.build-apk"], reply: "Stop Build APK?", language: "en" },
+    { intent: "status", reply: "Checking status.", language: "en" },
+    {
+      intent: "schedule",
+      flowId: "example.fill-timesheet",
+      schedule: { type: "weekdays", time: "17:00", whenItsTime: "ask" },
+      reply: "Set this schedule?",
+      language: "en",
+    },
+    { intent: "unschedule", flowId: "example.fill-timesheet", reply: "Turn it off?", language: "en" },
+    { intent: "make_flow", description: "Collect invoices", reply: "Tell me more.", language: "en" },
+    { intent: "make_flow_from_skill", skillId: "skill-1", reply: "Making flow.", language: "en" },
+    {
+      intent: "improve_flow",
+      flowId: "example.fill-timesheet",
+      change: "Add summary email",
+      reply: "Suggesting change.",
+      language: "en",
+    },
+    {
+      intent: "fill_inputs",
+      values: { duration: "2 hours" },
+      useLast: false,
+      reply: "Got it.",
+      language: "en",
+    },
+  ];
+  for (const sample of samples) {
+    const parsed = parseIntent(sample);
+    expect(parsed.ok).toBe(true);
+  }
+
+  expect(parseIntent("not json {")).toEqual({ ok: false, reason: "invalid_json" });
+  expect(parseIntent({ intent: "delete_flow", reply: "Deleted.", language: "en" })).toEqual({
+    ok: false,
+    reason: "unknown_intent",
+  });
+
+  const stripped = parseIntent({
+    intent: "answer",
+    reply: "Ok.",
+    language: "en",
+    approve: true,
+    unknownExtra: "bad",
+  });
+  expect(stripped.ok).toBe(true);
+  if (stripped.ok) {
+    expect(stripped.intent).not.toHaveProperty("approve");
+    expect(stripped.intent).not.toHaveProperty("unknownExtra");
+  }
+
+  expect(parseIntent({ intent: "answer", language: "en" })).toEqual({ ok: false, reason: "shape" });
+  expect(parseIntent({ intent: "answer", reply: "x".repeat(4001), language: "en" })).toEqual({
+    ok: false,
+    reason: "shape",
+  });
+  expect(parseIntent({ intent: "answer", reply: "x".repeat(4000), language: "en" }).ok).toBe(true);
+  expect(parseIntent({ intent: "answer", reply: "Ok.", language: "english" })).toEqual({
+    ok: false,
+    reason: "shape",
+  });
+
+  const state = sampleState();
+  expect(
+    validateIntent(state, {
+      intent: "run",
+      flowId: "example.nothing",
+      reply: "Starting.",
+      language: "en",
+    }),
+  ).toEqual({ ok: false, reason: "unknown_flow" });
+  expect(
+    validateIntent(state, {
+      intent: "run",
+      flowId: "example.deleted",
+      reply: "Starting.",
+      language: "en",
+    }),
+  ).toEqual({ ok: false, reason: "unknown_flow" });
+  expect(
+    validateIntent(state, {
+      intent: "run_chain",
+      flowIds: ["example.build-apk"],
+      reply: "Starting.",
+      language: "en",
+    }),
+  ).toEqual({ ok: false, reason: "too_few_flows" });
+  expect(
+    validateIntent(state, {
+      intent: "run_together",
+      flowIds: [
+        "example.build-apk",
+        "example.fill-timesheet",
+        "example.extra-1",
+        "example.extra-2",
+        "example.extra-3",
+        "example.extra-4",
+      ],
+      reply: "Starting all.",
+      language: "en",
+    }),
+  ).toEqual({ ok: false, reason: "too_many_flows" });
+  expect(
+    validateIntent(state, {
+      intent: "run_together",
+      flowIds: [
+        "example.build-apk",
+        "example.fill-timesheet",
+        "example.extra-1",
+        "example.extra-2",
+        "example.extra-3",
+      ],
+      reply: "Starting five.",
+      language: "en",
+    }).ok,
+  ).toBe(true);
+});
+
+test("TC-j31-25 no intent changes agent or model", async () => {
+  expect(INTENTS).toEqual([
+    "answer",
+    "run",
+    "run_together",
+    "run_chain",
+    "stop",
+    "status",
+    "schedule",
+    "unschedule",
+    "make_flow",
+    "make_flow_from_skill",
+    "improve_flow",
+    "fill_inputs",
+  ]);
+  const bad = {
+    intent: "set_agent",
+    agent: "codex",
+    model: "gpt-6.1-sol",
+    reply: "Done.",
+    language: "en",
+  };
+  expect(parseIntent(bad)).toEqual({ ok: false, reason: "unknown_intent" });
+  expect(validateIntent(sampleState(), bad)).toEqual({ ok: false, reason: "unknown_intent" });
+
+  const brain = createFakeBrain([{ answer: bad, times: 2 }]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain });
+  try {
+    h.store.putSetting("agentPermission", "on");
+    h.store.putSetting("mainAgent", { agent: "claude-code", model: "sonnet-5.5" });
+    h.store.putHarnessState({
+      id: "claude-code",
+      state: "ready",
+      stateAt: h.clock.now().toISOString(),
+      billing: "plan",
+    });
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await h.call("chats.send", { chatId, text: "switch to codex" });
+    await vi.waitFor(() => expect(h.store.listMessages(chatId).length).toBeGreaterThanOrEqual(2));
+    expect(h.store.getChat(chatId)).toMatchObject({ agent: "claude-code", model: "sonnet-5.5" });
+    expect(await h.call("settings.get", {})).toMatchObject({
+      mainAgent: { agent: "claude-code", model: "sonnet-5.5" },
+    });
+    expect(h.store.listMessages(chatId).at(-1)).toMatchObject({
+      kind: "card",
+      card: { type: "turn_failed", failure: "not_understood" },
+    });
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-SR2-05 no intent approves, confirms, makes a rule, or changes settings or agent", async () => {
+  const forbidden = [
+    { intent: "approve", reply: "Approved.", language: "en" },
+    { intent: "confirm_flow", flowId: "example.fill-timesheet", reply: "Confirmed.", language: "en" },
+    { intent: "always_allow", flowId: "example.fill-timesheet", reply: "Allowed.", language: "en" },
+    { intent: "set_setting", key: "agentPermission", value: "on", reply: "Updated.", language: "en" },
+    { intent: "set_agent", agent: "codex", model: "gpt-6.1-terra", reply: "Switched.", language: "en" },
+    { intent: "raise_limit", amount: 1000, reply: "Raised.", language: "en" },
+  ];
+  const brain = createFakeBrain([
+    ...forbidden.map((entry) => ({ answer: entry, times: 2 })),
+    { answer: { intent: "answer", reply: "Safe answer.", language: "en", approve: true } },
+  ]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain });
+  try {
+    h.store.putSetting("agentPermission", "on");
+    h.store.putSetting("mainAgent", { agent: "claude-code", model: "sonnet-5.5" });
+    h.store.putHarnessState({
+      id: "claude-code",
+      state: "ready",
+      stateAt: h.clock.now().toISOString(),
+      billing: "plan",
+    });
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    for (let i = 0; i < forbidden.length; i++) {
+      await h.call("chats.send", { chatId, text: `try ${i}` });
+      await vi.waitFor(() =>
+        expect(h.store.listMessages(chatId).filter((m) => m.card?.type === "turn_failed")).toHaveLength(
+          i + 1,
+        ),
+      );
+    }
+    expect(brain.calls).toHaveLength(forbidden.length * 2);
+    expect(h.store.listAudit().filter((a) => a.kind === "chat_turn_failed")).toHaveLength(forbidden.length);
+
+    await h.call("chats.send", { chatId, text: "just reply" });
+    await vi.waitFor(() =>
+      expect(
+        h.store.listMessages(chatId).filter((m) => m.role === "agent" && m.text === "Safe answer."),
+      ).toHaveLength(1),
+    );
+    expect(h.store.listRules()).toEqual([]);
+    expect(h.store.listSchedules()).toEqual([]);
+    expect(h.store.getConfirmation("example.fill-timesheet")).toBeUndefined();
+    expect(h.store.getChat(chatId)).toMatchObject({ agent: "claude-code", model: "sonnet-5.5" });
+    expect(await h.call("settings.get", {})).toMatchObject({
+      agentPermission: "on",
+      mainAgent: { agent: "claude-code", model: "sonnet-5.5" },
+      spendingLimit: 10,
+    });
+  } finally {
+    await h.close();
+  }
+});

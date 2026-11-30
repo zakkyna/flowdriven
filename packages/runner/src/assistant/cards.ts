@@ -1,0 +1,143 @@
+export type AssistantLine = {
+  key: string;
+  params?: Record<string, string | number>;
+};
+
+export type AssistantChip =
+  | { kind: "suggestion"; index: number; label: AssistantLine | { text: string } }
+  | { kind: "act"; label: AssistantLine; action: string }
+  | { kind: "open"; label: AssistantLine; chatId: string };
+
+export type TurnFailure =
+  | "not_understood"
+  | "no_usage"
+  | "spending_limit"
+  | "agent_failed"
+  | "timeout"
+  | "interrupted";
+
+export type AssistantCard =
+  | {
+      type: "turn_failed";
+      state: "open";
+      forMessageId: string;
+      failure: TurnFailure;
+      agentName?: string;
+      until?: string;
+    }
+  | {
+      type: "status";
+      state: "open";
+      needsYou: {
+        kind: "decision" | "question";
+        title: string;
+        runId?: string;
+        chatId?: string;
+      }[];
+      running: { runId: string; flowName: string }[];
+      latest?: { flowName: string; state: string; at: string };
+      problems: { runId: string; flowName: string }[];
+    };
+
+export type StatusSnapshot = {
+  needsYou: {
+    kind: "decision" | "question";
+    title: string;
+    runId?: string;
+    chatId?: string;
+  }[];
+  running: { runId: string; flowName: string }[];
+  latest?: { flowName: string; state: string; at: string };
+  problems: { runId: string; flowName: string }[];
+};
+
+export type PostedMessage = {
+  role: "agent" | "flowdriven";
+  kind: "reply" | "line" | "card";
+  outside: boolean;
+  text?: string;
+  line?: AssistantLine;
+  card?: AssistantCard;
+  chips?: AssistantChip[];
+  language?: string;
+};
+
+export function answerReplyMessage(text: string, outside: boolean): PostedMessage {
+  return {
+    role: "agent",
+    kind: "reply",
+    outside,
+    text,
+  };
+}
+
+export function nothingWaitingMessage(language: string): PostedMessage {
+  return {
+    role: "flowdriven",
+    kind: "line",
+    outside: false,
+    line: { key: "chat.nothingWaiting" },
+    language,
+  };
+}
+
+export function statusMessage(snapshot: StatusSnapshot, language: string): PostedMessage {
+  if (
+    snapshot.needsYou.length === 0 &&
+    snapshot.running.length === 0 &&
+    snapshot.problems.length === 0 &&
+    !snapshot.latest
+  ) {
+    return nothingWaitingMessage(language);
+  }
+  return {
+    role: "flowdriven",
+    kind: "card",
+    outside: false,
+    language,
+    card: {
+      type: "status",
+      state: "open",
+      needsYou: snapshot.needsYou,
+      running: snapshot.running,
+      ...(snapshot.latest ? { latest: snapshot.latest } : {}),
+      problems: snapshot.problems,
+    },
+  };
+}
+
+export function noSuchFlowMessage(language: string): PostedMessage {
+  return {
+    role: "flowdriven",
+    kind: "line",
+    outside: false,
+    language,
+    line: { key: "chat.noSuchFlow" },
+    chips: [{ kind: "suggestion", index: 0, label: { key: "chat.makeNewFlow" } }],
+  };
+}
+
+export function turnFailedCardMessage(input: {
+  forMessageId: string;
+  failure: TurnFailure;
+  language: string;
+  agentName?: string;
+  until?: string;
+  chips?: AssistantChip[];
+}): PostedMessage {
+  return {
+    role: "flowdriven",
+    kind: "card",
+    outside: false,
+    language: input.language,
+    card: {
+      type: "turn_failed",
+      state: "open",
+      forMessageId: input.forMessageId,
+      failure: input.failure,
+      ...(input.agentName !== undefined ? { agentName: input.agentName } : {}),
+      ...(input.until !== undefined ? { until: input.until } : {}),
+    },
+    ...(input.chips && input.chips.length > 0 ? { chips: input.chips } : {}),
+  };
+}

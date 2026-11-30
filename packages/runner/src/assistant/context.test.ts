@@ -70,7 +70,7 @@ test("TC-j30-08 each turn uses the app language instruction", async () => {
     ["en", "English"],
     ["id", "Bahasa Indonesia"],
   ]) {
-    const brain = createFakeBrain([{ answer: "ok" }]);
+    const brain = createFakeBrain([{ answer: { intent: "answer", reply: "ok", language: "en" } }]);
     const h = await createServiceHarness(dirname(tempPath()), { brain });
     try {
       await h.call("settings.update", { patch: { language } });
@@ -166,7 +166,7 @@ test("TC-AST-09 lists safe flow inputs, state and remembered answers", () => {
 });
 
 test("TC-SR5-01 turn records outside context and marks its reply", async () => {
-  const brain = createFakeBrain([{ answer: "reply" }]);
+  const brain = createFakeBrain([{ answer: { intent: "answer", reply: "reply", language: "en" } }]);
   const h = await createServiceHarness(dirname(tempPath()), { brain });
   try {
     const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
