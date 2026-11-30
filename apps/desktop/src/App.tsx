@@ -10,6 +10,7 @@ import { type Route, routeToHash, useRoute } from "./nav/route";
 import { StartRoute } from "./nav/start-route";
 import { VersionGate } from "./runner/version-gate";
 import { Settings } from "./screens/settings/Settings";
+import { Welcome } from "./screens/welcome/Welcome";
 import { COMPACT_QUERY, Drawer, NARROW_QUERY, useMediaQuery } from "./shell/Drawer";
 import { LanguageProvider, useHasLanguageProvider, useLanguage } from "./shell/language";
 import { type MorePreferenceStorage, Rail, type SecondaryNavItem } from "./shell/Rail";
@@ -170,7 +171,13 @@ function AppContent({ now, zone, secondaryItems, moreStorage }: AppProps): React
           />
         )}
         <main id="main-content" tabIndex={-1} ref={mainRef} className={styles.main}>
-          {route.screen === "settings" ? <Settings /> : <PlaceholderScreen route={route} />}
+          {route.screen === "settings" ? (
+            <Settings />
+          ) : route.screen === "welcome" ? (
+            <Welcome />
+          ) : (
+            <PlaceholderScreen route={route} />
+          )}
         </main>
         <SearchDialog open={searchOpen} onClose={closeSearch} />
       </div>

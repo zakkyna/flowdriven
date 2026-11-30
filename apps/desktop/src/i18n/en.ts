@@ -212,6 +212,7 @@ const en = {
       noResults: 'Nothing found for "{query}".',
     },
     welcome: {
+      title: "Welcome to FlowDriven",
       welcome: "Welcome",
       welcomeToFlowDriven: "Welcome to FlowDriven",
       introduction: "FlowDriven runs your repeated work on an AI agent you already have.",
@@ -292,6 +293,10 @@ const en = {
       unknown: "Not checked",
     },
     agents: {
+      accountClaude: "Sign in with your Claude account",
+      accountCodex: "Sign in with your ChatGPT account",
+      riskGray: "Check the terms",
+      riskOfficial: "Supported",
       needsSignIn: "Needs sign-in",
       mostCapable: "Most capable",
       fastCapable: "Fast and capable",

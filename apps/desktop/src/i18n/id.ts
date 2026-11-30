@@ -212,6 +212,7 @@ export default {
       noResults: 'Tidak ada hasil untuk "{query}".',
     },
     welcome: {
+      title: "Selamat datang di FlowDriven",
       welcome: "Selamat datang",
       welcomeToFlowDriven: "Selamat datang di FlowDriven",
       introduction: "FlowDriven menjalankan pekerjaan berulang Anda pada agen AI yang sudah Anda miliki.",
@@ -292,6 +293,10 @@ export default {
       unknown: "Belum diperiksa",
     },
     agents: {
+      accountClaude: "Login dengan akun Claude Anda",
+      accountCodex: "Login dengan akun ChatGPT Anda",
+      riskGray: "Periksa ketentuan",
+      riskOfficial: "Didukung",
       needsSignIn: "Belum login",
       mostCapable: "Paling mampu",
       fastCapable: "Cepat dan mampu",

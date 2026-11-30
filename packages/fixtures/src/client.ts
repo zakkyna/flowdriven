@@ -176,7 +176,8 @@ export function createFixtureRunnerClient(
       let chat = state.chats.find((c) => c.messages.length === 0);
       const reused = !!chat;
       if (!chat) {
-        const chatId = `chat-fixture-${++state.counters.chat}`;
+        const count = ++state.counters.chat;
+        const chatId = options.scenario === "first_launch" && count === 1 ? "c1" : `chat-fixture-${count}`;
         chat = {
           chat: {
             id: chatId,

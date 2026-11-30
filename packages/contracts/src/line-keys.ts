@@ -39,4 +39,8 @@ export const LINE_KEYS = [
   "step.toolRanUnchecked",
   "hold.tooLarge",
   "hold.tooMany",
+  "agents.accountClaude",
+  "agents.accountCodex",
+  "agents.riskGray",
+  "agents.riskOfficial",
 ] as const;

@@ -5,8 +5,10 @@ import { renderApp } from "../test/render";
 test("TC-j01-01 opens welcome while permission is unset", async () => {
   const { client } = renderApp("", { scenario: "first_launch" });
   await waitFor(() => expect(window.location.hash).toBe("#/welcome"));
+  expect(await screen.findByRole("heading", { level: 1, name: "Welcome to FlowDriven" })).toBeTruthy();
   expect(client.calls.map((call) => call.operation)).toContain("runner.info");
   expect(client.calls.map((call) => call.operation)).toContain("settings.get");
+  expect(client.calls.map((call) => call.operation)).toContain("agents.list");
   expect(client.calls.map((call) => call.operation)).not.toContain("chats.create");
   expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull();
 });
@@ -35,7 +37,7 @@ test("TC-j01-02 reuses the newest chat and leaves explicit routes alone", async 
   expect(view.client.calls.some((call) => call.operation === "chats.create")).toBe(false);
   view.unmount();
   const welcome = renderApp("#/welcome", { scenario: "story-v2" });
-  await screen.findByRole("heading", { name: "Welcome" });
+  await screen.findByRole("heading", { name: "Welcome to FlowDriven" });
   expect(window.location.hash).toBe("#/welcome");
   expect(welcome.client.calls.some((call) => call.operation === "chats.create")).toBe(false);
 });

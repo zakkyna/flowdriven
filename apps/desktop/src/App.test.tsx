@@ -10,7 +10,7 @@ function oldRouteLinks(): string[] {
     .filter((href) => oldHashPattern.test(href));
 }
 
-test("TC-UI-30 renders the nine new routes with placeholders, no old-route links, and TC-j01-02 redirects bare chat", async () => {
+test("TC-UI-30 renders the new routes and Welcome screen, no old-route links, and TC-j01-02 redirects bare chat", async () => {
   const cases: [string, string][] = [
     ["#/chat", "Chats"],
     ["#/chat/chat-1", "Chats"],
@@ -20,7 +20,7 @@ test("TC-UI-30 renders the nine new routes with placeholders, no old-route links
     ["#/activity/run-1", "Activity"],
     ["#/skills", "Skills"],
     ["#/settings", "Settings"],
-    ["#/welcome", "Welcome"],
+    ["#/welcome", "Welcome to FlowDriven"],
   ];
   for (const [hash, title] of cases) {
     const view = renderApp(hash);
