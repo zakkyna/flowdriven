@@ -10,6 +10,7 @@ import { parseManifest } from "@flowdriven/sdk";
 import { parseFlowYaml } from "@flowdriven/sdk/node";
 import { AGENT_CATALOG, type CatalogEntry } from "../agents/catalog.ts";
 import type { createAgentRegistry } from "../agents/registry.ts";
+import { buildContext, renderPrompt } from "../assistant/context.ts";
 import { type Brain, createTurns } from "../assistant/turn.ts";
 import type { ChatRow, MessageRow, Store, StoredAgentRow } from "../storage.ts";
 import { toDecision } from "./map-decision.ts";
@@ -442,6 +443,15 @@ export function createChatHandlers({
           },
           start() {
             const message = store.listMessages(chat.id).find((item) => item.id === id);
+            const context = buildContext({
+              chat,
+              messages: store.listMessages(chat.id).filter((item) => item.seq <= (message?.seq ?? 0)),
+              flows: store.listFlows().filter((flow) => !store.getFlowHead(flow.id)?.deletedAt),
+              remembered: store.listFlows().flatMap((flow) => store.listRemembered(flow.id)),
+              runs: store.listRuns(),
+              decisions: store.listApprovals({ state: "pending" }),
+              now: now(),
+            });
             if (message)
               store.putMessage({
                 ...message,
@@ -450,8 +460,18 @@ export function createChatHandlers({
                   state: "running",
                   startedAt: now().toISOString(),
                   attempts: 1,
+                  outsideInContext: context.hasOutside,
                 },
               });
+            return {
+              chatId: chat.id,
+              agent: chat.agent,
+              model: chat.model,
+              tools: [],
+              schema: {},
+              text: renderPrompt(context, appLanguage(store, languages)),
+              parts: context.parts,
+            };
           },
           complete(answer) {
             const current = store.getChat(chat.id);
@@ -488,7 +508,8 @@ export function createChatHandlers({
                 at: now().toISOString(),
                 role: "agent",
                 kind: "reply",
-                outside: message.outside,
+                outside:
+                  (message.turn as { outsideInContext?: boolean } | undefined)?.outsideInContext === true,
                 text: reply,
               });
             markChanged?.("chats");

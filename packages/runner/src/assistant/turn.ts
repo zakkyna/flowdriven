@@ -9,7 +9,7 @@ export type BrainCall = {
 };
 export type Brain = { chat(call: BrainCall): Promise<string> | string };
 
-type Turn = { call: BrainCall; start: () => void; complete: (answer: string | undefined) => void };
+type Turn = { call: BrainCall; start: () => BrainCall; complete: (answer: string | undefined) => void };
 
 export function createTurns(brain?: Brain) {
   const queues = new Map<string, Turn[]>();
@@ -20,10 +20,10 @@ export function createTurns(brain?: Brain) {
     const turn = queues.get(chatId)?.shift();
     if (!turn) return;
     running.add(chatId);
-    turn.start();
+    const call = turn.start();
     let answer: string | undefined;
     try {
-      answer = await brain?.chat(turn.call);
+      answer = await brain?.chat(call);
     } catch {
       /* a failed call remains a failed turn */
     }
