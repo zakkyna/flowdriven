@@ -1,6 +1,8 @@
+import { lstatSync, realpathSync } from "node:fs";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import { classifyCommand, gitSubcommand } from "@flowdriven/sdk";
 import { REFUSED_FLAGS } from "../claude/args.ts";
-import { isInside, resolveDeep } from "../claude/paths.ts";
+import { hasParentPart, isInside } from "../claude/paths.ts";
 import { protectedPath } from "../claude/protected.ts";
 import { DROP } from "./route.ts";
 
@@ -21,6 +23,78 @@ const NETWORK_GIT = new Set(
     " ",
   ),
 );
+const commandPrefixes = new Set("then do else elif while until if ! time".split(" "));
+
+type ResolveEntry = { resolved: string | undefined; missing: boolean };
+
+function resolveCached(path: string, cache: Map<string, ResolveEntry>): string | undefined {
+  if (!isAbsolute(path) || hasParentPart(path)) return undefined;
+  const hit = cache.get(path);
+  if (hit !== undefined) return hit.resolved;
+  let current = path;
+  const visited: { key: string; base: string }[] = [];
+  let resolved: string | undefined;
+  for (;;) {
+    const cached = cache.get(current);
+    if (cached !== undefined) {
+      resolved = cached.resolved;
+      break;
+    }
+    try {
+      resolved = realpathSync.native(current);
+      cache.set(current, { resolved, missing: false });
+      break;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== "ENOENT" && code !== "ENOTDIR") {
+        cache.set(current, { resolved: undefined, missing: false });
+        resolved = undefined;
+        break;
+      }
+      try {
+        lstatSync(current);
+        cache.set(current, { resolved: undefined, missing: false });
+        resolved = undefined;
+        break;
+      } catch (statError) {
+        const statCode = (statError as NodeJS.ErrnoException).code;
+        if (statCode !== "ENOENT" && statCode !== "ENOTDIR") {
+          cache.set(current, { resolved: undefined, missing: false });
+          resolved = undefined;
+          break;
+        }
+      }
+      const parent = dirname(current);
+      if (parent === current) {
+        cache.set(current, { resolved: undefined, missing: false });
+        resolved = undefined;
+        break;
+      }
+      visited.push({ key: current, base: basename(current) });
+      const parentCached = cache.get(parent);
+      if (parentCached?.missing) {
+        resolved = parentCached.resolved;
+        break;
+      }
+      current = parent;
+    }
+  }
+  for (let i = visited.length - 1; i >= 0; i--) {
+    const item = visited[i];
+    if (!item) continue;
+    resolved = resolved === undefined ? undefined : join(resolved, item.base);
+    cache.set(item.key, { resolved, missing: resolved !== undefined });
+  }
+  if (!cache.has(path)) cache.set(path, { resolved, missing: false });
+  return resolved;
+}
+
+function normalizePath(path: string, cache: Map<string, ResolveEntry>): string | undefined {
+  const resolved = resolveCached(path, cache);
+  if (!resolved) return undefined;
+  const unaliased = resolved.replace(/^\/System\/Volumes\/Data(?=\/|$)/i, "") || "/";
+  return unaliased === resolved ? resolved : resolveCached(unaliased, cache);
+}
 
 export function commandRefusal(pattern: string): string | undefined {
   const words = pattern.split(" ");
@@ -63,15 +137,23 @@ export function unsafeShellLine(
   line: string,
   scope?: { roots: string[]; projectRoot?: string },
   depth = 0,
-  resolvedScope?: { roots: string[]; projectRoot?: string },
+  resolvedScope?: {
+    roots: string[];
+    projectRoot?: string;
+    checked: Set<string>;
+    resolved: Map<string, ResolveEntry>;
+  },
 ): boolean {
   if (scope && !resolvedScope) {
-    const roots = scope.roots.map(resolveDeep);
-    const projectRoot = scope.projectRoot ? resolveDeep(scope.projectRoot) : undefined;
+    const resolved = new Map<string, ResolveEntry>();
+    const roots = scope.roots.map((root) => normalizePath(root, resolved));
+    const projectRoot = scope.projectRoot ? normalizePath(scope.projectRoot, resolved) : undefined;
     if (roots.some((root) => root === undefined) || (scope.projectRoot && !projectRoot)) return true;
     resolvedScope = {
       roots: roots.filter((root): root is string => root !== undefined).map((root) => root.toLowerCase()),
       ...(projectRoot ? { projectRoot: projectRoot.toLowerCase() } : {}),
+      checked: new Set<string>(),
+      resolved,
     };
   }
   if (depth > 12) return true;
@@ -119,7 +201,10 @@ export function unsafeShellLine(
     if (quote === undefined && ";&|()<>".includes(c)) {
       if (
         c === "(" &&
-        (started || (tokens.length > 0 && ![";", "&&", "||", "|", "&", "("].includes(tokens.at(-1) ?? "")))
+        (started ||
+          (tokens.length > 0 &&
+            ![";", "&&", "||", "|", "&", "("].includes(tokens.at(-1) ?? "") &&
+            !commandPrefixes.has(tokens.at(-1) ?? "")))
       )
         return true;
       flush();
@@ -149,6 +234,17 @@ export function unsafeShellLine(
   );
   const separators = new Set([";", "&&", "||", "|", "&", "(", ")"]);
   const redirections = new Set(["<", ">", ">>", "<>", ">|", ">&", "&>"]);
+  const hasShell = tokens.some((token) =>
+    shells.has(
+      token
+        .normalize("NFKC")
+        .toUpperCase()
+        .toLowerCase()
+        .split(/[/=,:@]/)
+        .at(-1) ?? "",
+    ),
+  );
+  let checkedEval = false;
   let redirect = false;
   for (let i = 0; i < tokens.length; i++) {
     const token = tokens[i] ?? "";
@@ -185,41 +281,58 @@ export function unsafeShellLine(
       /dangerously|danger-full-access|bypasspermissions/.test(lower)
     )
       return true;
-    if (/^(BASH_ENV|ENV|ZDOTDIR)=/.test(token)) return true;
+    if (/^(BASH_ENV|ZDOTDIR)\+?=/.test(token) || (hasShell && /^ENV\+?=/.test(token))) return true;
     if ((token.match(/\//g) ?? []).length > 64) return true;
-    if (resolvedScope) {
+    if (resolvedScope && !resolvedScope.checked.has(token)) {
+      resolvedScope.checked.add(token);
       const candidates: { path: string; parent: boolean }[] = [];
       for (let idx = 0; idx < token.length; idx++) {
         if (token[idx] === "/" && (idx === 0 || token[idx - 1] !== "/"))
           candidates.push({
             path: token.slice(idx),
-            parent: idx === 0 || !/[a-zA-Z0-9_.-]/.test(token[idx - 1] ?? ""),
+            parent:
+              idx === 0 ||
+              !/[a-zA-Z0-9_.-]/.test(token[idx - 1] ?? "") ||
+              /^-[a-zA-Z]+$/.test(token.slice(0, idx)),
           });
       }
       for (const item of candidates) {
-        const candidate = item.path.replace(/^\/+/, "/").replace(/^\/System\/Volumes\/Data(?=\/)/i, "");
-        const path = resolveDeep(candidate);
-        if (!path) return true;
-        const folded = path.toLowerCase();
+        const folded = normalizePath(item.path, resolvedScope.resolved)?.toLowerCase();
+        if (!folded) return true;
         const inProject =
           resolvedScope.projectRoot !== undefined && isInside(resolvedScope.projectRoot, folded);
         if (
           !inProject &&
           resolvedScope.roots.some(
-            (root) => isInside(root, folded) || (item.parent && isInside(folded, root)),
+            (root) => isInside(root, folded) || (item.parent && folded !== "/" && isInside(folded, root)),
           )
         )
           return true;
       }
     }
-    if (agents.has(last) || ["source", ".", "cd", "pushd", "popd"].includes(last)) return true;
-    if (last === "eval") {
+    const commandPosition =
+      i === 0 || separators.has(tokens[i - 1] ?? "") || commandPrefixes.has(tokens[i - 1] ?? "");
+    if (
+      agents.has(last) ||
+      ["cd", "pushd", "popd"].includes(last) ||
+      (commandPosition && ["source", "."].includes(last))
+    )
+      return true;
+    if (last === "eval" && !checkedEval) {
+      checkedEval = true;
       if (unsafeShellLine(tokens.slice(i + 1).join(" "), scope, depth + 1, resolvedScope)) return true;
-      break;
     }
     if (last === "env") {
       for (let j = i + 1; j < tokens.length && !separators.has(tokens[j] ?? ""); j++) {
         const flag = tokens[j] ?? "";
+        if (redirections.has(flag)) {
+          j++;
+          continue;
+        }
+        if (/^[0-9]+$/.test(flag) && redirections.has(tokens[j + 1] ?? "")) {
+          j += 2;
+          continue;
+        }
         if (flag === "--") break;
         if (flag.startsWith("--s")) return true;
         if (flag.startsWith("-") && !flag.startsWith("--")) {

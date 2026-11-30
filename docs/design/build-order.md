@@ -1021,6 +1021,8 @@ The register of decision 15 and `test-plan.md` section 1: an existing test whose
 
 | Existing file | What it pins today | The approved change | Task |
 |---|---|---|---|
+| `packages/runner/src/exec/held.test.ts` (TC-SR1-12, hidden recipients) | `To` on a reply supplies its address place | Only exact `to`, `cc` and `bcc` keys are visible; misspelled recipient keys on reply or send hide the payload and place and leave fixedPlace false (FS-j24.S2, B-07.T11) | B-07.T11 |
+| `packages/runner/src/claude/decide-commands.test.ts` (TC-SR1-39, protected programs in argument words) | `printf source` is refused like a source command | Source commands stay refused; an argument named `source` is held when undeclared and runs under its exact declared rule (FS-j24.P15, B-07.T11) | B-07.T11 |
 | `packages/runner/src/agents/setup.test.ts` (TC-AGT-07) | Sign-in stop sends SIGTERM then SIGKILL | Stop sends SIGKILL immediately; timeout and ready retain SIGTERM then SIGKILL | B-07.T10 |
 | `packages/runner/src/rules/decisions.test.ts` (TC-SR7-01 row 12) | Row 12 asserts only `decision_expired` with `why: "permission_off"` | Row 12 asserts `permission_changed`, then `decision_expired` (`why: "permission_off"`), then `run_stopped` (`by: "permission_off"`), in that order (TC-j12-11, FS-j12.P2) | B-20.T1 |
 | `apps/desktop/electron/appearance.test.ts` (TC-ELE-08, TC-ELE-09) | Atomic writes use a fixed temporary path | Atomic writes use distinct temporary paths and clean the failed path (B-20.T9) | B-20.T9 |

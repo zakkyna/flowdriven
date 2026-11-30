@@ -253,7 +253,8 @@ test("TC-SR1-39 command data paths and nested shell sources stay protected", () 
 
 test("TC-SR1-39 protected programs in argument words are refused", () => {
   const p = { ...policy, touches: [] };
-  for (const command of ["echo claude", "echo sh", "printf source", "echo cd"])
+  // B-07.T11 / FS-j24.P15: source is protected only in command position.
+  for (const command of ["echo claude", "echo sh", "source x.sh", "echo cd"])
     expect(decide(p, call(command)), command).toMatchObject({ outcome: "refuse" });
 });
 
@@ -383,4 +384,111 @@ test("TC-SR1-39 declared command inside project remains allowed", () => {
       { roots: ["/tmp/project/private"], projectRoot: "/tmp/project" },
     ),
   ).toEqual({ allow: true });
+});
+
+const t11Scope = { roots: ["/tmp/flowdriven-data"], projectRoot: "/tmp/project" };
+test.each([
+  `echo eval "'"; security dump-keychain; echo "'"`,
+  'cp eval evil.json "/tmp/flowdriven-data/control"',
+  `echo eval "'"; claude -p hi; echo "'"`,
+  `echo eval "'"; cat .git/config; echo "'"`,
+  'echo eval > "/tmp/flowdriven-data/state.db"',
+  "tar -xf a.tar -C/tmp",
+  "unzip a.zip -d/tmp",
+  "cp -R out/ /System/Volumes/Data/tmp",
+  "cp -R out/ /System//Volumes/Data/tmp",
+  "BASH_ENV+=evil.sh bash -c true",
+  "ZDOTDIR+=zd zsh -c true",
+  "ENV=evil.sh sh -c true",
+  "env > out -S 'security x'",
+  "env 2> /dev/null -S 'security x'",
+  ". ./x.sh",
+  "true; . x.sh",
+  "(source x.sh)",
+])("TC-SR1-39 T11 refuses %s", (command) => {
+  expect(decideCommand(undefined, { command }, t11Scope)).toEqual({
+    allow: false,
+    reason: COMMAND_DENY.badInput,
+  });
+  expect(
+    decide(
+      { ...policy, touches: [], protectedRoots: t11Scope.roots, projectRoot: t11Scope.projectRoot },
+      call(command),
+    ),
+  ).toMatchObject({ outcome: "refuse", reason: COMMAND_DENY.badInput });
+});
+
+test.each([
+  "cut -d / -f 2 list.txt",
+  "sort -t / -k 2 list.txt",
+  "npm run build -- --base=/",
+  "df -h /",
+  'grep -n "//" src/x.ts',
+  "sed 's/^ *//' a.txt",
+  "sed 's/,/;/' a.csv",
+  "tr '/' '-'",
+  "ENV=production node build.js",
+  "ENV=test npm test",
+  "if true; then (echo a); fi",
+  "time (sleep 1)",
+  "! (grep -q x a)",
+  "ls .",
+  "git add .",
+  "find . -name x",
+  "grep -rn x .",
+  "printf source",
+])("TC-SR1-39 T11 ordinary command %s is held when undeclared", (command) => {
+  const p = {
+    ...policy,
+    flowId: "flow",
+    protectedRoots: t11Scope.roots,
+    projectRoot: t11Scope.projectRoot,
+    touches: [],
+  };
+  expect(decideCommand(undefined, { command }, t11Scope)).toEqual({
+    allow: false,
+    reason: COMMAND_DENY.notDeclared,
+  });
+  expect(decide(p, call(command))).toMatchObject({
+    outcome: "hold",
+    held: { outsideFlow: true, tool: "Bash", input: call(command).tool_input },
+  });
+});
+
+test.each([
+  "cut -d / -f 2 list.txt",
+  "sort -t / -k 2 list.txt",
+  "npm run build -- --base=/",
+  "df -h /",
+  "ls .",
+  "git add .",
+  "find . -name x",
+  "grep -rn x .",
+  "printf source",
+])("TC-SR1-39 T11 declarable plain command %s is allowed when declared", (command) => {
+  const touch = commandTouch("ordinary", "run_command", "on_its_own", command);
+  const p = {
+    ...policy,
+    flowId: "flow",
+    protectedRoots: t11Scope.roots,
+    projectRoot: t11Scope.projectRoot,
+    commands: { patterns: [command] },
+    touches: [touch],
+    rules: [commandRule(touch)],
+  };
+  expect(decideCommand({ patterns: [command] }, { command }, t11Scope)).toEqual({ allow: true });
+  expect(decide(p, call(command))).toMatchObject({
+    outcome: "run",
+    effect: "run_command",
+    by: "rule",
+    ruleId: "rule",
+  });
+});
+
+test("TC-SR1-39 T11 nine evals and thirty distinct paths stay bounded", () => {
+  const command = `${"eval ".repeat(9)}echo ${Array.from({ length: 30 }, (_, i) => `${"/a".repeat(64)}${i}`).join(" ")}`;
+  expect(command.length).toBeLessThanOrEqual(4000);
+  const start = performance.now();
+  decideCommand(undefined, { command }, t11Scope);
+  expect(performance.now() - start).toBeLessThan(2000);
 });

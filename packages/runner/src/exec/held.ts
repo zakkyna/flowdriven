@@ -100,10 +100,20 @@ export function hasHiddenRecipients(tool: string | undefined, input: unknown): b
   const keys = Object.entries(record).map(
     ([key, value]) => [key.toLowerCase().replace(/[^a-z]/g, ""), value] as const,
   );
+  if (/(?:^|__|\.)(?:send_message|reply)$/.test(tool)) {
+    if (
+      Object.keys(record).some(
+        (key) =>
+          ["to", "cc", "bcc"].includes(key.toLowerCase().replace(/[^a-z]/g, "")) &&
+          !["to", "cc", "bcc"].includes(key),
+      )
+    )
+      return true;
+  }
   if (/(?:^|__|\.)send_message$/.test(tool)) return keys.some(([key]) => key === "draftid");
   if (/(?:^|__|\.)reply$/.test(tool)) {
     if (keys.some(([key, value]) => key === "replyall" && value !== false)) return true;
-    const to = keys.filter(([key]) => key === "to").flatMap(([, value]) => addresses(value) ?? []);
+    const to = addresses(record.to) ?? [];
     return to.length === 0;
   }
   return false;

@@ -192,10 +192,13 @@ test("hidden recipients on send_message (draftId) and reply (no to or replyAll) 
     if ("held" in res && res.held) expect("place" in res.held).toBe(false);
   }
 
-  expect(decide(policy, call(replyName, { To: ["sam@example.test"], body: "Thanks." }))).toMatchObject({
+  // B-07.T11 / FS-j24.S2: only exact recipient keys can be shown as the call's place.
+  const misspelled = decide(policy, call(replyName, { To: ["sam@example.test"], body: "Thanks." }));
+  expect(misspelled).toMatchObject({
     outcome: "hold",
-    held: { place: { kind: "address", value: "sam@example.test" } },
+    held: { fixedPlace: false },
   });
+  if ("held" in misspelled && misspelled.held) expect(misspelled.held).not.toHaveProperty("place");
   expect(decide(policy, call(replyName, { to: ["sam@example.test"], body: "Thanks." }))).toMatchObject({
     outcome: "hold",
     held: { place: { kind: "address", value: "sam@example.test" } },
@@ -216,3 +219,55 @@ test("TC-SR1-12 false replyAll retains the visible recipient", () => {
     "sam@example.test",
   );
 });
+
+for (const tool of ["mcp__gmail__reply", "mcp__gmail__send_message"]) {
+  test.each(["To", "t_o", "2to", "Cc", "c_c", "2cc", "Bcc", "b_cc", "2bcc"])(
+    `TC-SR1-12 T11 ${tool} hides recipient key %s`,
+    async (key) => {
+      const { decide } = await import("../claude/decide.ts");
+      // Include exact to as well: an extra misspelled recipient field is still hidden.
+      const input = { to: "sam@example.test", [key]: "lee@example.test", subject: "Hi", body: "Hi" };
+      expect(heldPayload(input, tool)).toBeUndefined();
+      const result = decide(
+        {
+          tools: [tool],
+          folders: [],
+          cwd: "/tmp",
+          addDirs: [],
+          schema: false,
+          sessionId: "s",
+          declaredTools: [{ tool, cover: `gmail.${tool.split("__").at(-1)}` }],
+          touches: [
+            {
+              touchId: "send",
+              effect: "send",
+              matcher: "exact",
+              fixedPlace: true,
+              place: { kind: "address", value: "sam@example.test", label: "Sam" },
+              list: "asks_first",
+              covers: [`gmail.${tool.split("__").at(-1)}`],
+            },
+          ],
+        },
+        {
+          hook_event_name: "PreToolUse",
+          session_id: "s",
+          tool_use_id: "id",
+          tool_name: tool,
+          tool_input: input,
+        },
+      );
+      expect(result).toMatchObject({ outcome: "hold", held: { fixedPlace: false } });
+      if ("held" in result) expect(result.held).not.toHaveProperty("place");
+      expect(heldPayload({ [key]: "lee@example.test", body: "Hi" }, tool)).toBeUndefined();
+    },
+  );
+  test(`TC-SR1-12 T11 ${tool} exact to remains visible`, () => {
+    expect(heldPayload({ to: "sam@example.test", subject: "Hi", body: "Hi" }, tool)).toEqual({
+      kind: "email",
+      to: ["sam@example.test"],
+      subject: "Hi",
+      body: "Hi",
+    });
+  });
+}

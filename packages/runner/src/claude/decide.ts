@@ -410,15 +410,8 @@ export function decide(
       }
     }
     if (entry.place?.kind === "address" && !hiddenRecipients) {
-      const fields = entry.place.fromInput;
-      const addresses = Object.entries(input).flatMap(([key, value]) => {
-        if (
-          !fields.some(
-            (field) =>
-              field.toLowerCase().replace(/[^a-z]/g, "") === key.toLowerCase().replace(/[^a-z]/g, ""),
-          )
-        )
-          return [];
+      const addresses = entry.place.fromInput.flatMap((key) => {
+        const value = input[key];
         return typeof value === "string"
           ? [value]
           : Array.isArray(value) && value.every((item) => typeof item === "string")
