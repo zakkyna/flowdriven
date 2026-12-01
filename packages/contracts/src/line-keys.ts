@@ -60,6 +60,7 @@ export const LINE_KEYS = [
   "chat.agentCannotRunFlow",
   "flows.empty",
   "chat.nothingWaiting",
+  "chat.nothingRunning",
   "chat.useForm",
   "chat.needsTheseDetails",
   "chat.questionCancelled",

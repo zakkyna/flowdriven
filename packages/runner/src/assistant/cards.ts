@@ -76,6 +76,11 @@ export type AssistantCard =
       }[];
       agent: string;
       model: string;
+    }
+  | {
+      type: "stop";
+      state: "open";
+      runs: { runId: string; flowName: string }[];
     };
 
 export type StatusSnapshot = {
@@ -120,6 +125,33 @@ export function nothingWaitingMessage(language: string): PostedMessage {
     outside: false,
     line: { key: "chat.nothingWaiting" },
     language,
+  };
+}
+
+export function nothingRunningMessage(language: string): PostedMessage {
+  return {
+    role: "flowdriven",
+    kind: "line",
+    outside: false,
+    line: { key: "chat.nothingRunning" },
+    language,
+  };
+}
+
+export function stopCardMessage(
+  runs: { runId: string; flowName: string }[],
+  language: string,
+): PostedMessage {
+  return {
+    role: "flowdriven",
+    kind: "card",
+    outside: false,
+    language,
+    card: {
+      type: "stop",
+      state: "open",
+      runs: runs.slice(0, 50).map(({ runId, flowName }) => ({ runId, flowName })),
+    },
   };
 }
 

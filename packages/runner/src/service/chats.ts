@@ -35,6 +35,7 @@ import {
   isRecoverableTurn,
   resetTurnForRetry,
   type TurnStartRequest,
+  type TurnStopRun,
 } from "../assistant/turn.ts";
 import { flowState } from "../flow-state.ts";
 import { buildAsk, buildForm } from "../inputs/ask.ts";
@@ -60,6 +61,7 @@ type ChatHandlerDeps = {
   newId: (prefix: string) => string;
   markChanged?: (topic: RunnerTopic) => void;
   startRequest?: TurnStartRequest;
+  stopRun?: TurnStopRun;
   confirmFlow: ReturnType<typeof import("./flows.ts").createFlowHandlers>["confirm"];
   waitingOf?: (runId: string) => { run?: import("../keeper/types.ts").Waiting };
 };
@@ -110,10 +112,11 @@ export function createChatHandlers({
   newId,
   markChanged,
   startRequest,
+  stopRun,
   confirmFlow,
   waitingOf,
 }: ChatHandlerDeps) {
-  const turns = createTurns({ brain, now, every, startRequest });
+  const turns = createTurns({ brain, now, every, startRequest, stopRun });
   const starters = () => [
     { index: 0, label: { key: "common.makeNewFlow" }, code: "make_flow" as const },
     { index: 1, label: { key: "chat.needsMe" }, code: "status" as const },
@@ -437,13 +440,23 @@ export function createChatHandlers({
     };
   };
 
+  const STOPPABLE_STATES = ["queued", "checking", "running", "retrying", "waiting_approval", "needs_login"];
+
+  const flowNameOf = (flowId: string) => {
+    const head = store.getFlowHead(flowId);
+    if (head?.name) return head.name;
+    const flow = store.getFlow(flowId);
+    return (flow?.manifest as { name?: string } | undefined)?.name ?? flowId;
+  };
+
+  const activeRuns = () =>
+    store
+      .listRuns()
+      .filter((r) => STOPPABLE_STATES.includes(r.state))
+      .sort((a, b) => b.startedAt.localeCompare(a.startedAt))
+      .map((r) => ({ runId: r.id, flowId: r.flowId, flowName: r.flowName ?? flowNameOf(r.flowId) }));
+
   const statusSnapshot = (): StatusSnapshot => {
-    const flowNameOf = (flowId: string) => {
-      const head = store.getFlowHead(flowId);
-      if (head?.name) return head.name;
-      const flow = store.getFlow(flowId);
-      return (flow?.manifest as { name?: string } | undefined)?.name ?? flowId;
-    };
     const runs = store.listRuns().sort((a, b) => b.startedAt.localeCompare(a.startedAt));
     const newest = new Map<string, (typeof runs)[number]>();
     for (const run of runs) if (!newest.has(run.flowId)) newest.set(run.flowId, run);
@@ -1213,11 +1226,7 @@ export function createChatHandlers({
             }),
             agent: currentChat.agent,
             activeRunIds: allRuns
-              .filter((run) =>
-                ["queued", "checking", "running", "retrying", "waiting_approval", "paused"].includes(
-                  run.state,
-                ),
-              )
+              .filter((run) => [...STOPPABLE_STATES, "paused"].includes(run.state))
               .map((run) => run.id),
             openQuestions: openQuestions.map((q) => ({ id: q.id, flowId: q.flowId, state: q.state })),
             openCards,
@@ -1225,6 +1234,7 @@ export function createChatHandlers({
           activeFlowCount: store.listFlowHeads().filter((head) => !head.deletedAt).length,
           flowNames,
           statusSnapshot: () => statusSnapshot(),
+          activeRuns: () => activeRuns(),
           starterChips: starterChips(),
         };
       },
@@ -1652,7 +1662,9 @@ export function createChatHandlers({
         (input.action !== "choose" || cardMsg.card?.type !== "choose") &&
         (input.action !== "submit_form" || cardMsg.card?.type !== "form") &&
         (input.action !== "cancel_question" ||
-          (cardMsg.card?.type !== "form" && cardMsg.card?.type !== "inputs_ask"))
+          (cardMsg.card?.type !== "form" && cardMsg.card?.type !== "inputs_ask")) &&
+        (input.action !== "stop_runs" || cardMsg.card?.type !== "stop") &&
+        (input.action !== "keep_running" || cardMsg.card?.type !== "stop")
       ) {
         throw new RunnerError("invalid_input", "Unknown action.", { reason: "unknown_action" });
       }
@@ -1663,6 +1675,35 @@ export function createChatHandlers({
         const reason =
           state === "replaced" ? "card_replaced" : state === "stale" ? "card_stale" : "card_answered";
         throw new RunnerError("conflict", "Card already answered.", { reason });
+      }
+      if (input.action === "keep_running" && cardMsg.card?.type === "stop") {
+        ChatAct.parse({ action: input.action });
+        const at = now().toISOString();
+        const card = { ...cardMsg.card, state: "answered" as const, answer: { action: "keep_running", at } };
+        store.putMessage({ ...cardMsg, card });
+        markChanged?.("chats");
+        return { card: CardView.parse(card), posted: [] };
+      }
+      if (input.action === "stop_runs" && cardMsg.card?.type === "stop") {
+        ChatAct.parse({ action: input.action });
+        const at = now().toISOString();
+        const card = { ...cardMsg.card, state: "answered" as const, answer: { action: "stop_runs", at } };
+        const listed =
+          "runs" in cardMsg.card && Array.isArray(cardMsg.card.runs)
+            ? (cardMsg.card.runs as { runId?: unknown }[])
+            : [];
+        store.transaction(() => {
+          store.putMessage({ ...cardMsg, card });
+          for (const item of listed) {
+            if (typeof item.runId !== "string") continue;
+            const live = store.getRun(item.runId);
+            if (live && STOPPABLE_STATES.includes(live.state)) {
+              stopRun?.(item.runId);
+            }
+          }
+        });
+        markChanged?.("chats");
+        return { card: CardView.parse(card), posted: [] };
       }
       if (input.action === "change_plan" && cardMsg.card?.type === "plan") {
         ChatAct.parse({ action: input.action });

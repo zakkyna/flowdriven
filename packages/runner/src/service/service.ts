@@ -438,6 +438,12 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
     waitingOf: engine.waitingOf,
     markChanged: options.markChanged,
   });
+  const stopRun = (runId: string) => {
+    const result = runs.stop({ runId });
+    if (result.changed)
+      for (const topic of ["runs", "approvals", "chats", "activity"] as const) options.markChanged?.(topic);
+    return result;
+  };
   const chats = createChatHandlers({
     store,
     registry,
@@ -449,6 +455,7 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
     newId,
     markChanged: options.markChanged,
     startRequest: starts.request,
+    stopRun,
     confirmFlow: createFlowHandlers(store, now).confirm,
     waitingOf: engine.waitingOf,
   });
@@ -561,13 +568,7 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
         "runs.list": runs.list,
         "runs.status": runs.status,
         "runs.report": runs.report,
-        "runs.stop": (input) => {
-          const result = runs.stop(input);
-          if (result.changed)
-            for (const topic of ["runs", "approvals", "chats", "activity"] as const)
-              options.markChanged?.(topic);
-          return result;
-        },
+        "runs.stop": (input) => stopRun(input.runId),
         "settings.get": settings.get,
         "settings.update": async (input) => {
           if (input.patch.mainAgent) {

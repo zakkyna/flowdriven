@@ -5,9 +5,11 @@ import {
   askRunMessage,
   chooseFlowMessage,
   noSuchFlowMessage,
+  nothingRunningMessage,
   type PostedMessage,
   type StatusSnapshot,
   statusMessage,
+  stopCardMessage,
   type TurnFailure,
   turnFailedCardMessage,
 } from "./cards.ts";
@@ -105,6 +107,7 @@ export type PreparedTurn = {
   activeFlowCount: number;
   flowNames: readonly string[];
   statusSnapshot: () => StatusSnapshot;
+  activeRuns?: () => ActiveRunRef[];
   starterChips: AssistantChip[];
   agentName?: string;
   canCall?: () => boolean;
@@ -133,6 +136,14 @@ export type TurnStartOutcome =
       startId: string;
       reason: "permission_off" | "daily_limit" | "flow_deleted" | "agent_cannot_be_limited";
     };
+
+export type ActiveRunRef = {
+  runId: string;
+  flowId: string;
+  flowName: string;
+};
+
+export type TurnStopRun = (runId: string) => { changed: boolean };
 
 export type TurnStartRequest = (
   flowId: string,
@@ -494,6 +505,7 @@ async function runSingleTurn(
     onAttempt?: (attempt: number) => void;
     onAttemptDone?: (usage: AttemptUsage) => void;
     startRequest?: TurnStartRequest;
+    stopRun?: TurnStopRun;
   },
 ): Promise<TurnOutcome | undefined> {
   // Cancel words are accepted only as the whole typed English or Indonesian message.
@@ -620,6 +632,31 @@ async function runSingleTurn(
     };
   }
 
+  if (intent.intent === "stop") {
+    const active = prep.activeRuns
+      ? prep.activeRuns()
+      : prep.statusSnapshot().running.map((run) => ({ ...run, flowId: "" }));
+    const named = intent.flowName?.trim().toLowerCase();
+    const matched = intent.runIds?.length
+      ? active.filter((run) => intent.runIds?.includes(run.runId))
+      : intent.flowIds.length > 0
+        ? active.filter((run) => intent.flowIds.includes(run.flowId))
+        : named
+          ? active.filter((run) => run.flowName.toLowerCase().includes(named))
+          : active;
+    return {
+      state: "done",
+      attempts,
+      intent: intent.intent,
+      ...(language ? { language } : {}),
+      posted: [
+        matched.length > 0
+          ? stopCardMessage(matched, effectiveLanguage)
+          : nothingRunningMessage(effectiveLanguage),
+      ],
+    };
+  }
+
   if (
     intent.intent === "fill_inputs" ||
     intent.intent === "run_chain" ||
@@ -701,6 +738,7 @@ export function createTurns(
     every?: Every;
     timeoutMs?: number;
     startRequest?: TurnStartRequest;
+    stopRun?: TurnStopRun;
   } = {},
 ) {
   const queues = new Map<string, Turn[]>();
@@ -758,6 +796,7 @@ export function createTurns(
             if (!stopped) turn.onAttemptDone?.(usage);
           },
           startRequest: options.startRequest,
+          stopRun: options.stopRun,
         });
         if (!stopped && outcome) turn.complete(outcome);
       }

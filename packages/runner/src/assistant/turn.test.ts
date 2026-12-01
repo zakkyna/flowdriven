@@ -5347,3 +5347,293 @@ test("TC-AST-21 run_chain and run_together build a plan and start nothing", asyn
     await h.close();
   }
 });
+
+test("TC-j20-36 Stop on a run card acts at once; a chain does not go on", { timeout: 20000 }, async () => {
+  const { mkdtempSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { createClaudeAdapter } = await import("../claude/adapter.ts");
+  const root = mkdtempSync(join(tmpdir(), "flow-chat-stop-"));
+  const home = makeFakeHome({
+    plays: [{ when: "Build", actions: [{ do: "ignore_sigterm" }, { do: "pause", ms: 30000 }] }],
+  });
+  const signals: Array<{ pid: number; signal: NodeJS.Signals }> = [];
+  let seq = 0;
+  const adapter = createClaudeAdapter({
+    claudePath: () => FAKE_CLAUDE_PATH,
+    env: () => ({ HOME: home, PATH: process.env.PATH, TMPDIR: tmpdir() }),
+    controlRoot: join(root, "control"),
+    audit: () => {},
+    newId: () => `cc-${++seq}`,
+    newSessionId: () => `session-${++seq}`,
+    graceMs: 50,
+    killGroup: (pid, signal) => {
+      signals.push({ pid, signal });
+      process.kill(-pid, signal);
+    },
+  });
+  const brain = createFakeBrain([
+    {
+      answer: {
+        intent: "run_chain",
+        flows: [
+          { flowId: "example.build-apk" },
+          { flowId: "example.fill-timesheet", values: { duration: "2 hours", did: "release" } },
+        ],
+        reply: "",
+        language: "en",
+      },
+    },
+  ]);
+  const h = await createServiceHarness(root, { brain, harness: adapter, zone: "UTC" });
+  try {
+    seedReadyChatAgent(h);
+    seedConfirmedFlow(h, "example.build-apk", "Build APK and upload it", {
+      steps: [{ id: "build-step", do: "worker", instructions: "Build APK.", checks: [] }],
+    });
+    seedConfirmedFlow(h, "example.fill-timesheet", "Fill timesheet", {
+      inputs: fillTimesheetInputs,
+    });
+    seedConfirmedFlow(h, "example.other-flow", "Other flow");
+
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await sendAndWait(h, chatId, "Run Build APK and upload it, then fill my timesheet");
+    const planMsg = ((await h.call("chats.get", { chatId })) as ChatView).messages.find(
+      (m) => m.card?.type === "plan",
+    );
+    if (!planMsg) throw new Error("Missing plan card");
+    await h.call("chats.act", { chatId, messageId: planMsg.id, action: "start" });
+
+    await vi.waitFor(() => expect(readFakeCalls(home).some((call) => call.kind === "init")).toBe(true));
+    await vi.waitFor(() =>
+      expect(h.store.listRuns().find((r) => r.flowId === "example.build-apk")?.state).toBe("running"),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
+    const run1 = h.store.listRuns().find((r) => r.flowId === "example.build-apk");
+    if (!run1) throw new Error("Missing run1");
+    const createdAt = h.clock.now().toISOString();
+    const expiresAt = new Date(h.clock.now().getTime() + 86_400_000).toISOString();
+    const decision1 = {
+      id: "j20-36-run1",
+      kind: "result_sign_off" as const,
+      runId: run1.id,
+      stepId: "build-step",
+      itemKey: "",
+      chatId,
+      summary: "Review build",
+      payload: "Review build",
+      approves: [],
+      onExpiry: "end" as const,
+      createdAt,
+      expiresAt,
+      state: "pending" as const,
+    };
+    h.store.createApproval(decision1);
+    const otherDecision = pendingDecision(h.store, {
+      id: "j20-36-other",
+      createdAt,
+    });
+    h.store.updateApproval(otherDecision.id, { chatId });
+
+    const stopped = await h.call("runs.stop", { runId: run1.id });
+    expect(stopped).toMatchObject({
+      changed: true,
+      run: { id: run1.id, state: "stopped", cause: { code: "stopped" } },
+    });
+    expect(signals[0]?.signal).toBe("SIGTERM");
+    await vi.waitFor(() => expect(signals.some((entry) => entry.signal === "SIGKILL")).toBe(true));
+    const pid = signals[0]?.pid;
+    if (pid === undefined) throw new Error("Missing process group pid");
+    await vi.waitFor(() => {
+      expect(() => process.kill(-pid, 0)).toThrow();
+      expect(() => process.kill(pid, 0)).toThrow();
+    });
+
+    expect(h.store.getRun(run1.id)?.state).toBe("stopped");
+    expect(h.store.getStep(run1.id, "build-step")?.state).toBe("stopped");
+    expect(h.store.getApproval(decision1.id)).toMatchObject({ state: "expired", resolvedVia: "stop" });
+    expect(h.store.getApproval(otherDecision.id)).toMatchObject({ state: "pending" });
+
+    await vi.waitFor(async () => {
+      const view = (await h.call("chats.get", { chatId })) as ChatView;
+      expect(view.messages).toContainEqual(
+        expect.objectContaining({
+          role: "flowdriven",
+          kind: "line",
+          line: { key: "chat.chainStopped", params: { names: "Fill timesheet" } },
+        }),
+      );
+    });
+    const view = (await h.call("chats.get", { chatId })) as ChatView;
+    expect(view.messages.filter((m) => m.card?.type === "stop")).toHaveLength(0);
+    expect(view.messages.filter((m) => m.line?.key === "chat.chainStopped")).toHaveLength(1);
+    expect(h.store.listRuns().some((r) => r.flowId === "example.fill-timesheet")).toBe(false);
+    expect(h.store.listStarts().some((s) => s.key === `chain:${planMsg.id}:1`)).toBe(false);
+  } finally {
+    await h.close();
+    rmSync(home, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("TC-j20-38 A typed stop gives a card; with nothing running it says so", async () => {
+  const brain = createFakeBrain([
+    { answer: { intent: "stop", flowIds: ["example.build-apk"], reply: "", language: "en" } },
+    { answer: { intent: "stop", flowIds: ["example.build-apk"], reply: "", language: "en" } },
+    { answer: { intent: "stop", flowIds: ["example.build-apk"], reply: "", language: "en" } },
+  ]);
+  const h = await createServiceHarness(dirname(tempPath()), {
+    brain,
+    harness: scriptedHarness({ steps: { "build-step": { hang: true } } }),
+    zone: "UTC",
+  });
+  try {
+    seedReadyChatAgent(h);
+    seedConfirmedFlow(h, "example.build-apk", "Build APK and upload it", {
+      steps: [{ id: "build-step", do: "worker", instructions: "Build.", checks: [] }],
+    });
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    const started = h.service.starts.request("example.build-apk", "chat", {
+      chatId,
+      agent: { agent: "claude-code", model: "claude-sonnet-5-5", choice: "chat" },
+    });
+    if (started.outcome !== "started") throw new Error("Expected started");
+    await vi.waitFor(() => expect(h.store.getRun(started.runId)?.state).toBe("running"));
+
+    await sendAndWait(h, chatId, "stop build apk");
+    const view1 = (await h.call("chats.get", { chatId })) as ChatView;
+    const stopCard1 = view1.messages.filter((m) => m.card?.type === "stop").at(-1);
+    expect(stopCard1?.card).toMatchObject({
+      type: "stop",
+      state: "open",
+      runs: [{ runId: started.runId, flowName: "Build APK and upload it" }],
+    });
+    expect(h.store.getRun(started.runId)?.state).toBe("running");
+    expect(h.store.listAudit(started.runId).filter((row) => row.kind === "run_stopped")).toHaveLength(0);
+
+    if (!stopCard1) throw new Error("Missing stop card 1");
+    await h.call("chats.act", { chatId, messageId: stopCard1.id, action: "keep_running" });
+    const view2 = (await h.call("chats.get", { chatId })) as ChatView;
+    expect(view2.messages.find((m) => m.id === stopCard1.id)?.card).toMatchObject({
+      type: "stop",
+      state: "answered",
+      answer: { action: "keep_running" },
+    });
+    expect(h.store.getRun(started.runId)?.state).toBe("running");
+    expect(h.store.listAudit(started.runId).filter((row) => row.kind === "run_stopped")).toHaveLength(0);
+
+    await sendAndWait(h, chatId, "stop build apk");
+    const view3 = (await h.call("chats.get", { chatId })) as ChatView;
+    const stopCard2 = view3.messages.filter((m) => m.card?.type === "stop").at(-1);
+    expect(stopCard2?.card).toMatchObject({
+      type: "stop",
+      state: "open",
+      runs: [{ runId: started.runId, flowName: "Build APK and upload it" }],
+    });
+    if (!stopCard2 || stopCard2.id === stopCard1.id) throw new Error("Missing stop card 2");
+
+    await h.call("chats.act", { chatId, messageId: stopCard2.id, action: "stop_runs" });
+    const view4 = (await h.call("chats.get", { chatId })) as ChatView;
+    expect(view4.messages.find((m) => m.id === stopCard2.id)?.card).toMatchObject({
+      type: "stop",
+      state: "answered",
+      answer: { action: "stop_runs" },
+    });
+    expect(h.store.getRun(started.runId)).toMatchObject({
+      state: "stopped",
+      cause: { code: "stopped" },
+    });
+    expect(h.store.listAudit(started.runId).filter((row) => row.kind === "run_stopped")).toMatchObject([
+      { detail: { runId: started.runId, by: "person" } },
+    ]);
+    await expect(
+      h.call("chats.act", { chatId, messageId: stopCard2.id, action: "stop_runs" }),
+    ).rejects.toMatchObject({ code: "conflict", reason: "card_answered" });
+
+    await sendAndWait(h, chatId, "stop build apk");
+    const view5 = (await h.call("chats.get", { chatId })) as ChatView;
+    expect(view5.messages.filter((m) => m.card?.type === "stop")).toHaveLength(2);
+    expect(view5.messages).toContainEqual(
+      expect.objectContaining({
+        role: "flowdriven",
+        kind: "line",
+        line: { key: "chat.nothingRunning" },
+      }),
+    );
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-AST-19 status and stop intents build cards from real state", async () => {
+  const brain = createFakeBrain([
+    { answer: { intent: "status", reply: "Everything is done!", language: "en" } },
+    { answer: { intent: "stop", reply: "Stopped.", language: "en" } },
+  ]);
+  const h = await createServiceHarness(dirname(tempPath()), {
+    brain,
+    harness: scriptedHarness({ steps: { "build-step": { hang: true } } }),
+    zone: "UTC",
+  });
+  try {
+    seedReadyChatAgent(h);
+    seedConfirmedFlow(h, "example.build-apk", "Build APK and upload it", {
+      steps: [{ id: "build-step", do: "worker", instructions: "Build.", checks: [] }],
+    });
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    const started = h.service.starts.request("example.build-apk", "chat", {
+      chatId,
+      agent: { agent: "claude-code", model: "claude-sonnet-5-5", choice: "chat" },
+    });
+    if (started.outcome !== "started") throw new Error("Expected started");
+    await vi.waitFor(() => expect(h.store.getRun(started.runId)?.state).toBe("running"));
+
+    const createdAt = h.clock.now().toISOString();
+    const decision = {
+      id: "ast-19-decision",
+      kind: "result_sign_off" as const,
+      runId: started.runId,
+      stepId: "build-step",
+      itemKey: "",
+      chatId,
+      summary: "Send reply to Sam?",
+      payload: "Send reply to Sam?",
+      approves: [],
+      onExpiry: "end" as const,
+      createdAt,
+      expiresAt: new Date(h.clock.now().getTime() + 86_400_000).toISOString(),
+      state: "pending" as const,
+    };
+    h.store.createApproval(decision);
+
+    await sendAndWait(h, chatId, "what is running?");
+    const view1 = (await h.call("chats.get", { chatId })) as ChatView;
+    expect(view1.messages.some((m) => m.text === "Everything is done!")).toBe(false);
+    const statusCard = view1.messages.find((m) => m.card?.type === "status");
+    expect(statusCard?.card).toMatchObject({
+      type: "status",
+      state: "open",
+      running: expect.arrayContaining([{ runId: started.runId, flowName: "Build APK and upload it" }]),
+      needsYou: expect.arrayContaining([
+        expect.objectContaining({ kind: "decision", title: decision.summary, runId: decision.runId }),
+      ]),
+    });
+
+    await sendAndWait(h, chatId, "stop it");
+    const view2 = (await h.call("chats.get", { chatId })) as ChatView;
+    expect(view2.messages.some((m) => m.text === "Stopped.")).toBe(false);
+    const stopCard = view2.messages.find((m) => m.card?.type === "stop");
+    expect(stopCard?.card).toMatchObject({
+      type: "stop",
+      state: "open",
+      runs: [{ runId: started.runId, flowName: "Build APK and upload it" }],
+    });
+    expect(h.store.getRun(started.runId)?.state).toBe("running");
+
+    if (!stopCard) throw new Error("Missing stop card");
+    await h.call("chats.act", { chatId, messageId: stopCard.id, action: "stop_runs" });
+    expect(h.store.getRun(started.runId)?.state).toBe("stopped");
+  } finally {
+    await h.close();
+  }
+});

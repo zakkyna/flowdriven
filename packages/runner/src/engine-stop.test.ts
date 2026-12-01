@@ -379,3 +379,129 @@ test("TC-j24-34 a trigger tick after permission off starts no run", async () => 
     cleanup();
   }
 });
+
+test("TC-ENG-11 Stop in a chain says what did not start", async () => {
+  const { dirname } = await import("node:path");
+  const { vi } = await import("vitest");
+  const { scriptedHarness } = await import("./scripted-harness.ts");
+  const { flowWithRules } = await import("./test-helpers/builders.ts");
+  const { createFakeBrain } = await import("./test-helpers/fake-brain.ts");
+  const { fillTimesheetInputs } = await import("./test-helpers/fill-timesheet.ts");
+  const { createServiceHarness } = await import("./test-helpers/service-harness.ts");
+  const { cleanup, tempPath } = await import("./test-helpers/tmp.ts");
+
+  for (const trigger of ["runs.stop", "permission_off"] as const) {
+    const brain = createFakeBrain([
+      {
+        answer: {
+          intent: "run_chain",
+          flows: [
+            { flowId: "example.build-apk" },
+            { flowId: "example.fill-timesheet", values: { duration: "2 hours", did: "release" } },
+          ],
+          reply: "",
+          language: "en",
+        },
+      },
+    ]);
+    const h = await createServiceHarness(dirname(tempPath()), {
+      brain,
+      harness: scriptedHarness({ steps: { "build-step": { hang: true } } }),
+      zone: "UTC",
+    });
+    try {
+      h.store.putSetting("agentPermission", "on");
+      h.store.putSetting("mainAgent", { agent: "claude-code", model: "claude-sonnet-5-5" });
+      h.store.putHarnessState({
+        id: "claude-code",
+        state: "ready",
+        stateAt: h.clock.now().toISOString(),
+        billing: "plan",
+      });
+      for (const [id, name, extra] of [
+        [
+          "example.build-apk",
+          "Build APK and upload it",
+          { steps: [{ id: "build-step", do: "worker", instructions: "Build.", checks: [] }] },
+        ],
+        ["example.fill-timesheet", "Fill timesheet", { inputs: fillTimesheetInputs }],
+      ] as const) {
+        const { manifest, hash } = flowWithRules(h.store, [], {
+          id,
+          name,
+          steps: [{ id: "work", do: "worker", instructions: `Run ${name}.`, checks: [] }],
+          ...extra,
+        });
+        h.store.confirmFlow({
+          confirmation: {
+            flowId: manifest.id,
+            hash,
+            at: h.clock.now().toISOString(),
+            by: "confirm_dialog",
+            onItsOwn: [],
+            pins: { skills: {}, folders: {} },
+          },
+          rules: [],
+        });
+      }
+
+      const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+      const { messageId } = (await h.call("chats.send", {
+        chatId,
+        text: "Run Build APK and upload it, then Fill timesheet",
+      })) as { messageId: string };
+      await vi.waitFor(() => expect(h.store.getMessage(messageId)?.turn).toMatchObject({ state: "done" }));
+      const messages = (
+        (await h.call("chats.get", { chatId })) as { messages: { id: string; card?: { type: string } }[] }
+      ).messages;
+      const planMsg = messages.find((m) => m.card?.type === "plan");
+      if (!planMsg) throw new Error(`Missing plan card for ${trigger}`);
+      await h.call("chats.act", { chatId, messageId: planMsg.id, action: "start" });
+
+      await vi.waitFor(() =>
+        expect(h.store.listRuns().find((r) => r.flowId === "example.build-apk")?.state).toBe("running"),
+      );
+      const run1 = h.store.listRuns().find((r) => r.flowId === "example.build-apk");
+      if (!run1) throw new Error("Missing first chain run");
+
+      if (trigger === "runs.stop") {
+        expect(await h.call("runs.stop", { runId: run1.id })).toMatchObject({
+          changed: true,
+          run: { state: "stopped", cause: { code: "stopped" } },
+        });
+        expect(await h.call("runs.stop", { runId: run1.id })).toMatchObject({
+          changed: false,
+          run: { state: "stopped" },
+        });
+      } else {
+        await h.call("settings.update", { patch: { agentPermission: "off" } });
+        expect(h.store.getRun(run1.id)).toMatchObject({
+          state: "stopped",
+          cause: { code: "permission_off" },
+        });
+      }
+
+      await vi.waitFor(async () => {
+        const view = (await h.call("chats.get", { chatId })) as {
+          messages: { role: string; kind: string; line?: { key: string; params?: Record<string, string> } }[];
+        };
+        expect(view.messages).toContainEqual(
+          expect.objectContaining({
+            role: "flowdriven",
+            kind: "line",
+            line: { key: "chat.chainStopped", params: { names: "Fill timesheet" } },
+          }),
+        );
+      });
+      const view = (await h.call("chats.get", { chatId })) as {
+        messages: { line?: { key: string } }[];
+      };
+      expect(view.messages.filter((m) => m.line?.key === "chat.chainStopped")).toHaveLength(1);
+      expect(h.store.listRuns().some((r) => r.flowId === "example.fill-timesheet")).toBe(false);
+      expect(h.store.listStarts().some((s) => s.key === `chain:${planMsg.id}:1`)).toBe(false);
+    } finally {
+      await h.close();
+      cleanup();
+    }
+  }
+});

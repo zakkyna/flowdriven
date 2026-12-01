@@ -372,6 +372,7 @@ export default {
       agentCannotRunFlow:
         "{agent} belum dapat menjalankan flow ini dengan aman. Pilih Claude Code untuk menjalankannya.",
       nothingWaiting: "Tidak ada yang menunggu Anda.",
+      nothingRunning: "Tidak ada yang sedang berjalan saat ini.",
       noSuchFlow: "Saya tidak menemukan flow itu. Ingin membuat yang baru?",
       makeNewFlow: "Buat flow baru",
       alwaysAllowed: "Selalu diizinkan untuk {flow}.",

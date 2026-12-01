@@ -112,3 +112,8 @@ test("B-10.T3 plan, chain and after-start line keys", () => {
     expect(Line.parse(line)).toEqual(line);
   }
 });
+
+test("B-10.T4 nothingRunning line key", () => {
+  expect(LINE_KEYS).toContain("chat.nothingRunning");
+  expect(Line.parse({ key: "chat.nothingRunning" })).toEqual({ key: "chat.nothingRunning" });
+});

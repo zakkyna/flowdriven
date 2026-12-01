@@ -372,6 +372,7 @@ const en = {
       agentCannotRunFlow:
         "{agent} cannot run this flow safely yet. Choose Claude Code in the picker to run it.",
       nothingWaiting: "Nothing is waiting for you.",
+      nothingRunning: "Nothing is running right now.",
       noSuchFlow: "I could not find that flow. Want to make a new one?",
       makeNewFlow: "Make a new flow",
       alwaysAllowed: "Always allowed for {flow}.",
