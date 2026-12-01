@@ -1,4 +1,5 @@
-import type { InputDeclV12 } from "@flowdriven/sdk";
+import { isAbsolute } from "node:path";
+import { hasHiddenText, type InputDeclV12, LONGTEXT_MAX } from "@flowdriven/sdk";
 import type {
   InputProblem,
   InputType,
@@ -133,6 +134,11 @@ const NUMBER_WORDS: Readonly<Record<string, number>> = {
 
 const HOUR_UNITS = new Set(["h", "hr", "hrs", "hour", "hours", "jam"]);
 const MINUTE_UNITS = new Set(["m", "min", "mins", "minute", "minutes", "menit", "mnt"]);
+const SECRET_REF_MAX = 64;
+const SECRET_REF_PATTERN = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
+const SECRET_MASK_PATTERNS = [/sk-[A-Za-z0-9_-]{20,}/i, /ghp_[A-Za-z0-9]{20,}/i, /\bBearer\s+\S+/i];
+const BOOL_TRUE = new Set(["yes", "ya", "true"]);
+const BOOL_FALSE = new Set(["no", "tidak", "false"]);
 
 function pad2(n: number): string {
   return String(n).padStart(2, "0");
@@ -422,8 +428,115 @@ function parseDurationValue(trimmed: string): ParseResult {
   return { ok: true, value: { type: "duration", value: total } };
 }
 
+function parseNumberValue(decl: InputDeclV12, trimmed: string): ParseResult {
+  if (!/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/.test(trimmed)) {
+    return { ok: false, problem: "unreadable" };
+  }
+  const rawNum = Number(trimmed);
+  if (!Number.isFinite(rawNum)) return { ok: false, problem: "unreadable" };
+  const value = Object.is(rawNum, -0) ? 0 : rawNum;
+
+  const belowMin = decl.min !== undefined && value < decl.min;
+  const aboveMax = decl.max !== undefined && value > decl.max;
+  if (belowMin || aboveMax) {
+    const params: ParseProblemParams = {};
+    if (decl.min !== undefined) params.min = decl.min;
+    if (decl.max !== undefined) params.max = decl.max;
+    return { ok: false, problem: "out_of_range", params };
+  }
+
+  return { ok: true, value: { type: "number", value } };
+}
+
+function parseChoiceValue(decl: InputDeclV12, trimmed: string): ParseResult {
+  if (!decl.choices || decl.choices.length === 0) {
+    return { ok: false, problem: "unreadable" };
+  }
+  const lower = trimmed.toLowerCase();
+  const match = decl.choices.find(
+    (choice) => choice.key.toLowerCase() === lower || choice.label.trim().toLowerCase() === lower,
+  );
+  if (!match) return { ok: false, problem: "not_a_choice" };
+  return { ok: true, value: { type: "choice", value: match.key } };
+}
+
+function parseTextValue(trimmed: string): ParseResult {
+  if (trimmed.includes("\n")) return { ok: false, problem: "unreadable" };
+  if (trimmed.length > LONGTEXT_MAX) return { ok: false, problem: "too_long_text" };
+  return { ok: true, value: { type: "text", value: trimmed } };
+}
+
+function parseLongTextValue(trimmed: string): ParseResult {
+  if (trimmed.length > LONGTEXT_MAX) return { ok: false, problem: "too_long_text" };
+  return { ok: true, value: { type: "longtext", value: trimmed } };
+}
+
+function parsePathValue(type: "file" | "folder", trimmed: string): ParseResult {
+  if (trimmed.includes("\n")) return { ok: false, problem: "unreadable" };
+  if (!isAbsolute(trimmed) || trimmed.split(/[\\/]/).includes("..")) {
+    return { ok: false, problem: "unreadable" };
+  }
+  if (trimmed.length > LONGTEXT_MAX) return { ok: false, problem: "too_long_text" };
+  return { ok: true, value: { type, value: trimmed } };
+}
+
+function parseUrlValue(trimmed: string): ParseResult {
+  if (/\s/.test(trimmed)) return { ok: false, problem: "unreadable" };
+  if (trimmed.length > LONGTEXT_MAX) return { ok: false, problem: "too_long_text" };
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return { ok: false, problem: "unreadable" };
+  }
+  const authority = /^https:\/\/([^/?#]*)/i.exec(trimmed)?.[1];
+  if (
+    !authority ||
+    authority.includes("@") ||
+    parsed.protocol !== "https:" ||
+    parsed.username ||
+    parsed.password ||
+    parsed.hostname.length === 0
+  ) {
+    return { ok: false, problem: "unreadable" };
+  }
+  return { ok: true, value: { type: "url", value: trimmed } };
+}
+
+function parseBoolValue(trimmed: string): ParseResult {
+  const lower = trimmed.toLowerCase();
+  if (BOOL_TRUE.has(lower)) return { ok: true, value: { type: "bool", value: true } };
+  if (BOOL_FALSE.has(lower)) return { ok: true, value: { type: "bool", value: false } };
+  return { ok: false, problem: "unreadable" };
+}
+
+function parseListTextValue(trimmed: string): ParseResult {
+  if (trimmed.includes("\n")) return { ok: false, problem: "unreadable" };
+  const items = trimmed
+    .split(",")
+    .map((item) => item.trim())
+    .filter((item) => item.length > 0);
+  if (items.length === 0) return { ok: false, problem: "empty" };
+  if (items.some((item) => item.length > LONGTEXT_MAX)) {
+    return { ok: false, problem: "too_long_text" };
+  }
+  return { ok: true, value: { type: "list<text>", value: items } };
+}
+
+function parseSecretRefValue(trimmed: string): ParseResult {
+  if (
+    trimmed.length > SECRET_REF_MAX ||
+    !SECRET_REF_PATTERN.test(trimmed) ||
+    SECRET_MASK_PATTERNS.some((pattern) => pattern.test(trimmed))
+  ) {
+    return { ok: false, problem: "unreadable" };
+  }
+  return { ok: true, value: { type: "secret_ref", value: trimmed } };
+}
+
 export function parseValue(decl: ParseInputDecl, raw: unknown, ctx: ParseContext): ParseResult {
   if (typeof raw !== "string") return { ok: false, problem: "unreadable" };
+  if (hasHiddenText(raw)) return { ok: false, problem: "hidden_characters" };
   const trimmed = raw.trim();
   if (trimmed === "") return { ok: false, problem: "empty" };
 
@@ -435,7 +548,25 @@ export function parseValue(decl: ParseInputDecl, raw: unknown, ctx: ParseContext
       return parseTimeValue(trimmed, ctx);
     case "duration":
       return parseDurationValue(trimmed);
-    default:
-      return { ok: false, problem: "unreadable" };
+    case "number":
+      return parseNumberValue(normalizedDecl, trimmed);
+    case "choice":
+      return parseChoiceValue(normalizedDecl, trimmed);
+    case "text":
+      return parseTextValue(trimmed);
+    case "longtext":
+      return parseLongTextValue(trimmed);
+    case "file":
+      return parsePathValue("file", trimmed);
+    case "folder":
+      return parsePathValue("folder", trimmed);
+    case "url":
+      return parseUrlValue(trimmed);
+    case "bool":
+      return parseBoolValue(trimmed);
+    case "list<text>":
+      return parseListTextValue(trimmed);
+    case "secret_ref":
+      return parseSecretRefValue(trimmed);
   }
 }

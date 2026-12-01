@@ -929,6 +929,8 @@ A case moves only when its code, its file or the screen it checks belongs to ano
 | j25-35 | B-07 | B-22 | it resumes a run on Codex, so it needs the Codex adapter (B-22) |
 | j25-40 | B-17 | B-19 | the run page is built in B-19 |
 | j27-07 (fillInputs default-today clause) | B-09.T1 | B-09.T3 | T1 asserts parseValue("today") in Bangkok and UTC; fillInputs is built in B-09.T3. |
+| j27-11 (buildQuestion clause) | B-09.T2 | B-09.T4 | T2 asserts parseValue for choice keys and not_a_choice; buildQuestion and choice chips are built in B-09.T4. |
+| j27-12 (wording clauses) | B-09.T2 | B-09.T4 | T2 asserts problem codes and params (out_of_range, empty, too_long_text); wording is asserted in B-09.T4. |
 | j27-21 | B-06 | B-08 | its file is `assistant/turn.test.ts`, which B-08 creates |
 | j27-21 (run, input question and renderer clauses) | B-08.T8 | B-10.T2, B-09.T6, B-17 | The run, inputs and renderer are built later; T8 pins the chat language on an existing FlowDriven Line. |
 | j30-11 (form and run-answer clauses) | B-08.T8 | B-09.T6, B-11.T3 | Form submission and run answers are built later; T8 checks typed, und, pasted and suggestion messages. |
@@ -960,6 +962,7 @@ A case moves only when its code, its file or the screen it checks belongs to ano
 | SR6-02 | B-11 | B-19 | its path ends with `runs.export`, built in B-19.T3 |
 | SR6-03 | B-11 | B-19 | it runs `runs.export` and the masking built in B-19.T3 |
 | SR6-04 | B-03 | B-07 | it deletes a chat with `chats.delete`, built in B-07.T7 |
+| SR6-05 (remembered and no-leak clauses) | B-09.T2 | B-09.T3 | T2 asserts secret_ref parsing (keychain name accepted, raw secret unreadable); remembered rows and no-leak assertions move to B-09.T3. |
 | SR6-08 | B-21 | B-07 | Set up and Scan again are built in B-07 (`agents/setup.ts`), where their journey cases j01-06 to j01-28 are; B-21 only adds the welcome screens |
 | SR7-05 | B-20 | B-12 | its table calls `flows.setSchedule`, built in B-12.T5 |
 | SR7-11 | B-03 | B-07 | it calls `chats.delete`, built in B-07.T7, and `flows.delete`, built in B-05.T10 |
@@ -1033,6 +1036,7 @@ The register of decision 15 and `test-plan.md` section 1: an existing test whose
 
 | Existing file | What it pins today | The approved change | Task |
 |---|---|---|---|
+| `packages/runner/src/inputs/parse.test.ts` (format 1.1 `InputDecl` text) | Asserts format 1.1 `text` `InputDecl` returns `unreadable` while T2 types are unimplemented | Asserts format 1.1 `text` `InputDecl` parses `"Example Corp"` as `{type: "text", value: "Example Corp"}` and format 1.1 `enum` without choices returns `unreadable` (TC-INP-10, TC-INP-11, FS-j27.A4) | B-09.T2 |
 | `apps/desktop/src/screens/chat/Composer.test.tsx` (TC-j20-04) | Asserts no agent pill (`Claude Code ·`) in the composer before T6 | Asserts the picker button `"Claude Code · Sonnet 5.5, Ready"` in the composer (TC-j31-02) | B-17.T6 |
 | `apps/desktop/src/screens/chat/EmptyChat.test.tsx` (TC-j20-05) | Asserts no agent pill (`Claude Code ·`) on the empty chat before T6 | Asserts the picker button `"Claude Code · Sonnet 5.5, <Ready>"` in both languages (TC-j20-05, TC-j31-02) | B-17.T6 |
 | `apps/desktop/src/text/SafeText.test.tsx` (TC-SR2-10) | Asserts no non-link button anywhere in the `c1` log while `decision-1` uses the placeholder card | Scopes the non-link button and "Approve" button absence check to the pushed unsafe agent message while retaining the full-log markup check, click check and `approvals.resolve` check (TC-j20-34, TC-SR2-10) | B-17.T4 |
