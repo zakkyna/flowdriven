@@ -166,19 +166,19 @@ export function resetTurnForRetry(
   };
 }
 
-const NEGATION_RE = /\b(?:don't|dont|do\s+not|never|not|stop|cancel|jangan|tidak|bukan|batal)\b/i;
+const NEGATION_RE = /\b(?:[a-z]+n't|cannot|dont|do\s+not|never|not|stop|cancel|jangan|tidak|bukan|batal)\b/i;
 const RUN_PREFIX_RE = /^(?:run|jalankan|mulai)\s+(.+)$/i;
 
 export function isClearRunRequest(text: string, flowNames: readonly string[]): boolean {
-  const trimmed = text.trim();
+  const trimmed = text.trim().replace(/[’‘]/g, "'");
   if (!trimmed || trimmed.includes("?")) return false;
-  if (NEGATION_RE.test(trimmed)) return false;
+  if (NEGATION_RE.test(trimmed.replace(/[’‘]/g, "'"))) return false;
   const match = RUN_PREFIX_RE.exec(trimmed);
   if (!match) return false;
   const rest = (match[1] ?? "").trim().replace(/\s+/g, " ").toLowerCase();
   if (!rest) return false;
   for (const name of flowNames) {
-    const normalized = name.trim().replace(/\s+/g, " ").toLowerCase();
+    const normalized = name.trim().replace(/[’‘]/g, "'").replace(/\s+/g, " ").toLowerCase();
     if (!normalized) continue;
     if (rest === normalized) return true;
     if (rest.startsWith(normalized)) {
@@ -228,10 +228,35 @@ export function isCardAnswerText(text: string): boolean {
 export function canDirectStart(input: {
   text: string;
   flowNames: readonly string[];
+  targetFlowName: string;
   outsideInContext: boolean;
 }): boolean {
   if (input.outsideInContext) return false;
-  return isClearRunRequest(input.text, input.flowNames);
+  const target = input.targetFlowName;
+  if (!target || !isClearRunRequest(input.text, [target])) return false;
+  const text = input.text.toLowerCase().replace(/[’‘]/g, "'");
+  const occurrences = [target, ...input.flowNames].flatMap((name) => {
+    const normalized = name.toLowerCase().replace(/[’‘]/g, "'");
+    if (!normalized) return [];
+    const found: { name: string; start: number; end: number }[] = [];
+    let start = text.indexOf(normalized);
+    while (start !== -1) {
+      if (
+        !/[\p{L}\p{N}]/u.test(text[start - 1] ?? "") &&
+        !/[\p{L}\p{N}]/u.test(text[start + normalized.length] ?? "")
+      )
+        found.push({ name: normalized, start, end: start + normalized.length });
+      start = text.indexOf(normalized, start + 1);
+    }
+    return found;
+  });
+  const longest = occurrences.reduce((max, item) => Math.max(max, item.end - item.start), 0);
+  const matching = occurrences.filter(
+    (item) => item.name === target.toLowerCase().replace(/[’‘]/g, "'") && item.end - item.start === longest,
+  );
+  return matching.some((match) =>
+    occurrences.every((item) => item.start >= match.start && item.end <= match.end),
+  );
 }
 
 export function agentNeedForState(

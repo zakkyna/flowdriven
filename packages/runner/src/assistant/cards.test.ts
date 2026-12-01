@@ -200,3 +200,11 @@ test("TC-j20-41 status retains needs, running and problems", () => {
   };
   expect(statusMessage(snapshot, "en").card).toMatchObject({ type: "status", ...snapshot });
 });
+
+test("B-08.T10 status card retains outside decision provenance", () => {
+  const result = statusMessage(
+    { needsYou: [{ kind: "decision", title: "Outside", outside: true }], running: [], problems: [] },
+    "en",
+  );
+  expect(result.outside).toBe(true);
+});

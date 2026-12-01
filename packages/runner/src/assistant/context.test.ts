@@ -196,3 +196,18 @@ test("TC-SR5-01 turn records outside context and marks its reply", async () => {
     await h.close();
   }
 });
+
+test("B-08.T10 bounds the whole context and keeps the current message", () => {
+  const input = base();
+  input.decisions = Array.from({ length: 100 }, () => ({ summary: "x".repeat(1000), state: "pending" }));
+  input.messages = [{ role: "person", text: "current", outside: false }];
+  const context = buildContext(input);
+  expect(context.parts.reduce((total, part) => total + part.text.length, 0)).toBeLessThanOrEqual(60000);
+  expect(context.parts).toContainEqual({ text: "current", outside: false });
+});
+
+test("B-08.T10 imported flow context stays outside until its head is confirmed", () => {
+  const input = base();
+  input.flows = [{ id: "flow", manifest: { name: "Imported" }, outside: true }];
+  expect(buildContext(input).parts.find((p) => p.text.includes("Imported"))?.outside).toBe(true);
+});

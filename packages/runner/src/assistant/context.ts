@@ -10,7 +10,7 @@ export type ContextInput = {
     line?: { key: string; params?: Record<string, string | number> };
     result?: unknown;
   }[];
-  flows: { id: string; manifest: unknown }[];
+  flows: { id: string; manifest: unknown; outside?: boolean }[];
   remembered: {
     flowId: string;
     inputId: string;
@@ -38,7 +38,7 @@ export function buildContext(input: ContextInput): {
         name: manifest.name,
         inputs: manifest.inputs?.map(({ id, label, type }) => ({ id, label, type })) ?? [],
       }),
-      outside: false,
+      outside: flow.outside === true,
     });
   }
   for (const answer of input.remembered) {
@@ -78,7 +78,22 @@ export function buildContext(input: ContextInput): {
   }
   parts.push(...recent.reverse());
   if (input.skill) parts.push({ text: input.skill.text, outside: true });
-  return { parts, hasOutside: parts.some((part) => part.outside) };
+  const currentText = [...input.messages]
+    .reverse()
+    .find((message) => message.role === "person" && !message.sensitive)?.text;
+  const current =
+    currentText === undefined ? undefined : [...parts].reverse().find((part) => part.text === currentText);
+  let remaining = 60000 - (current?.text.length ?? 0);
+  const kept = parts
+    .reverse()
+    .filter((part) => {
+      if (part === current) return true;
+      if (part.text.length > remaining) return false;
+      remaining -= part.text.length;
+      return true;
+    })
+    .reverse();
+  return { parts: kept, hasOutside: kept.some((part) => part.outside) };
 }
 export function renderPrompt(context: ReturnType<typeof buildContext>, appLanguage: string): string {
   const names: Record<string, string> = { en: "English", id: "Bahasa Indonesia" };

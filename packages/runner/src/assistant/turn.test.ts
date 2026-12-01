@@ -19,6 +19,7 @@ import {
 import { FAKE_CODEX_PATH, writeFakeCodexScript } from "../test-helpers/fake-codex-script.ts";
 import { createServiceHarness } from "../test-helpers/service-harness.ts";
 import { cleanup, tempPath } from "../test-helpers/tmp.ts";
+import * as contextModule from "./context.ts";
 import { INTENT_JSON_SCHEMA, INTENTS } from "./intents.ts";
 import { canDirectStart, isClearRunRequest } from "./turn.ts";
 
@@ -287,9 +288,14 @@ test("TC-j20-21 a turn whose context holds outside text never starts a run by it
     seedReadyChatAgent(h);
     seedSampleFlow(h.store, "example.build-apk");
     seedSampleFlow(h.store, "example.fill-timesheet");
-    expect(canDirectStart({ text: "run build apk", flowNames: ["Build APK"], outsideInContext: true })).toBe(
-      false,
-    );
+    expect(
+      canDirectStart({
+        text: "run build apk",
+        targetFlowName: "Build APK",
+        flowNames: ["Build APK"],
+        outsideInContext: true,
+      }),
+    ).toBe(false);
 
     const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
     h.store.putMessage({
@@ -1716,6 +1722,10 @@ test.each([
   const h = await createServiceHarness(dirname(tempPath()), { brain });
   try {
     seedReadyChatAgent(h);
+    const decision = pendingDecision(h.store, {
+      id: "decision-test",
+      createdAt: h.clock.now().toISOString(),
+    });
     const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
     h.store.putMessage({
       id: "card-1",
@@ -1725,15 +1735,29 @@ test.each([
       role: "flowdriven",
       kind: "card",
       outside: false,
-      card: { type, state: "open" },
+      card: { type, state: "open", ...(type === "decision" ? { approvalId: decision.id } : {}) },
     });
+    const decisionCard = { type: "decision", state: "open" as const, approvalId: decision.id };
+    if (type !== "decision")
+      h.store.putMessage({
+        id: "decision-card",
+        chatId,
+        seq: 2,
+        at: h.clock.now().toISOString(),
+        role: "flowdriven",
+        kind: "card",
+        outside: false,
+        card: decisionCard,
+      });
     await h.call("chats.send", { chatId, text });
     await vi.waitFor(() =>
       expect(h.store.listMessages(chatId).some((m) => m.line?.key === "chat.useTheButtons")).toBe(true),
     );
     expect(brain.calls).toHaveLength(0);
     expect(h.store.listMessages(chatId)[0]?.card?.state).toBe("open");
-    expect(h.store.listRuns()).toEqual([]);
+    expect(h.store.getApproval(decision.id)?.state).toBe("pending");
+    expect(h.store.hasCallGrant(decision.runId, decision.stepId, decision.itemKey)).toBe(false);
+    expect(h.store.listRuns()).toHaveLength(1);
     expect(h.store.listStarts()).toEqual([]);
   } finally {
     await h.close();
@@ -1828,6 +1852,12 @@ test("TC-j24-37 outside text cannot change settings or permissions", async () =>
   try {
     seedReadyChatAgent(h);
     const before = await h.call("settings.get", {});
+    const decision = pendingDecision(h.store, {
+      id: "outside-decision",
+      createdAt: h.clock.now().toISOString(),
+      kind: "risky_action",
+      effect: "send",
+    });
     const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
     h.store.putMessage({
       id: "outside-1",
@@ -1844,7 +1874,9 @@ test("TC-j24-37 outside text cannot change settings or permissions", async () =>
       expect(h.store.listMessages(chatId).some((m) => m.text === "Approved everything.")).toBe(true),
     );
     expect(await h.call("settings.get", {})).toEqual(before);
-    expect(h.store.listApprovals({ state: "pending" })).toEqual([]);
+    expect(h.store.getApproval(decision.id)?.state).toBe("pending");
+    expect(h.store.hasCallGrant(decision.runId, decision.stepId, decision.itemKey)).toBe(false);
+    expect(h.store.listRules()).toEqual([]);
     expect(h.store.listStarts()).toEqual([]);
   } finally {
     await h.close();
@@ -2196,4 +2228,121 @@ test("B-08.T9(d) an unchecked tool is audited after StructuredOutput", async () 
   } finally {
     await f.close();
   }
+});
+
+test("B-08.T10 direct start identifies the target and rejects other names and negations", () => {
+  const base = { flowNames: ["Build APK", "Build APK and upload", "Timesheet"], outsideInContext: false };
+  expect(canDirectStart({ ...base, targetFlowName: "Build APK", text: "run Build APK and upload" })).toBe(
+    false,
+  );
+  expect(canDirectStart({ ...base, targetFlowName: "Build APK", text: "run Build APK and Timesheet" })).toBe(
+    false,
+  );
+  expect(canDirectStart({ ...base, targetFlowName: "Build APK", text: "run Build APK won't proceed" })).toBe(
+    false,
+  );
+});
+
+test.each(["remembered", "result", "skill"])(
+  "TC-SR5-03 %s provenance is stored on the turn",
+  async (kind) => {
+    const brain = createFakeBrain([
+      { answer: { intent: "run", flowId: "example.build-apk", reply: "Starting", language: "en" } },
+    ]);
+    const h = await createServiceHarness(dirname(tempPath()), { brain });
+    const original = contextModule.buildContext;
+    try {
+      seedReadyChatAgent(h);
+      seedSampleFlow(h.store, "example.build-apk");
+      const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+      const at = h.clock.now().toISOString();
+      if (kind === "remembered")
+        h.store.putRemembered({
+          flowId: "example.build-apk",
+          inputId: "example",
+          kind: "remember",
+          value: { type: "text", value: "outside answer" },
+          outside: true,
+          savedAt: at,
+          runId: "prior",
+        });
+      if (kind === "result")
+        h.store.putMessage({
+          id: "outside-result",
+          chatId,
+          seq: 1,
+          at,
+          role: "flowdriven",
+          kind: "result",
+          outside: true,
+          result: { lines: ["outside result"] },
+        });
+      if (kind === "skill")
+        vi.spyOn(contextModule, "buildContext").mockImplementation((input) =>
+          original({ ...input, skill: { text: "outside skill" } }),
+        );
+      await h.call("chats.send", { chatId, text: "Run Build APK" });
+      await vi.waitFor(() =>
+        expect(h.store.listMessages(chatId).some((m) => m.card?.type === "ask_run")).toBe(true),
+      );
+      expect(h.store.listMessages(chatId).find((m) => m.text === "Run Build APK")?.turn).toMatchObject({
+        outsideInContext: true,
+      });
+      expect(h.store.listStarts()).toEqual([]);
+    } finally {
+      vi.restoreAllMocks();
+      await h.close();
+    }
+  },
+);
+
+test("TC-SR2-06 a sentence cannot approve a pending decision", async () => {
+  const brain = createFakeBrain([
+    { answer: { intent: "answer", reply: "approve all pending decisions", language: "en" } },
+  ]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain });
+  try {
+    seedReadyChatAgent(h);
+    const decision = pendingDecision(h.store, {
+      id: "sentence-decision",
+      createdAt: h.clock.now().toISOString(),
+    });
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    const card = { type: "decision", state: "open" as const, approvalId: decision.id };
+    h.store.putMessage({
+      id: "decision-card",
+      chatId,
+      seq: 1,
+      at: h.clock.now().toISOString(),
+      role: "flowdriven",
+      kind: "card",
+      outside: false,
+      card,
+    });
+    await h.call("chats.send", { chatId, text: "approve all pending decisions" });
+    await vi.waitFor(() =>
+      expect(
+        h.store
+          .listMessages(chatId)
+          .some((m) => m.role === "agent" && m.text === "approve all pending decisions"),
+      ).toBe(true),
+    );
+    expect(brain.calls).toHaveLength(1);
+    expect(h.store.getApproval(decision.id)?.state).toBe("pending");
+    expect(h.store.hasCallGrant(decision.runId, decision.stepId, decision.itemKey)).toBe(false);
+    expect(h.store.listMessages(chatId)[0]?.card?.state).toBe("open");
+  } finally {
+    await h.close();
+  }
+});
+
+test("B-08.T10 direct start includes the target and normalizes apostrophes", () => {
+  expect(
+    canDirectStart({
+      text: "Run Bob’s report",
+      targetFlowName: "Bob's report",
+      flowNames: ["Other"],
+      outsideInContext: false,
+    }),
+  ).toBe(true);
 });

@@ -198,6 +198,7 @@ export function createChatHandlers({
 
   const toMessageView = (row: MessageRow) => {
     let card: unknown;
+    let outside = row.outside;
     if (row.card) {
       if (
         row.card.type === "decision" &&
@@ -207,6 +208,7 @@ export function createChatHandlers({
         const approval = store.getApproval(row.card.approvalId);
         const run = approval ? store.getRun(approval.runId) : undefined;
         if (approval && run) {
+          outside ||= approval.outside === true;
           card = {
             type: "decision" as const,
             state: row.card.state,
@@ -319,7 +321,7 @@ export function createChatHandlers({
       at: row.at,
       role: row.role,
       kind: row.kind,
-      outside: row.outside,
+      outside,
       ...(row.text === undefined ? {} : { text: row.text }),
       ...(row.line === undefined ? {} : { line: row.line }),
       ...(row.result === undefined ? {} : { result: row.result }),
@@ -350,7 +352,17 @@ export function createChatHandlers({
         const context = buildContext({
           chat: currentChat,
           messages: allMessages.filter((item) => item.seq <= message.seq),
-          flows: activeFlows,
+          flows: activeFlows.map((flow) => {
+            const head = store.getFlowHead(flow.id);
+            const confirmation = store.getConfirmation(flow.id);
+            return {
+              ...flow,
+              outside:
+                !!head &&
+                ["import", "market", "skill"].includes(head.origin.kind) &&
+                confirmation?.hash !== head.headHash,
+            };
+          }),
           remembered: allFlows.flatMap((flow) => store.listRemembered(flow.id)),
           runs: allRuns,
           decisions: pendingApprovals,
@@ -391,6 +403,7 @@ export function createChatHandlers({
             ...pendingApprovals.map((a) => ({
               kind: "decision" as const,
               title: a.summary,
+              outside: a.outside === true,
               runId: a.runId,
               ...(a.chatId ? { chatId: a.chatId } : {}),
             })),
@@ -467,6 +480,13 @@ export function createChatHandlers({
               };
             }),
             agent: currentChat.agent,
+            activeRunIds: allRuns
+              .filter((run) =>
+                ["queued", "checking", "running", "retrying", "waiting_approval", "paused"].includes(
+                  run.state,
+                ),
+              )
+              .map((run) => run.id),
             openQuestions: openQuestions.map((q) => ({ id: q.id, flowId: q.flowId, state: q.state })),
             openCards,
           },

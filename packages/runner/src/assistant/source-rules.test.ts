@@ -18,12 +18,15 @@ function scanAssistant(folder: string): string[] {
   const findings: string[] = [];
   for (const file of readdirSync(folder, { recursive: true, encoding: "utf8" })) {
     if (!file.endsWith(".ts") || file.endsWith(".test.ts")) continue;
-    const source = readFileSync(join(folder, file), "utf8");
+    const source = readFileSync(join(folder, file), "utf8").replace(
+      /("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)|(\/\*[\s\S]*?\*\/|\/\/[^\n]*)/g,
+      (match, quoted: string | undefined) => quoted ?? " ".repeat(match.length),
+    );
     for (const word of ["setSetting", "confirmFlow", "makeRule", "resolveApproval", "setSchedule"]) {
       if (source.includes(word)) findings.push(`${file}: forbidden text ${word}`);
     }
     const imports =
-      /\b(?:import|export)\s+(?:type\s+)?(?:[^;"'()]*?\s+from\s+)?["']([^"']+)["']|\b(?:import|require)\s*\(\s*["']([^"']+)["']\s*\)/g;
+      /\b(?:import|export)\s+(?:type\s+)?(?:[^;"'()]*?\s+from\s+)?["']([^"']+)["']|\b(?:import|require)\s*\(\s*["'`]([^"'`]+)["'`]\s*\)/g;
     for (const match of source.matchAll(imports)) {
       const name = match[1] ?? match[2] ?? "";
       const target = posix
@@ -98,5 +101,14 @@ test("TC-SR2-04 and TC-AST-22 enforce the complete boundary", () => {
   );
   withSample('import type { StoreReader, Store } from "../storage";', (folder) => {
     expect(scanAssistant(folder)).toContain("bad.ts: forbidden import ../storage");
+  });
+});
+
+test("B-08.T10 source rule detects backtick imports and ignores comments", () => {
+  withSample("const x = import(`../service/handlers`);", (folder) => {
+    expect(scanAssistant(folder)).toContain("bad.ts: forbidden import ../service/handlers");
+  });
+  withSample('// setSetting\n/* import "../service/handlers"; */', (folder) => {
+    expect(scanAssistant(folder)).toEqual([]);
   });
 });

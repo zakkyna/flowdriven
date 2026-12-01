@@ -60,6 +60,7 @@ export type StatusSnapshot = {
   needsYou: {
     kind: "decision" | "question";
     title: string;
+    outside?: boolean;
     runId?: string;
     chatId?: string;
   }[];
@@ -111,12 +112,12 @@ export function statusMessage(snapshot: StatusSnapshot, language: string): Poste
   return {
     role: "flowdriven",
     kind: "card",
-    outside: false,
+    outside: snapshot.needsYou.some((item) => item.kind === "decision" && item.outside === true),
     language,
     card: {
       type: "status",
       state: "open",
-      needsYou: snapshot.needsYou,
+      needsYou: snapshot.needsYou.map(({ outside: _outside, ...item }) => item),
       running: snapshot.running,
       ...(snapshot.latest ? { latest: snapshot.latest } : {}),
       problems: snapshot.problems,

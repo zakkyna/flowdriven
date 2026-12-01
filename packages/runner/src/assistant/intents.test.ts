@@ -364,3 +364,41 @@ test("TC-SR2-05 no intent approves, confirms, makes a rule, or changes settings 
     await h.close();
   }
 });
+
+test("B-08.T10 rejects values for other flows and fills only the open question", () => {
+  const state = sampleState();
+  expect(
+    validateIntent(state, {
+      intent: "run",
+      flowId: "example.build-apk",
+      values: { "example.fill-timesheet": { duration: "1" } },
+      reply: "",
+      language: "en",
+    }).ok,
+  ).toBe(false);
+  expect(
+    validateIntent(state, { intent: "fill_inputs", flowId: "example.build-apk", reply: "", language: "en" })
+      .ok,
+  ).toBe(false);
+  expect(
+    validateIntent(
+      { ...state, openQuestions: [] },
+      { intent: "fill_inputs", flowId: "example.build-apk", reply: "", language: "en" },
+    ).ok,
+  ).toBe(false);
+});
+
+test("B-08.T10 parser enforces agent schema string limits", () => {
+  expect(
+    parseIntent({ intent: "make_flow", description: "x".repeat(4001), reply: "", language: "en" }).ok,
+  ).toBe(false);
+});
+
+test("B-08.T10 stop rejects a run that is not active", () => {
+  expect(
+    validateIntent(
+      { ...sampleState(), activeRunIds: ["active"] },
+      { intent: "stop", runIds: ["finished"], reply: "", language: "en" },
+    ).ok,
+  ).toBe(false);
+});

@@ -869,6 +869,7 @@ A case moves only when its code, its file or the screen it checks belongs to ano
 
 | Case | First stated step | Now | Reason |
 |---|---|---|---|
+| SR5-03 (real skill acquisition clause) | B-08.T10 | B-15.T2 | T10 checks outside skill context and the stored turn through a seam; skill acquisition is built in B-15.T2. |
 | j01-01 (Welcome heading, cards and agents.list clauses), j01-02 (ready text and Start chatting clauses) | B-21.T1 | B-21.T2 | Welcome cards and ready screen are built in T2; T1 tests routing and calls. |
 | j01-31 (chat creation and failed-turn clauses) | B-07.T5 | B-07.T7, B-08.T5 | The chat operations are built later; T5 checks the existing operations and Set up. |
 | j01-25 (setUp and settings.update clauses) | B-07.T1 | B-07.T5, B-07.T4 | T1 checks list and rescan; setUp and the readiness gate are built in their own tasks. |
@@ -1029,6 +1030,7 @@ The register of decision 15 and `test-plan.md` section 1: an existing test whose
 
 | Existing file | What it pins today | The approved change | Task |
 |---|---|---|---|
+| `packages/runner/src/assistant/turn.test.ts` (TC-j24-37, TC-j27-32, TC-SR2-06, TC-AST-07, TC-j20-21) | Empty decision state and direct-start helper without a target | Seed a pending decision and retain its state and grants; pass the target name to the helper (FS-j24.A20, FS-j27.S3, SR-2, FS-j20.A5) | B-08.T10 |
 | `packages/runner/src/assistant/turn.test.ts` (TC-AST-01) | Fake Claude returns a structured result without the output tool stream | Emit the `StructuredOutput` tool use and result before the structured result; retain all call and usage assertions (TC-AST-01) | B-08.T9 |
 | `packages/runner/src/service/handlers.test.ts` (TC-SR2-02) | `runner.info` allows a tool caller | Refuse the tool caller and retain the window success assertion (TC-AGT-31, caller columns) | B-08.T8 |
 | `packages/runner/src/assistant/context.test.ts` (TC-j30-08, TC-SR5-01) | `chats.send` tests did not seed `agentPermission: "on"` and `claude-code` `ready` | Seed `agentPermission: "on"` and `claude-code` `ready` before `chats.send` while keeping every prompt-language and outside-mark assertion equally strict (B-08.T5 pre-call permission/readiness guard) | B-08.T5 |
