@@ -492,3 +492,49 @@ test("TC-SR1-39 T11 nine evals and thirty distinct paths stay bounded", () => {
   decideCommand(undefined, { command }, t11Scope);
   expect(performance.now() - start).toBeLessThan(2000);
 });
+
+test.each([
+  `echo eval "'"; eval 'sec""urity dump-keychain'; echo "'"`,
+  `echo eval "'"; eval 'cl""aude -p hi'; echo "'"`,
+])("TC-SR1-39 T12 checks every eval: %s", (command) => {
+  expect(decideCommand(undefined, { command }, t11Scope)).toEqual({
+    allow: false,
+    reason: COMMAND_DENY.badInput,
+  });
+});
+
+test("TC-SR1-39 T12 shares a nested-check budget with and without scope", async () => {
+  const { unsafeShellLine } = await import("../router/commands-route.ts");
+  let command = "echo safe";
+  for (let i = 0; i < 6; i++) command = `sh -:sh -:sh -:sh -c "${command.replace(/([\\"])/g, "\\$1")}"`;
+  expect(command.length).toBeLessThanOrEqual(4000);
+  const start = performance.now();
+  expect(unsafeShellLine(command)).toBe(true);
+  expect(decideCommand(undefined, { command }, t11Scope)).toEqual({
+    allow: false,
+    reason: COMMAND_DENY.badInput,
+  });
+  expect(performance.now() - start).toBeLessThan(2000);
+});
+
+test.each(["grep -rn time .", "grep -rn while .", "git commit -m do ."])(
+  "TC-SR1-39 T12 prefix argument is held: %s",
+  (command) => {
+    expect(decideCommand(undefined, { command }, t11Scope)).toEqual({
+      allow: false,
+      reason: COMMAND_DENY.notDeclared,
+    });
+    expect(
+      decide(
+        {
+          ...policy,
+          flowId: "flow",
+          protectedRoots: t11Scope.roots,
+          projectRoot: t11Scope.projectRoot,
+          touches: [],
+        },
+        call(command),
+      ),
+    ).toMatchObject({ outcome: "hold" });
+  },
+);

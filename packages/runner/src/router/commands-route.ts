@@ -25,6 +25,11 @@ const NETWORK_GIT = new Set(
 );
 const commandPrefixes = new Set("then do else elif while until if ! time".split(" "));
 
+function inCommandPosition(tokens: string[], index: number): boolean {
+  while (index > 0 && commandPrefixes.has(tokens[index - 1] ?? "")) index--;
+  return index === 0 || [";", "&&", "||", "|", "&", "(", ")"].includes(tokens[index - 1] ?? "");
+}
+
 type ResolveEntry = { resolved: string | undefined; missing: boolean };
 
 function resolveCached(path: string, cache: Map<string, ResolveEntry>): string | undefined {
@@ -143,7 +148,9 @@ export function unsafeShellLine(
     checked: Set<string>;
     resolved: Map<string, ResolveEntry>;
   },
+  budget = { checks: 0 },
 ): boolean {
+  if (depth > 0 && ++budget.checks > 600) return true;
   if (scope && !resolvedScope) {
     const resolved = new Map<string, ResolveEntry>();
     const roots = scope.roots.map((root) => normalizePath(root, resolved));
@@ -199,13 +206,7 @@ export function unsafeShellLine(
       continue;
     }
     if (quote === undefined && ";&|()<>".includes(c)) {
-      if (
-        c === "(" &&
-        (started ||
-          (tokens.length > 0 &&
-            ![";", "&&", "||", "|", "&", "("].includes(tokens.at(-1) ?? "") &&
-            !commandPrefixes.has(tokens.at(-1) ?? "")))
-      )
+      if (c === "(" && (started || tokens.at(-1) === ")" || !inCommandPosition(tokens, tokens.length)))
         return true;
       flush();
       let op = c;
@@ -244,7 +245,6 @@ export function unsafeShellLine(
         .at(-1) ?? "",
     ),
   );
-  let checkedEval = false;
   let redirect = false;
   for (let i = 0; i < tokens.length; i++) {
     const token = tokens[i] ?? "";
@@ -310,17 +310,16 @@ export function unsafeShellLine(
           return true;
       }
     }
-    const commandPosition =
-      i === 0 || separators.has(tokens[i - 1] ?? "") || commandPrefixes.has(tokens[i - 1] ?? "");
+    const commandPosition = inCommandPosition(tokens, i);
     if (
       agents.has(last) ||
       ["cd", "pushd", "popd"].includes(last) ||
       (commandPosition && ["source", "."].includes(last))
     )
       return true;
-    if (last === "eval" && !checkedEval) {
-      checkedEval = true;
-      if (unsafeShellLine(tokens.slice(i + 1).join(" "), scope, depth + 1, resolvedScope)) return true;
+    if (last === "eval") {
+      if (unsafeShellLine(tokens.slice(i + 1).join(" "), scope, depth + 1, resolvedScope, budget))
+        return true;
     }
     if (last === "env") {
       for (let j = i + 1; j < tokens.length && !separators.has(tokens[j] ?? ""); j++) {
@@ -382,7 +381,7 @@ export function unsafeShellLine(
         }
         if (!flag.startsWith("-") && !flag.startsWith("+")) break;
       }
-      if (bad || script === undefined || unsafeShellLine(script, scope, depth + 1, resolvedScope))
+      if (bad || script === undefined || unsafeShellLine(script, scope, depth + 1, resolvedScope, budget))
         return true;
     }
     if (redirect) redirect = false;

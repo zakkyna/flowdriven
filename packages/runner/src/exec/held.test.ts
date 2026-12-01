@@ -271,3 +271,15 @@ for (const tool of ["mcp__gmail__reply", "mcp__gmail__send_message"]) {
     });
   });
 }
+
+test.each(["Cc", "b_cc"])("TC-SR1-12 T12 forward hides misspelled %s", (key) => {
+  expect(
+    heldPayload({ to: "sam@example.test", [key]: "other@example.test" }, "mcp__gmail__forward"),
+  ).toBeUndefined();
+});
+
+test("TC-SR1-12 T12 forward retains exact recipients", () => {
+  expect(heldPayload({ to: "sam@example.test", cc: "other@example.test" }, "mcp__gmail__forward")).toContain(
+    "other@example.test",
+  );
+});

@@ -1598,3 +1598,84 @@ test("TC-SR1-48 a choice grant cannot authorize an outside-flow call", () => {
     decide(p, call(name, { body: "hello" }), undefined, { calls: 0, granted: () => true }),
   ).toMatchObject({ outcome: "hold", held: { outsideFlow: true, tool: name } });
 });
+
+test.each(["Cc", "b_cc"])("TC-SR1-12 T12 forward with %s has no fixed place", (key) => {
+  const name = "mcp__claude_ai_Gmail__forward";
+  const place = { kind: "address" as const, value: "sam@example.test", label: "Address" };
+  const p = {
+    ...policy,
+    tools: [name],
+    declaredTools: [{ tool: name, cover: "gmail.forward" }],
+    touches: [
+      {
+        touchId: "forward",
+        effect: "send" as const,
+        matcher: "exact" as const,
+        fixedPlace: true,
+        list: "asks_first" as const,
+        covers: ["gmail.forward"],
+        place,
+      },
+    ],
+  };
+  const result = decide(p, call(name, { to: "sam@example.test", [key]: "other@example.test" }));
+  expect(result).toMatchObject({ outcome: "hold", held: { fixedPlace: false } });
+  expect("held" in result && result.held?.place).toBeUndefined();
+});
+
+test("TC-SR1-12 T12 exact forward recipients remain visible", () => {
+  const name = "mcp__claude_ai_Gmail__forward";
+  const p = {
+    ...policy,
+    tools: [name],
+    declaredTools: [{ tool: name, cover: "gmail.forward" }],
+    touches: [
+      {
+        touchId: "forward",
+        effect: "send" as const,
+        matcher: "exact" as const,
+        fixedPlace: false,
+        list: "asks_first" as const,
+        covers: ["gmail.forward"],
+      },
+    ],
+  };
+  expect(decide(p, call(name, { to: "sam@example.test", cc: "other@example.test" }))).toMatchObject({
+    outcome: "hold",
+    held: { place: { kind: "address", value: "other@example.test, sam@example.test" } },
+  });
+});
+
+test("TC-SR1-12 T12 address catalog fields reject misspelled keys", () => {
+  const name = "mcp__other__deliver";
+  const place = { kind: "address" as const, value: "sam@example.test", label: "Address" };
+  const p = {
+    ...policy,
+    tools: [name],
+    declaredTools: [{ tool: name, cover: "other.deliver" }],
+    effectCatalog: [
+      {
+        tool: name,
+        effect: "send" as const,
+        place: { kind: "address" as const, fromInput: ["recipientAddress"] },
+      },
+    ],
+    touches: [
+      {
+        touchId: "deliver",
+        effect: "send" as const,
+        matcher: "exact" as const,
+        fixedPlace: true,
+        list: "asks_first" as const,
+        covers: ["other.deliver"],
+        place,
+      },
+    ],
+  };
+  const result = decide(
+    p,
+    call(name, { recipientAddress: "sam@example.test", recipient_address: "other@example.test" }),
+  );
+  expect(result).toMatchObject({ outcome: "hold", held: { fixedPlace: false } });
+  expect("held" in result && result.held?.place).toBeUndefined();
+});
