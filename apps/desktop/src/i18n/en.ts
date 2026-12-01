@@ -53,6 +53,7 @@ const en = {
       youApprovedEdited: "You approved your edited version: {title}.",
       youSaidNo: "You said no: {title}. It was not done.",
       doneByRule: "Done by your rule: {title}.",
+      stoppedBeforeAnswer: "Stopped before you answered: {title}. It was not done.",
     },
     common: {
       anotherWay: "Another way",

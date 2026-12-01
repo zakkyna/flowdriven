@@ -1,4 +1,5 @@
 import type { Touch } from "@flowdriven/sdk";
+import { lineForRuleUse } from "../results/report-lines.ts";
 import type { RuleRow, Store } from "../storage.ts";
 
 type Place = { kind: string; value: string; label?: string };
@@ -89,10 +90,7 @@ export function recordRuleUse(
       ruleUses: [...(step.ruleUses ?? []), { ruleId: rule.id, tool: input.tool, at: input.at }],
     });
     store.updateRun(run.id, {
-      decisionLines: [
-        ...(run.decisionLines ?? []),
-        { key: "report.doneByRule", params: { title: input.title } },
-      ],
+      decisionLines: [...(run.decisionLines ?? []), lineForRuleUse({ title: input.title })],
     });
     store.appendAudit({
       at: input.at,

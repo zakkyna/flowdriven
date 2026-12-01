@@ -3,6 +3,7 @@ import type { ReactElement } from "react";
 import { type TranslationKey, t } from "../../i18n/t";
 import { useLanguage } from "../../shell/language";
 import { SafeText } from "../../text/SafeText";
+import { drawDecisionLine } from "../activity/decisionLines";
 import { agentDisplayName, modelDisplayName } from "./ModelPicker";
 
 export function Lines({
@@ -35,11 +36,8 @@ export function Lines({
     line.key === "chat.agentSignedOut" || line.key === "chat.agentChanged" || line.key === "chat.modelGone"
       ? appLanguage
       : language;
-  return (
-    <SafeText
-      text={t(line.key as TranslationKey, values, lineLanguage)}
-      outside={outside}
-      links="clickable"
-    />
-  );
+  const text = line.key.startsWith("report.")
+    ? drawDecisionLine(line, lineLanguage)
+    : t(line.key as TranslationKey, values, lineLanguage);
+  return <SafeText text={text} outside={outside} links="clickable" />;
 }

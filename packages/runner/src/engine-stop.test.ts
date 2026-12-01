@@ -37,7 +37,10 @@ test("TC-j24-33 TC-SR8-03 TC-ENG-08 stop expires decisions and clears notices in
         expect(store.getApproval("second-decision")).toMatchObject({ state: "expired", resolvedVia: "stop" });
         expect(cleared).toContain("approval:second-decision");
         expect(await service.call("runs.report", { runId: decision.runId })).toMatchObject({
-          decisionLines: [],
+          decisionLines: [
+            { key: "report.stoppedBeforeAnswer", params: { title: decision.summary } },
+            { key: "report.stoppedBeforeAnswer", params: { title: decision.summary } },
+          ],
         });
       }
       expect(store.listAudit(decision.runId)).toContainEqual(

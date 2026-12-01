@@ -915,3 +915,38 @@ test("TC-SR5-19 another way keeps outside email text outside-marked and marks on
     service.stop();
   }
 });
+
+test("TC-ENG-13 runs.report and runs.status tell the truth about a rejection", async () => {
+  const { createRunnerService } = await import("./service/service.ts");
+  const { flowWithRules } = await import("./test-helpers/builders.ts");
+  const c = await ready();
+  const title = "Send reply to Sam Example?";
+  c.store.updateApproval(c.decision.id, { summary: title });
+  const service = createRunnerService({
+    store: c.store,
+    dataDir: ".",
+    mode: "demo",
+    now: c.clock.now,
+    harness: c.harness,
+  });
+  try {
+    c.store.putSetting("agentPermission", "on");
+    const flow = c.store.getFlow(c.run.flowId);
+    if (!flow) throw new Error("missing flow");
+    flowWithRules(c.store, [], { id: flow.id });
+    await service.call("approvals.resolve", { approvalId: c.decision.id, decision: "reject" });
+    await vi.waitFor(() => expect(c.store.getRun(c.run.id)?.state).toBe("done"));
+    const report = (await service.call("runs.report", { runId: c.run.id })) as {
+      lines: string[];
+      decisionLines: Array<{ key: string; params?: Record<string, unknown> }>;
+    };
+    const status = (await service.call("runs.status", { runId: c.run.id })) as {
+      decisionLines: Array<{ key: string; params?: Record<string, unknown> }>;
+    };
+    expect(report.decisionLines).toEqual([{ key: "report.youSaidNo", params: { title } }]);
+    expect(status.decisionLines).toEqual([{ key: "report.youSaidNo", params: { title } }]);
+    expect(report.lines.join(" ").toLowerCase()).not.toContain("reply was sent");
+  } finally {
+    service.stop();
+  }
+});

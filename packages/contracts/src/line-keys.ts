@@ -24,6 +24,7 @@ export const LINE_KEYS = [
   "report.youApprovedEdited",
   "report.youSaidNo",
   "report.doneByRule",
+  "report.stoppedBeforeAnswer",
   "chat.itsTime",
   "chat.dueAt",
   "chat.needsDetails",

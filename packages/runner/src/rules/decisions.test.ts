@@ -2080,7 +2080,9 @@ test("TC-j24-39 decision audit and report record every path without secrets or r
         expect.objectContaining({ kind: "run_stopped", detail: expect.objectContaining({ runId: r3.id }) }),
       ]),
     );
-    expect(await service.call("runs.report", { runId: r3.id })).toMatchObject({ decisionLines: [] });
+    expect(await service.call("runs.report", { runId: r3.id })).toMatchObject({
+      decisionLines: [{ key: "report.stoppedBeforeAnswer", params: { title: a3.summary } }],
+    });
 
     // 4. Done by rule and rule revoked
     const rule = store.makeRule({
@@ -2933,3 +2935,204 @@ test.each([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13] as const)(
     }
   },
 );
+
+test("TC-j20-48 rejected chain action skips tool, ends done, and posts youSaidNo in place of answer lines", async () => {
+  const { dirname } = await import("node:path");
+  const { createFakeBrain } = await import("../test-helpers/fake-brain.ts");
+  const { createServiceHarness } = await import("../test-helpers/service-harness.ts");
+  const { flowWithRules } = await import("../test-helpers/builders.ts");
+  const { scriptedHarness } = await import("../scripted-harness.ts");
+  const { cleanup, tempPath } = await import("../test-helpers/tmp.ts");
+
+  const tool = "log_entry";
+  const input = { hours: 2 };
+  const digest = digestCall(tool, input);
+  let ran = 0;
+
+  const harness = scriptedHarness({
+    steps: {
+      build: { exit: "ok", text: "ok" },
+      log: (req) => {
+        if (!req.approvedCalls) {
+          return {
+            hold: {
+              requirementId: "timesheet",
+              tool,
+              input,
+              digest,
+              effect: "change",
+            },
+          };
+        }
+        ran++;
+        return { exit: "ok", text: "ok", outputs: { entry_id: "4812" } };
+      },
+    },
+  });
+
+  const brain = createFakeBrain([
+    {
+      answer: {
+        intent: "run_chain",
+        flowIds: ["example.build-apk", "example.fill-timesheet"],
+        values: {
+          "example.fill-timesheet": { duration: "2 hours", project: "Project Example" },
+        },
+        reply: "",
+        language: "en",
+      },
+    },
+  ]);
+
+  const h = await createServiceHarness(dirname(tempPath()), { brain, harness, zone: "UTC" });
+  try {
+    h.store.putSetting("agentPermission", "on");
+    h.store.putSetting("mainAgent", { agent: "claude-code", model: "claude-sonnet-5-5" });
+    h.store.putHarnessState({
+      id: "claude-code",
+      state: "ready",
+      stateAt: h.clock.now().toISOString(),
+      billing: "plan",
+    });
+
+    const buildFlow = flowWithRules(h.store, [], {
+      id: "example.build-apk",
+      name: "Build APK",
+      steps: [{ id: "build", do: "worker", instructions: "Build", checks: [] }],
+      result: { kind: "report" },
+    });
+    h.store.confirmFlow({
+      confirmation: {
+        flowId: buildFlow.manifest.id,
+        hash: buildFlow.hash,
+        at: h.clock.now().toISOString(),
+        by: "confirm_dialog",
+        onItsOwn: [],
+        pins: { skills: {}, folders: {} },
+      },
+      rules: [],
+    });
+
+    const tsFlow = flowWithRules(
+      h.store,
+      [
+        {
+          id: "log-hours",
+          sentence: "Submit this timesheet entry.",
+          effect: "change",
+          place: { kind: "account", value: "timesheet-account", label: "Timesheet" },
+          rule: "asks_first",
+          covers: [],
+        },
+      ],
+      {
+        id: "example.fill-timesheet",
+        name: "Fill timesheet",
+        inputs: [
+          { id: "duration", type: "duration", label: "Duration", required: false, remember: false },
+          { id: "project", type: "text", label: "Project", required: false, remember: false },
+        ],
+        steps: [
+          {
+            id: "log",
+            do: "worker",
+            instructions: "Log hours",
+            outputs: [{ id: "entry_id", type: "text" }],
+            checks: [],
+          },
+        ],
+        result: {
+          kind: "chat",
+          answer: ["Logged {duration} for {project}.", "Entry {entry_id}."],
+        },
+      },
+    );
+    h.store.confirmFlow({
+      confirmation: {
+        flowId: tsFlow.manifest.id,
+        hash: tsFlow.hash,
+        at: h.clock.now().toISOString(),
+        by: "confirm_dialog",
+        onItsOwn: [],
+        pins: { skills: {}, folders: {} },
+      },
+      rules: [],
+    });
+
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    const { messageId } = (await h.call("chats.send", {
+      chatId,
+      text: "Run Build APK then Fill timesheet",
+    })) as { messageId: string };
+    await vi.waitFor(() => expect(h.store.getMessage(messageId)?.turn).toMatchObject({ state: "done" }));
+
+    const chatBefore = (await h.call("chats.get", { chatId })) as {
+      messages: Array<{ id: string; card?: { type: string } }>;
+    };
+    const planMsg = chatBefore.messages.find((m) => m.card?.type === "plan");
+    if (!planMsg) throw new Error("Missing plan card");
+
+    await h.call("chats.act", { chatId, messageId: planMsg.id, action: "start" });
+    await vi.waitFor(() => expect(h.store.listApprovals({ state: "pending" })).toHaveLength(1));
+    const approval = h.store.listApprovals({ state: "pending" })[0];
+    if (!approval) throw new Error("Missing approval");
+    const decisionTitle = "Submit this timesheet entry.";
+    h.store.updateApproval(approval.id, { summary: decisionTitle });
+
+    await h.call("approvals.resolve", { approvalId: approval.id, decision: "reject" });
+    await vi.waitFor(() =>
+      expect(h.store.listRuns().find((r) => r.flowId === "example.fill-timesheet")?.state).toBe("done"),
+    );
+
+    const tsRun = h.store.listRuns().find((r) => r.flowId === "example.fill-timesheet");
+    if (!tsRun) throw new Error("Missing Fill timesheet run");
+    expect(ran).toBe(0);
+    expect(tsRun.state).toBe("done");
+
+    const status = (await h.call("runs.status", { runId: tsRun.id })) as {
+      decisionLines: Array<{ key: string; params?: Record<string, unknown> }>;
+      answer?: unknown;
+    };
+    expect(status.decisionLines).toEqual([{ key: "report.youSaidNo", params: { title: decisionTitle } }]);
+    expect(status.answer).toBeUndefined();
+    expect("answer" in status).toBe(false);
+
+    const report = (await h.call("runs.report", { runId: tsRun.id })) as {
+      decisionLines: Array<{ key: string; params?: Record<string, unknown> }>;
+      result: { kind: string; answer?: unknown };
+    };
+    expect(report.decisionLines).toEqual([{ key: "report.youSaidNo", params: { title: decisionTitle } }]);
+    expect(report.result).toEqual({ kind: "chat" });
+    expect("answer" in report.result).toBe(false);
+
+    const chatAfter = (await h.call("chats.get", { chatId })) as {
+      messages: Array<{
+        role: string;
+        kind: string;
+        text?: string;
+        line?: { key: string; params?: Record<string, unknown> };
+        card?: { type: string };
+      }>;
+    };
+    expect(chatAfter.messages.some((m) => m.kind === "result")).toBe(false);
+    expect(chatAfter.messages).toContainEqual(
+      expect.objectContaining({
+        role: "flowdriven",
+        kind: "line",
+        line: { key: "report.youSaidNo", params: { title: decisionTitle } },
+      }),
+    );
+    expect(chatAfter.messages.some((m) => m.text?.includes("Both flows finished."))).toBe(false);
+    expect(chatAfter.messages.some((m) => m.card?.type === "repeat_offer")).toBe(false);
+
+    expect(h.store.listAudit(tsRun.id)).toContainEqual(
+      expect.objectContaining({
+        kind: "decision_made",
+        detail: { approvalId: approval.id, decision: "reject", via: "window" },
+      }),
+    );
+  } finally {
+    await h.close();
+    cleanup();
+  }
+});

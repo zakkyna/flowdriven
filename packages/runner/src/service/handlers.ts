@@ -22,6 +22,7 @@ import type { Engine } from "../engine.ts";
 import { EngineError } from "../errors.ts";
 import type { Keeper } from "../keeper/types.ts";
 import { renderRunReport } from "../report.ts";
+import { lineForDecision } from "../results/report-lines.ts";
 import { needsAllow } from "../router/route.ts";
 import { canAlwaysAllow } from "../rules/always-allow.ts";
 import { restrictedApprovals } from "../rules/decisions.ts";
@@ -410,6 +411,18 @@ export function createSettingsHandlers(
             runId: approval.runId,
             detail: { approvalId: approval.id, runId: approval.runId, why: "permission_off" },
           });
+          const line = lineForDecision({
+            state: "expired",
+            title: approval.summary,
+            kind: approval.kind,
+            resolvedVia: "permission_off",
+          });
+          const runRow = line ? store.getRun(approval.runId) : undefined;
+          if (line && runRow) {
+            store.updateRun(runRow.id, {
+              decisionLines: [...(runRow.decisionLines ?? []), line],
+            });
+          }
         }
       });
       for (const approval of expired) clearNotice(`approval:${approval.id}`);

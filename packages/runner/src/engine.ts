@@ -22,6 +22,7 @@ import type { HarnessAdapter } from "./harness.ts";
 import { saveRememberedAtStart } from "./inputs/remember.ts";
 import type { Waiting } from "./keeper/types.ts";
 import { postRunResult } from "./results/answer.ts";
+import { lineForDecision } from "./results/report-lines.ts";
 import type { Routed } from "./router/types.ts";
 import type { ApprovalState, RunState } from "./states.ts";
 import type {
@@ -742,12 +743,16 @@ export function createEngine(input: EngineDeps): Engine {
               },
             ],
           });
+          const line = lineForDecision({
+            state: "another_way",
+            title: a.summary,
+            kind: a.kind,
+            resolvedVia: via,
+            anotherWayText: text,
+          });
           store.updateRun(run.id, {
             state: "running",
-            decisionLines: [
-              ...(store.getRun(run.id)?.decisionLines ?? []),
-              { key: "report.anotherWay", params: { text } },
-            ],
+            ...(line ? { decisionLines: [...(store.getRun(run.id)?.decisionLines ?? []), line] } : {}),
           });
         });
         return continueStep(run, a, false);
@@ -845,20 +850,23 @@ export function createEngine(input: EngineDeps): Engine {
           detail: { approvalId: id, decision, via },
         });
         if (decision !== "reject") {
-          store.updateRun(run.id, {
-            decisionLines: [
-              ...(store.getRun(run.id)?.decisionLines ?? []),
-              {
-                key:
-                  decision === "edit"
-                    ? "report.youApprovedEdited"
-                    : a.kind === "outside_flow"
-                      ? "report.approvedOnce"
-                      : "report.youApproved",
-                params: { title: a.summary },
-              },
-            ],
+          const nextState =
+            decision === "always_allow"
+              ? "allowed_always"
+              : decision === "edit"
+                ? "approved_edited"
+                : "approved";
+          const line = lineForDecision({
+            state: nextState,
+            title: a.summary,
+            kind: a.kind,
+            resolvedVia: via,
           });
+          if (line) {
+            store.updateRun(run.id, {
+              decisionLines: [...(store.getRun(run.id)?.decisionLines ?? []), line],
+            });
+          }
           store.upsertStep({ ...row, state: "pending" });
           store.updateRun(run.id, { state: "running" });
         } else {
@@ -876,12 +884,15 @@ export function createEngine(input: EngineDeps): Engine {
                 skipped: { because: "rejected", approvalId: id },
               });
           }
+          const line = lineForDecision({
+            state: "rejected",
+            title: a.summary,
+            kind: a.kind,
+            resolvedVia: via,
+          });
           store.updateRun(run.id, {
             state: "running",
-            decisionLines: [
-              ...(store.getRun(run.id)?.decisionLines ?? []),
-              { key: "report.youSaidNo", params: { title: a.summary } },
-            ],
+            ...(line ? { decisionLines: [...(store.getRun(run.id)?.decisionLines ?? []), line] } : {}),
           });
         }
       });
@@ -925,12 +936,16 @@ export function createEngine(input: EngineDeps): Engine {
         row.checks = [];
         delete row.ownerApproved;
         store.upsertStep(row);
+        const line = lineForDecision({
+          state: "another_way",
+          title: a.summary,
+          kind: a.kind,
+          resolvedVia: via,
+          anotherWayText: text,
+        });
         store.updateRun(run.id, {
           state: "running",
-          decisionLines: [
-            ...(store.getRun(run.id)?.decisionLines ?? []),
-            { key: "report.anotherWay", params: { text } },
-          ],
+          ...(line ? { decisionLines: [...(store.getRun(run.id)?.decisionLines ?? []), line] } : {}),
         });
         return;
       }
@@ -947,10 +962,16 @@ export function createEngine(input: EngineDeps): Engine {
       });
       if (decision === "approve") {
         const outsideAnotherWay = anotherWayOf(store, run.id, a.stepId, a.itemKey, { outsideOnly: true });
+        const approvedLine = lineForDecision({
+          state: "approved",
+          title: a.summary,
+          kind: a.kind,
+          resolvedVia: via,
+        });
         store.updateRun(run.id, {
           decisionLines: [
             ...(store.getRun(run.id)?.decisionLines ?? []),
-            { key: "report.youApproved", params: { title: a.summary } },
+            ...(approvedLine ? [approvedLine] : []),
             ...(outsideAnotherWay === undefined
               ? []
               : [{ key: "report.didAnotherWay", params: { text: outsideAnotherWay } }]),
@@ -1000,12 +1021,17 @@ export function createEngine(input: EngineDeps): Engine {
               skipped: { because: "rejected", approvalId: id },
             });
         }
+        const rejectedLine = lineForDecision({
+          state: "rejected",
+          title: a.summary,
+          kind: a.kind,
+          resolvedVia: via,
+        });
         store.updateRun(run.id, {
           state: "running",
-          decisionLines: [
-            ...(store.getRun(run.id)?.decisionLines ?? []),
-            { key: "report.youSaidNo", params: { title: a.summary } },
-          ],
+          ...(rejectedLine
+            ? { decisionLines: [...(store.getRun(run.id)?.decisionLines ?? []), rejectedLine] }
+            : {}),
         });
       }
     });
@@ -1064,10 +1090,11 @@ export function createEngine(input: EngineDeps): Engine {
           if (step.state === "running" || step.state === "retrying" || step.state === "waiting_approval")
             store.upsertStep({ ...step, state: "stopped" });
         }
-        for (const approval of pending) {
+        const stoppedLines = pending.flatMap((approval) => {
+          const resolvedVia = by === "permission_off" ? "permission_off" : "stop";
           store.updateApproval(approval.id, {
             state: "expired",
-            resolvedVia: by === "permission_off" ? "permission_off" : "stop",
+            resolvedVia,
             resolvedAt: at,
           });
           store.appendAudit({
@@ -1075,6 +1102,18 @@ export function createEngine(input: EngineDeps): Engine {
             kind: "decision_expired",
             runId,
             detail: { approvalId: approval.id, runId, why: by === "person" ? "stop" : by },
+          });
+          const line = lineForDecision({
+            state: "expired",
+            title: approval.summary,
+            kind: approval.kind,
+            resolvedVia,
+          });
+          return line ? [line] : [];
+        });
+        if (stoppedLines.length > 0) {
+          store.updateRun(runId, {
+            decisionLines: [...(store.getRun(runId)?.decisionLines ?? []), ...stoppedLines],
           });
         }
         store.appendAudit({ at, kind: "run_stopped", runId, detail: { runId, by } });

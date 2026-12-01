@@ -53,6 +53,7 @@ export default {
       youApprovedEdited: "Anda menyetujui versi yang Anda ubah: {title}.",
       youSaidNo: "Anda menolak: {title}. Tidak dilakukan.",
       doneByRule: "Dilakukan sesuai aturan Anda: {title}.",
+      stoppedBeforeAnswer: "Dihentikan sebelum Anda menjawab: {title}. Tidak dilakukan.",
     },
     common: {
       anotherWay: "Cara lain",

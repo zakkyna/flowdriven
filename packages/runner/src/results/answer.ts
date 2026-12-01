@@ -1,6 +1,8 @@
 import type { FlowManifest, InputDeclV12, Result, Value } from "@flowdriven/sdk";
 import { normalizeDecl } from "../inputs/parse.ts";
-import type { RunRow, StepRow, Store } from "../storage.ts";
+import { hasSkippedDecision } from "../rules/decisions.ts";
+import type { ChatRow, RunRow, StepRow, Store } from "../storage.ts";
+import { decisionLines } from "./report-lines.ts";
 
 export type LineLike = {
   key: string;
@@ -148,6 +150,41 @@ function collectPlaceholderKeys(lines: readonly string[]): Set<string> {
   return keys;
 }
 
+function ensureResultChat(
+  store: Store,
+  run: RunRow,
+  manifest: FlowManifest,
+  language: string,
+  at: string,
+  deps: { newId: (prefix: string) => string },
+): ChatRow {
+  const existing = run.start?.chatId ? store.getChat(run.start.chatId) : undefined;
+  if (existing) {
+    store.putChat({ ...existing, updatedAt: at });
+    return existing;
+  }
+  const flowName = (run.flowName ?? store.getFlowHead(run.flowId)?.name ?? manifest.name).slice(0, 200);
+  const main = resolveMainAgent(store);
+  const storedLang = store.getSetting("language");
+  const chatLang = typeof storedLang === "string" ? storedLang : language;
+  const chat: ChatRow = {
+    id: deps.newId("chat"),
+    title: flowName,
+    titleSource: "flowdriven",
+    createdAt: at,
+    updatedAt: at,
+    from: "flowdriven",
+    language: chatLang,
+    languageSource: "app",
+    agent: main.agent,
+    model: main.model,
+    agentSource: "main_default",
+    subject: { kind: "flow", flowId: run.flowId },
+  };
+  store.putChat(chat);
+  return chat;
+}
+
 /** Posts a finished run's chat result or report notice and records `run.result`. */
 export function postRunResult(
   store: Store,
@@ -189,6 +226,42 @@ export function postRunResult(
   }
 
   const language = run.language ?? "en";
+  const skippedLines = (run.decisionLines ?? []).filter(
+    (line) => line.key === "report.youSaidNo" || line.key === "report.stoppedBeforeAnswer",
+  );
+  if (hasSkippedDecision(store, run.id) || skippedLines.length > 0) {
+    const linesToPost =
+      skippedLines.length > 0
+        ? skippedLines
+        : decisionLines(
+            store
+              .listApprovals({ runId: run.id })
+              .filter((row) => row.state === "rejected" || row.state === "expired"),
+          );
+    if (linesToPost.length > 0) {
+      const chat = ensureResultChat(store, run, manifest, language, at, deps);
+      let seq = store.listMessages(chat.id).at(-1)?.seq ?? 0;
+      for (const line of linesToPost) {
+        seq += 1;
+        store.putMessage({
+          id: deps.newId("msg"),
+          chatId: chat.id,
+          seq,
+          at,
+          role: "flowdriven",
+          kind: "line",
+          outside: false,
+          language,
+          line,
+        });
+      }
+      store.updateRun(run.id, { result: { kind: "chat", chatId: chat.id } });
+    } else {
+      store.updateRun(run.id, { result: { kind: "chat" } });
+    }
+    return;
+  }
+
   const lines = pickAnswerLines(resultSpec, language);
   if (lines.length === 0) {
     store.updateRun(run.id, { result: { kind: "chat" } });
@@ -206,30 +279,7 @@ export function postRunResult(
   const inputOutside = [...usedKeys].some((key) => outsideInputIds.has(key) && Object.hasOwn(values, key));
   const outside = stepOutside || inputOutside;
 
-  let chat = run.start?.chatId ? store.getChat(run.start.chatId) : undefined;
-  if (!chat) {
-    const flowName = (run.flowName ?? store.getFlowHead(run.flowId)?.name ?? manifest.name).slice(0, 200);
-    const main = resolveMainAgent(store);
-    const storedLang = store.getSetting("language");
-    const chatLang = typeof storedLang === "string" ? storedLang : language;
-    chat = {
-      id: deps.newId("chat"),
-      title: flowName,
-      titleSource: "flowdriven",
-      createdAt: at,
-      updatedAt: at,
-      from: "flowdriven",
-      language: chatLang,
-      languageSource: "app",
-      agent: main.agent,
-      model: main.model,
-      agentSource: "main_default",
-      subject: { kind: "flow", flowId: run.flowId },
-    };
-    store.putChat(chat);
-  } else {
-    store.putChat({ ...chat, updatedAt: at });
-  }
+  const chat = ensureResultChat(store, run, manifest, language, at, deps);
 
   const messageId = deps.newId("msg");
   const seq = (store.listMessages(chat.id).at(-1)?.seq ?? 0) + 1;

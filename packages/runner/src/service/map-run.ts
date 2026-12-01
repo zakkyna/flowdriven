@@ -178,7 +178,10 @@ export function runAnswerOf(run: RunRow, manifest: FlowManifest): RunDetail["ans
   if (
     run.result?.kind !== "chat" ||
     run.result.messageId === undefined ||
-    manifest.format !== "flowdriven-flow/1.2"
+    manifest.format !== "flowdriven-flow/1.2" ||
+    (run.decisionLines ?? []).some(
+      (line) => line.key === "report.youSaidNo" || line.key === "report.stoppedBeforeAnswer",
+    )
   ) {
     return undefined;
   }

@@ -29,6 +29,7 @@ test("TC-CON-38 lists the runner and notice keys without duplicates", () => {
     "report.youApprovedEdited",
     "report.youSaidNo",
     "report.doneByRule",
+    "report.stoppedBeforeAnswer",
     "chat.itsTime",
     "chat.dueAt",
     "chat.needsDetails",

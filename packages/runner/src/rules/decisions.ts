@@ -52,3 +52,8 @@ export const restrictedApprovals = {
 export function earlierNo(store: Pick<Store, "listApprovals">, runId: string): boolean {
   return store.listApprovals({ runId }).some((row) => row.state === "rejected");
 }
+
+/** Reports whether any decision in the run was rejected or expired before completion. */
+export function hasSkippedDecision(store: Pick<Store, "listApprovals">, runId: string): boolean {
+  return store.listApprovals({ runId }).some((row) => row.state === "rejected" || row.state === "expired");
+}

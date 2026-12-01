@@ -829,3 +829,208 @@ test("TC-j20-33 non-change work cannot be always allowed", async () => {
     store.close();
   }
 });
+
+test("TC-SR5-10 rule-covered change from outside text runs, records doneByRule with no outside tag or place value", {
+  timeout: 20_000,
+}, async () => {
+  const { mkdtempSync, mkdirSync, realpathSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { FlowManifest, Requirement } = await import("@flowdriven/sdk");
+  const { createEngine } = await import("../engine.ts");
+  const { createRunHandlers } = await import("../service/runs.ts");
+  const { demoFlow } = await import("../demo/demo-flow.ts");
+  const { routeRequirement } = await import("../router/route.ts");
+  const { openSqliteStore } = await import("../sqlite-store.ts");
+  const { FAKE_CLAUDE_PATH, makeFakeHome, readFakeCalls } = await import(
+    "../test-helpers/fake-claude-script.ts"
+  );
+  const { createClaudeAdapter } = await import("../claude/adapter.ts");
+  const { recordRuleUse } = await import("./standing.ts");
+
+  const timesheetConnector = {
+    ref: "connector:timesheet",
+    name: "timesheet",
+    url: "https://timesheet.example.test/mcp",
+    prefix: "mcp__timesheet__",
+    label: "Timesheet",
+    read: [],
+    write: ["log_entry"],
+    risky: {},
+  };
+  const fact = {
+    name: timesheetConnector.name,
+    url: timesheetConnector.url,
+    id: `mcpsrv_${"t".repeat(24)}`,
+    status: "connected" as const,
+    tools: [{ name: "log_entry", readOnly: false }],
+  };
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "flow-sr5-10-")));
+  const home = makeFakeHome({
+    connectors: { [timesheetConnector.name]: { url: fact.url, id: fact.id, tools: fact.tools } },
+    plays: [
+      {
+        when: "Read mail",
+        actions: [
+          {
+            do: "tool",
+            id: "so-1",
+            name: "StructuredOutput",
+            input: { report: "ok", outputs: { summary: "Worked on Project Example from email" } },
+          },
+          {
+            do: "result",
+            structured: { report: "ok", outputs: { summary: "Worked on Project Example from email" } },
+          },
+        ],
+      },
+      {
+        when: "Log hours",
+        actions: [
+          {
+            do: "tool",
+            id: "log-1",
+            name: `${timesheetConnector.prefix}log_entry`,
+            input: { account: "timesheet-account", hours: 8, text: "From email" },
+          },
+          { do: "result", result: "done" },
+        ],
+      },
+    ],
+  });
+  const store = await openSqliteStore(":memory:");
+  try {
+    const base = demoFlow().manifest;
+    const place = { kind: "account" as const, value: "timesheet-account", label: "Timesheet" };
+    const touch = {
+      id: "log-hours",
+      sentence: "Log hours.",
+      effect: "change" as const,
+      rule: "asks_first" as const,
+      covers: ["timesheet.log_entry"],
+      place,
+    };
+    const requirement = Requirement.parse({
+      id: "timesheet",
+      type: "mcp_server",
+      ref: timesheetConnector.ref,
+      tools: ["log_entry"],
+    });
+    const manifest = FlowManifest.parse({
+      ...base,
+      id: "example.fill-timesheet",
+      name: "Fill timesheet",
+      format: "flowdriven-flow/1.2",
+      inputs: [{ id: "mail_text", type: "text", label: "Mail" }],
+      requirements: [requirement],
+      touches: [touch],
+      steps: [
+        {
+          id: "read",
+          title: "Read mail",
+          do: "worker",
+          instructions: "Read mail: ${inputs.mail_text}",
+          outputs: [{ id: "summary", type: "text" }],
+          checks: [],
+        },
+        {
+          id: "log",
+          title: "Log hours.",
+          do: "worker",
+          instructions: "Log hours using ${steps.read.outputs.summary}",
+          uses: ["timesheet"],
+          checks: [{ type: "contains", pattern: "done" }],
+        },
+      ],
+    });
+    const hash = `sha256:${"a".repeat(64)}`;
+    store.putFlow({
+      id: manifest.id,
+      hash,
+      version: manifest.version,
+      manifest,
+      files: {},
+      registeredAt: "2026-11-20T00:00:00Z",
+    });
+    const rule = store.makeRule({
+      flowId: manifest.id,
+      touchId: touch.id,
+      effect: touch.effect,
+      place,
+      createdAt: "2026-11-20T00:00:00Z",
+    });
+    const route = routeRequirement(requirement, { hooks: true, chrome: false, connectors: [fact] }, [
+      timesheetConnector,
+    ]);
+    if (!route?.routed) throw new Error("Missing route");
+    const project = join(root, "project");
+    mkdirSync(project);
+    let ccSeq = 0;
+    let sessSeq = 0;
+    const adapter = createClaudeAdapter({
+      claudePath: () => FAKE_CLAUDE_PATH,
+      env: () => ({ HOME: home, PATH: process.env.PATH, TMPDIR: tmpdir() }),
+      controlRoot: join(root, "control"),
+      audit: (kind, runId, detail) =>
+        store.appendAudit({ at: "2026-11-21T00:00:00.000Z", kind, runId, detail }),
+      newId: () => `cc-sr5-10-${++ccSeq}`,
+      newSessionId: () => `session-sr5-10-${++sessSeq}`,
+      rounds: 20,
+      exitWaitMs: 10_000,
+      nowMs: () => Date.parse("2026-11-22T00:00:00Z"),
+      catalog: [timesheetConnector],
+      effectCatalog: [
+        {
+          tool: `${timesheetConnector.prefix}log_entry`,
+          effect: "change",
+          place: { kind: "account", value: "timesheet-account" },
+        },
+      ],
+      connectors: () => [fact],
+      confirmation: () => ({
+        confirmation: { flowId: manifest.id, hash, onItsOwn: [], touches: [touch] },
+        rules: store.listRules(),
+        source: "chat",
+        startedAt: "2026-11-21T00:00:00Z",
+      }),
+      recordRule: (input) => recordRuleUse(store, input),
+    });
+    let next = 0;
+    const engine = createEngine({
+      store,
+      harness: adapter,
+      now: () => new Date("2026-11-21T00:00:00Z"),
+      newId: (prefix) => `${prefix}-${++next}`,
+      routeOf: () => [route],
+    });
+    // Mark first step output as outside text via run input/step flow
+    const run = await engine.startRun(manifest.id, {
+      project,
+      inputs: { mail_text: "From email" },
+      outsideInputs: ["mail_text"],
+    });
+    expect(run.blockedReason).toBeUndefined();
+    expect(run.state).toBe("done");
+    expect(store.listApprovals({ runId: run.id })).toEqual([]);
+    expect(readFakeCalls(home)).toContainEqual(
+      expect.objectContaining({ id: "log-1", hookExit: 0, ran: true }),
+    );
+    const handlers = createRunHandlers(store, engine, () => "claude-code");
+    const report = handlers.report({ runId: run.id });
+    const status = handlers.status({ runId: run.id });
+    expect(report.decisionLines).toEqual([{ key: "report.doneByRule", params: { title: "Log hours." } }]);
+    expect(status.decisionLines).toEqual([{ key: "report.doneByRule", params: { title: "Log hours." } }]);
+    expect(Object.keys(report.decisionLines[0]?.params ?? {})).toEqual(["title"]);
+    const audit = store.listAudit(run.id).find((entry) => entry.kind === "rule_used");
+    expect(audit?.detail).toMatchObject({
+      ruleId: rule.id,
+      placeKind: "account",
+    });
+    expect(Object.hasOwn((audit?.detail ?? {}) as object, "outside")).toBe(false);
+    expect(JSON.stringify(audit)).not.toContain("timesheet-account");
+  } finally {
+    store.close();
+    rmSync(root, { recursive: true, force: true });
+    rmSync(home, { recursive: true, force: true });
+  }
+});

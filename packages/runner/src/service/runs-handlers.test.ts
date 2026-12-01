@@ -369,3 +369,137 @@ test("TC-j20-64 TC-SR5-20 runs.status, runs.report and audit.list expose note st
     store.close();
   }
 });
+
+test("TC-RES-08 runs.report returns at most three lines, decision lines, chat answer and no saveOffer", async () => {
+  const { dirname } = await import("node:path");
+  const { vi } = await import("vitest");
+  const { digestCall } = await import("../connectors/grants.ts");
+  const { scriptedHarness } = await import("../scripted-harness.ts");
+  const { flowWithRules } = await import("../test-helpers/builders.ts");
+  const { createServiceHarness } = await import("../test-helpers/service-harness.ts");
+  const { cleanup: cleanTmp, tempPath: makeTmp } = await import("../test-helpers/tmp.ts");
+
+  const tool = "log_entry";
+  const input = { hours: 2 };
+  const harness = scriptedHarness({
+    steps: {
+      s1: (req) =>
+        req.approvedCalls
+          ? { text: "ok", outputs: { hours: 2 } }
+          : {
+              hold: {
+                requirementId: "timesheet",
+                tool,
+                input,
+                digest: digestCall(tool, input),
+                effect: "change",
+              },
+            },
+      s2: { text: "ok" },
+      s3: { text: "ok" },
+      s4: { text: "ok" },
+      s5: { text: "ok" },
+    },
+  });
+  const h = await createServiceHarness(dirname(makeTmp()), { harness });
+  try {
+    h.store.putSetting("agentPermission", "on");
+    const { manifest, hash } = flowWithRules(h.store, [], {
+      id: "example.five-steps",
+      name: "Five steps",
+      steps: [
+        {
+          id: "s1",
+          do: "worker",
+          instructions: "Step 1",
+          outputs: [{ id: "hours", type: "text" }],
+          checks: [],
+        },
+        { id: "s2", do: "worker", instructions: "Step 2", checks: [] },
+        { id: "s3", do: "worker", instructions: "Step 3", checks: [] },
+        { id: "s4", do: "worker", instructions: "Step 4", checks: [] },
+        { id: "s5", do: "worker", instructions: "Step 5", checks: [] },
+      ],
+      result: { kind: "chat", answer: ["Logged {hours} hours."] },
+    });
+    h.store.confirmFlow({
+      confirmation: {
+        flowId: manifest.id,
+        hash,
+        at: h.clock.now().toISOString(),
+        by: "confirm_dialog",
+        onItsOwn: [],
+        pins: { skills: {}, folders: {} },
+      },
+      rules: [],
+    });
+
+    const waiting = await h.service.engine.beginStart(manifest.id, { project: "." }).settled;
+    const approval = h.store.listApprovals({ runId: waiting.id, state: "pending" })[0];
+    if (!approval) throw new Error("Missing approval");
+    await h.call("approvals.resolve", { approvalId: approval.id, decision: "approve" });
+    await vi.waitFor(() => expect(h.store.getRun(waiting.id)?.state).toBe("done"));
+
+    const report = (await h.call("runs.report", { runId: waiting.id })) as Record<string, unknown> & {
+      lines: string[];
+      decisionLines: Array<{ key: string; params?: Record<string, unknown> }>;
+      result: { kind: string; answer?: string[] };
+    };
+    expect(report.lines.length).toBeLessThanOrEqual(3);
+    expect(report.decisionLines).toEqual([
+      { key: "report.youApproved", params: { title: approval.summary } },
+    ]);
+    expect(report.result).toEqual({ kind: "chat", answer: ["Logged {hours} hours."] });
+    expect(Object.hasOwn(report, "saveOffer")).toBe(false);
+    await expect(h.call("runs.report", { runId: "run-999999999999" })).rejects.toMatchObject({
+      code: "not_found",
+    });
+  } finally {
+    await h.close();
+    cleanTmp();
+  }
+});
+
+test("TC-RUL-27 runs.report and runs.status report doneByRule without the place value", async () => {
+  const { recordRuleUse } = await import("../rules/standing.ts");
+  const { pendingDecision } = await import("../test-helpers/builders.ts");
+  const store = await openSqliteStore(":memory:");
+  const service = createRunnerService({ store, dataDir: ".", mode: "demo" });
+  try {
+    const row = pendingDecision(store, { id: "rul-27", createdAt: "2026-11-21T00:00:00Z" });
+    const run = store.getRun(row.runId);
+    if (!run) throw new Error("Missing run");
+    const rule = store.makeRule({
+      flowId: run.flowId,
+      touchId: "log-hours",
+      effect: "change",
+      place: { kind: "account", value: "timesheet-account" },
+      sentence: "Log hours",
+    });
+    const title = "Log 8 hours";
+    recordRuleUse(store, {
+      ruleId: rule.id,
+      runId: run.id,
+      stepId: row.stepId,
+      itemKey: "",
+      tool: "timesheet.log_entry",
+      title,
+      at: "2026-11-22T00:00:00.000Z",
+    });
+    store.updateRun(run.id, { state: "done", endedAt: "2026-11-22T00:01:00.000Z" });
+
+    const report = await service.call("runs.report", { runId: run.id });
+    const status = await service.call("runs.status", { runId: run.id });
+    expect(report).toMatchObject({
+      decisionLines: [{ key: "report.doneByRule", params: { title } }],
+    });
+    expect(status).toMatchObject({
+      decisionLines: [{ key: "report.doneByRule", params: { title } }],
+    });
+    expect(JSON.stringify(report)).not.toContain("timesheet-account");
+    expect(JSON.stringify(status)).not.toContain("timesheet-account");
+  } finally {
+    service.stop();
+    store.close();
+  }
+});
