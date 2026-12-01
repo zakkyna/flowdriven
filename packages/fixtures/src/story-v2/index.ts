@@ -390,7 +390,7 @@ const chats: ChatView[] = [
         at: "2026-11-20T02:30:00.000Z",
         role: "agent",
         kind: "reply",
-        text: "Received invoice and timesheet update from supplier.",
+        text: 'Received invoice and timesheet update from supplier. <img src=x onerror="window.__hit = 1"> see https://example.com/a',
         outside: true,
       },
     ],

@@ -2,6 +2,7 @@ import { STATUS_KEYS } from "./status";
 
 export const dynamicKeys = [
   ...STATUS_KEYS,
+  "chat.agentSignedOut",
   "status.not_started",
   "status.waiting",
   "status.unchecked",

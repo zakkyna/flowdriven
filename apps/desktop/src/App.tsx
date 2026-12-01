@@ -9,6 +9,7 @@ import {
 import { type Route, routeToHash, useRoute } from "./nav/route";
 import { StartRoute } from "./nav/start-route";
 import { VersionGate } from "./runner/version-gate";
+import { ChatScreen } from "./screens/chat/ChatScreen";
 import { Settings } from "./screens/settings/Settings";
 import { Welcome } from "./screens/welcome/Welcome";
 import { COMPACT_QUERY, Drawer, NARROW_QUERY, useMediaQuery } from "./shell/Drawer";
@@ -169,7 +170,9 @@ function AppContent({ now, zone, secondaryItems, moreStorage }: AppProps): React
         )}
         <main id="main-content" tabIndex={-1} ref={mainRef} className={styles.main}>
           <StartRoute>
-            {route.screen === "settings" ? (
+            {route.screen === "chat" && route.chatId ? (
+              <ChatScreen chatId={route.chatId} />
+            ) : route.screen === "settings" ? (
               <Settings />
             ) : route.screen === "welcome" ? (
               <Welcome />

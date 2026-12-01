@@ -27,7 +27,6 @@ export const pendingKeys = [
   "common.resultReport",
   "common.runAgain",
   "common.back",
-  "common.start",
   "common.stopRun",
   "time.tomorrow",
   "time.mon",

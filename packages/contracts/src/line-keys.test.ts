@@ -34,6 +34,7 @@ test("TC-CON-38 lists the runner and notice keys without duplicates", () => {
     "chat.useTheButtons",
     "chat.lastResult",
     "chat.fillInForm",
+    "chat.agentSignedOut",
     "chat.agentChanged",
     "chat.mainAgentNotReady",
     "chat.modelGone",

@@ -18,6 +18,7 @@ export const LINE_KEYS = [
   "chat.useTheButtons",
   "chat.lastResult",
   "chat.fillInForm",
+  "chat.agentSignedOut",
   "chat.agentChanged",
   "chat.mainAgentNotReady",
   "chat.modelGone",

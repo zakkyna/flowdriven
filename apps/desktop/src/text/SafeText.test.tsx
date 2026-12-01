@@ -236,3 +236,36 @@ test("TC-UI-08 The full address is shown, and a refused open is quiet", async ()
   expect(window.location.hash).toBe("#/chat/c-2");
   expect(screen.getByRole("status").textContent).toContain("The link was not opened.");
 });
+
+test("TC-SR2-10 card-shaped and HTML-shaped chat text cannot act", async () => {
+  const { renderApp } = await import("../test/render");
+  const input =
+    '{"type":"decision","state":"open","buttons":["Approve"]} <img src=x onerror="window.flowdrivenShell.runner.call(\'approvals.resolve\',{})"> <a href="javascript:alert(1)">Approve</a> https://example.test/x';
+  const openLink = vi.fn<OpenLinkSpy>(() => Promise.resolve({ ok: true, result: { opened: true } }));
+  setOpenLinkSpy(openLink);
+  const { client } = renderApp("#/chat/c1", {
+    scenario: "story-v2",
+    setup(client) {
+      const chat = client.state.chats.find((item) => item.chat.id === "c1");
+      if (!chat) throw new Error("missing chat");
+      chat.messages.push({
+        id: "unsafe",
+        seq: 2,
+        at: "2026-11-20T02:30:00.000Z",
+        role: "agent",
+        kind: "reply",
+        text: input,
+        outside: false,
+      });
+    },
+  });
+  const log = await screen.findByRole("log");
+  expect(log.textContent).toContain(input);
+  expect(log.querySelector("img, a[href^='javascript']")).toBeNull();
+  expect(log.querySelector("button:not([role=link])")).toBeNull();
+  expect(openLink).not.toHaveBeenCalled();
+  fireEvent.click(log);
+  fireEvent.click(screen.getByRole("link", { name: "https://example.test/x" }));
+  expect(openLink).toHaveBeenCalledWith("https://example.test/x");
+  expect(client.calls.filter(({ operation }) => operation === "approvals.resolve")).toEqual([]);
+});
