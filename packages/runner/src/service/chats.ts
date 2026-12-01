@@ -528,7 +528,7 @@ export function createChatHandlers({
                     ? card.missing[0].choices.map((choice) => choice.label)
                     : [card.missing.flatMap((item) => (item.example ? [item.example] : [])).join(", ")]
                   )
-                    .filter(Boolean)
+                    .filter((text) => text.length > 0 && text.length <= 200)
                     .map((text, index) => ({ kind: "suggestion", index, label: { text } })),
                   { kind: "act", action: "use_form", label: { key: "chat.useForm" } },
                 ],

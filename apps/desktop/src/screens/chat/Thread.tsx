@@ -5,6 +5,7 @@ import { Icon } from "../../ui/icons";
 import { Cards } from "./Cards";
 import styles from "./Chat.module.css";
 import { Lines } from "./Lines";
+import { MessageChips } from "./MessageChips";
 
 export function Thread({
   chat,
@@ -17,9 +18,18 @@ export function Thread({
   now?: () => number;
   zone?: string;
 }): ReactElement {
+  let newestNonPerson = -1;
+  for (let i = chat.messages.length - 1; i >= 0; i -= 1) {
+    const message = chat.messages[i];
+    if (message && message.role !== "person" && message.kind !== "note") {
+      newestNonPerson = i;
+      break;
+    }
+  }
   return (
     <div role="log" className={styles.thread}>
-      {chat.messages.map((message) => {
+      {chat.messages.map((message, index) => {
+        const showChips = index === newestNonPerson;
         if (message.kind === "card" || message.kind === "result") {
           return (
             <Cards
@@ -27,6 +37,7 @@ export function Thread({
               message={message}
               chatId={chat.chat.id}
               chatLanguage={chat.chat.language}
+              showChips={showChips}
               now={now}
               zone={zone}
             />
@@ -66,6 +77,9 @@ export function Thread({
                 />
               ) : message.text !== undefined ? (
                 <SafeText text={message.text} outside={message.outside} links="clickable" />
+              ) : null}
+              {!person && showChips && message.chips?.length ? (
+                <MessageChips chatId={chat.chat.id} messageId={message.id} chips={message.chips} />
               ) : null}
             </div>
           </div>

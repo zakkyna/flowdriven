@@ -8,6 +8,7 @@ import { DecisionCard } from "./DecisionCard";
 import { Form } from "./Form";
 import { InputsForm } from "./InputsForm";
 import { Lines } from "./Lines";
+import { MessageChips } from "./MessageChips";
 import { StatusCard } from "./StatusCard";
 import { StopCard } from "./StopCard";
 
@@ -79,12 +80,14 @@ export function Cards({
   now,
   zone,
   chatLanguage,
+  showChips = false,
 }: {
   message: MessageView;
   chatId: string;
   now?: () => number;
   zone?: string;
   chatLanguage: string;
+  showChips?: boolean;
 }): ReactElement | null {
   const card = message.card;
   const header =
@@ -114,13 +117,20 @@ export function Cards({
       <UnhandledCard card={card} />
     ) : null;
 
-  if (!header && !body) return null;
-  if (!header) return body;
-  if (!body) return header;
+  const chips =
+    showChips && message.chips?.length && card?.type !== "inputs_ask" && card?.type !== "turn_failed" ? (
+      <MessageChips chatId={chatId} messageId={message.id} chips={message.chips} />
+    ) : null;
+
+  if (!header && !body && !chips) return null;
+  if (!header && !chips && body) return body;
+  if (!body && !chips && header) return header;
+  if (!header && !body && chips) return chips;
   return (
     <div>
       {header}
       {body}
+      {chips}
     </div>
   );
 }

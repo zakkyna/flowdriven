@@ -6,7 +6,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { AGENT_CATALOG } from "../agents/catalog.ts";
 import { openSqliteStore } from "../sqlite-store.ts";
 import { AGENT_PROFILES } from "../test-helpers/agent-profiles.ts";
-import { pendingDecision, seedSampleFlow, standingRule } from "../test-helpers/builders.ts";
+import { flowWithRules, pendingDecision, seedSampleFlow, standingRule } from "../test-helpers/builders.ts";
 import { createFakeBrain } from "../test-helpers/fake-brain.ts";
 import {
   FAKE_CLAUDE_PATH,
@@ -872,6 +872,69 @@ test("B-08.T11(a) omits an invalid message and audits it", async () => {
     const view = await f.get(chatId);
     expect(view.messages).toHaveLength(1);
     expect(f.store.listAudit()).toHaveLength(before + 1);
+  } finally {
+    f.close();
+  }
+});
+
+test("B-17.T11 a 201-character example stores no suggestion chip and keeps use_form", async () => {
+  const brain = createFakeBrain([
+    { answer: { intent: "run", flowIds: ["example.long-examples"], values: {}, reply: "", language: "en" } },
+    { answer: { intent: "run", flowIds: ["example.exact-200"], values: {}, reply: "", language: "en" } },
+  ]);
+  const f = await fixture(":memory:", brain);
+  try {
+    const confirm = (flowId: string, hash: string) =>
+      f.store.confirmFlow({
+        confirmation: {
+          flowId,
+          hash,
+          at: "2026-11-23T00:00:00.000Z",
+          by: "confirm_dialog",
+          onItsOwn: [],
+          pins: { skills: {}, folders: {} },
+        },
+        rules: [],
+      });
+    const longFlow = flowWithRules(f.store, [], {
+      id: "example.long-examples",
+      name: "Long examples",
+      inputs: [
+        { id: "a", label: "First", type: "text", required: true, remember: false, example: "a".repeat(100) },
+        { id: "b", label: "Second", type: "text", required: true, remember: false, example: "b".repeat(99) },
+      ],
+    });
+    confirm("example.long-examples", longFlow.hash);
+    const exactFlow = flowWithRules(f.store, [], {
+      id: "example.exact-200",
+      name: "Exact 200",
+      inputs: [
+        { id: "a", label: "First", type: "text", required: true, remember: false, example: "a".repeat(100) },
+        { id: "b", label: "Second", type: "text", required: true, remember: false, example: "b".repeat(98) },
+      ],
+    });
+    confirm("example.exact-200", exactFlow.hash);
+
+    const { chatId: longChatId } = await f.create();
+    await f.service.call("chats.send", { chatId: longChatId, text: "run long examples" });
+    await vi.waitFor(() =>
+      expect(f.store.listMessages(longChatId).some((m) => m.card?.type === "inputs_ask")).toBe(true),
+    );
+    const storedLong = f.store.listMessages(longChatId).find((m) => m.card?.type === "inputs_ask");
+    expect(storedLong?.chips).toEqual([{ kind: "act", action: "use_form", label: { key: "chat.useForm" } }]);
+    expect((await f.get(longChatId)).messages.find((m) => m.card?.type === "inputs_ask")?.chips).toEqual([
+      { kind: "act", action: "use_form", label: { key: "chat.useForm" } },
+    ]);
+
+    const { chatId: exactChatId } = await f.create();
+    await f.service.call("chats.send", { chatId: exactChatId, text: "run exact 200" });
+    await vi.waitFor(() =>
+      expect(f.store.listMessages(exactChatId).some((m) => m.card?.type === "inputs_ask")).toBe(true),
+    );
+    expect((await f.get(exactChatId)).messages.find((m) => m.card?.type === "inputs_ask")?.chips).toEqual([
+      { kind: "suggestion", index: 0, label: { text: `${"a".repeat(100)}, ${"b".repeat(98)}` } },
+      { kind: "act", action: "use_form", label: { key: "chat.useForm" } },
+    ]);
   } finally {
     f.close();
   }

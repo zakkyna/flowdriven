@@ -106,6 +106,42 @@
 .chips svg {
   flex: none;
 }
+.chipsWrap {
+  margin-top: var(--space-3);
+}
+.messageChips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.messageChips button,
+.chipLink {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: auto;
+  min-height: 36px;
+  padding: 6px 14px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-panel);
+  color: var(--text);
+  font: 500 var(--text-s) / 20px var(--font-ui);
+  text-align: left;
+  text-decoration: none;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  transition:
+    background-color 120ms,
+    border-color 120ms;
+}
+.messageChips button:hover:not(:disabled),
+.chipLink:hover {
+  background: var(--surface-hover);
+  border-color: var(--border-strong);
+}
 .composer {
   position: sticky;
   bottom: 0;
