@@ -187,7 +187,7 @@ function localDateTime(ref: Date, zone: string): LocalDateTime {
   return { year, month, day, hour, minute, weekday };
 }
 
-function normalizeDecl(decl: ParseInputDecl): InputDeclV12 {
+export function normalizeDecl(decl: ParseInputDecl): InputDeclV12 {
   const type = decl.type === "enum" ? ("choice" as const) : decl.type;
   return {
     ...decl,

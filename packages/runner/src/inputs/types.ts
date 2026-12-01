@@ -46,3 +46,30 @@ export type ParseContext = {
 };
 
 export type ParseInputDecl = InputDeclV12 | InputDecl;
+
+export type InputProblemEntry = {
+  inputId: string;
+  problem: InputProblem;
+  params?: ParseProblemParams;
+};
+
+export type RememberedInputRow = {
+  inputId: string;
+  kind?: "remember" | "last";
+  value: TypedValue;
+  outside: boolean;
+};
+
+export type FillOptions = {
+  given?: Record<string, unknown>;
+  remembered?: readonly RememberedInputRow[];
+  last?: readonly RememberedInputRow[];
+  ctx: ParseContext;
+};
+
+export type FillResult = {
+  values: Record<string, TypedValue>;
+  missing: string[];
+  invalid: InputProblemEntry[];
+  dropped: InputProblemEntry[];
+};

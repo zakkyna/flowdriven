@@ -19,6 +19,7 @@ import { ownTextHash } from "./exec/own-text.ts";
 import { createRecovery } from "./exec/recovery.ts";
 import { itemScope, makeScope } from "./exec/scope.ts";
 import type { HarnessAdapter } from "./harness.ts";
+import { saveRememberedAtStart } from "./inputs/remember.ts";
 import type { Waiting } from "./keeper/types.ts";
 import type { Routed } from "./router/types.ts";
 import type { ApprovalState, RunState } from "./states.ts";
@@ -62,6 +63,7 @@ export type StartOptions = {
   inputs?: Record<string, Value>;
   params?: Record<string, Value>;
   trigger?: { kind: string; payload?: Value; index?: number };
+  outsideInputs?: string[];
 };
 export type RunView = {
   run: RunRow;
@@ -345,6 +347,11 @@ export function createEngine(input: EngineDeps): Engine {
     store.transaction(() => {
       store.purgeSeen(new Date(now().getTime() - 30 * 86400000).toISOString());
       store.createRun(run);
+      saveRememberedAtStart(store, flowId, manifest.inputs, inputs, {
+        runId: run.id,
+        savedAt: run.startedAt,
+        outsideInputs: options.outsideInputs,
+      });
       if (kind !== "manual") store.increment(key, day);
     });
     return enqueue(run, () => checkAndWalk(run));

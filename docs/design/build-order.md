@@ -1027,6 +1027,10 @@ A case moves only when its code, its file or the screen it checks belongs to ano
 | j20-21 (ask_run, plan card and chats.act run clauses) | B-08.T4 | B-08.T7, B-10.T2, B-10.T3 | T4 builds the outside rule and asserts no run, no starts row and outsideInContext; T7 and B-10 add the cards and run start. |
 | j31-26 (run start and fake claude argv clauses) | B-08.T4 | B-10.T2 | T4 asserts unchanged agent, model and notes; B-10.T2 adds the run start and argv check. |
 | j22-28 (draft-card clause) | B-08.T5 | B-13.T1 | T5 asserts retry_turn runs once and posts a reply; B-13.T1 adds the draft-card clause. |
+| j20-45 (message and form-card clauses) | B-09.T3 | B-09.T6 | T3 asserts fillInputs invalid/missing results and no-start guard; chat messages and the form card move to B-09.T6. |
+| j27-34 (chat and schedule-slot clauses) | B-09.T3 | B-09.T6, B-12 | T3 asserts fillInputs, outside mark on stored rows after engine start, canUseLast and buildContext; chat/form actions move to B-09.T6 and the schedule slot clause to B-12. |
+| SR5-06 (chats.act/click variant) | B-09.T3 | B-10.T2 | T3 asserts fillInputs and engine.startRun on fake claude with policy, --tools and outside_flow hold; the chats.act/click variant moves to B-10.T2. |
+| INP-24 (chats.act use_last_answers clause) | B-09.T3 | B-09.T6 | T3 asserts fillInputs with last rows, canUseLast and engine.startRun; chats.act use_last_answers moves to B-09.T6. |
 
 124 cases moved.
 

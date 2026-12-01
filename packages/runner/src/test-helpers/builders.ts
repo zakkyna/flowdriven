@@ -1,7 +1,8 @@
-import { FlowManifest, type Touch } from "@flowdriven/sdk";
+import { FlowManifest, InputDeclV12, type Touch } from "@flowdriven/sdk";
 import { callGrant, digestCall } from "../connectors/grants.ts";
 import { demoFlow } from "../demo/demo-flow.ts";
 import type { ApprovalRow, RuleInput, RuleRow, Store } from "../storage.ts";
+import { fillTimesheetInputs } from "./fill-timesheet.ts";
 
 export function pendingDecision(
   store: Store,
@@ -164,11 +165,29 @@ export function flowWithRules(store: Store, touches: Touch[], extra: Record<stri
   return { manifest, hash };
 }
 
-export function seedSampleFlow(store: Store, id: "example.fill-timesheet" | "example.build-apk") {
-  const { manifest, hash } = flowWithRules(store, [], {
-    id,
-    name: id === "example.fill-timesheet" ? "Fill timesheet" : "Build APK",
-  });
+export function seedSampleFlow(
+  store: Store,
+  id: "example.fill-timesheet" | "example.build-apk" | "example.file-report",
+) {
+  const extra =
+    id === "example.fill-timesheet"
+      ? { id, name: "Fill timesheet", inputs: fillTimesheetInputs, result: { kind: "chat" as const } }
+      : id === "example.file-report"
+        ? {
+            id,
+            name: "File report",
+            inputs: [
+              InputDeclV12.parse({
+                id: "report",
+                type: "file",
+                label: "Invoice file",
+                required: true,
+                remember: false,
+              }),
+            ],
+          }
+        : { id, name: "Build APK" };
+  const { manifest, hash } = flowWithRules(store, [], extra);
   const at = "2026-11-23T00:00:00.000Z";
   store.confirmFlow({
     confirmation: {
