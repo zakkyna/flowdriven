@@ -1034,6 +1034,7 @@ A case moves only when its code, its file or the screen it checks belongs to ano
 | j20-24 (plan card clause) | B-09.T4 | B-10.T3 | T4 checks the answered question and filled values; the plan card is built in B-10.T3. |
 | j27-13 (submit_form clause) | B-09.T4 | B-09.T6 | T4 checks the chat path; form submission is built in B-09.T6. |
 | INP-19 (second answer starts run) | B-09.T4 | B-10.T2 | T4 checks the invalid input and existing question; starting waits for starts.request. |
+| j27-04, j27-18, j27-19, j27-23, j27-30 (start, run-card, Starting-line and starts-row clauses) | B-09.T5 | B-10.T2 | T5 checks parsed values, questions and cards without starting; starts.request is built in B-10.T2. |
 | INP-27, INP-28 (start and Starting line clauses) | B-09.T4 | B-10.T2 | T4 checks the values, outside mark and no run; starting and its line are built in B-10.T2. |
 
 124 cases moved.

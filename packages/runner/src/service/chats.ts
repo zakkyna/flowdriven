@@ -452,12 +452,32 @@ export function createChatHandlers({
       const inputs = manifest.inputs ?? [];
       const question = intent.intent === "fill_inputs" ? open : undefined;
       const remembered = store.listRemembered(flow.id);
-      const given = { ...(question?.given ?? {}), ...target.values };
+      const given = { ...target.values, ...(question?.given ?? {}) };
       const result = fillInputs(inputs, {
         given,
         remembered,
+        ...(intent.intent === "fill_inputs" && intent.useLast ? { last: remembered } : {}),
         ctx: { now: now(), zone: Intl.DateTimeFormat().resolvedOptions().timeZone },
       });
+      if (intent.intent === "fill_inputs" && intent.useLast) {
+        for (const row of remembered) {
+          const value = result.values[row.inputId];
+          if (
+            row.kind !== "last" ||
+            row.outside ||
+            Object.hasOwn(given, row.inputId) ||
+            !value ||
+            JSON.stringify(value) !== JSON.stringify(row.value)
+          )
+            continue;
+          given[row.inputId] =
+            value.type === "duration"
+              ? `${value.value} minutes`
+              : Array.isArray(value.value)
+                ? value.value.join(", ")
+                : String(value.value);
+        }
+      }
       for (const invalid of result.invalid) delete given[invalid.inputId];
       if (result.missing.length || result.invalid.length) {
         const questionId = question?.id ?? newId("question");
@@ -1093,7 +1113,9 @@ export function createChatHandlers({
       if (
         input.action !== "suggestion" &&
         (input.action !== "retry_turn" || cardMsg.card?.type !== "turn_failed") &&
-        (input.action !== "use_form" || cardMsg.card?.type !== "inputs_ask")
+        (input.action !== "use_form" || cardMsg.card?.type !== "inputs_ask") &&
+        (input.action !== "use_last_answers" || cardMsg.card?.type !== "inputs_ask") &&
+        (input.action !== "not_now" || cardMsg.card?.type !== "ask_run")
       ) {
         throw new RunnerError("invalid_input", "Unknown action.", { reason: "unknown_action" });
       }
@@ -1104,6 +1126,58 @@ export function createChatHandlers({
         const reason =
           state === "replaced" ? "card_replaced" : state === "stale" ? "card_stale" : "card_answered";
         throw new RunnerError("conflict", "Card already answered.", { reason });
+      }
+      if (input.action === "not_now" && cardMsg.card) {
+        ChatAct.parse({
+          action: input.action,
+          ...(input.values === undefined ? {} : { values: input.values }),
+        });
+        const at = now().toISOString();
+        const card = { ...cardMsg.card, state: "answered" as const, answer: { action: "not_now", at } };
+        store.putMessage({ ...cardMsg, card });
+        markChanged?.("chats");
+        const {
+          typedValues: _typedValues,
+          outsideInputs: _outsideInputs,
+          ...view
+        } = card as typeof card & { typedValues?: unknown; outsideInputs?: unknown };
+        return { card: CardView.parse(view), posted: [] };
+      }
+      if (input.action === "use_last_answers") {
+        ChatAct.parse({
+          action: input.action,
+          ...(input.values === undefined ? {} : { values: input.values }),
+        });
+        const question = store
+          .listQuestions()
+          .find((q) => q.messageId === cardMsg.id && q.chatId === chat.id && q.state === "open");
+        if (!question)
+          throw new RunnerError("conflict", "Question already answered.", { reason: "question_answered" });
+        const flow = store.getFlow(question.flowId);
+        if (!flow) throw new RunnerError("not_found", "Flow not found.");
+        const manifest = flow.manifest as { inputs?: ParseInputDecl[] };
+        if (!canUseLast(manifest.inputs ?? [], store.listRemembered(flow.id)))
+          throw new RunnerError("invalid_input", "Last answers are unavailable.", {
+            reason: "unknown_action",
+          });
+        const before = new Set(store.listMessages(chat.id).map((message) => message.id));
+        store.transaction(() => {
+          inputTurn(
+            chat.id,
+            cardMsg.id,
+            { intent: "fill_inputs", values: {}, useLast: true, reply: "", language: chat.language },
+            chat.language,
+            false,
+          );
+        });
+        markChanged?.("chats");
+        return {
+          card: CardView.parse(store.getMessage(cardMsg.id)?.card),
+          posted: store
+            .listMessages(chat.id)
+            .filter((message) => !before.has(message.id))
+            .map((message) => message.id),
+        };
       }
       if (input.action === "use_form") {
         ChatAct.parse({

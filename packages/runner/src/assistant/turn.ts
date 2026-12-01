@@ -522,7 +522,19 @@ async function runSingleTurn(
     }
   }
 
-  const validated = validateIntent(prep.intentState, parsed.intent);
+  // Unknown input names are inert data, not a reason to discard valid answers.
+  const candidate = parsed.intent;
+  if (candidate.intent === "run" || candidate.intent === "run_chain" || candidate.intent === "run_together") {
+    for (const target of candidate.flows) {
+      const known = new Set(prep.intentState.flows.find((flow) => flow.id === target.flowId)?.inputs ?? []);
+      for (const id of Object.keys(target.values)) if (!known.has(id)) delete target.values[id];
+    }
+  } else if (candidate.intent === "fill_inputs") {
+    const question = prep.intentState.openQuestions?.find((q) => q.state === "open");
+    const known = new Set(prep.intentState.flows.find((flow) => flow.id === question?.flowId)?.inputs ?? []);
+    for (const id of Object.keys(candidate.values)) if (!known.has(id)) delete candidate.values[id];
+  }
+  const validated = validateIntent(prep.intentState, candidate);
   if (!validated.ok) {
     if (validated.reason === "unknown_flow" && prep.activeFlowCount === 0) {
       return {
