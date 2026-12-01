@@ -36,6 +36,12 @@ export const ChipView = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("open"), label: Line, chatId: Id }),
 ]);
 export type ChipView = z.infer<typeof ChipView>;
+export const MessageValue = z.strictObject({
+  inputId: Id,
+  label: display,
+  value: TypedValue,
+});
+export type MessageValue = z.infer<typeof MessageValue>;
 export const MessageView = z.strictObject({
   id: Id,
   seq: index,
@@ -44,6 +50,7 @@ export const MessageView = z.strictObject({
   kind: z.enum(["text", "reply", "line", "note", "result", "card"]),
   text: z.string().max(16000).optional(),
   line: Line.optional(),
+  values: z.array(MessageValue).max(50).optional(),
   result: answer.extend({ runId: Id }).optional(),
   card: CardView.optional(),
   chips: z.array(ChipView).max(50).optional(),

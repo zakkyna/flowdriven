@@ -165,3 +165,58 @@ test("TC-CON-22 chats.act output accepts no card and remains strict", () => {
   expect(c.ChatsActOutput.safeParse({ posted: [] }).success).toBe(true);
   expect(c.ChatsActOutput.safeParse({ posted: [], extra: true }).success).toBe(false);
 });
+
+test("B-10.T6 TC-INP-27 MessageView parses Starting line values and rejects malformed entries", () => {
+  const values = [
+    { inputId: "duration", label: "Duration", value: { type: "duration" as const, value: 120 } },
+    { inputId: "date", label: "Date", value: { type: "date" as const, value: "2026-11-19" } },
+    { inputId: "customer", label: "Customer", value: { type: "text" as const, value: "Example Corp" } },
+  ];
+  const starting = {
+    ...msg,
+    kind: "line" as const,
+    line: { key: "chat.starting", params: { flow: "Fill timesheet" } },
+    language: "en",
+    values,
+  };
+  expect(c.MessageView.parse(starting).values).toEqual(values);
+  for (const badEntry of [
+    { ...values[0], extra: true },
+    { ...values[0], label: "" },
+    { ...values[0], label: "x".repeat(201) },
+    { ...values[0], inputId: "bad id" },
+    { inputId: "duration", label: "Duration", value: { type: "unknown", value: 120 } },
+    { inputId: "duration", label: "Duration" },
+  ]) {
+    expect(c.MessageView.safeParse({ ...starting, values: [badEntry] }).success).toBe(false);
+  }
+});
+
+test("B-10.T6 TC-INP-27 MessageView enforces the 50-item bound on values", () => {
+  const makeValues = (count: number) =>
+    Array.from({ length: count }, (_, i) => ({
+      inputId: `in-${i}`,
+      label: `Input ${i}`,
+      value: { type: "text" as const, value: "ok" },
+    }));
+  const baseStarting = {
+    ...msg,
+    kind: "line" as const,
+    line: { key: "chat.starting", params: { flow: "Fill timesheet" } },
+  };
+  expect(c.MessageView.safeParse({ ...baseStarting, values: makeValues(50) }).success).toBe(true);
+  expect(c.MessageView.safeParse({ ...baseStarting, values: makeValues(51) }).success).toBe(false);
+});
+
+test("B-10.T6 pinning: MessageView without values still parses", () => {
+  const parsed = c.MessageView.safeParse({
+    ...msg,
+    kind: "line",
+    line: { key: "chat.starting", params: { flow: "Fill timesheet" } },
+    language: "en",
+  });
+  expect(parsed.success).toBe(true);
+  if (parsed.success) {
+    expect(parsed.data.values).toBeUndefined();
+  }
+});
