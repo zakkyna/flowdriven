@@ -581,7 +581,7 @@ For `stuck_repeating`, `runs.resume` starts a fresh attempt at the stuck step on
 #### `chats.act` (new)
 
 - Input: `{chatId; messageId} & ChatAct`, where `ChatAct` is the union of section 8.2.
-- Output: `{card: CardView; posted: MessageId[]; starts?: StartOutcome[]; fields?: FieldProblem[]}`.
+- Output: `{card?: CardView; posted: MessageId[]; starts?: StartOutcome[]; fields?: FieldProblem[]}`. `card` is absent only when a suggestion chip under a message without a card is answered.
 - Errors: `not_found` (message, card, `flow_deleted`); `invalid_input: unknown_action` and value errors; `conflict: card_answered`, `card_replaced`, `card_stale`, `question_answered`, `hash_mismatch`; `not_allowed: permission_off`, `flow_not_confirmed`, `place_not_fixed`, `never_does`, `always_asks`, `needs_keychain` (`save_flow` of a draft whose flow declares a `secret_ref` input; nothing is saved).
 - Topics: writes `chats`, `flows`, `rules`, `runs`, `approvals`, `activity`. Person only.
 - Does: section 8.
@@ -832,7 +832,7 @@ Two operations were designed for version 2 and then left V1 (decided 2026-11-21)
 
 ### 8.1 Rules for every `chats.act` call
 
-1. The message exists in that chat and holds a card; otherwise `not_found`.
+1. The message exists in that chat and holds a card or the suggestion chip named by the call; otherwise `not_found`.
 2. The action belongs to the card's type (table 8.2); otherwise `invalid_input: unknown_action`.
 3. The card is `open`; otherwise `conflict: card_answered` (with its answer) or `card_replaced`. A derived `stale` card gives `conflict: card_stale`; a `flow_deleted` card gives `not_found: flow_deleted`.
 4. Only the `window` caller may call it (person only).

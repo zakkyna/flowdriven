@@ -267,8 +267,23 @@ export function createFixtureRunnerClient(
     },
     "chats.act": (input) => {
       const chat = find(state.chats, (c) => c.chat.id === input.chatId);
-      const card = find(chat.messages, (m) => m.id === input.messageId && !!m.card).card;
-      if (!card) throw new RunnerError("not_found", "Card not found.");
+      const message = find(chat.messages, (m) => m.id === input.messageId);
+      const card = message.card;
+      if (!card) {
+        const chipIndex =
+          input.action === "suggestion" &&
+          typeof input.values === "object" &&
+          input.values !== null &&
+          "chip" in input.values
+            ? input.values.chip
+            : undefined;
+        const chip = message.chips?.find((c) => c.kind === "suggestion" && c.index === chipIndex);
+        if (!chip || chip.kind !== "suggestion") throw new RunnerError("not_found", "Card not found.");
+        const text = "text" in chip.label ? chip.label.text : chip.label.key;
+        const sent = handlers["chats.send"]?.({ chatId: input.chatId, text });
+        if (!sent) throw new RunnerError("not_found", "Chat not found.");
+        return { posted: [sent.messageId] };
+      }
       const actions: Record<string, string[]> = {
         plan: ["start", "change_plan"],
         ask_run: ["run", "not_now"],
@@ -285,7 +300,6 @@ export function createFixtureRunnerClient(
         choose: ["choose"],
         turn_failed: ["retry_turn"],
       };
-      const message = find(chat.messages, (m) => m.id === input.messageId);
       if (
         !actions[card.type]?.includes(input.action) &&
         !(input.action === "suggestion" && message.chips?.some((c) => c.kind === "suggestion"))

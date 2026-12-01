@@ -132,7 +132,7 @@ export const ChatsActInput = z.intersection(
 );
 export type ChatsActInput = z.infer<typeof ChatsActInput>;
 export const ChatsActOutput = z.strictObject({
-  card: CardView,
+  card: CardView.optional(),
   posted: z.array(Id).max(50),
   starts: z.array(StartOutcome).max(50).optional(),
   fields: z.array(FieldProblem).max(50).optional(),

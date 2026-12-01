@@ -160,3 +160,8 @@ test("TC-CON-37 flow operation inputs", () => {
   ).toBe(false);
   expect(Object.keys(c.operations)).not.toContain("flows.duplicate");
 });
+
+test("TC-CON-22 chats.act output accepts no card and remains strict", () => {
+  expect(c.ChatsActOutput.safeParse({ posted: [] }).success).toBe(true);
+  expect(c.ChatsActOutput.safeParse({ posted: [], extra: true }).success).toBe(false);
+});

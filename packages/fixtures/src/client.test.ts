@@ -585,3 +585,37 @@ test("TC-j01-01 agents.list does not notify listeners", async () => {
   await client.call("agents.list", {});
   expect(notifications).toBe(0);
 });
+
+test("TC-CON-43 suggestion on a message without a card posts its words", async () => {
+  const client = createFixtureRunnerClient();
+  const chat = client.state.chats[0];
+  if (!chat) throw new Error("Missing chat");
+  chat.messages.push({
+    id: "suggestion-test",
+    seq: 20,
+    at: "2026-11-20T03:00:00.000Z",
+    role: "flowdriven",
+    kind: "line",
+    line: { key: "chat.nothingWaiting" },
+    outside: false,
+    chips: [{ kind: "suggestion", index: 2, label: { text: "Every weekday at 17:00" } }],
+  });
+  const input = { chatId: chat.chat.id, messageId: "suggestion-test" };
+  await expect(client.call("chats.act", { ...input, action: "use_form" })).rejects.toMatchObject({
+    code: "not_found",
+  });
+  await expect(
+    client.call("chats.act", { ...input, action: "suggestion", values: { chip: 7 } }),
+  ).rejects.toMatchObject({ code: "not_found" });
+  const language = chat.chat.language;
+  const result = await client.call("chats.act", { ...input, action: "suggestion", values: { chip: 2 } });
+  expect(result.card).toBeUndefined();
+  expect(result.posted).toHaveLength(1);
+  expect(chat.messages.find((m) => m.id === result.posted[0])).toMatchObject({
+    role: "person",
+    kind: "text",
+    text: "Every weekday at 17:00",
+    outside: false,
+  });
+  expect(chat.chat.language).toBe(language);
+});
