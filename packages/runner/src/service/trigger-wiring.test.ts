@@ -129,7 +129,13 @@ test("a fire appears in runs.list with its trigger in words, a run the owner sta
   expect(RunDetail.parse(await r.call("runs.status", { runId: triggered.id })).trigger).toEqual(
     triggered.trigger,
   );
-  const manual = RunSummary.parse(await r.call("flows.run", { flowId: r.manifest.id }));
+  await r.call("flows.confirm", { flowId: r.manifest.id, hash, onItsOwn: [] });
+  const started = (await r.call("flows.start", { flowId: r.manifest.id, source: "flows" })) as {
+    outcome: string;
+    runId: string;
+  };
+  expect(started.outcome).toBe("started");
+  const manual = RunDetail.parse(await r.call("runs.status", { runId: started.runId }));
   expect(manual.trigger).toBeUndefined();
   expect(
     RunSummary.array()

@@ -3,6 +3,8 @@ import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { type ChatView, operations } from "@flowdriven/contracts";
 import { afterEach, expect, test, vi } from "vitest";
+import { AGENT_CATALOG } from "../agents/catalog.ts";
+import { scriptedHarness } from "../scripted-harness.ts";
 import { createRunnerService } from "../service/service.ts";
 import { openSqliteStore } from "../sqlite-store.ts";
 import { AGENT_PROFILES } from "../test-helpers/agent-profiles.ts";
@@ -3315,6 +3317,93 @@ test("TC-j27-34 outside answers are not offered as last answers", async () => {
       h.call("chats.act", { chatId, messageId: ask?.id, action: "use_last_answers" }),
     ).rejects.toMatchObject({ code: "invalid_input" });
     expect(h.store.listRuns()).toEqual([]);
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-j31-34 A confirm card comes before any agent is used for the run", async () => {
+  const brain = createFakeBrain([
+    {
+      answer: {
+        intent: "run",
+        flowIds: ["example.fill-timesheet"],
+        values: {},
+        reply: "Starting.",
+        language: "en",
+      },
+    },
+  ]);
+  const baseHarness = scriptedHarness({ steps: {} });
+  const runStep = vi.fn(baseHarness.runStep.bind(baseHarness));
+  const judge = vi.fn(baseHarness.judge.bind(baseHarness));
+  const h = await createServiceHarness(dirname(tempPath()), {
+    brain,
+    harness: { ...baseHarness, runStep, judge },
+  });
+  try {
+    const models = AGENT_CATALOG.find((entry) => entry.id === "claude-code")?.models["2.1.318"];
+    if (!models) throw new Error("Missing claude-code catalog models");
+    h.store.putSetting("agentPermission", "on");
+    h.store.putSetting("mainAgent", { agent: "claude-code", model: "claude-sonnet-5-5" });
+    h.store.putHarnessState({
+      id: "claude-code",
+      state: "ready",
+      version: "2.1.318",
+      stateAt: h.clock.now().toISOString(),
+      billing: "plan",
+      models: { list: models, at: h.clock.now().toISOString(), source: "catalog" },
+    });
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await h.call("chats.setAgent", { chatId, agent: "claude-code", model: "claude-opus-5-5" });
+
+    const { manifest, hash } = seedSampleFlow(h.store, "example.fill-timesheet");
+    const newHash = `sha256:${"e".repeat(64)}`;
+    const flowRow = h.store.getFlow(manifest.id, hash);
+    const flowHead = h.store.getFlowHead(manifest.id);
+    if (!flowRow || !flowHead) throw new Error("Missing flow");
+    h.store.putFlow({ ...flowRow, hash: newHash });
+    h.store.putFlowHead({ ...flowHead, headHash: newHash });
+
+    await sendAndWait(h, chatId, "run fill timesheet");
+    expect(brain.calls).toHaveLength(1);
+    expect(runStep).not.toHaveBeenCalled();
+    expect(judge).not.toHaveBeenCalled();
+    expect(await h.call("runs.list", {})).toEqual([]);
+    const view = (await h.call("chats.get", { chatId })) as ChatView;
+    expect(view.messages).toContainEqual(
+      expect.objectContaining({
+        role: "flowdriven",
+        kind: "card",
+        card: expect.objectContaining({
+          type: "confirm",
+          state: "open",
+          flowId: manifest.id,
+          name: "Fill timesheet",
+          hash: newHash,
+          // biome-ignore lint/suspicious/noThenProperty: The contract names this field then.
+          then: "start",
+        }),
+      }),
+    );
+    expect(h.store.listStarts()).toMatchObject([
+      {
+        flowId: manifest.id,
+        source: "chat",
+        outcome: "needs_confirmation",
+        chatId,
+      },
+    ]);
+    expect(h.store.listAudit()).toContainEqual(
+      expect.objectContaining({
+        kind: "start_requested",
+        detail: expect.objectContaining({
+          flowId: manifest.id,
+          source: "chat",
+          outcome: "needs_confirmation",
+        }),
+      }),
+    );
   } finally {
     await h.close();
   }

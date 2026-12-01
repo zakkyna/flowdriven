@@ -83,7 +83,14 @@ test("events from the runner reach onEvent", { timeout: 20_000 }, async () => {
     )
       resolveEvent();
   });
-  await link.call("flows.run", { flowId: "local.sample-job-review" });
+  await link.call("settings.update", { patch: { agentPermission: "on" } });
+  const flow = (await link.call("flows.get", { flowId: "local.sample-job-review" })) as { hash: string };
+  await link.call("flows.confirm", { flowId: "local.sample-job-review", hash: flow.hash, onItsOwn: [] });
+  const started = (await link.call("flows.start", {
+    flowId: "local.sample-job-review",
+    source: "flows",
+  })) as { outcome: string };
+  expect(started.outcome).toBe("started");
   await event;
 });
 test("a start passes the entry, the flags and the exact environment to spawn", () => {

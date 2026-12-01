@@ -139,6 +139,7 @@ export type IntentFlowState = {
   id: string;
   name?: string;
   inputs?: readonly string[];
+  state?: "new" | "confirmed" | "changed";
   deleted?: boolean;
   deletedAt?: string;
 };

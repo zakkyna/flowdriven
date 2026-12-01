@@ -122,6 +122,26 @@ export type TurnOutcome = {
   cancelQuestion?: boolean;
 };
 
+export type TurnStartOutcome =
+  | { outcome: "started"; startId: string; runId: string; chatId?: string }
+  | { outcome: "asked"; startId: string; chatId: string; questionId: string; reused: boolean }
+  | { outcome: "needs_confirmation"; startId: string; chatId: string; questionId: string; reused: boolean }
+  | {
+      outcome: "refused";
+      startId: string;
+      reason: "permission_off" | "daily_limit" | "flow_deleted" | "agent_cannot_be_limited";
+    };
+
+export type TurnStartRequest = (
+  flowId: string,
+  source: "chat",
+  context: {
+    chatId?: string;
+    messageId?: string;
+    agent?: { agent: string; model: string; choice: "chat" | "main" | "busy_fallback" };
+  },
+) => TurnStartOutcome;
+
 export type Turn = {
   chatId: string;
   start: () => PreparedTurn | undefined;
@@ -465,6 +485,7 @@ async function runSingleTurn(
     onAdmitted?: () => void;
     onAttempt?: (attempt: number) => void;
     onAttemptDone?: (usage: AttemptUsage) => void;
+    startRequest?: TurnStartRequest;
   },
 ): Promise<TurnOutcome | undefined> {
   // Cancel words are accepted only as the whole typed English or Indonesian message.
@@ -591,6 +612,37 @@ async function runSingleTurn(
     };
   }
 
+  if (intent.intent === "run" && intent.flows.length === 1 && deps.startRequest) {
+    const target = intent.flows[0];
+    const flow = target ? prep.intentState.flows.find((item) => item.id === target.flowId) : undefined;
+    if (
+      target &&
+      flow &&
+      (flow.state === "new" || flow.state === "changed") &&
+      canDirectStart({
+        text: prep.personText,
+        flowNames: prep.flowNames,
+        targetFlowName: flow.name ?? flow.id,
+        outsideInContext: prep.outsideInContext,
+      })
+    ) {
+      const outcome = deps.startRequest(target.flowId, "chat", {
+        chatId: prep.call.chatId,
+        messageId: prep.messageId,
+        agent: { agent: prep.call.agent, model: prep.call.model, choice: "chat" },
+      });
+      if (outcome.outcome === "needs_confirmation") {
+        return {
+          state: "done",
+          attempts,
+          intent: intent.intent,
+          ...(language ? { language } : {}),
+          posted: [],
+        };
+      }
+    }
+  }
+
   if (
     intent.intent === "fill_inputs" ||
     intent.intent === "run_chain" ||
@@ -654,7 +706,13 @@ async function runSingleTurn(
 export { INTENT_JSON_SCHEMA };
 
 export function createTurns(
-  options: { brain?: Brain; now?: () => Date; every?: Every; timeoutMs?: number } = {},
+  options: {
+    brain?: Brain;
+    now?: () => Date;
+    every?: Every;
+    timeoutMs?: number;
+    startRequest?: TurnStartRequest;
+  } = {},
 ) {
   const queues = new Map<string, Turn[]>();
   const running = new Set<string>();
@@ -710,6 +768,7 @@ export function createTurns(
           onAttemptDone: (usage) => {
             if (!stopped) turn.onAttemptDone?.(usage);
           },
+          startRequest: options.startRequest,
         });
         if (!stopped && outcome) turn.complete(outcome);
       }

@@ -92,6 +92,7 @@ export function createDispatcher({
     if (
       name === "flows.build" ||
       name === "flows.update" ||
+      name === "flows.run" ||
       name === "harnesses.setConsent" ||
       name === "harnesses.list" ||
       name === "harnesses.rescan" ||
@@ -171,7 +172,6 @@ export function createHandlers({
   triggers,
   store,
   mode,
-  projectDir,
   now,
   keeper,
   weekly,
@@ -184,6 +184,7 @@ export function createHandlers({
   | "flows.list"
   | "flows.get"
   | "flows.import"
+  | "flows.run"
   | "runner.info"
   | "settings.get"
   | "settings.update"
@@ -273,22 +274,6 @@ export function createHandlers({
     },
     "flows.build": () => unavailable("Building a flow from chat arrives with the agent."),
     "flows.update": () => unavailable("Editing a flow in the app arrives with the agent."),
-    "flows.run": (input) => {
-      if ("description" in input) return unavailable("One-time flows arrive with the agent.");
-      const f = flow(input.flowId);
-      const begun = engine.beginStart(input.flowId, {
-        project: projectDir,
-        inputs: input.inputs,
-        params: input.params,
-      });
-      return toRunSummary(
-        begun.run,
-        FlowManifest.parse(f.manifest).name,
-        undefined,
-        undefined,
-        runTrigger(begun.run, flowNameOf),
-      );
-    },
     "runs.export": ({ runId }) => {
       run(runId);
       return { markdown: renderRunReport(engine.getRun(runId)) };

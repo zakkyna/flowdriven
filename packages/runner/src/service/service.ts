@@ -22,6 +22,7 @@ import { KeeperAbortError } from "../keeper/keeper.ts";
 import type { Probes, Slot } from "../keeper/types.ts";
 import { routeAll } from "../router/route.ts";
 import { bundledSkill, readSkillFolder, skillSource } from "../skills/skill-folder.ts";
+import { createStartRule } from "../starts/start-rule.ts";
 import type { Store } from "../storage.ts";
 import { localDay } from "../triggers/schedule.ts";
 import type { TriggerDeps, TriggerService } from "../triggers/service.ts";
@@ -85,6 +86,7 @@ export type ServiceOptions = {
 };
 export type RunnerService = {
   engine: Engine;
+  starts: ReturnType<typeof createStartRule>;
   call(name: string, input: unknown, caller?: Caller): Promise<unknown>;
   knows(name: string): boolean;
   start(): { settled: Promise<unknown> };
@@ -391,6 +393,15 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
         },
       }
     : defaultBrain;
+  const starts = createStartRule({
+    store,
+    engine,
+    projectDir,
+    now,
+    newId,
+    languages: options.languages ?? ["en"],
+    markChanged: options.markChanged,
+  });
   const chats = createChatHandlers({
     store,
     registry,
@@ -401,12 +412,14 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
     every: options.turns?.every,
     newId,
     markChanged: options.markChanged,
+    startRequest: starts.request,
   });
   const appVersion = (
     JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")) as { version: string }
   ).version;
   return {
     engine,
+    starts,
     call: createDispatcher({
       v2: {
         "chats.create": (input) => {
@@ -486,6 +499,12 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
         "flows.list": flowReads.list,
         "flows.get": flowReads.get,
         "flows.import": flowReads.import,
+        "flows.start": (input, { caller }) => {
+          const source = caller === "tool" ? "tool" : caller === "phone" ? "phone" : input.source;
+          const context =
+            input.source === "again" && caller === "window" ? { fromRunId: input.fromRunId } : {};
+          return starts.request(input.flowId, source, context);
+        },
         "flows.confirm": createFlowHandlers(store, now).confirm,
         "flows.delete": (input) => {
           const result = createFlowDeleteHandler(store, engine, now)(input);

@@ -1,3 +1,4 @@
+import { RunDetail, type StartOutcome } from "@flowdriven/contracts";
 import { FlowManifest, InputDeclV12, type Touch } from "@flowdriven/sdk";
 import { callGrant, digestCall } from "../connectors/grants.ts";
 import { demoFlow } from "../demo/demo-flow.ts";
@@ -201,4 +202,26 @@ export function seedSampleFlow(
     rules: [],
   });
   return { manifest, hash };
+}
+
+export async function confirmAndStart(
+  service: { call(name: string, input: unknown): Promise<unknown> },
+  store: Store,
+  flowId: string,
+  options: { hash?: string; pins?: Record<string, string>; onItsOwn?: string[] } = {},
+) {
+  store.putSetting("agentPermission", "on");
+  const hash = options.hash ?? store.getFlowHead(flowId)?.headHash ?? store.getFlow(flowId)?.hash;
+  if (!hash) throw new Error(`Missing hash for ${flowId}`);
+  await service.call("flows.confirm", {
+    flowId,
+    hash,
+    onItsOwn: options.onItsOwn ?? [],
+    ...(options.pins ? { pins: options.pins } : {}),
+  });
+  const started = (await service.call("flows.start", { flowId, source: "flows" })) as StartOutcome;
+  if (started.outcome !== "started") {
+    throw new Error(`Expected started outcome for ${flowId}, got ${started.outcome}`);
+  }
+  return RunDetail.parse(await service.call("runs.status", { runId: started.runId }));
 }

@@ -111,7 +111,18 @@ test("S1 a run resumed by an answer after consent was taken back does not start 
     ],
   });
   service.engine.registerFlow(m, DEMO_HASH, {});
-  const run = (await service.call("flows.run", { flowId: m.id })) as { id: string };
+  await service.call("flows.confirm", {
+    flowId: m.id,
+    hash: DEMO_HASH,
+    onItsOwn: [],
+    pins: { notes: join(dataDir, "project", "notes") },
+  });
+  const started = (await service.call("flows.start", { flowId: m.id, source: "flows" })) as {
+    outcome: string;
+    runId: string;
+  };
+  expect(started.outcome).toBe("started");
+  const run = { id: started.runId };
   await until(() =>
     ["waiting_approval", "blocked", "failed", "done"].includes(String(s.getRun(run.id)?.state))
       ? true

@@ -9,11 +9,13 @@ export function createFlowHandlers(store: Store, now: () => Date) {
     confirm(input: FlowsConfirmInput): FlowsConfirmOutput {
       const head = store.getFlowHead(input.flowId);
       const row = store.getFlow(input.flowId, input.hash);
-      if (!head || head.deletedAt)
+      if (head?.deletedAt)
         throw new RunnerError("not_found", "Flow not found.", {
-          reason: head?.deletedAt ? "flow_deleted" : undefined,
+          reason: "flow_deleted",
         });
-      if (head.headHash !== input.hash)
+      const headHash = head?.headHash ?? store.getFlow(input.flowId)?.hash;
+      if (!headHash) throw new RunnerError("not_found", "Flow not found.");
+      if (headHash !== input.hash)
         throw new RunnerError("conflict", "Flow changed.", { reason: "hash_mismatch" });
       if (!row) throw new RunnerError("not_found", "Flow version not found.");
       const manifest = FlowManifest.parse(row.manifest);

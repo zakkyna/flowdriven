@@ -1,0 +1,772 @@
+import type { FlowManifest, Value } from "@flowdriven/sdk";
+import type { Engine } from "../engine.ts";
+import { EngineError } from "../errors.ts";
+import { flowState } from "../flow-state.ts";
+import { buildAsk } from "../inputs/ask.ts";
+import { fillInputs, toRunInputs } from "../inputs/fill.ts";
+import { normalizeDecl } from "../inputs/parse.ts";
+import { canUseLast } from "../inputs/remember.ts";
+import type { ParseInputDecl, TypedValue } from "../inputs/types.ts";
+import type { ChatRow, MessageRow, StartRow, Store } from "../storage.ts";
+
+export type StartSource =
+  | "chat"
+  | "flows"
+  | "again"
+  | "schedule"
+  | "after"
+  | "try_next"
+  | "proactive"
+  | "phone"
+  | "tool";
+
+export type StartOutcome =
+  | { outcome: "started"; startId: string; runId: string; chatId?: string }
+  | { outcome: "asked"; startId: string; chatId: string; questionId: string; reused: boolean }
+  | { outcome: "needs_confirmation"; startId: string; chatId: string; questionId: string; reused: boolean }
+  | {
+      outcome: "refused";
+      startId: string;
+      reason: "permission_off" | "daily_limit" | "flow_deleted" | "agent_cannot_be_limited";
+    };
+
+export type StartAgent = {
+  agent: string;
+  model: string;
+  choice: "chat" | "main" | "busy_fallback";
+};
+
+export type StartContext = {
+  chatId?: string;
+  messageId?: string;
+  chainId?: string;
+  chainIndex?: number;
+  afterRunId?: string;
+  fromRunId?: string;
+  questionId?: string;
+  slotAt?: string;
+  inputs?: Record<string, TypedValue>;
+  agent?: StartAgent;
+};
+
+export type StartDecisionInput = {
+  permission: "on" | "off";
+  flowState: "new" | "confirmed" | "changed";
+  missingInputs: string[];
+  rememberedCovers: boolean;
+  rememberedOutside: boolean;
+  whenItsTime: "ask" | "last";
+};
+
+export type StartDecision =
+  | { kind: "refuse"; reason: "permission_off" }
+  | { kind: "confirm" }
+  | { kind: "ask" }
+  | { kind: "start"; useRemembered: boolean };
+
+export type StartRuleDeps = {
+  store: Store;
+  engine: Engine;
+  projectDir: string;
+  now: () => Date;
+  newId: (prefix: string) => string;
+  languages?: readonly string[];
+  markChanged?: (topic: "activity" | "runs" | "chats") => void;
+};
+
+export function decideStart(input: StartDecisionInput): StartDecision {
+  if (input.permission !== "on") return { kind: "refuse", reason: "permission_off" };
+  if (input.flowState !== "confirmed") return { kind: "confirm" };
+  if (input.missingInputs.length === 0) return { kind: "start", useRemembered: false };
+  if (input.whenItsTime === "last" && input.rememberedCovers && !input.rememberedOutside) {
+    return { kind: "start", useRemembered: true };
+  }
+  return { kind: "ask" };
+}
+
+function deriveStartKey(source: StartSource, context: StartContext): string | undefined {
+  if (context.questionId) return `answer:${context.questionId}`;
+  if (context.chainId !== undefined && context.chainIndex !== undefined) {
+    return `chain:${context.chainId}:${context.chainIndex}`;
+  }
+  if (source === "after" && context.afterRunId) return `after:${context.afterRunId}`;
+  if (source === "schedule" && context.slotAt) return `slot:${context.slotAt}`;
+  return undefined;
+}
+
+function buildRequest(context: StartContext): StartRow["request"] {
+  return {
+    ...(context.chatId !== undefined ? { chatId: context.chatId } : {}),
+    ...(context.messageId !== undefined ? { messageId: context.messageId } : {}),
+    ...(context.chainId !== undefined ? { chainId: context.chainId } : {}),
+    ...(context.chainIndex !== undefined ? { chainIndex: context.chainIndex } : {}),
+    ...(context.afterRunId !== undefined ? { afterRunId: context.afterRunId } : {}),
+    ...(context.fromRunId !== undefined ? { fromRunId: context.fromRunId } : {}),
+  };
+}
+
+function toOutcomeFromRow(row: StartRow): StartOutcome {
+  switch (row.outcome) {
+    case "started":
+      return {
+        outcome: "started",
+        startId: row.id,
+        runId: row.runId ?? "",
+        ...(row.chatId !== undefined ? { chatId: row.chatId } : {}),
+      };
+    case "asked":
+      return {
+        outcome: "asked",
+        startId: row.id,
+        chatId: row.chatId ?? "",
+        questionId: row.questionId ?? "",
+        reused: true,
+      };
+    case "needs_confirmation":
+      return {
+        outcome: "needs_confirmation",
+        startId: row.id,
+        chatId: row.chatId ?? "",
+        questionId: row.questionId ?? "",
+        reused: true,
+      };
+    default:
+      return {
+        outcome: "refused",
+        startId: row.id,
+        reason: (row.reason ?? "permission_off") as Extract<StartOutcome, { outcome: "refused" }>["reason"],
+      };
+  }
+}
+
+function isTypedValue(raw: unknown): raw is TypedValue {
+  return (
+    typeof raw === "object" &&
+    raw !== null &&
+    !Array.isArray(raw) &&
+    "type" in raw &&
+    "value" in raw &&
+    typeof (raw as { type: unknown }).type === "string"
+  );
+}
+
+function toGivenString(decl: ParseInputDecl | undefined, raw: TypedValue | Value): string | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  const normalized = decl ? normalizeDecl(decl) : undefined;
+  if (normalized?.type === "secret_ref") return undefined;
+  if (isTypedValue(raw)) {
+    if (raw.type === "secret_ref") return undefined;
+    if (raw.type === "duration") return `${raw.value} minutes`;
+    return Array.isArray(raw.value) ? raw.value.join(", ") : String(raw.value);
+  }
+  if (normalized?.type === "duration" && typeof raw === "number") return `${raw} minutes`;
+  return Array.isArray(raw) ? raw.join(", ") : String(raw);
+}
+
+function appLanguageOf(store: Store, languages: readonly string[]): string {
+  const value = store.getSetting("language");
+  return typeof value === "string" && languages.includes(value) ? value : (languages[0] ?? "en");
+}
+
+function resolveMainAgent(store: Store): { agent: string; model: string } {
+  const main = store.getSetting("mainAgent");
+  if (
+    main &&
+    typeof main === "object" &&
+    !Array.isArray(main) &&
+    typeof main.agent === "string" &&
+    typeof main.model === "string"
+  ) {
+    return { agent: main.agent, model: main.model };
+  }
+  return { agent: "claude-code", model: "claude-sonnet-5-5" };
+}
+
+export function createStartRule(deps: StartRuleDeps) {
+  const { store, engine, projectDir, now, newId } = deps;
+  const languages = deps.languages ?? ["en"];
+
+  function resolveChat(
+    source: StartSource,
+    context: StartContext,
+    flowId: string,
+    flowName: string,
+    at: string,
+  ): ChatRow {
+    if (source === "chat" && context.chatId) {
+      const chat = store.getChat(context.chatId);
+      if (chat) return chat;
+    }
+    if (source === "after") {
+      if (context.chatId) {
+        const chat = store.getChat(context.chatId);
+        if (chat) return chat;
+      }
+      if (context.afterRunId) {
+        const afterChatId = store.getRun(context.afterRunId)?.start?.chatId;
+        if (afterChatId) {
+          const chat = store.getChat(afterChatId);
+          if (chat) return chat;
+        }
+      }
+    }
+    const language = appLanguageOf(store, languages);
+    const main = resolveMainAgent(store);
+    const chat: ChatRow = {
+      id: newId("chat"),
+      title: flowName.slice(0, 200),
+      titleSource: "flowdriven",
+      createdAt: at,
+      updatedAt: at,
+      from: "flowdriven",
+      language,
+      languageSource: "app",
+      agent: main.agent,
+      model: main.model,
+      agentSource: "main_default",
+      subject: { kind: "flow", flowId },
+    };
+    store.putChat(chat);
+    return chat;
+  }
+
+  function closeStaleOpenQuestion(flowId: string, at: string) {
+    const open = store.listQuestions().find((q) => q.flowId === flowId && q.state === "open");
+    if (!open) return;
+    store.putQuestion({ ...open, state: "closed", updatedAt: at });
+    const message = store.getMessage(open.messageId);
+    if (message?.card?.state === "open") {
+      store.putMessage({ ...message, card: { ...message.card, state: "replaced" } });
+    }
+  }
+
+  return {
+    request(flowId: string, source: StartSource, context: StartContext = {}): StartOutcome {
+      const at = now().toISOString();
+      const key = deriveStartKey(source, context);
+      const requestMeta = buildRequest(context);
+
+      const result = store.transaction((): { outcome: StartOutcome; created: boolean } => {
+        if (key !== undefined) {
+          const existing = store.listStarts().find((row) => row.flowId === flowId && row.key === key);
+          if (existing) {
+            return { outcome: toOutcomeFromRow(existing), created: false };
+          }
+        }
+
+        const fromRun =
+          source === "again" && context.fromRunId !== undefined ? store.getRun(context.fromRunId) : undefined;
+        if (source === "again" && context.fromRunId !== undefined && !fromRun) {
+          throw new EngineError("not_found", "Run not found.");
+        }
+
+        const liveFlow = store.listFlows().find((row) => row.id === flowId);
+        if (!liveFlow) {
+          if (!store.hasFlowId(flowId)) {
+            throw new EngineError("not_found", "Flow not found.");
+          }
+          const startId = newId("start");
+          const row: StartRow = {
+            id: startId,
+            flowId,
+            at,
+            source,
+            outcome: "refused",
+            reason: "flow_deleted",
+            ...(key !== undefined ? { key } : {}),
+            request: requestMeta,
+          };
+          store.claimStart(row);
+          store.appendAudit({
+            at,
+            kind: "start_requested",
+            detail: {
+              flowId,
+              source,
+              outcome: "refused",
+              reason: "flow_deleted",
+              startId,
+              ...(key !== undefined ? { key } : {}),
+            },
+          });
+          return {
+            outcome: { outcome: "refused", startId, reason: "flow_deleted" },
+            created: true,
+          };
+        }
+
+        const manifest = liveFlow.manifest as FlowManifest;
+        const flowName = manifest.name ?? flowId;
+        const decls = (manifest.inputs ?? []) as readonly ParseInputDecl[];
+        const permission = store.getSetting("agentPermission") === "on" ? "on" : "off";
+        const state = flowState(store, flowId);
+
+        const given: Record<string, string> = {};
+        if (fromRun) {
+          for (const [inputId, val] of Object.entries(fromRun.inputs)) {
+            const decl = decls.find((d) => d.id === inputId);
+            const str = toGivenString(decl, val);
+            if (str !== undefined) given[inputId] = str;
+          }
+        }
+        if (context.inputs) {
+          for (const [inputId, val] of Object.entries(context.inputs)) {
+            const decl = decls.find((d) => d.id === inputId);
+            const str = toGivenString(decl, val);
+            if (str !== undefined) given[inputId] = str;
+          }
+        }
+
+        const remembered = store.listRemembered(flowId);
+        const schedule = store.getSchedule(flowId);
+        const whenItsTime = ["schedule", "after", "try_next", "proactive"].includes(source)
+          ? (schedule?.whenItsTime ?? "ask")
+          : "ask";
+        const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+        const ctx = {
+          now: now(),
+          zone,
+          ...(context.slotAt ? { slot: new Date(context.slotAt) } : {}),
+        };
+
+        const baseFill = fillInputs(decls, { given, remembered, ctx });
+        const missingInputs = [...baseFill.missing, ...baseFill.invalid.map((e) => e.inputId)];
+        const lastRows = remembered.filter((r) => r.kind === "last");
+        const lastFill = fillInputs(decls, { given, remembered, last: lastRows, ctx });
+        const uncheckedLastFill = fillInputs(decls, {
+          given,
+          remembered,
+          last: lastRows.map((r) => ({ ...r, outside: false })),
+          ctx,
+        });
+        const rememberedCovers =
+          uncheckedLastFill.missing.length === 0 && uncheckedLastFill.invalid.length === 0;
+        const rememberedOutside = missingInputs.some((id) =>
+          lastRows.some((r) => r.inputId === id && r.outside),
+        );
+
+        const decision = decideStart({
+          permission,
+          flowState: state,
+          missingInputs,
+          rememberedCovers,
+          rememberedOutside,
+          whenItsTime,
+        });
+
+        const startId = newId("start");
+
+        if (decision.kind === "refuse") {
+          const row: StartRow = {
+            id: startId,
+            flowId,
+            at,
+            source,
+            outcome: "refused",
+            reason: decision.reason,
+            ...(key !== undefined ? { key } : {}),
+            request: requestMeta,
+            flowHash: liveFlow.hash,
+          };
+          store.claimStart(row);
+          store.appendAudit({
+            at,
+            kind: "start_requested",
+            detail: {
+              flowId,
+              source,
+              outcome: "refused",
+              reason: decision.reason,
+              startId,
+              hash: liveFlow.hash,
+              ...(key !== undefined ? { key } : {}),
+            },
+          });
+          return {
+            outcome: { outcome: "refused", startId, reason: decision.reason },
+            created: true,
+          };
+        }
+
+        if (decision.kind === "confirm") {
+          const proactive = source !== "chat";
+          const thenMode: "start" | "offer" =
+            source === "chat" || (source === "after" && context.chainId !== undefined) ? "start" : "offer";
+          const open = store.listQuestions().find((q) => q.flowId === flowId && q.state === "open");
+          if (open && open.kind === "confirm" && open.flowHash === liveFlow.hash) {
+            const existingChat = store.getChat(open.chatId);
+            if (existingChat) store.putChat({ ...existingChat, updatedAt: at });
+            if (proactive && !open.proactive) {
+              store.putQuestion({ ...open, proactive: true, updatedAt: at });
+            }
+            const row: StartRow = {
+              id: startId,
+              flowId,
+              at,
+              source,
+              outcome: "needs_confirmation",
+              ...(key !== undefined ? { key } : {}),
+              chatId: open.chatId,
+              messageId: open.messageId,
+              questionId: open.id,
+              request: requestMeta,
+              flowHash: liveFlow.hash,
+            };
+            store.claimStart(row);
+            store.appendAudit({
+              at,
+              kind: "start_requested",
+              detail: {
+                flowId,
+                source,
+                outcome: "needs_confirmation",
+                startId,
+                chatId: open.chatId,
+                questionId: open.id,
+                reused: true,
+                hash: liveFlow.hash,
+                ...(key !== undefined ? { key } : {}),
+              },
+            });
+            return {
+              outcome: {
+                outcome: "needs_confirmation",
+                startId,
+                chatId: open.chatId,
+                questionId: open.id,
+                reused: true,
+              },
+              created: true,
+            };
+          }
+
+          closeStaleOpenQuestion(flowId, at);
+          const chat = resolveChat(source, context, flowId, flowName, at);
+          const questionId = newId("question");
+          const cardId = newId("msg");
+          let seq = store.listMessages(chat.id).at(-1)?.seq ?? 0;
+
+          seq += 1;
+          store.putMessage({
+            id: cardId,
+            chatId: chat.id,
+            seq,
+            at,
+            role: "flowdriven",
+            kind: "card",
+            outside: false,
+            language: chat.language,
+            card: {
+              type: "confirm",
+              state: "open",
+              flowId,
+              name: flowName,
+              hash: liveFlow.hash,
+              // biome-ignore lint/suspicious/noThenProperty: The contract names this field then.
+              then: thenMode,
+            } as NonNullable<MessageRow["card"]>,
+          });
+
+          if (source === "after" && context.chainId !== undefined) {
+            seq += 1;
+            store.putMessage({
+              id: newId("msg"),
+              chatId: chat.id,
+              seq,
+              at,
+              role: "flowdriven",
+              kind: "line",
+              outside: false,
+              language: chat.language,
+              line: { key: "chat.chainStopped", params: { names: flowName } },
+            });
+          }
+
+          store.putChat({ ...chat, updatedAt: at });
+          store.putQuestion({
+            id: questionId,
+            flowId,
+            chatId: chat.id,
+            messageId: cardId,
+            kind: "confirm",
+            state: "open",
+            createdAt: at,
+            updatedAt: at,
+            source,
+            proactive,
+            flowHash: liveFlow.hash,
+            given: {},
+            missing: [],
+            pendingStart: { startId, source, request: requestMeta },
+          });
+
+          const row: StartRow = {
+            id: startId,
+            flowId,
+            at,
+            source,
+            outcome: "needs_confirmation",
+            ...(key !== undefined ? { key } : {}),
+            chatId: chat.id,
+            messageId: cardId,
+            questionId,
+            request: requestMeta,
+            flowHash: liveFlow.hash,
+          };
+          store.claimStart(row);
+          store.appendAudit({
+            at,
+            kind: "start_requested",
+            detail: {
+              flowId,
+              source,
+              outcome: "needs_confirmation",
+              startId,
+              chatId: chat.id,
+              questionId,
+              reused: false,
+              hash: liveFlow.hash,
+              ...(key !== undefined ? { key } : {}),
+            },
+          });
+          return {
+            outcome: {
+              outcome: "needs_confirmation",
+              startId,
+              chatId: chat.id,
+              questionId,
+              reused: false,
+            },
+            created: true,
+          };
+        }
+
+        if (decision.kind === "ask") {
+          const proactive = source !== "chat";
+          const open = store.listQuestions().find((q) => q.flowId === flowId && q.state === "open");
+          if (open && open.kind === "inputs") {
+            const existingChat = store.getChat(open.chatId);
+            if (existingChat) store.putChat({ ...existingChat, updatedAt: at });
+            if (proactive && !open.proactive) {
+              store.putQuestion({ ...open, proactive: true, updatedAt: at });
+            }
+            const row: StartRow = {
+              id: startId,
+              flowId,
+              at,
+              source,
+              outcome: "asked",
+              ...(key !== undefined ? { key } : {}),
+              chatId: open.chatId,
+              messageId: open.messageId,
+              questionId: open.id,
+              ...(context.slotAt ? { slotAt: context.slotAt } : {}),
+              request: requestMeta,
+              flowHash: liveFlow.hash,
+            };
+            store.claimStart(row);
+            store.appendAudit({
+              at,
+              kind: "start_requested",
+              detail: {
+                flowId,
+                source,
+                outcome: "asked",
+                startId,
+                chatId: open.chatId,
+                questionId: open.id,
+                reused: true,
+                hash: liveFlow.hash,
+                ...(key !== undefined ? { key } : {}),
+              },
+            });
+            return {
+              outcome: {
+                outcome: "asked",
+                startId,
+                chatId: open.chatId,
+                questionId: open.id,
+                reused: true,
+              },
+              created: true,
+            };
+          }
+
+          closeStaleOpenQuestion(flowId, at);
+          const chat = resolveChat(source, context, flowId, flowName, at);
+          const questionId = newId("question");
+          const cardId = newId("msg");
+          const built = buildAsk({ id: flowId, name: flowName, inputs: decls }, baseFill, {
+            questionId,
+            canUseLast: canUseLast(decls, remembered),
+            remembered,
+            given,
+          });
+          const card =
+            built.type === "inputs_ask" && source !== "chat"
+              ? { ...built, lead: { key: "chat.needsDetails", params: { name: flowName } } }
+              : built;
+          const seq = (store.listMessages(chat.id).at(-1)?.seq ?? 0) + 1;
+          store.putMessage({
+            id: cardId,
+            chatId: chat.id,
+            seq,
+            at,
+            role: "flowdriven",
+            kind: "card",
+            outside: false,
+            language: chat.language,
+            card,
+            ...(card.type === "form"
+              ? { line: { key: "chat.chooseFileDetails" } }
+              : {
+                  chips: [
+                    ...(card.missing.length === 1 && card.missing[0]?.choices?.length
+                      ? card.missing[0].choices.map((choice) => choice.label)
+                      : [card.missing.flatMap((item) => (item.example ? [item.example] : [])).join(", ")]
+                    )
+                      .filter((text) => text.length > 0 && text.length <= 200)
+                      .map((text, index) => ({ kind: "suggestion", index, label: { text } })),
+                    { kind: "act", action: "use_form", label: { key: "chat.useForm" } },
+                  ],
+                }),
+          });
+          store.putChat({ ...chat, updatedAt: at });
+          store.putQuestion({
+            id: questionId,
+            flowId,
+            chatId: chat.id,
+            messageId: cardId,
+            kind: "inputs",
+            state: "open",
+            createdAt: at,
+            updatedAt: at,
+            source,
+            proactive,
+            flowHash: liveFlow.hash,
+            given,
+            missing: missingInputs,
+            pendingStart: { startId, source, request: requestMeta },
+          });
+
+          const row: StartRow = {
+            id: startId,
+            flowId,
+            at,
+            source,
+            outcome: "asked",
+            ...(key !== undefined ? { key } : {}),
+            chatId: chat.id,
+            messageId: cardId,
+            questionId,
+            ...(context.slotAt ? { slotAt: context.slotAt } : {}),
+            request: requestMeta,
+            flowHash: liveFlow.hash,
+          };
+          store.claimStart(row);
+          store.appendAudit({
+            at,
+            kind: "start_requested",
+            detail: {
+              flowId,
+              source,
+              outcome: "asked",
+              startId,
+              chatId: chat.id,
+              questionId,
+              reused: false,
+              hash: liveFlow.hash,
+              ...(key !== undefined ? { key } : {}),
+            },
+          });
+          return {
+            outcome: {
+              outcome: "asked",
+              startId,
+              chatId: chat.id,
+              questionId,
+              reused: false,
+            },
+            created: true,
+          };
+        }
+
+        const filled = decision.useRemembered ? lastFill : baseFill;
+        const runInputs = toRunInputs(filled.values);
+        const chatForAgent = source === "chat" && context.chatId ? store.getChat(context.chatId) : undefined;
+        const resolvedAgent: StartAgent =
+          context.agent ??
+          (chatForAgent
+            ? { agent: chatForAgent.agent, model: chatForAgent.model, choice: "chat" }
+            : { ...resolveMainAgent(store), choice: "main" });
+
+        const begun = engine.beginStart(flowId, { project: projectDir, inputs: runInputs });
+        const chatId = context.chatId;
+        store.updateRun(begun.run.id, {
+          flowName,
+          agent: resolvedAgent,
+          start: {
+            source,
+            startId,
+            ...requestMeta,
+            ...(context.questionId !== undefined ? { questionId: context.questionId } : {}),
+            ...(context.slotAt !== undefined ? { slotAt: context.slotAt } : {}),
+          },
+        });
+
+        const row: StartRow = {
+          id: startId,
+          flowId,
+          at,
+          source,
+          outcome: "started",
+          ...(key !== undefined ? { key } : {}),
+          runId: begun.run.id,
+          ...(chatId !== undefined ? { chatId } : {}),
+          ...(context.slotAt !== undefined ? { slotAt: context.slotAt } : {}),
+          request: requestMeta,
+          agent: resolvedAgent,
+          flowHash: liveFlow.hash,
+        };
+        store.claimStart(row);
+        store.appendAudit({
+          at,
+          kind: "start_requested",
+          runId: begun.run.id,
+          detail: {
+            flowId,
+            source,
+            outcome: "started",
+            startId,
+            runId: begun.run.id,
+            agent: resolvedAgent.agent,
+            model: resolvedAgent.model,
+            choice: resolvedAgent.choice,
+            hash: liveFlow.hash,
+            ...(key !== undefined ? { key } : {}),
+          },
+        });
+
+        return {
+          outcome: {
+            outcome: "started",
+            startId,
+            runId: begun.run.id,
+            ...(chatId !== undefined ? { chatId } : {}),
+          },
+          created: true,
+        };
+      });
+
+      if (result.created) {
+        deps.markChanged?.("activity");
+        if (result.outcome.outcome === "started") deps.markChanged?.("runs");
+        if (result.outcome.outcome === "asked" || result.outcome.outcome === "needs_confirmation") {
+          deps.markChanged?.("chats");
+        }
+      }
+
+      return result.outcome;
+    },
+  };
+}

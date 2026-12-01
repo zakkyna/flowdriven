@@ -29,7 +29,9 @@ import {
   interruptTurnRecord,
   isRecoverableTurn,
   resetTurnForRetry,
+  type TurnStartRequest,
 } from "../assistant/turn.ts";
+import { flowState } from "../flow-state.ts";
 import { buildAsk, buildForm } from "../inputs/ask.ts";
 import { fillInputs } from "../inputs/fill.ts";
 import { normalizeDecl } from "../inputs/parse.ts";
@@ -50,6 +52,7 @@ type ChatHandlerDeps = {
   every?: Every;
   newId: (prefix: string) => string;
   markChanged?: (topic: RunnerTopic) => void;
+  startRequest?: TurnStartRequest;
 };
 
 function compareVersions(a: string, b: string): number {
@@ -97,8 +100,9 @@ export function createChatHandlers({
   every,
   newId,
   markChanged,
+  startRequest,
 }: ChatHandlerDeps) {
-  const turns = createTurns({ brain, now, every });
+  const turns = createTurns({ brain, now, every, startRequest });
   const starters = () => [
     { index: 0, label: { key: "common.makeNewFlow" }, code: "make_flow" as const },
     { index: 1, label: { key: "chat.needsMe" }, code: "status" as const },
@@ -700,6 +704,7 @@ export function createChatHandlers({
                   manifest?.inputs
                     ?.map((item) => item.id)
                     .filter((item): item is string => typeof item === "string") ?? [],
+                state: flowState(store, flow.id),
                 ...(deletedAt ? { deletedAt } : {}),
               };
             }),

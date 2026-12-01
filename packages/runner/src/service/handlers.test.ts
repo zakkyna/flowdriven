@@ -9,6 +9,7 @@ import { createFixtureRunnerClient } from "../../../fixtures/src/client.ts";
 import { demoFlow } from "../demo/demo-flow.ts";
 import { openSqliteStore } from "../sqlite-store.ts";
 import type { Store } from "../storage.ts";
+import { confirmAndStart } from "../test-helpers/builders.ts";
 import { createDispatcher, type Handlers } from "./handlers.ts";
 import { createRunnerService, DEMO_HASH, type RunnerService } from "./service.ts";
 
@@ -59,11 +60,11 @@ async function approvals(s: RunnerService) {
 async function pending(s: RunnerService, kind: string) {
   return until(async () => (await approvals(s)).find((a) => a.kind === kind));
 }
-async function run(s: RunnerService) {
-  return RunSummary.parse(await s.call("flows.run", { flowId: demoFlow().manifest.id }));
+async function run(s: RunnerService, store: Store) {
+  return confirmAndStart(s, store, demoFlow().manifest.id);
 }
-async function finish(s: RunnerService, pick: string) {
-  const started = await run(s);
+async function finish(s: RunnerService, store: Store, pick: string) {
+  const started = await run(s, store);
   const ask = await pending(s, "ask");
   await s.call("approvals.answer", { approvalId: ask.id, picks: [pick] });
   const sign = await pending(s, "result_sign_off");
@@ -93,21 +94,28 @@ test("TC-STO-36 flows.list and flows.get show the demo flow as new, with four st
   expect(list).toEqual([expect.not.objectContaining({ lastRun: expect.anything() })]);
   expect(flow.manifest.steps).toHaveLength(4);
 });
-test("flows.run answers at once with a queued run and the run reaches the choice", async () => {
-  const { service: s, dataDir } = await setup();
-  expect((await run(s)).state).toBe("queued");
+test("flows.start answers at once with a started run and the run reaches the choice; flows.run is retired", async () => {
+  const { service: s, store, dataDir } = await setup();
+  expect(["queued", "checking", "running"]).toContain((await run(s, store)).state);
   const ask = await pending(s, "ask");
   expect(ask.payload).toMatchObject({ kind: "choice", options: [{ key: "j1" }, { key: "j3" }] });
-  await expect(
-    s.call("flows.run", { flowId: demoFlow().manifest.id, inputs: { project: "/etc" } }),
-  ).rejects.toMatchObject({ code: "invalid_input", message: "Unknown input project." });
+  expect(() =>
+    s.engine.beginStart(demoFlow().manifest.id, {
+      project: join(dataDir, "demo-project"),
+      inputs: { project: "/etc" },
+    }),
+  ).toThrow("Unknown input project.");
+  await expect(s.call("flows.run", { flowId: demoFlow().manifest.id })).rejects.toMatchObject({
+    code: "unavailable",
+    reason: "retired",
+  });
   const rows = RunSummaryV2.array().parse(await s.call("runs.list", {}));
   expect(rows).toHaveLength(1);
   expect(rows.at(0)?.project).toBe(join(dataDir, "demo-project"));
 });
 test("the demo story end to end", async () => {
-  const { service: s } = await setup();
-  const first = await finish(s, "j1");
+  const { service: s, store } = await setup();
+  const first = await finish(s, store, "j1");
   const review = first.steps.find((x) => x.stepId === "review");
   expect(review?.items?.map((x) => [x.key, x.state])).toEqual([
     ["j1", "passed"],
@@ -116,7 +124,7 @@ test("the demo story end to end", async () => {
     ["j4", "passed"],
   ]);
   expect(first.steps.find((x) => x.stepId === "build")?.items?.map((x) => x.key)).toEqual(["j1"]);
-  const second = await finish(s, "j5");
+  const second = await finish(s, store, "j5");
   expect(
     second.steps
       .find((x) => x.stepId === "review")
@@ -128,8 +136,8 @@ test("the demo story end to end", async () => {
   );
 });
 test("TC-RUL-21 approvals.resolve refuses a choice, an edit and a batch, and approvals.answer shows the engine's refusals", async () => {
-  const { service: s } = await setup();
-  await run(s);
+  const { service: s, store } = await setup();
+  await run(s, store);
   const ask = await pending(s, "ask");
   await expect(
     s.call("approvals.resolve", { approvalId: ask.id, decision: "approve" }),
@@ -156,7 +164,7 @@ test("live mode blocks a run when Claude Code is not found, and resume checks ag
   const { service: s, store } = await setup("live");
   const d = demoFlow();
   s.engine.registerFlow(d.manifest, DEMO_HASH, d.files);
-  const started = await run(s);
+  const started = await run(s, store);
   const blocked = await until(async () => {
     const v = RunDetail.parse(await s.call("runs.status", { runId: started.id }));
     return v.state === "blocked" ? v : undefined;
@@ -177,7 +185,7 @@ test("live mode blocks a run when Claude Code is not found, and resume checks ag
       .find((x) => x.id === "manual")?.reportFirstLine,
   ).toBeUndefined();
   const demo = await setup();
-  const done = await finish(demo.service, "j1");
+  const done = await finish(demo.service, demo.store, "j1");
   await expect(demo.service.call("runs.resume", { runId: done.id })).rejects.toMatchObject({
     code: "not_allowed",
     message: "This run cannot be resumed.",

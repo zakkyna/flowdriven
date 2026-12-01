@@ -406,18 +406,28 @@ test("end to end in live mode: blocked for lack of consent, then given and the s
   await service.start().settled;
   const m = manifest();
   service.engine.registerFlow(m, DEMO_HASH, {});
-  const run = (await service.call("flows.run", { flowId: m.id })) as { id: string };
-  await until(() => (s.getRun(run.id)?.state === "blocked" ? true : undefined));
-  expect(s.getRun(run.id)?.blockedReason).toBe(
-    "Give FlowDriven consent to run Claude Code on the Harnesses screen first.",
-  );
+  await service.call("flows.confirm", {
+    flowId: m.id,
+    hash: DEMO_HASH,
+    onItsOwn: [],
+    pins: { notes: join(dataDir, "project", "notes") },
+  });
+  expect(await service.call("flows.start", { flowId: m.id, source: "flows" })).toMatchObject({
+    outcome: "refused",
+    reason: "permission_off",
+  });
+  expect(s.listRuns()).toEqual([]);
   await service.call("settings.update", { patch: { agentPermission: "on" } });
-  await service.call("runs.resume", { runId: run.id });
-  await until(() => (s.getRun(run.id)?.state === "done" ? true : undefined));
+  const started = (await service.call("flows.start", { flowId: m.id, source: "flows" })) as {
+    outcome: string;
+    runId: string;
+  };
+  expect(started.outcome).toBe("started");
+  await until(() => (s.getRun(started.runId)?.state === "done" ? true : undefined));
   expect(readFakeCalls(h)).toContainEqual(
     expect.objectContaining({ kind: "tool", name: "Write", ran: true }),
   );
-  expect(s.listAudit(run.id)).toContainEqual(expect.objectContaining({ kind: "tool_calls" }));
+  expect(s.listAudit(started.runId)).toContainEqual(expect.objectContaining({ kind: "tool_calls" }));
 });
 test("service.stop() ends a running step as interrupted", { timeout: 20_000 }, async () => {
   const h = home(),
@@ -438,11 +448,21 @@ test("service.stop() ends a running step as interrupted", { timeout: 20_000 }, a
   await service.call("settings.update", { patch: { agentPermission: "on" } });
   const m = manifest();
   service.engine.registerFlow(m, DEMO_HASH, {});
-  const run = (await service.call("flows.run", { flowId: m.id })) as { id: string };
+  await service.call("flows.confirm", {
+    flowId: m.id,
+    hash: DEMO_HASH,
+    onItsOwn: [],
+    pins: { notes: join(dataDir, "project", "notes") },
+  });
+  const started = (await service.call("flows.start", { flowId: m.id, source: "flows" })) as {
+    outcome: string;
+    runId: string;
+  };
+  expect(started.outcome).toBe("started");
   const call = await until(() => readFakeCalls(h).find((c) => c.kind === "call" && c.args.includes("-p")));
   if (call.kind !== "call") throw Error("Missing call");
   service.stop();
-  await until(() => (s.getRun(run.id)?.state === "interrupted" ? true : undefined));
+  await until(() => (s.getRun(started.runId)?.state === "interrupted" ? true : undefined));
   expect(() => process.kill(call.pid, 0)).toThrow();
 });
 test("a revoke stops a step that is running and blocks the run with the consent sentence", {
@@ -466,7 +486,18 @@ test("a revoke stops a step that is running and blocks the run with the consent 
   await service.call("settings.update", { patch: { agentPermission: "on" } });
   const m = manifest();
   service.engine.registerFlow(m, DEMO_HASH, {});
-  const run = (await service.call("flows.run", { flowId: m.id })) as { id: string };
+  await service.call("flows.confirm", {
+    flowId: m.id,
+    hash: DEMO_HASH,
+    onItsOwn: [],
+    pins: { notes: join(dataDir, "project", "notes") },
+  });
+  const started = (await service.call("flows.start", { flowId: m.id, source: "flows" })) as {
+    outcome: string;
+    runId: string;
+  };
+  expect(started.outcome).toBe("started");
+  const run = { id: started.runId };
   const call = await until(() => readFakeCalls(h).find((c) => c.kind === "call" && c.args.includes("-p")));
   if (call.kind !== "call") throw Error("Missing call");
   await service.call("settings.update", { patch: { agentPermission: "off" } });

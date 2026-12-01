@@ -162,7 +162,12 @@ test("TC-j24-31 the sweep leaves a choice pending and emits no expiry event", {
   const p = start(temp(), { now: () => new Date(time), sweepEveryMs: 20 });
   const events: RunnerEvent[] = [];
   p.client.subscribe((event) => events.push(event));
-  await p.client.call("flows.run", { flowId: "local.sample-job-review" });
+  const call = p.client.call as unknown as (name: string, input: unknown) => Promise<unknown>;
+  await call("settings.update", { patch: { agentPermission: "on" } });
+  await call("flows.confirm", { flowId: "local.sample-job-review", hash: DEMO_HASH, onItsOwn: [] });
+  expect(await call("flows.start", { flowId: "local.sample-job-review", source: "flows" })).toMatchObject({
+    outcome: "started",
+  });
   const approval = await until(async () =>
     (await p.client.call("approvals.list", { state: "pending" })).at(0),
   );
