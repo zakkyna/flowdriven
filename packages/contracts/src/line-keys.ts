@@ -1,4 +1,5 @@
 export const LINE_KEYS = [
+  "inputs.lastTime",
   "report.approvedOnce",
   "report.anotherWay",
   "decision.newTry",

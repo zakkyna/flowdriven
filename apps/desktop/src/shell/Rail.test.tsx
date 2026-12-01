@@ -135,7 +135,7 @@ test("TC-UI-24 shows the Activity count from decisions plus waiting questions an
             flowId: "example.fill-timesheet",
             name: "Fill timesheet",
             questionId: `question-${idx + 1}`,
-            missing: [{ inputId: "duration", label: "Duration" }],
+            missing: [{ inputId: "duration", label: "Duration", type: "duration" as const }],
             known: [],
             canUseLast: false,
           },

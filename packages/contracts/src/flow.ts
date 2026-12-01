@@ -302,6 +302,7 @@ export type FlowSummary = z.infer<typeof FlowSummary>;
 export const InputView = z.strictObject({
   id: Id,
   label: z.string(),
+  ask: z.string().max(200).optional(),
   type: InputType,
   required: z.boolean(),
   example: z.string().optional(),

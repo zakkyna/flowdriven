@@ -208,3 +208,20 @@ test("TC-STO-36 required defaults and remembered answers do not appear in asksFo
     store.close();
   }
 });
+
+test("B-01.T23 flow detail answers the input question", async () => {
+  const { openSqliteStore } = await import("../sqlite-store.ts");
+  const { flowWithRules } = await import("../test-helpers/builders.ts");
+  const { toFlowDetail: rootDetail } = await import("./map-flow.ts");
+  const store = await openSqliteStore(":memory:");
+  try {
+    const { manifest, hash } = flowWithRules(store, [], {
+      inputs: [{ id: "hours", type: "duration", label: "Hours", required: true, ask: "How long?" }],
+    });
+    const row = store.getFlow(manifest.id, hash);
+    if (!row) throw new Error("Missing version");
+    expect(rootDetail(row, store).inputs[0]?.ask).toBe("How long?");
+  } finally {
+    store.close();
+  }
+});

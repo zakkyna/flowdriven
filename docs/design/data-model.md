@@ -123,7 +123,7 @@ Rules:
 - Changing the main agent, a model, the language, the spending limit or the schedule never changes a flow's hash or state (FS-j12.A14, FS-j21).
 
 The format 1.2 parts the store and the API read (AD-04; defined in `packages/sdk/src/format/inputs.ts`, `result.ts`, `touches.ts` and `schedule.ts`, all new):
-- `inputs[]`: `id`, `label`, `type` (`InputType`; `choice` is the alias of `enum`), `required`, `default` (a literal value or the codes `today` and `now`), `example`, `remember`, `choices` for `choice`.
+- `inputs[]`: `id`, `label`, `type` (`InputType`; `choice` is the alias of `enum`), `required`, `default` (a literal value or the codes `today` and `now`), optional `ask` (1 to 200 characters), `example`, `remember`, `choices` for `choice`.
 - `result`: `{kind: "chat" | "report", answer?: string[] | Record<LanguageCode, string[]>}`; answer lines hold `{inputId}` placeholders.
 - `touches[]`: `{id, sentence, effect, place?, rule, covers}`, where `covers` lists the declared tools or command patterns the touch stands for; FlowDriven checks them against the requirements (each declared tool or command covered by exactly one touch, `architecture.md` AD-04) and classifies `effect` with its own catalog.
 - `schedule`: a suggestion only. Save flow copies a draft's schedule into `schedules` once (3.5); a file's schedule never turns on by itself, and a flow file never holds standing rules (AD-04).

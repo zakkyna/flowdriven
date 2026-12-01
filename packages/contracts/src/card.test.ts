@@ -134,3 +134,64 @@ test("TC-CON-19 card types and states", () => {
   ])
     expect(c.DraftView.safeParse(bad).success).toBe(false);
 });
+
+test("B-01.T23 question and form fields carry question details strictly", () => {
+  const base = { state: "open", flowId: "f", name: "Flow", questionId: "q" };
+  const missing = {
+    inputId: "hours",
+    label: "Hours",
+    type: "number",
+    ask: "How many?",
+    example: "2",
+    choices: [{ key: "a", label: "A" }],
+    params: { min: 1, max: 10 },
+  };
+  const question = {
+    ...base,
+    type: "inputs_ask",
+    missing: [missing],
+    known: [],
+    canUseLast: true,
+    lastTime: { key: "inputs.lastTime", params: { values: "A" } },
+  };
+  expect(c.CardView.parse(question)).toEqual(question);
+  expect(c.CardView.safeParse({ ...question, missing: [{ ...missing, type: undefined }] }).success).toBe(
+    false,
+  );
+  expect(c.CardView.safeParse({ ...question, missing: [{ ...missing, unknown: true }] }).success).toBe(false);
+  const form = {
+    ...base,
+    type: "form",
+    fields: [{ inputId: "hours", label: "Hours", type: "number", required: true, ask: "How many?" }],
+  };
+  expect(c.CardView.parse(form)).toEqual(form);
+  expect(c.CardView.safeParse({ ...form, fields: [{ ...form.fields[0], unknown: true }] }).success).toBe(
+    false,
+  );
+});
+
+test("B-01.T23 missing entries require a type", () => {
+  expect(
+    c.CardView.safeParse({
+      state: "open",
+      type: "inputs_ask",
+      flowId: "f",
+      name: "Flow",
+      questionId: "q",
+      missing: [{ inputId: "x", label: "X" }],
+      known: [],
+      canUseLast: false,
+    }).success,
+  ).toBe(false);
+});
+test("B-01.T23 form carries the question", () => {
+  const card = {
+    state: "open",
+    type: "form",
+    flowId: "f",
+    name: "Flow",
+    questionId: "q",
+    fields: [{ inputId: "x", label: "X", type: "text", required: true, ask: "What?" }],
+  };
+  expect(c.CardView.parse(card)).toEqual(card);
+});

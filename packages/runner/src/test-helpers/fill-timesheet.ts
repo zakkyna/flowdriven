@@ -18,6 +18,7 @@ export const fillTimesheetInputs: InputDeclV12[] = [
   }),
   InputDeclV12.parse({
     id: "duration",
+    ask: "How long did you work?",
     type: "duration",
     label: "Duration",
     required: true,
@@ -52,6 +53,7 @@ export const fillTimesheetInputs: InputDeclV12[] = [
   }),
   InputDeclV12.parse({
     id: "did",
+    ask: "What did you work on?",
     type: "longtext",
     label: "What you did",
     required: true,

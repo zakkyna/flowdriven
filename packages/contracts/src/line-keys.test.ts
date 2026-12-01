@@ -59,3 +59,11 @@ test("TC-CON-38 lists the runner and notice keys without duplicates", () => {
     expect(LINE_KEYS).toContain(key);
   expect(LINE_KEYS).not.toContain("decision.askAgainAfterNo");
 });
+
+test("B-01.T23 remembered answers line key", () => {
+  expect(LINE_KEYS).toContain("inputs.lastTime");
+  expect(Line.parse({ key: "inputs.lastTime", params: { values: "Example" } })).toEqual({
+    key: "inputs.lastTime",
+    params: { values: "Example" },
+  });
+});

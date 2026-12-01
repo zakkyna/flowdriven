@@ -129,3 +129,14 @@ test("TC-SDK-17 existing hidden characters in defaults", () => {
       );
   }
 });
+
+test("B-01.T23 hidden text in a question is refused", () => {
+  const parsed = parseManifest(
+    flowV12({ inputs: [{ id: "x", type: "text", label: "X", ask: `What${String.fromCodePoint(0x200b)}?` }] }),
+  );
+  expect(parsed.ok).toBe(true);
+  if (parsed.ok)
+    expect(validateManifest(parsed.manifest)).toContainEqual(
+      expect.objectContaining({ code: "hidden_text", path: "inputs.0.ask" }),
+    );
+});

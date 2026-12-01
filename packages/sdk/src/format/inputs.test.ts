@@ -91,3 +91,11 @@ test("TC-SDK-05 secret reference cannot be remembered", async () => {
     );
   expect(InputDeclV12.safeParse(input("secret_ref", { default: "example-api-key" })).success).toBe(true);
 });
+
+test("B-01.T23 question accepts 1 to 200 characters", async () => {
+  const { InputDeclV12 } = await import("./inputs.ts");
+  expect(InputDeclV12.parse(input("text", { ask: "What happened?" })).ask).toBe("What happened?");
+  expect(InputDeclV12.safeParse(input("text", { ask: "x".repeat(200) })).success).toBe(true);
+  for (const ask of ["", "x".repeat(201)])
+    expect(InputDeclV12.safeParse(input("text", { ask })).success).toBe(false);
+});

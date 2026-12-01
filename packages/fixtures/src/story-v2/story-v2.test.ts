@@ -69,3 +69,11 @@ test("TC-CON-33: every chat-first sample record validates against contract 2", (
   first.summary.name = "Changed";
   expect(buildStoryV2().flows[0]?.summary.name).not.toBe("Changed");
 });
+
+test("B-01.T23 timesheet questions are in the sample data", () => {
+  const flow = buildStoryV2().flows.find((item) => item.summary.id === "example.fill-timesheet");
+  expect(flow?.inputs.filter((input) => input.ask).map(({ id, ask }) => ({ id, ask }))).toEqual([
+    { id: "duration", ask: "How long did you work?" },
+    { id: "did", ask: "What did you work on?" },
+  ]);
+});

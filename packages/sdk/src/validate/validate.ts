@@ -54,6 +54,7 @@ export function validateManifest(
     hidden(manifest.name, "name");
     manifest.inputs.forEach((input, i) => {
       hidden(input.label, `inputs.${i}.label`);
+      hidden(input.ask, `inputs.${i}.ask`);
       hidden(input.example, `inputs.${i}.example`);
       if (typeof input.default === "string") hidden(input.default, `inputs.${i}.default`);
       if (Array.isArray(input.default))

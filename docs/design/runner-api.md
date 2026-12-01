@@ -193,6 +193,7 @@ type FlowDetail = {
 };
 type InputView = {
   id: string; label: string; type: InputType; required: boolean;
+  ask?: string; // at most 200 characters
   example?: string; choices?: { key: string; label: string }[];
   default?: { kind: "value"; value: string } | { kind: "today" } | { kind: "now" };
   remember: boolean;
@@ -849,9 +850,9 @@ type CardView = CardBase & (
   | { type: "ask_run"; flowId: FlowId; name: string; values: { label: string; text: string }[] }
   | { type: "confirm"; flowId: FlowId; name: string; hash: ContentHash; then: "start" | "offer" }
   | { type: "inputs_ask"; flowId: FlowId; name: string; questionId: QuestionId; lead?: Line;
-      missing: { inputId: string; label: string; problem?: InputProblem }[]; known: { label: string; text: string }[]; canUseLast: boolean }
+      missing: { inputId: string; label: string; type: InputType; ask?: string; example?: string; choices?: { key: string; label: string }[]; problem?: InputProblem; params?: { min?: number; max?: number } }[]; known: { label: string; text: string }[]; canUseLast: boolean; lastTime?: Line }
   | { type: "form"; flowId: FlowId; name: string; questionId: QuestionId;
-      fields: { inputId: string; label: string; type: InputType; required: boolean; value?: string; choices?: { key: string; label: string }[]; example?: string }[] }
+      fields: { inputId: string; label: string; type: InputType; required: boolean; ask?: string; value?: string; choices?: { key: string; label: string }[]; example?: string }[] }
   | { type: "runs"; mode: "single" | "chain" | "together"; runs: RunSummary[]; notStarted: string[] }
   | { type: "decision"; decision: Approval }
   | { type: "draft"; draft: DraftView }

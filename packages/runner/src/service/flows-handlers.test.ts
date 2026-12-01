@@ -1185,3 +1185,16 @@ test("TC-STO-34 deletion disables all trigger rows and removes capability consen
     x.store.close();
   }
 });
+
+test("B-01.T23 flows.get returns the input question", async () => {
+  const x = await setup([], {
+    inputs: [{ id: "hours", type: "duration", label: "Hours", required: true, ask: "How long?" }],
+  });
+  try {
+    expect(await x.service.call("flows.get", { flowId: x.manifest.id })).toMatchObject({
+      inputs: [{ id: "hours", ask: "How long?" }],
+    });
+  } finally {
+    x.store.close();
+  }
+});

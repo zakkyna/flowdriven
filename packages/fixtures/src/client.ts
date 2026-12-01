@@ -451,7 +451,14 @@ export function createFixtureRunnerClient(
                 questionId,
                 missing: f.inputs
                   .filter((i) => i.required && !i.default && !i.remembered)
-                  .map((i) => ({ inputId: i.id, label: i.label })),
+                  .map((i) => ({
+                    inputId: i.id,
+                    label: i.label,
+                    type: i.type,
+                    ...(i.ask ? { ask: i.ask } : {}),
+                    ...(i.example ? { example: i.example } : {}),
+                    ...(i.choices ? { choices: i.choices } : {}),
+                  })),
                 known: [],
                 canUseLast: false,
               }

@@ -94,7 +94,7 @@ P7 depends on version 9; the others do not.
   - duration more than 16 hours: "That's more than a working day. How long did you work?"
   - number below its minimum or above its maximum: "Enter a number from <min> to <max>."
   - choice that is not one of the choices: the question lists the choices as chips
-  - empty required text: "Fill in <label>." and, for what you did, "Tell me what you worked on."
+  - empty required text: "Fill in <label>.", or the input's own question when the flow has one ("What did you work on?")
   - empty file or folder: "Choose <label>."
   - text with hidden or format characters: "That text has characters FlowDriven cannot show. Please type it again."
   - longtext over 4,000 characters: "Keep it under 4,000 characters."

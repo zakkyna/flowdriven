@@ -6,6 +6,7 @@ const en = {
   name: "English",
   words: {
     notice: noticeWords.en,
+    inputs: { lastTime: "Like last time, I'll use {values}." },
     startup: {
       mismatch: "FlowDriven needs an update: the app and its engine do not match.",
       locked: "FlowDriven is already open somewhere else.",

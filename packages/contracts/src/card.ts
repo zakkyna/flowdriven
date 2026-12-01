@@ -153,10 +153,22 @@ export const CardView = z.discriminatedUnion("type", [
     questionId: Id,
     lead: Line.optional(),
     missing: z
-      .array(z.strictObject({ inputId: Id, label: display, problem: InputProblem.optional() }))
+      .array(
+        z.strictObject({
+          inputId: Id,
+          label: display,
+          type: InputType,
+          ask: display.optional(),
+          example: display.optional(),
+          choices: choices.optional(),
+          problem: InputProblem.optional(),
+          params: z.strictObject({ min: z.number().optional(), max: z.number().optional() }).optional(),
+        }),
+      )
       .max(50),
     known: z.array(labelValue).max(50),
     canUseLast: z.boolean(),
+    lastTime: Line.optional(),
   }),
   z.strictObject({
     ...base,
@@ -170,6 +182,7 @@ export const CardView = z.discriminatedUnion("type", [
           label: display,
           type: InputType,
           required: z.boolean(),
+          ask: display.optional(),
           value: text.optional(),
           choices: choices.optional(),
           example: display.optional(),

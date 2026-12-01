@@ -37,3 +37,9 @@ test("TC-SDK-15 hashes every new field and README bytes", () => {
   ].map(contentHash);
   expect(new Set([original, ...variants]).size).toBe(7);
 });
+
+test("B-01.T23 existing 1.2 bytes retain their hash", () => {
+  expect(contentHash(files())).toBe(
+    "sha256:5483e5dcdce22ad9c0bd043321ce39bb8ea2f1d8e556ee2ad9fcc3a1079d3c26",
+  );
+});

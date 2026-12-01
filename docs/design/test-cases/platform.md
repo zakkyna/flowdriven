@@ -1886,9 +1886,9 @@ Shared setup: `parseValue(decl, raw, ctx)` in `packages/runner/src/inputs/parse.
 ### TC-INP-18 One short question with an example and the form chip
 - Layer: L1
 - File: packages/runner/src/inputs/ask.test.ts (new)
-- Given: `buildAsk(flow, fillResult, {canUseLast})` for `example.fill-timesheet` with remembered customer, project and activity and nothing given, and the inputs `duration` (label "Duration", example "2 hours") and `did` (label "What you did", example "built the login page").
+- Given: `buildAsk(flow, fillResult, {canUseLast})` for `example.fill-timesheet` with remembered customer, project and activity and nothing given, and the inputs `duration` (label "Duration", ask "How long did you work?", example "2 hours") and `did` (label "What you did", ask "What did you work on?", example "built the login page").
 - When: it runs.
-- Then: the card is `{type: "inputs_ask", flowId, name: "Fill timesheet", missing: [{inputId: "duration", label: "Duration"}, {inputId: "did", label: "What you did"}], known: [{label: "Customer", text: "Example Corp"}, {label: "Project", text: "Project Example"}, {label: "Activity", text: "Feature work"}], canUseLast}`; the message carries the chip action `use_form`; the lines hold the examples "2 hours" and "built the login page"; optional inputs do not appear in `missing`.
+- Then: the card is `{type: "inputs_ask", flowId, name: "Fill timesheet", missing: [{inputId: "duration", label: "Duration", type: "duration", ask: "How long did you work?", example: "2 hours"}, {inputId: "did", label: "What you did", type: "longtext", ask: "What did you work on?", example: "built the login page"}], known: [{label: "Customer", text: "Example Corp"}, {label: "Project", text: "Project Example"}, {label: "Activity", text: "Feature work"}], lastTime: {key: "inputs.lastTime", params: {values: "Example Corp, Project Example, Feature work"}}, canUseLast}` (a strict comparison with the card's stored fields); the message carries the chip action `use_form`; the lines hold the examples "2 hours" and "built the login page"; optional inputs do not appear in `missing`.
 - Traces: FS-j27.A2, F-05
 - Build step: B-09
 - Fails first because: `ask.ts` does not exist.

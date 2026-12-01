@@ -6,6 +6,7 @@ export default {
   name: "Bahasa Indonesia",
   words: {
     notice: noticeWords.id,
+    inputs: { lastTime: "Seperti terakhir kali, saya pakai {values}." },
     startup: {
       mismatch: "FlowDriven perlu diperbarui: aplikasi dan mesinnya tidak cocok.",
       locked: "FlowDriven sudah terbuka di tempat lain.",

@@ -135,6 +135,7 @@ export function toFlowDetail(row: FlowRow, store: Store): FlowDetail {
     return {
       id: i.id,
       label: i.label,
+      ask: "ask" in i ? i.ask : undefined,
       type: i.type,
       required: i.required,
       example: "example" in i ? i.example : undefined,

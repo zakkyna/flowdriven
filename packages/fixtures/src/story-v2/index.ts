@@ -133,6 +133,7 @@ const inputs: InputView[] = [
   },
   {
     id: "duration",
+    ask: "How long did you work?",
     label: "Duration",
     type: "duration",
     required: true,
@@ -174,6 +175,7 @@ const inputs: InputView[] = [
   },
   {
     id: "did",
+    ask: "What did you work on?",
     label: "What you did",
     type: "longtext",
     required: true,

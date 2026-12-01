@@ -4102,7 +4102,7 @@ Release split for these cases: Skills list is V1 (B-15); Memory, Phone & bots an
 ### TC-j27-03 One short question with an example and chips; optional inputs are never asked
 - Layer: L1
 - File: apps/desktop/src/screens/chat/inputsAsk.test.ts (new)
-- Given: the `inputs_ask` card the runner posts for `example.fill-timesheet` (`missing` duration and did with the flow author's questions and examples, `known` the remembered values above, `canUseLast`); the runner emits data and `Line` values only; chat language `en`
+- Given: the `inputs_ask` card the runner posts for `example.fill-timesheet` (`missing` duration and did with the flow author's questions and examples, `known` project "Project Example (Example Corp)" and activity "Feature work", `lastTime` `{key: "inputs.lastTime", params: {values: "Project Example (Example Corp), Feature work"}}`, `canUseLast`); the runner emits data and `Line` values only; chat language `en`
 - When: `buildQuestion(card, "en")` runs in the renderer, then again with `missing` [] and optional `start` empty
 - Then: the first call returns the text "Fill timesheet: How long did you work, and what did you work on? For example: 2 hours, built the login page. Like last time, I'll use Project Example (Example Corp), Feature work." and the chips [{action: "suggestion", text: "2 hours, built the login page"}, {action: "use_form"}] whose labels are "2 hours, built the login page" and "Use a form"; the second call returns no question (`undefined`), so the optional `start` is never asked.
 - Traces: FS-j27.S4, FS-j27.A2, F-05
@@ -4194,7 +4194,7 @@ Release split for these cases: Skills list is V1 (B-15); Memory, Phone & bots an
 - File: packages/runner/src/inputs/parse.test.ts
 - Given: a number input `days` with minimum 1 and maximum 30; a required longtext `did`; a required file input `report`
 - When: `parseNumber`, `parseText` and `parseFile` run
-- Then: `parseNumber("0")` and `parseNumber("31")` give {ok: false, code: "out_of_range", min: 1, max: 30}, shown as "Enter a number from 1 to 30."; `parseNumber("7")` gives {ok: true, value: 7}; an empty `did` gives {ok: false, code: "empty"}, shown as "Tell me what you worked on."; an empty `report` gives "Choose Report."; a longtext of exactly 4000 characters is accepted and one of 4001 gives {ok: false, code: "too_long_text"}, shown as "Keep it under 4,000 characters."
+- Then: `parseNumber("0")` and `parseNumber("31")` give {ok: false, code: "out_of_range", min: 1, max: 30}, shown as "Enter a number from 1 to 30."; `parseNumber("7")` gives {ok: true, value: 7}; an empty `did` gives {ok: false, code: "empty"}, shown as "What did you work on?" (the input's `ask`); an empty `report` gives "Choose Report."; a longtext of exactly 4000 characters is accepted and one of 4001 gives {ok: false, code: "too_long_text"}, shown as "Keep it under 4,000 characters."
 - Traces: FS-j27.E3, FS-j27.A4
 - Build step: B-09
 - Fails first because: the parsers and their messages do not exist.
@@ -4224,7 +4224,7 @@ Release split for these cases: Skills list is V1 (B-15); Memory, Phone & bots an
 - File: apps/desktop/src/screens/chat/InputsForm.test.tsx (new)
 - Given: the open form of TC-j27-14 with "Duration" empty and "What you did" empty
 - When: the person clicks "Start", then types "2 hours" and "built the login page" and clicks "Start" again
-- Then: the first click calls no `chats.act`, shows "Tell me how long you worked, for example 2 hours." under "Duration", sets `aria-invalid="true"` on it and moves focus there; "Tell me what you worked on." shows under "What you did"; the second click calls `chats.act {action: "submit_form", values}` once, every field becomes disabled, and the run card appears.
+- Then: the first click calls no `chats.act`, shows "Tell me how long you worked, for example 2 hours." under "Duration", sets `aria-invalid="true"` on it and moves focus there; "What did you work on?" shows under "What you did"; the second click calls `chats.act {action: "submit_form", values}` once, every field becomes disabled, and the run card appears.
 - Traces: FS-j27.S4, FS-j27.A8, FS-j27.E3
 - Build step: B-17
 - Fails first because: the form validation and read-only state are not built.

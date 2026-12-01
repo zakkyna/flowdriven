@@ -24,6 +24,7 @@ export const InputDeclV12 = z
       "choice",
     ]),
     label: z.string().min(1).max(200),
+    ask: z.string().min(1).max(200).optional(),
     required: z.boolean().default(false),
     default: z.unknown().optional(),
     example: z.string().max(200).optional(),

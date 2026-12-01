@@ -1,4 +1,5 @@
 export const pendingKeys = [
+  // inputs.lastTime is registered as a Line key, so it is not pending.
   "common.goToFlows",
   "common.whatItNeeds",
   "common.subscriptionNotice",
