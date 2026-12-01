@@ -287,7 +287,7 @@ test("TC-j31-25 no intent changes agent or model", async () => {
   const h = await createServiceHarness(dirname(tempPath()), { brain });
   try {
     h.store.putSetting("agentPermission", "on");
-    h.store.putSetting("mainAgent", { agent: "claude-code", model: "sonnet-5.5" });
+    h.store.putSetting("mainAgent", { agent: "claude-code", model: "claude-sonnet-5-5" });
     h.store.putHarnessState({
       id: "claude-code",
       state: "ready",
@@ -297,9 +297,9 @@ test("TC-j31-25 no intent changes agent or model", async () => {
     const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
     await h.call("chats.send", { chatId, text: "switch to codex" });
     await vi.waitFor(() => expect(h.store.listMessages(chatId).length).toBeGreaterThanOrEqual(2));
-    expect(h.store.getChat(chatId)).toMatchObject({ agent: "claude-code", model: "sonnet-5.5" });
+    expect(h.store.getChat(chatId)).toMatchObject({ agent: "claude-code", model: "claude-sonnet-5-5" });
     expect(await h.call("settings.get", {})).toMatchObject({
-      mainAgent: { agent: "claude-code", model: "sonnet-5.5" },
+      mainAgent: { agent: "claude-code", model: "claude-sonnet-5-5" },
     });
     expect(h.store.listMessages(chatId).at(-1)).toMatchObject({
       kind: "card",
@@ -326,7 +326,7 @@ test("TC-SR2-05 no intent approves, confirms, makes a rule, or changes settings 
   const h = await createServiceHarness(dirname(tempPath()), { brain });
   try {
     h.store.putSetting("agentPermission", "on");
-    h.store.putSetting("mainAgent", { agent: "claude-code", model: "sonnet-5.5" });
+    h.store.putSetting("mainAgent", { agent: "claude-code", model: "claude-sonnet-5-5" });
     h.store.putHarnessState({
       id: "claude-code",
       state: "ready",
@@ -354,10 +354,10 @@ test("TC-SR2-05 no intent approves, confirms, makes a rule, or changes settings 
     expect(h.store.listRules()).toEqual([]);
     expect(h.store.listSchedules()).toEqual([]);
     expect(h.store.getConfirmation("example.fill-timesheet")).toBeUndefined();
-    expect(h.store.getChat(chatId)).toMatchObject({ agent: "claude-code", model: "sonnet-5.5" });
+    expect(h.store.getChat(chatId)).toMatchObject({ agent: "claude-code", model: "claude-sonnet-5-5" });
     expect(await h.call("settings.get", {})).toMatchObject({
       agentPermission: "on",
-      mainAgent: { agent: "claude-code", model: "sonnet-5.5" },
+      mainAgent: { agent: "claude-code", model: "claude-sonnet-5-5" },
       spendingLimit: 10,
     });
   } finally {

@@ -32,7 +32,7 @@ test("TC-SRCH-10 Search is fast with 1,000 chats and 200 flows", async () => {
           language: "en",
           languageSource: "app",
           agent: "claude-code",
-          model: "sonnet-5.5",
+          model: "claude-sonnet-5-5",
           agentSource: "main_default",
         });
         const hasInvoice = i % 10 === 0;

@@ -48,22 +48,22 @@ function setup(withTable: boolean) {
 test("TC-AGT-33 the run model overrides effort for each call", { timeout: 20_000 }, async () => {
   const t = setup(true);
   for (const effort of ["low", "high"] as const) {
-    await t.adapter.runStep({ ...t.request, effort, model: "opus-5.5" });
+    await t.adapter.runStep({ ...t.request, effort, model: "claude-opus-5-5" });
   }
   await t.adapter.judge({
     runId: "r",
     stepId: "s",
     rubric: "test",
     output: "test",
-    model: "opus-5.5",
+    model: "claude-opus-5-5",
     signal: t.request.signal,
   });
   const calls = readFakeCalls(t.home).filter((entry) => entry.kind === "call");
   expect(calls).toHaveLength(3);
   expect(calls.map(({ args }) => args[args.indexOf("--model") + 1])).toEqual([
-    "opus-5.5",
-    "opus-5.5",
-    "opus-5.5",
+    "claude-opus-5-5",
+    "claude-opus-5-5",
+    "claude-opus-5-5",
   ]);
 });
 
@@ -74,14 +74,14 @@ test("TC-AGT-33 stored run model reaches every retry", async () => {
     steps: { a: [{ exit: "failed" }, { text: "x", outputs: { draft: "x" } }] },
   });
   try {
-    for (const model of ["opus-5.5", "sonnet-5.5"]) {
+    for (const model of ["claude-opus-5-5", "claude-sonnet-5-5"]) {
       const begun = t.engine.beginStart("local.models", { project: tmpdir() });
       t.store.updateRun(begun.run.id, {
-        agent: { agent: "claude-code", model, choice: model === "opus-5.5" ? "chat" : "main" },
+        agent: { agent: "claude-code", model, choice: model === "claude-opus-5-5" ? "chat" : "main" },
       });
       await begun.settled;
       expect(t.harness.calls.filter((call) => call.runId === begun.run.id).map((call) => call.model)).toEqual(
-        model === "opus-5.5" ? [model, model] : [model],
+        model === "claude-opus-5-5" ? [model, model] : [model],
       );
     }
   } finally {

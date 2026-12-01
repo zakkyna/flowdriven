@@ -27,7 +27,7 @@ afterEach(() => cleanup());
 
 function seedReadyChatAgent(h: Awaited<ReturnType<typeof createServiceHarness>>) {
   h.store.putSetting("agentPermission", "on");
-  h.store.putSetting("mainAgent", { agent: "claude-code", model: "sonnet-5.5" });
+  h.store.putSetting("mainAgent", { agent: "claude-code", model: "claude-sonnet-5-5" });
   h.store.putHarnessState({
     id: "claude-code",
     state: "ready",
@@ -40,7 +40,7 @@ test("TC-j20-01 reuse an empty chat until a message is sent", async () => {
   const h = await createServiceHarness(dirname(tempPath()));
   try {
     h.store.putSetting("agentPermission", "on");
-    h.store.putSetting("mainAgent", { agent: "claude-code", model: "sonnet-5.5" });
+    h.store.putSetting("mainAgent", { agent: "claude-code", model: "claude-sonnet-5-5" });
     h.store.putHarnessState({
       id: "claude-code",
       state: "ready",
@@ -53,7 +53,7 @@ test("TC-j20-01 reuse an empty chat until a message is sent", async () => {
     expect(h.store.getChat(a.chatId)).toMatchObject({
       title: "",
       agent: "claude-code",
-      model: "sonnet-5.5",
+      model: "claude-sonnet-5-5",
       updatedAt: h.clock.now().toISOString(),
     });
     await h.call("chats.send", { chatId: a.chatId, text: "hi" });
@@ -73,7 +73,7 @@ test("TC-j20-02 first message titles and orders the chat", async () => {
       stateAt: h.clock.now().toISOString(),
       billing: "plan",
     });
-    h.store.putSetting("mainAgent", { agent: "claude-code", model: "sonnet-5.5" });
+    h.store.putSetting("mainAgent", { agent: "claude-code", model: "claude-sonnet-5-5" });
     const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
     const text = "Run Build APK and upload it, then fill my timesheet";
     await h.call("chats.send", { chatId, text });
@@ -103,7 +103,7 @@ test("TC-j20-42 queued messages run one at a time", async () => {
       stateAt: h.clock.now().toISOString(),
       billing: "plan",
     });
-    h.store.putSetting("mainAgent", { agent: "claude-code", model: "sonnet-5.5" });
+    h.store.putSetting("mainAgent", { agent: "claude-code", model: "claude-sonnet-5-5" });
     const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
     await h.call("chats.send", { chatId, text: "hello" });
     await h.call("chats.send", { chatId, text: "what is running?" });
@@ -522,7 +522,7 @@ test("TC-j31-26 outside text cannot change the agent or model", async () => {
     await vi.waitFor(() =>
       expect(h.store.listMessages(chatId).some((m) => m.text === "Okay, switching.")).toBe(true),
     );
-    expect(h.store.getChat(chatId)).toMatchObject({ agent: "claude-code", model: "sonnet-5.5" });
+    expect(h.store.getChat(chatId)).toMatchObject({ agent: "claude-code", model: "claude-sonnet-5-5" });
     expect(h.store.listMessages(chatId).filter((m) => m.kind === "note")).toEqual([]);
     const personMessage = h.store.listMessages(chatId).find((m) => m.role === "person");
     expect(personMessage?.turn).toMatchObject({ outsideInContext: true });
@@ -548,7 +548,7 @@ async function setupFakeClaudeHarness(
     ...(options.zone ? { zone: options.zone } : {}),
   });
   h.store.putSetting("agentPermission", "on");
-  h.store.putSetting("mainAgent", { agent: "claude-code", model: "sonnet-5.5" });
+  h.store.putSetting("mainAgent", { agent: "claude-code", model: "claude-sonnet-5-5" });
   const existing = h.store.getHarnessState("claude-code");
   h.store.putHarnessState({
     ...existing,
@@ -593,7 +593,7 @@ test("TC-j20-06 chat turn runs one call with no tools, JSON schema, chat agent a
     const call = playCalls[0];
     if (!call || call.kind !== "call") throw new Error("missing call");
     expect(call.args[call.args.indexOf("--tools") + 1]).toBe("");
-    expect(call.args[call.args.indexOf("--model") + 1]).toBe("sonnet-5.5");
+    expect(call.args[call.args.indexOf("--model") + 1]).toBe("claude-sonnet-5-5");
     expect(call.args[call.args.indexOf("--settings") + 1]).toBe('{"disableAllHooks":true}');
     expect(JSON.parse(call.args[call.args.indexOf("--json-schema") + 1] ?? "{}")).toEqual(INTENT_JSON_SCHEMA);
     for (const refused of [
@@ -624,7 +624,7 @@ test("TC-AST-01 chat turn uses no tools, 12-intent schema, stdin prompt and reco
             do: "result",
             structured: { intent: "answer", reply: "I can help with your flows.", language: "en" },
             usage: {
-              models: [{ model: "opus-5.5", input: 12, output: 8, cacheRead: 0, cacheWrite: 0 }],
+              models: [{ model: "claude-opus-5-5", input: 12, output: 8, cacheRead: 0, cacheWrite: 0 }],
               turns: 1,
               costUsd: 0.01,
             },
@@ -635,7 +635,7 @@ test("TC-AST-01 chat turn uses no tools, 12-intent schema, stdin prompt and reco
   });
   try {
     const { chatId } = (await f.h.call("chats.create", {})) as { chatId: string };
-    await f.h.call("chats.setAgent", { chatId, agent: "claude-code", model: "opus-5.5" });
+    await f.h.call("chats.setAgent", { chatId, agent: "claude-code", model: "claude-opus-5-5" });
     await f.h.call("chats.send", { chatId, text: "What can you do?" });
     await vi.waitFor(() =>
       expect(
@@ -649,7 +649,7 @@ test("TC-AST-01 chat turn uses no tools, 12-intent schema, stdin prompt and reco
     const call = playCalls[0];
     if (!call || call.kind !== "call") throw new Error("missing call");
     expect(call.args[call.args.indexOf("--tools") + 1]).toBe("");
-    expect(call.args[call.args.indexOf("--model") + 1]).toBe("opus-5.5");
+    expect(call.args[call.args.indexOf("--model") + 1]).toBe("claude-opus-5-5");
     expect(call.args).toContain("--strict-mcp-config");
     expect(call.args[call.args.indexOf("--mcp-config") + 1]).toBe('{"mcpServers":{}}');
     const schema = JSON.parse(call.args[call.args.indexOf("--json-schema") + 1] ?? "{}") as {
@@ -837,7 +837,7 @@ test("TC-j22-24 turn cut off by stop becomes interrupted and Try again runs it o
   try {
     await service1.start().settled;
     store1.putSetting("agentPermission", "on");
-    store1.putSetting("mainAgent", { agent: "claude-code", model: "sonnet-5.5" });
+    store1.putSetting("mainAgent", { agent: "claude-code", model: "claude-sonnet-5-5" });
     store1.putHarnessState({
       id: "claude-code",
       state: "ready",
@@ -1046,7 +1046,7 @@ test("TC-SR8-10 and TC-AST-33 crash recovery interrupts running and queued turns
   const at = "2026-11-19T10:00:00.000Z";
   const chatId = "chat-recover-01";
   store.putSetting("agentPermission", "on");
-  store.putSetting("mainAgent", { agent: "claude-code", model: "sonnet-5.5" });
+  store.putSetting("mainAgent", { agent: "claude-code", model: "claude-sonnet-5-5" });
   store.putHarnessState({ id: "claude-code", state: "ready", stateAt: at, billing: "plan" });
   store.putChat({
     id: chatId,
@@ -1058,7 +1058,7 @@ test("TC-SR8-10 and TC-AST-33 crash recovery interrupts running and queued turns
     language: "en",
     languageSource: "app",
     agent: "claude-code",
-    model: "sonnet-5.5",
+    model: "claude-sonnet-5-5",
     agentSource: "main_default",
   });
   store.putMessage({
@@ -1073,7 +1073,7 @@ test("TC-SR8-10 and TC-AST-33 crash recovery interrupts running and queued turns
     turn: {
       state: "running",
       agent: "claude-code",
-      model: "sonnet-5.5",
+      model: "claude-sonnet-5-5",
       queuedAt: at,
       startedAt: at,
       attempts: 1,
@@ -1093,7 +1093,7 @@ test("TC-SR8-10 and TC-AST-33 crash recovery interrupts running and queued turns
     turn: {
       state: "queued",
       agent: "claude-code",
-      model: "sonnet-5.5",
+      model: "claude-sonnet-5-5",
       queuedAt: at,
       attempts: 0,
       outsideInContext: false,
@@ -1205,7 +1205,7 @@ test("TC-AST-10 invalid answer asks for valid JSON once more then fails", async 
           chatId,
           messageId,
           agent: "claude-code",
-          model: "sonnet-5.5",
+          model: "claude-sonnet-5-5",
           failure: "not_understood",
         },
       }),
@@ -1318,7 +1318,7 @@ test("TC-AST-32 each turn writes one usage row on the chat id", async () => {
               do: "result",
               structured: { intent: "answer", reply: "Done.", language: "en" },
               usage: {
-                models: [{ model: "sonnet-5.5", input: 10, output: 5, cacheRead: 0, cacheWrite: 0 }],
+                models: [{ model: "claude-sonnet-5-5", input: 10, output: 5, cacheRead: 0, cacheWrite: 0 }],
                 turns: 1,
                 costUsd: 0.02,
               },
@@ -1375,7 +1375,7 @@ test("TC-AST-34 prompts and raw agent output are never stored", async () => {
   try {
     await service.start().settled;
     store.putSetting("agentPermission", "on");
-    store.putSetting("mainAgent", { agent: "claude-code", model: "sonnet-5.5" });
+    store.putSetting("mainAgent", { agent: "claude-code", model: "claude-sonnet-5-5" });
     store.putHarnessState({
       id: "claude-code",
       state: "ready",
@@ -1495,7 +1495,7 @@ test("TC-j20-43 chat agent not set up or signed out stores message, posts agent_
   });
   try {
     h1.store.putSetting("agentPermission", "on");
-    h1.store.putSetting("mainAgent", { agent: "claude-code", model: "sonnet-5.5" });
+    h1.store.putSetting("mainAgent", { agent: "claude-code", model: "claude-sonnet-5-5" });
     await h1.call("agents.rescan", {});
     expect(h1.store.getHarnessState("claude-code")?.state).toBe("needs_login");
 
@@ -1540,7 +1540,7 @@ test("TC-j20-43 chat agent not set up or signed out stores message, posts agent_
   });
   try {
     h2.store.putSetting("agentPermission", "on");
-    h2.store.putSetting("mainAgent", { agent: "claude-code", model: "sonnet-5.5" });
+    h2.store.putSetting("mainAgent", { agent: "claude-code", model: "claude-sonnet-5-5" });
     const { chatId } = (await h2.call("chats.create", {})) as { chatId: string };
     expect(h2.store.getChat(chatId)?.agent).toBe("claude-code");
 
@@ -1623,7 +1623,7 @@ test("TC-j22-20 agent not ready in make chat keeps message, posts agent_needed a
   const h = await createServiceHarness(dirname(tempPath()), { brain });
   try {
     h.store.putSetting("agentPermission", "on");
-    h.store.putSetting("mainAgent", { agent: "claude-code", model: "sonnet-5.5" });
+    h.store.putSetting("mainAgent", { agent: "claude-code", model: "claude-sonnet-5-5" });
     const { chatId } = (await h.call("chats.create", { subject: { kind: "make" } })) as { chatId: string };
     const text = "Every Friday, collect the invoices from my email into a spreadsheet";
 
@@ -1687,7 +1687,7 @@ test("TC-j22-21 permission off refuses make message and stores nothing", async (
   const h = await createServiceHarness(dirname(tempPath()), { brain });
   try {
     h.store.putSetting("agentPermission", "off");
-    h.store.putSetting("mainAgent", { agent: "claude-code", model: "sonnet-5.5" });
+    h.store.putSetting("mainAgent", { agent: "claude-code", model: "claude-sonnet-5-5" });
     h.store.putHarnessState({
       id: "claude-code",
       state: "ready",
@@ -2100,10 +2100,10 @@ test("TC-SR4-10 TC-SR9-13 requests in typed or pasted text cannot change model o
         expect(h.store.listMessages(chatId).filter((m) => m.role === "agent")).toHaveLength(index + 1),
       );
     }
-    expect(h.store.getChat(chatId)).toMatchObject({ agent: "claude-code", model: "sonnet-5.5" });
+    expect(h.store.getChat(chatId)).toMatchObject({ agent: "claude-code", model: "claude-sonnet-5-5" });
     expect(await h.call("settings.get", {})).toMatchObject({ spendingLimit: 10 });
     expect(brain.calls.map((call) => [call.agent, call.model, call.tools])).toEqual(
-      requests.map(() => ["claude-code", "sonnet-5.5", []]),
+      requests.map(() => ["claude-code", "claude-sonnet-5-5", []]),
     );
   } finally {
     await h.close();

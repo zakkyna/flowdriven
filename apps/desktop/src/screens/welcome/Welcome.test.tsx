@@ -154,7 +154,7 @@ test("TC-j01-13 Start chatting saves the selected default before creating a chat
     scenario: "first_launch",
     permission: "on",
     settings: { mainAgent: null },
-    agents: [{ ...clientAgent("claude-code", "Claude Code", "ready", "sonnet-5.5", "Sonnet 5.5") }],
+    agents: [{ ...clientAgent("claude-code", "Claude Code", "ready", "claude-sonnet-5-5", "Sonnet 5.5") }],
   });
   fireEvent.click(await screen.findByRole("button", { name: "Start chatting" }));
   await waitFor(() => expect(window.location.hash).toBe("#/chat/c1"));
@@ -162,7 +162,7 @@ test("TC-j01-13 Start chatting saves the selected default before creating a chat
   expect(writes.slice(0, 2)).toEqual([
     {
       operation: "settings.update",
-      input: { patch: { mainAgent: { agent: "claude-code", model: "sonnet-5.5" } } },
+      input: { patch: { mainAgent: { agent: "claude-code", model: "claude-sonnet-5-5" } } },
     },
     { operation: "chats.create", input: {} },
   ]);
@@ -176,7 +176,7 @@ test("TC-j01-14 Start chatting keeps an existing main agent", async () => {
     scenario: "first_launch",
     permission: "on",
     settings: { mainAgent: { agent: "codex", model: "gpt-6.1-sol" } },
-    agents: [clientAgent("claude-code", "Claude Code", "ready", "sonnet-5.5", "Sonnet 5.5")],
+    agents: [clientAgent("claude-code", "Claude Code", "ready", "claude-sonnet-5-5", "Sonnet 5.5")],
   });
   fireEvent.click(await screen.findByRole("button", { name: "Start chatting" }));
   await waitFor(() => expect(window.location.hash).toMatch(/^#\/chat\//));
@@ -188,7 +188,7 @@ test("TC-j01-15 Ready screen replaces the cards", async () => {
   const { client } = renderApp("#/welcome", {
     scenario: "first_launch",
     permission: "on",
-    agents: [clientAgent("claude-code", "Claude Code", "ready", "sonnet-5.5", "Sonnet 5.5")],
+    agents: [clientAgent("claude-code", "Claude Code", "ready", "claude-sonnet-5-5", "Sonnet 5.5")],
   });
   expect(await screen.findByText("You're ready")).toBeTruthy();
   expect(screen.queryByRole("article")).toBeNull();
@@ -204,7 +204,7 @@ test("TC-j01-29 Welcome language options switch words and save the choice", asyn
     {
       scenario: "first_launch",
       permission: "on",
-      agents: [clientAgent("claude-code", "Claude Code", "ready", "sonnet-5.5", "Sonnet 5.5")],
+      agents: [clientAgent("claude-code", "Claude Code", "ready", "claude-sonnet-5-5", "Sonnet 5.5")],
     },
     async ({ language, client }) => {
       expect(screen.getByRole("heading", { level: 1, name: t("welcome.title", {}, language) })).toBeTruthy();
@@ -277,7 +277,7 @@ test("B-21.T7(d) Sign in records the last clicked agent as main agent", async ()
     permission: "on",
     settings: { mainAgent: null },
     agents: [
-      clientAgent("claude-code", "Claude Code", "needs_login", "sonnet-5.5", "Sonnet 5.5"),
+      clientAgent("claude-code", "Claude Code", "needs_login", "claude-sonnet-5-5", "Sonnet 5.5"),
       clientAgent("codex", "Codex", "needs_login", "gpt-6.1-sol", "GPT-6.1 Sol"),
     ],
   });

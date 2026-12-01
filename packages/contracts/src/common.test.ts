@@ -6,7 +6,7 @@ test("TC-CON-10 shared primitives", () => {
     expect(common.Id.safeParse(value).success).toBe(true);
   for (const value of ["", " a", "a b", "../x", "a".repeat(101)])
     expect(common.Id.safeParse(value).success).toBe(false);
-  for (const value of ["opus-5.5", "gpt-6.1-terra", "gpt-6-luna", "a".repeat(64)])
+  for (const value of ["claude-opus-5-5", "gpt-6.1-terra", "gpt-6-luna", "a".repeat(64)])
     expect(common.ModelId.safeParse(value).success).toBe(true);
   for (const value of ["-opus", "opus 5.5", "Opus-5.5", "5opus", "a;b", "a".repeat(65)])
     expect(common.ModelId.safeParse(value).success).toBe(false);

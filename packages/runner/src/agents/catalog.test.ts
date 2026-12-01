@@ -18,3 +18,10 @@ test("TC-j01-30 pins the real catalog install commands", () => {
     }
   }
 });
+
+test("Claude Code's model ids are full names, the ones its --model flag takes", () => {
+  const claude = AGENT_CATALOG.find(({ id }) => id === "claude-code");
+  const ids = Object.values(claude?.models ?? {}).flatMap((list) => list.map(({ id }) => id));
+  expect(ids).not.toEqual([]);
+  for (const id of ids) expect(id).toMatch(/^claude-(opus|sonnet|haiku)-[0-9]+-[0-9]+$/);
+});

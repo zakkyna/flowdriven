@@ -43,8 +43,8 @@ test("TC-CON-21 agent and one default model", async () => {
   ])
     expect(Agent.safeParse(value).success).toBe(false);
   const models = [
-    { id: "sonnet-5.5", name: "Sonnet 5.5", note: "fastCapable", isDefault: true },
-    { id: "opus-5.5", name: "Opus 5.5", note: "mostCapable", isDefault: false },
+    { id: "claude-sonnet-5-5", name: "Sonnet 5.5", note: "fastCapable", isDefault: true },
+    { id: "claude-opus-5-5", name: "Opus 5.5", note: "mostCapable", isDefault: false },
   ];
   expect(AgentModels.safeParse(models).success).toBe(true);
   for (const value of [

@@ -118,7 +118,7 @@ test("TC-UI-24 shows the Activity count from decisions plus waiting questions an
           updatedAt: "2026-11-20T03:00:00.000Z",
           from: "flowdriven",
           agent: "claude-code",
-          model: "sonnet-5.5",
+          model: "claude-sonnet-5-5",
           language: "en",
           waiting: true,
         },

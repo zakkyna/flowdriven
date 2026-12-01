@@ -512,7 +512,7 @@ test("TC-SRCH-09 search_text is kept in step with messages", async () => {
       language: "en",
       languageSource: "app" as const,
       agent: "claude-code",
-      model: "sonnet-5.5",
+      model: "claude-sonnet-5-5",
       agentSource: "main_default" as const,
     };
     store.putChat(chat);

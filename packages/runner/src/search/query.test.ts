@@ -35,7 +35,7 @@ test("TC-SRCH-04 The percent sign, the underscore and the backslash are literal"
         language: "en",
         languageSource: "app",
         agent: "claude-code",
-        model: "sonnet-5.5",
+        model: "claude-sonnet-5-5",
         agentSource: "main_default",
       });
       store.putMessage({
@@ -92,7 +92,7 @@ test("TC-SRCH-08 No match gives empty lists", async () => {
       language: "en",
       languageSource: "app",
       agent: "claude-code",
-      model: "sonnet-5.5",
+      model: "claude-sonnet-5-5",
       agentSource: "main_default",
     });
     store.putFlowHead({

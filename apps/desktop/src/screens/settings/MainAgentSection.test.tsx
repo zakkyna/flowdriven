@@ -22,7 +22,7 @@ test("TC-j12-14 Main AI agent: only a ready agent can be chosen, and the choice 
           { id: "gpt-6.1-terra", name: "GPT-6.1 Terra", note: "carefulCoding", isDefault: false },
         ];
       }
-      c.state.settings.mainAgent = { agent: "claude-code", model: "sonnet-5.5" };
+      c.state.settings.mainAgent = { agent: "claude-code", model: "claude-sonnet-5-5" };
     },
   });
 
@@ -73,7 +73,7 @@ test("TC-j12-15 The busy toggle names the agents and shows only when two are rea
     language: "en",
     setup(c) {
       for (const agent of c.state.agents) agent.state = "ready";
-      c.state.settings.mainAgent = { agent: "claude-code", model: "sonnet-5.5" };
+      c.state.settings.mainAgent = { agent: "claude-code", model: "claude-sonnet-5-5" };
       c.state.settings.busyFallback = false;
     },
   });
@@ -138,7 +138,7 @@ test("Failed mainAgent save reverts radio selection and shows toast", async () =
     failSettingsUpdate: true,
     setup(c) {
       for (const agent of c.state.agents) agent.state = "ready";
-      c.state.settings.mainAgent = { agent: "claude-code", model: "sonnet-5.5" };
+      c.state.settings.mainAgent = { agent: "claude-code", model: "claude-sonnet-5-5" };
     },
   });
 
@@ -165,7 +165,7 @@ test("Main AI agent section renders in Bahasa Indonesia", async () => {
     language: "id",
     setup(c) {
       for (const agent of c.state.agents) agent.state = "ready";
-      c.state.settings.mainAgent = { agent: "claude-code", model: "sonnet-5.5" };
+      c.state.settings.mainAgent = { agent: "claude-code", model: "claude-sonnet-5-5" };
     },
   });
 

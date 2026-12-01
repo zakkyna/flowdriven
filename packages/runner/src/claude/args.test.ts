@@ -91,7 +91,9 @@ test("model names are validated before use", () => {
 });
 
 test("TC-j31-19 and TC-AGT-17 step models change only the model value", () => {
-  const lists = ["opus-5.5", "sonnet-5.5", "haiku-5.5"].map((model) => buildClaudeArgs({ ...input, model }));
+  const lists = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"].map((model) =>
+    buildClaudeArgs({ ...input, model }),
+  );
   const first = lists[0];
   if (!first) throw new Error("Missing model arguments.");
   const index = first.indexOf("--model") + 1;
@@ -139,7 +141,7 @@ test("TC-SR4-01 a bypass flag is rejected before spawning", async () => {
 });
 
 test("TC-SR4-02 step arguments retain their limits for every model", () => {
-  for (const model of ["opus-5.5", "sonnet-5.5", "haiku-5.5"])
+  for (const model of ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"])
     for (const extra of [{}, { schema: { type: "object" } }, { chrome: true }, { addDirs: ["/a", "/b"] }]) {
       const args = buildClaudeArgs({ ...input, ...extra, model });
       for (const flag of [
@@ -164,12 +166,12 @@ test("TC-SR4-02 step arguments retain their limits for every model", () => {
 test("TC-AGT-17 and TC-AGT-18 chat model changes only the model value and rejects bad models", async () => {
   const { buildClaudeChatArgs } = await import("./args.ts");
   const schema = { type: "object" };
-  const a = buildClaudeChatArgs({ model: "sonnet-5.5", schema });
-  const b = buildClaudeChatArgs({ model: "opus-5.5", schema });
+  const a = buildClaudeChatArgs({ model: "claude-sonnet-5-5", schema });
+  const b = buildClaudeChatArgs({ model: "claude-opus-5-5", schema });
   const i = a.indexOf("--model") + 1;
   expect(a.filter((_, n) => n !== i)).toEqual(b.filter((_, n) => n !== i));
-  expect(a[i]).toBe("sonnet-5.5");
-  expect(b[i]).toBe("opus-5.5");
+  expect(a[i]).toBe("claude-sonnet-5-5");
+  expect(b[i]).toBe("claude-opus-5-5");
   expect(a[a.indexOf("--tools") + 1]).toBe("");
   expect(a[a.indexOf("--json-schema") + 1]).toBe(JSON.stringify(schema));
   expect(a).toContain("--strict-mcp-config");
@@ -186,7 +188,7 @@ test("TC-AGT-41 worker settings keep hooks and scoped config while chat keeps me
     ...settings,
     autoMemoryEnabled: false,
   });
-  const chat = buildClaudeChatArgs({ model: "sonnet-5.5", schema: {} });
+  const chat = buildClaudeChatArgs({ model: "claude-sonnet-5-5", schema: {} });
   expect(chat.join(" ")).not.toContain("autoMemoryEnabled");
 });
 

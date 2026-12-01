@@ -41,9 +41,9 @@ export const AGENT_CATALOG: CatalogEntry[] = [
     lowestVersion: "2.1.318",
     models: {
       "2.1.318": [
-        { id: "opus-5.5", name: "Opus 5.5", note: "mostCapable", isDefault: false },
-        { id: "sonnet-5.5", name: "Sonnet 5.5", note: "fastCapable", isDefault: true },
-        { id: "haiku-5.5", name: "Haiku 5.5", note: "fastest", isDefault: false },
+        { id: "claude-opus-5-5", name: "Opus 5.5", note: "mostCapable", isDefault: false },
+        { id: "claude-sonnet-5-5", name: "Sonnet 5.5", note: "fastCapable", isDefault: true },
+        { id: "claude-haiku-5-5", name: "Haiku 5.5", note: "fastest", isDefault: false },
       ],
     },
   },

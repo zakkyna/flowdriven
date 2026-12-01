@@ -181,7 +181,7 @@ test("TC-j01-25 a status refresh cannot make an unsupported agent ready", async 
     ]);
     await expect(
       f.service.call("settings.update", {
-        patch: { mainAgent: { agent: "claude-code", model: "sonnet-5.5" } },
+        patch: { mainAgent: { agent: "claude-code", model: "claude-sonnet-5-5" } },
       }),
     ).rejects.toMatchObject({ code: "not_allowed", reason: "agent_not_ready" });
     expect(await f.service.call("settings.get", {})).toMatchObject({ mainAgent: null });
@@ -214,11 +214,11 @@ test("TC-AGT-29 main agent requires a ready agent and a listed model", async () 
     ).rejects.toMatchObject({ code: "invalid_input", reason: "model_unknown" });
     expect(
       await f.service.call("settings.update", {
-        patch: { mainAgent: { agent: "claude-code", model: "opus-5.5" } },
+        patch: { mainAgent: { agent: "claude-code", model: "claude-opus-5-5" } },
       }),
-    ).toMatchObject({ mainAgent: { agent: "claude-code", model: "opus-5.5" } });
+    ).toMatchObject({ mainAgent: { agent: "claude-code", model: "claude-opus-5-5" } });
     expect(await f.service.call("settings.get", {})).toMatchObject({
-      mainAgent: { agent: "claude-code", model: "opus-5.5" },
+      mainAgent: { agent: "claude-code", model: "claude-opus-5-5" },
     });
     await expect(f.service.call("settings.update", { patch: { busyFallback: "yes" } })).rejects.toMatchObject(
       { code: "invalid_input" },
@@ -235,7 +235,7 @@ test("TC-j12-16 a signed-out main agent stays chosen and new chats fall back to 
     writeFakeCodexScript(f.home, { profile: AGENT_PROFILES.codex, signedIn: true });
     await f.service.call("agents.rescan", {});
     await f.service.call("settings.update", {
-      patch: { mainAgent: { agent: "claude-code", model: "sonnet-5.5" } },
+      patch: { mainAgent: { agent: "claude-code", model: "claude-sonnet-5-5" } },
     });
 
     writeFakeScript(f.home, { auth: { loggedIn: false } });
@@ -245,7 +245,7 @@ test("TC-j12-16 a signed-out main agent stays chosen and new chats fall back to 
     const first = (await f.service.call("chats.create", {})) as { chatId: string; reused: boolean };
     expect(readFakeCalls(f.home)).toHaveLength(callsBeforeCreate);
     expect(await f.service.call("settings.get", {})).toMatchObject({
-      mainAgent: { agent: "claude-code", model: "sonnet-5.5" },
+      mainAgent: { agent: "claude-code", model: "claude-sonnet-5-5" },
     });
     expect(await f.service.call("chats.get", { chatId: first.chatId })).toMatchObject({
       chat: { id: first.chatId, agent: "codex", model: "gpt-6.1-sol" },
@@ -264,7 +264,7 @@ test("TC-j12-16 a signed-out main agent stays chosen and new chats fall back to 
     await f.service.call("chats.delete", { chatId: first.chatId });
     const second = (await f.service.call("chats.create", {})) as { chatId: string; reused: boolean };
     expect(await f.service.call("chats.get", { chatId: second.chatId })).toMatchObject({
-      chat: { id: second.chatId, agent: "claude-code", model: "sonnet-5.5" },
+      chat: { id: second.chatId, agent: "claude-code", model: "claude-sonnet-5-5" },
       messages: [],
     });
     expect(f.store.getChat(second.chatId)).toMatchObject({ agentSource: "main_default" });

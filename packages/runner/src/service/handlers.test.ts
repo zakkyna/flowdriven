@@ -594,7 +594,7 @@ test("TC-j12-17 a new chat takes the main agent while an open chat and running r
   services.push({ service, store });
   await service.start().settled;
   await service.call("settings.update", {
-    patch: { mainAgent: { agent: "claude-code", model: "sonnet-5.5" } },
+    patch: { mainAgent: { agent: "claude-code", model: "claude-sonnet-5-5" } },
   });
 
   const a = (await service.call("chats.create", {})) as { chatId: string };
@@ -621,7 +621,7 @@ test("TC-j12-17 a new chat takes the main agent while an open chat and running r
     params: {},
     requirements: [],
     startedAt: fixed().toISOString(),
-    agent: { agent: "claude-code", model: "sonnet-5.5", choice: "chat" },
+    agent: { agent: "claude-code", model: "claude-sonnet-5-5", choice: "chat" },
     start: { source: "chat", chatId: a.chatId },
   });
 
@@ -631,14 +631,14 @@ test("TC-j12-17 a new chat takes the main agent while an open chat and running r
   const b = (await service.call("chats.create", {})) as { chatId: string };
 
   expect(await service.call("chats.get", { chatId: a.chatId })).toMatchObject({
-    chat: { id: a.chatId, agent: "claude-code", model: "sonnet-5.5" },
+    chat: { id: a.chatId, agent: "claude-code", model: "claude-sonnet-5-5" },
   });
   expect(await service.call("chats.get", { chatId: b.chatId })).toMatchObject({
     chat: { id: b.chatId, agent: "codex", model: "gpt-6.1-sol" },
   });
   expect(await service.call("runs.status", { runId })).toMatchObject({
     agent: "claude-code",
-    model: "sonnet-5.5",
+    model: "claude-sonnet-5-5",
   });
 });
 

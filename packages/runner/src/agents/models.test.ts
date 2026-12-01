@@ -43,11 +43,11 @@ test("TC-AGT-13 each ready agent reports its catalog models", async () => {
   const f = await fixture();
   try {
     const models = AgentModels.parse(await f.service.call("agents.models", { agentId: "claude-code" }));
-    expect(models.map((m) => m.id)).toEqual(["opus-5.5", "sonnet-5.5", "haiku-5.5"]);
-    expect(models.filter((m) => m.isDefault).map((m) => m.id)).toEqual(["sonnet-5.5"]);
+    expect(models.map((m) => m.id)).toEqual(["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]);
+    expect(models.filter((m) => m.isDefault).map((m) => m.id)).toEqual(["claude-sonnet-5-5"]);
     expect(f.store.getHarnessState("claude-code")).toMatchObject({ models: { source: "catalog" } });
     expect(await f.service.call("agents.list", {})).toMatchObject([
-      { models, defaultModel: "sonnet-5.5" },
+      { models, defaultModel: "claude-sonnet-5-5" },
       { state: "not_installed" },
     ]);
   } finally {
@@ -74,12 +74,12 @@ test("TC-AGT-14 errors, cache and rescan remove a vanished model", async () => {
     const before = await f.service.call("agents.models", { agentId: "claude-code" });
     const claude = f.catalog.find((entry) => entry.id === "claude-code");
     if (!claude) throw new Error("missing catalog");
-    claude.models["2.1.318"] = (claude.models["2.1.318"] ?? []).filter((m) => m.id !== "opus-5.5");
+    claude.models["2.1.318"] = (claude.models["2.1.318"] ?? []).filter((m) => m.id !== "claude-opus-5-5");
     expect(await f.service.call("agents.models", { agentId: "claude-code" })).toEqual(before);
     await f.service.call("agents.rescan", {});
     expect(
       AgentModels.parse(await f.service.call("agents.models", { agentId: "claude-code" })).map((m) => m.id),
-    ).not.toContain("opus-5.5");
+    ).not.toContain("claude-opus-5-5");
   } finally {
     f.close();
   }

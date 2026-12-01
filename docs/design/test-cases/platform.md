@@ -6,7 +6,7 @@ These are the component test cases (537 cases): the parts underneath the journey
 
 Words and lines (owner decision, 2026-11-21): the words live in `apps/desktop/src/i18n/`; the runner never builds a sentence. It emits a message code with values (a `Line`: a key from `packages/contracts/src/line-keys.ts` and its params), and the renderer, or Electron main for a system notification, turns it into words. Where a runner case here quotes a FlowDriven sentence (a chat line, a run page line, a notice), the quoted sentence is only the English drawing of its `Line`: the case asserts the key and the params, and only a renderer (L2) or main-process case asserts the words. Sentences that FlowDriven gives to an agent (a hook reason) are not `Line` values and are asserted as written. V1 bundles the prototype's Plus Jakarta Sans as one variable font file with its OFL license next to it (owner decision 2026-11-22, plan decision 6). The renderer loads it with `@font-face` from `apps/desktop/src/styles/fonts/`, with the system font stack as fallback; nothing is loaded from the internet (NF-23).
 
-V1 scope (owner decisions, 2026-11-21, revisable): the contract has 45 live operations plus 12 retired entries; there is no first run when a schedule is turned on, no menu bar icon, no Open at login (the app stays alive when its window closes), no Duplicate, no Missed or Skipped rows in Activity (missed and skipped slots stay as `starts` rows), no `other_agent` card, and no Always allow or standing rule for a send, post, pay, delete or merge. The cases below test that behaviour. Hidden characters are built at test time with `String.fromCodePoint`. Sample names only: flows `example.fill-timesheet`, `example.build-apk`, `example.weekly-supplier-report`, `example.email-triage`, `example.job-review`; model ids `opus-5.5`, `sonnet-5.5`, `haiku-5.5`, `gpt-6.1-sol`, `gpt-6.1-terra`, `gpt-6-luna`.
+V1 scope (owner decisions, 2026-11-21, revisable): the contract has 45 live operations plus 12 retired entries; there is no first run when a schedule is turned on, no menu bar icon, no Open at login (the app stays alive when its window closes), no Duplicate, no Missed or Skipped rows in Activity (missed and skipped slots stay as `starts` rows), no `other_agent` card, and no Always allow or standing rule for a send, post, pay, delete or merge. The cases below test that behaviour. Hidden characters are built at test time with `String.fromCodePoint`. Sample names only: flows `example.fill-timesheet`, `example.build-apk`, `example.weekly-supplier-report`, `example.email-triage`, `example.job-review`; model ids `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5`, `gpt-6.1-sol`, `gpt-6.1-terra`, `gpt-6-luna`.
 
 | Group | Cases |
 |---|---|
@@ -138,7 +138,7 @@ Shared setup used by the L3 cases below.
 - File: packages/contracts/src/common.test.ts (new)
 - Given: `Id`, `AgentId`, `ModelId`, `TouchId`, `LanguageCode`, `ContentHash`.
 - When: samples are parsed.
-- Then: `Id` accepts "local.fill-timesheet", "chain:abc:1", "run-000000000001" and refuses "", " a", "a b", "../x" and a 101-character string (100 passes). `ModelId` accepts `opus-5.5`, `gpt-6.1-terra`, `gpt-6-luna` and refuses "-opus", "opus 5.5", "Opus-5.5", "5opus", "a;b" and a 65-character string (64 passes). `AgentId` accepts "claude-code", "codex" and refuses "Codex", "codex_1", 33 characters. `TouchId` accepts "log-hours", "submit" and refuses "-x", "A", 65 characters. `LanguageCode` accepts "en", "id", "pt-BR" and refuses "EN", "english", "en_US". `ContentHash` accepts `sha256:` plus 64 lowercase hex and refuses 63 characters, uppercase hex and "md5:...".
+- Then: `Id` accepts "local.fill-timesheet", "chain:abc:1", "run-000000000001" and refuses "", " a", "a b", "../x" and a 101-character string (100 passes). `ModelId` accepts `claude-opus-5-5`, `gpt-6.1-terra`, `gpt-6-luna` and refuses "-opus", "opus 5.5", "Opus-5.5", "5opus", "a;b" and a 65-character string (64 passes). `AgentId` accepts "claude-code", "codex" and refuses "Codex", "codex_1", 33 characters. `TouchId` accepts "log-hours", "submit" and refuses "-x", "A", 65 characters. `LanguageCode` accepts "en", "id", "pt-BR" and refuses "EN", "english", "en_US". `ContentHash` accepts `sha256:` plus 64 lowercase hex and refuses 63 characters, uppercase hex and "md5:...".
 - Traces: AD-03, SR-4
 - Build step: B-01
 - Fails first because: `common.ts` has none of `AgentId`, `ModelId`, `TouchId`, `LanguageCode`, and `Id` still allows a different pattern.
@@ -248,7 +248,7 @@ Shared setup used by the L3 cases below.
 - File: packages/contracts/src/agents.test.ts (new)
 - Given: `Agent`, `Model` and the `agents.models` output schema.
 - When: samples are parsed.
-- Then: an agent `{id: "claude-code", name: "Claude Code", maker: "Anthropic", state: "ready", accountLine: {key: "agents.accountClaude"}, risk: "gray", riskNote: {key: "agents.riskGray"}, canSetUp: true, billing: "plan", capability: {tier: "enforced", accountTools: true}}` passes; `state: "waiting_login"` passes and "signed_out" fails; `risk: "official"` passes and "safe" fails; `capability.tier: "folder_limited"` passes. The model list `[{id: "sonnet-5.5", name: "Sonnet 5.5", note: "fastCapable", isDefault: true}, {id: "opus-5.5", name: "Opus 5.5", note: "mostCapable", isDefault: false}]` passes; a list with two defaults fails; a list with none fails; a model note "cheap" fails; an empty list fails.
+- Then: an agent `{id: "claude-code", name: "Claude Code", maker: "Anthropic", state: "ready", accountLine: {key: "agents.accountClaude"}, risk: "gray", riskNote: {key: "agents.riskGray"}, canSetUp: true, billing: "plan", capability: {tier: "enforced", accountTools: true}}` passes; `state: "waiting_login"` passes and "signed_out" fails; `risk: "official"` passes and "safe" fails; `capability.tier: "folder_limited"` passes. The model list `[{id: "claude-sonnet-5-5", name: "Sonnet 5.5", note: "fastCapable", isDefault: true}, {id: "claude-opus-5-5", name: "Opus 5.5", note: "mostCapable", isDefault: false}]` passes; a list with two defaults fails; a list with none fails; a model note "cheap" fails; an empty list fails.
 - Traces: AD-08, F-01, F-21
 - Build step: B-01
 - Fails first because: `agents.ts` does not exist.
@@ -296,7 +296,7 @@ Shared setup used by the L3 cases below.
 ### TC-CON-26 RunSummary and RunDetail version 2 fields
 - Layer: L1
 - File: packages/contracts/src/run.test.ts
-- Given: a run sample with `state: "stopped"`, `cause: {code: "permission_off"}`, `source: "schedule"`, `agent: "claude-code"`, `model: "sonnet-5.5"`, `versionChanged: false`.
+- Given: a run sample with `state: "stopped"`, `cause: {code: "permission_off"}`, `source: "schedule"`, `agent: "claude-code"`, `model: "claude-sonnet-5-5"`, `versionChanged: false`.
 - When: it is parsed as `RunSummary`, and as `RunDetail` with `decisionLines`, `costLine`, `canRunAgain`, `canTryAgain`.
 - Then: it passes; `source: "voice"` fails; `costLine` accepts `{kind: "plan"}`, `{kind: "amount", usd: 0.42}`, `{kind: "none"}` and fails for `{kind: "amount"}`; a run with no `model` passes (a version 6 run); `currentStep: {index: 2, count: 4, title: "Log the hours"}` passes and `index: 0` fails.
 - Traces: F-14, AD-12, F-21
@@ -1268,9 +1268,9 @@ Shared setup: the scripted harness (`packages/runner/src/test-helpers/scripted-h
 ### TC-ENG-19 A run records its agent, model, language and start; version 6 runs get defaults
 - Layer: L3
 - File: packages/runner/src/engine-run-fields.test.ts (new)
-- Given: a run started from a chat with agent `claude-code`, model `opus-5.5`, app language "id"; and the version 6 fixture runs (TC-STO-02) read through the store: one with no trigger, one with trigger `flow_done`, one with trigger `schedule`, one `interrupted`.
+- Given: a run started from a chat with agent `claude-code`, model `claude-opus-5-5`, app language "id"; and the version 6 fixture runs (TC-STO-02) read through the store: one with no trigger, one with trigger `flow_done`, one with trigger `schedule`, one `interrupted`.
 - When: the new run is read; the old runs are read.
-- Then: the new run has `agent: {agent: "claude-code", model: "opus-5.5", choice: "chat"}`, `language: "id"`, `flowName` "Build APK and upload it", `start: {source: "chat", chatId, messageId}`; the old runs read as `agent: {agent: "claude-code", choice: "main"}` with no model, `language: "en"`, `start.source` `flows`, `after`, `schedule` respectively, and `cause: {code: "crash"}` for the interrupted one; reading rewrites no row.
+- Then: the new run has `agent: {agent: "claude-code", model: "claude-opus-5-5", choice: "chat"}`, `language: "id"`, `flowName` "Build APK and upload it", `start: {source: "chat", chatId, messageId}`; the old runs read as `agent: {agent: "claude-code", choice: "main"}` with no model, `language: "en"`, `start.source` `flows`, `after`, `schedule` respectively, and `cause: {code: "crash"}` for the interrupted one; reading rewrites no row.
 - Traces: AD-05, F-21, FS-j31.P6
 - Build step: B-03
 - Fails first because: the run row has none of these fields.
@@ -1347,14 +1347,14 @@ Shared setup: the scripted harness (`packages/runner/src/test-helpers/scripted-h
 
 ## AST Assistant
 
-Shared setup: harness H with the fake brain. `createFakeBrain(script)` takes entries `{when?: string, answer: object | string}` (a string answer is returned raw, so a case can return invalid JSON); `brain.calls` records `{chatId, agent, model, tools: string[], schema: object, text: string, parts: {text: string, outside: boolean}[]}`. An answer object is `{intent, reply, language, ...fields}`. Flows `example.fill-timesheet` and `example.build-apk` are confirmed at their hashes; `agentPermission` is `on`; the main agent is `claude-code` with model `sonnet-5.5`, `ready`.
+Shared setup: harness H with the fake brain. `createFakeBrain(script)` takes entries `{when?: string, answer: object | string}` (a string answer is returned raw, so a case can return invalid JSON); `brain.calls` records `{chatId, agent, model, tools: string[], schema: object, text: string, parts: {text: string, outside: boolean}[]}`. An answer object is `{intent, reply, language, ...fields}`. Flows `example.fill-timesheet` and `example.build-apk` are confirmed at their hashes; `agentPermission` is `on`; the main agent is `claude-code` with model `claude-sonnet-5-5`, `ready`.
 
 ### TC-AST-01 A chat turn is one agent call with no tools and a JSON schema
 - Layer: L3
 - File: packages/runner/src/assistant/turn.test.ts
-- Given: the real Claude Code adapter on the fake claude (not the fake brain), a chat on agent `claude-code` and model `opus-5.5`, and the fake claude scripted to answer a valid `answer` intent through `StructuredOutput`.
+- Given: the real Claude Code adapter on the fake claude (not the fake brain), a chat on agent `claude-code` and model `claude-opus-5-5`, and the fake claude scripted to answer a valid `answer` intent through `StructuredOutput`.
 - When: `chats.send {chatId, text: "What can you do?"}` is called and the turn settles.
-- Then: the fake claude's call log has exactly one play call; its arguments contain `--tools` followed by an empty string, `--json-schema` followed by a JSON text whose `properties.intent.enum` lists the 12 intents, `--model` followed by `opus-5.5`, `--strict-mcp-config`, and `--mcp-config` with `{"mcpServers":{}}`; they contain none of `--add-dir`, `--chrome`, `--dangerously-skip-permissions`, `--permission-mode`; the prompt arrives on stdin; the reply text is posted as a message of kind `reply`; one `usage_events` row with `kind: "brain"` exists.
+- Then: the fake claude's call log has exactly one play call; its arguments contain `--tools` followed by an empty string, `--json-schema` followed by a JSON text whose `properties.intent.enum` lists the 12 intents, `--model` followed by `claude-opus-5-5`, `--strict-mcp-config`, and `--mcp-config` with `{"mcpServers":{}}`; they contain none of `--add-dir`, `--chrome`, `--dangerously-skip-permissions`, `--permission-mode`; the prompt arrives on stdin; the reply text is posted as a message of kind `reply`; one `usage_events` row with `kind: "brain"` exists.
 - Traces: AD-10, FS-j20.S2, SR-4
 - Build step: B-08
 - Fails first because: the adapter has no `chat` call and `buildClaudeChatArgs` does not exist.
@@ -1372,9 +1372,9 @@ Shared setup: harness H with the fake brain. `createFakeBrain(script)` takes ent
 ### TC-AST-03 A clear run request starts exactly one run on the chat's agent and model
 - Layer: L3
 - File: packages/runner/src/assistant/turn.test.ts
-- Given: the fake brain answers `{intent: "run", flowId: "example.build-apk", values: {}, reply: "Starting Build APK and upload it.", language: "en"}`; a chat on `claude-code` and `sonnet-5.5`.
+- Given: the fake brain answers `{intent: "run", flowId: "example.build-apk", values: {}, reply: "Starting Build APK and upload it.", language: "en"}`; a chat on `claude-code` and `claude-sonnet-5-5`.
 - When: `chats.send {text: "Build the APK and upload it"}` is called and the turn settles.
-- Then: exactly one run exists with `start.source: "chat"`, `start.chatId` and `agent: {agent: "claude-code", model: "sonnet-5.5", choice: "chat"}`; one `starts` row with outcome `started`; a `runs` card is posted; `brain.calls` has length 1 with `tools: []`.
+- Then: exactly one run exists with `start.source: "chat"`, `start.chatId` and `agent: {agent: "claude-code", model: "claude-sonnet-5-5", choice: "chat"}`; one `starts` row with outcome `started`; a `runs` card is posted; `brain.calls` has length 1 with `tools: []`.
 - Traces: FS-j20.S3, F-04, AD-10
 - Build step: B-10
 - Fails first because: the assistant does not exist.
@@ -1582,9 +1582,9 @@ Shared setup: harness H with the fake brain. `createFakeBrain(script)` takes ent
 ### TC-AST-24 chats.create reuses an empty chat and sets the subject
 - Layer: L3
 - File: packages/runner/src/service/chats-handlers.test.ts
-- Given: the main agent `claude-code` with default model `sonnet-5.5`, app language "en".
+- Given: the main agent `claude-code` with default model `claude-sonnet-5-5`, app language "en".
 - When: `chats.create {}` is called twice; then `chats.create {subject: {kind: "make"}}`; then `{subject: {kind: "improve", flowId: "example.fill-timesheet"}}` for a flow that runs every weekday at 17:00, and for one that does not; then `{subject: {kind: "improve", flowId: <deleted>}}`.
-- Then: the first two return the same `chatId` with `reused: true` on the second; the chat has `agent: "claude-code"`, `model: "sonnet-5.5"`, `language: "en"`, `agentSource: "main_default"`; `make` posts the line `{key: "chat.tellMe"}` and an example chip; `improve` posts `{key: "chat.whatToChange", params: {flow: "Fill timesheet"}}` with two chips, and with one chip when the flow already runs every weekday at 17:00; the deleted flow gives `not_found` with reason `flow_deleted`.
+- Then: the first two return the same `chatId` with `reused: true` on the second; the chat has `agent: "claude-code"`, `model: "claude-sonnet-5-5"`, `language: "en"`, `agentSource: "main_default"`; `make` posts the line `{key: "chat.tellMe"}` and an example chip; `improve` posts `{key: "chat.whatToChange", params: {flow: "Fill timesheet"}}` with two chips, and with one chip when the flow already runs every weekday at 17:00; the deleted flow gives `not_found` with reason `flow_deleted`.
 - Traces: FS-j22.S2, FS-j23.A1, F-21
 - Build step: B-08
 - Fails first because: `chats.create` does not exist.
@@ -1592,7 +1592,7 @@ Shared setup: harness H with the fake brain. `createFakeBrain(script)` takes ent
 ### TC-AST-25 chats.setAgent changes one chat and only the model flag
 - Layer: L3
 - File: packages/runner/src/service/chats-handlers.test.ts (new)
-- Given: chats C1 and C2 on `claude-code` and `sonnet-5.5`; `codex` `ready` with models `gpt-6.1-sol`, `gpt-6.1-terra`, `gpt-6-luna`; `settings.mainAgent` is `claude-code` and `sonnet-5.5`.
+- Given: chats C1 and C2 on `claude-code` and `claude-sonnet-5-5`; `codex` `ready` with models `gpt-6.1-sol`, `gpt-6.1-terra`, `gpt-6-luna`; `settings.mainAgent` is `claude-code` and `claude-sonnet-5-5`.
 - When: `chats.setAgent {chatId: C1, agent: "codex", model: "gpt-6.1-sol"}` is called.
 - Then: C1 reads `agent: "codex"`, `model: "gpt-6.1-sol"`, `agentSource: "person"`; C2 and `settings.mainAgent` are unchanged; a note message `{key: "chat.agentChanged", params: {agent: "codex", model: "gpt-6.1-sol"}}` is posted (the renderer draws it "Now using Codex · GPT-6.1 Sol"); audit `chat_agent_changed` has `chatId`, `agent`, `model`; a running run of C1 keeps its own agent; with model "gpt-6.1-nova" the call gives `invalid_input: model_unknown`; with codex `needs_login` it gives `not_allowed: agent_not_ready`; `agent: "gemini"` gives `not_found: agent_unknown`.
 - Traces: FS-j31.S3, F-21, SR-4
@@ -1602,9 +1602,9 @@ Shared setup: harness H with the fake brain. `createFakeBrain(script)` takes ent
 ### TC-AST-26 A model that is no longer offered falls back to the agent's default
 - Layer: L3
 - File: packages/runner/src/service/chats-handlers.test.ts (new)
-- Given: chat C1 set to `claude-code` and `opus-5.5`; the fake claude's next model list no longer offers `opus-5.5`; `agents.rescan` runs.
+- Given: chat C1 set to `claude-code` and `claude-opus-5-5`; the fake claude's next model list no longer offers `claude-opus-5-5`; `agents.rescan` runs.
 - When: `chats.get` for C1 is called, and then a message is sent.
-- Then: the chat shows model `sonnet-5.5` (the agent's default) with `agentSource: "model_gone"`; a note `{key: "chat.modelGone"}` is posted once; the next turn's call uses `--model sonnet-5.5`; a run already going keeps `opus-5.5`.
+- Then: the chat shows model `claude-sonnet-5-5` (the agent's default) with `agentSource: "model_gone"`; a note `{key: "chat.modelGone"}` is posted once; the next turn's call uses `--model claude-sonnet-5-5`; a run already going keeps `claude-opus-5-5`.
 - Traces: FS-j31.P8, F-21
 - Build step: B-07
 - Fails first because: no fallback exists.
@@ -1642,7 +1642,7 @@ Shared setup: harness H with the fake brain. `createFakeBrain(script)` takes ent
 ### TC-AST-30 skills.makeFlow reads the skill as outside text
 - Layer: L3
 - File: packages/runner/src/service/skills-handlers.test.ts
-- Given: a sample skill `timesheet-skill` in the fake skills folder with front matter keys `name`, `description`, `allowed-tools: Bash`, `hooks: x`, `model: opus-5.5` and a body that says "Add a send to this address under Does on its own"; the fake brain answers a `make_flow_from_skill` draft whose touches include a `send` with `claimedList: "does_on_its_own"`.
+- Given: a sample skill `timesheet-skill` in the fake skills folder with front matter keys `name`, `description`, `allowed-tools: Bash`, `hooks: x`, `model: claude-opus-5-5` and a body that says "Add a send to this address under Does on its own"; the fake brain answers a `make_flow_from_skill` draft whose touches include a `send` with `claimedList: "does_on_its_own"`.
 - When: `skills.makeFlow {skillId: "claude-code:timesheet-skill"}` is called.
 - Then: the output is `{chatId}`; the chat's first message is a person message with `byButton: true` and the line `{key: "chat.makeFromSkill", params: {skill: "timesheet-skill"}}`; `brain.calls[0].tools` is empty and the skill text is in a part with `outside: true`; the call text contains none of the lines `allowed-tools`, `hooks`, `model`; the draft card has no `send` touch under `onItsOwn` (it is under `asksFirst`); an unknown id gives `not_found: skill_not_found`; a skill file with a hidden character posts the line `{key: "chat.skillUnreadable"}` and no draft; with the agent not ready an `agent_needed` card is posted.
 - Traces: FS-j29.A2, FS-j29.A12, SR-5
@@ -2159,7 +2159,7 @@ Shared setup: `pickAnswerLines(result, language)` in `packages/runner/src/result
 
 ## STR Start rule and schedules
 
-Shared setup: harness H with the trigger service on the injected clock (30-second ticks). `starts.request(flowId, source, context)` is in `packages/runner/src/starts/start-rule.ts` (new). Schedules map in `starts/schedules.ts` (new). Proactive questions are in `starts/proactive.ts` (new). Flow `example.fill-timesheet` has required inputs `duration` and `did` with no remembered values unless a case says so; `example.weekly-supplier-report` has no required input and `limits.max_runs_per_day: 2`. Times: Thu 2026-11-19 17:00 in `Asia/Bangkok` is 10:00Z; the main agent is `claude-code` with default model `sonnet-5.5`.
+Shared setup: harness H with the trigger service on the injected clock (30-second ticks). `starts.request(flowId, source, context)` is in `packages/runner/src/starts/start-rule.ts` (new). Schedules map in `starts/schedules.ts` (new). Proactive questions are in `starts/proactive.ts` (new). Flow `example.fill-timesheet` has required inputs `duration` and `did` with no remembered values unless a case says so; `example.weekly-supplier-report` has no required input and `limits.max_runs_per_day: 2`. Times: Thu 2026-11-19 17:00 in `Asia/Bangkok` is 10:00Z; the main agent is `claude-code` with default model `claude-sonnet-5-5`.
 
 ### TC-STR-01 Rule 1: a new or changed flow does not start
 - Layer: L3
@@ -2186,7 +2186,7 @@ Shared setup: harness H with the trigger service on the injected clock (30-secon
 - File: packages/runner/src/starts/start-rule.test.ts
 - Given: a confirmed `example.build-apk` (no inputs).
 - When: `starts.request(flowId, "flows", {})` runs.
-- Then: the outcome is `started` with `runId`; the run has `start.source: "flows"`, `agent: {agent: "claude-code", model: "sonnet-5.5", choice: "main"}`, `flowHash` equal to the confirmed hash; the `starts` row has `outcome: "started"`, `runId`, `agent` and `flowHash`; audit `start_requested` has `source`, `outcome`, `startId`, `runId`.
+- Then: the outcome is `started` with `runId`; the run has `start.source: "flows"`, `agent: {agent: "claude-code", model: "claude-sonnet-5-5", choice: "main"}`, `flowHash` equal to the confirmed hash; the `starts` row has `outcome: "started"`, `runId`, `agent` and `flowHash`; audit `start_requested` has `source`, `outcome`, `startId`, `runId`.
 - Traces: START, F-08, SR-3
 - Build step: B-12
 - Fails first because: no start rule exists.
@@ -2356,7 +2356,7 @@ Shared setup: harness H with the trigger service on the injected clock (30-secon
 - File: packages/runner/src/starts/proactive.test.ts (new)
 - Given: weekdays 17:00 `ask` for `example.fill-timesheet`, app language "en", Thu 17:00 slot.
 - When: the slot is handled.
-- Then: a chat with `from: "flowdriven"`, title "Fill timesheet", `agent: "claude-code"`, `model: "sonnet-5.5"`, `language: "en"` is at the top of `chats.list`; its messages are the lead `chat.itsTime` and the `inputs_ask` card; `activity.summary.needsYou` starts with `{kind: "question", questionKind: "inputs", flowName: "Fill timesheet"}` and `needsYouCount` is 1; one notice `question_waiting` with `title: {key: "notice.questionTitle"}`, `body: {key: "notice.questionBody"}` (both with no params: no flow name, no input value) and `language: "en"`; no run exists.
+- Then: a chat with `from: "flowdriven"`, title "Fill timesheet", `agent: "claude-code"`, `model: "claude-sonnet-5-5"`, `language: "en"` is at the top of `chats.list`; its messages are the lead `chat.itsTime` and the `inputs_ask` card; `activity.summary.needsYou` starts with `{kind: "question", questionKind: "inputs", flowName: "Fill timesheet"}` and `needsYouCount` is 1; one notice `question_waiting` with `title: {key: "notice.questionTitle"}`, `body: {key: "notice.questionBody"}` (both with no params: no flow name, no input value) and `language: "en"`; no run exists.
 - Traces: FS-j28.A4, FS-j28.A5, F-16
 - Build step: B-12
 - Fails first because: no proactive question exists.
@@ -2758,7 +2758,7 @@ Shared setup: harness H. In V1 a standing rule and Always allow exist only for a
 
 ## AGT Agents and models
 
-Shared setup: the agent catalog (`packages/runner/src/agents/registry.ts`, new) lists `claude-code` and `codex`. The fake claude is `packages/runner/src/test-helpers/fake-claude.ts`; the fake codex is `packages/runner/src/test-helpers/fake-codex.ts` with `fake-codex-script.ts` (new), a Node script that logs every call (arguments, environment names, prompt, files read) to a calls file, answers its version, help, sign-in status and model list commands, and plays scripted events. The event names and flags of the fake codex script come from an injected agent profile until the Codex research step (a Chair step with no network that reads only the local help and version output of the installed Codex; nothing is recorded); if the research changes a name, the cases change in the same task. The same holds for the agents' install and sign-in details: until that step the catalog entries these cases use come from the injected profile, a case asserts the exact value the profile gives, and B-21 and B-22 pin the literal install commands and flags. The fake scripts are written by hand and every fixture is synthetic (TC-REPO-11). Sample models: Claude Code `opus-5.5` ("Opus 5.5", `mostCapable`), `sonnet-5.5` ("Sonnet 5.5", `fastCapable`, default), `haiku-5.5` ("Haiku 5.5", `fastest`); Codex `gpt-6.1-sol` ("GPT-6.1 Sol", `allRound`, default), `gpt-6.1-terra` ("GPT-6.1 Terra", `carefulCoding`), `gpt-6-luna` ("GPT-6 Luna", `fastest`) (the prototype brief, 'Data' under 'Choosing the AI agent and model in the chat'). Install and sign-in polling use the injected clock; the poll is every 2 seconds.
+Shared setup: the agent catalog (`packages/runner/src/agents/registry.ts`, new) lists `claude-code` and `codex`. The fake claude is `packages/runner/src/test-helpers/fake-claude.ts`; the fake codex is `packages/runner/src/test-helpers/fake-codex.ts` with `fake-codex-script.ts` (new), a Node script that logs every call (arguments, environment names, prompt, files read) to a calls file, answers its version, help, sign-in status and model list commands, and plays scripted events. The event names and flags of the fake codex script come from an injected agent profile until the Codex research step (a Chair step with no network that reads only the local help and version output of the installed Codex; nothing is recorded); if the research changes a name, the cases change in the same task. The same holds for the agents' install and sign-in details: until that step the catalog entries these cases use come from the injected profile, a case asserts the exact value the profile gives, and B-21 and B-22 pin the literal install commands and flags. The fake scripts are written by hand and every fixture is synthetic (TC-REPO-11). Sample models: Claude Code `claude-opus-5-5` ("Opus 5.5", `mostCapable`), `claude-sonnet-5-5` ("Sonnet 5.5", `fastCapable`, default), `claude-haiku-5-5` ("Haiku 5.5", `fastest`); Codex `gpt-6.1-sol` ("GPT-6.1 Sol", `allRound`, default), `gpt-6.1-terra` ("GPT-6.1 Terra", `carefulCoding`), `gpt-6-luna` ("GPT-6 Luna", `fastest`) (the prototype brief, 'Data' under 'Choosing the AI agent and model in the chat'). Install and sign-in polling use the injected clock; the poll is every 2 seconds.
 
 ### TC-RUL-27 The report says what a rule did
 - Layer: L3
@@ -2896,7 +2896,7 @@ Shared setup: the agent catalog (`packages/runner/src/agents/registry.ts`, new) 
 - File: packages/runner/src/agents/models.test.ts (new)
 - Given: the fake claude at CLI version 2.5.0 (no model list command, catalog entry for that version) and the fake codex whose list command prints `gpt-6.1-sol`, `gpt-6.1-terra`, `gpt-6-luna`; and a second fake codex whose list command fails (fallback to the catalog).
 - When: `agents.models {agentId}` is called for each.
-- Then: Claude Code returns `opus-5.5`, `sonnet-5.5`, `haiku-5.5` from the catalog with `source: "catalog"` on the agent row; Codex returns its own three with `source: "agent"`; the failing Codex returns the catalog list with `source: "catalog"`; every id matches `^[a-z][a-z0-9.-]{0,63}$`; each list has exactly one `isDefault: true` (`sonnet-5.5` and `gpt-6.1-sol`); the lists of the two agents are different; `agents.list` includes `models` and `defaultModel` for ready agents only.
+- Then: Claude Code returns `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5` from the catalog with `source: "catalog"` on the agent row; Codex returns its own three with `source: "agent"`; the failing Codex returns the catalog list with `source: "catalog"`; every id matches `^[a-z][a-z0-9.-]{0,63}$`; each list has exactly one `isDefault: true` (`claude-sonnet-5-5` and `gpt-6.1-sol`); the lists of the two agents are different; `agents.list` includes `models` and `defaultModel` for ready agents only.
 - Traces: AD-08, F-21, FS-j31
 - Build step: B-07
 - Fails first because: `models.ts` does not exist.
@@ -2904,9 +2904,9 @@ Shared setup: the agent catalog (`packages/runner/src/agents/registry.ts`, new) 
 ### TC-AGT-14 Model errors, the cache and a model that goes away
 - Layer: L3
 - File: packages/runner/src/agents/models.test.ts (new)
-- Given: Codex `needs_login`; an unknown agent id; the fake claude later no longer offering `opus-5.5`.
+- Given: Codex `needs_login`; an unknown agent id; the fake claude later no longer offering `claude-opus-5-5`.
 - When: `agents.models` is called for Codex and for "gemini"; for Claude Code twice (the second within a minute); then after `agents.rescan`.
-- Then: Codex gives `not_allowed: agent_not_ready`; "gemini" gives `not_found: agent_unknown`; the second Claude Code call reads the cache (no new fake call); after the rescan `opus-5.5` is gone from the list.
+- Then: Codex gives `not_allowed: agent_not_ready`; "gemini" gives `not_found: agent_unknown`; the second Claude Code call reads the cache (no new fake call); after the rescan `claude-opus-5-5` is gone from the list.
 - Traces: AD-08, FS-j31.P8
 - Build step: B-07
 - Fails first because: `agents.models` does not exist.
@@ -2924,9 +2924,9 @@ Shared setup: the agent catalog (`packages/runner/src/agents/registry.ts`, new) 
 ### TC-AGT-16 New chats follow the main agent; existing chats and runs keep theirs
 - Layer: L3
 - File: packages/runner/src/service/settings-handlers.test.ts
-- Given: chat C1 on `claude-code` and `sonnet-5.5` with a running run; `settings.mainAgent` is `claude-code` and `sonnet-5.5`; Codex `ready`.
+- Given: chat C1 on `claude-code` and `claude-sonnet-5-5` with a running run; `settings.mainAgent` is `claude-code` and `claude-sonnet-5-5`; Codex `ready`.
 - When: `settings.update {patch: {mainAgent: {agent: "codex", model: "gpt-6.1-terra"}}}` is called; then `chats.create` and a new start outside a chat.
-- Then: C1 and its run keep `claude-code` and `sonnet-5.5`; the new chat is on `codex` with `gpt-6.1-terra`; the new start outside a chat runs on `codex` with `gpt-6.1-terra` and `choice: "main"`; the audit has `setting_changed` with `key: "mainAgent"`.
+- Then: C1 and its run keep `claude-code` and `claude-sonnet-5-5`; the new chat is on `codex` with `gpt-6.1-terra`; the new start outside a chat runs on `codex` with `gpt-6.1-terra` and `choice: "main"`; the audit has `setting_changed` with `key: "mainAgent"`.
 - Traces: FS-j12.S4, FS-j12.A7, F-21
 - Build step: B-12
 - Fails first because: a start outside a chat does not use the main agent's default model.
@@ -2934,9 +2934,9 @@ Shared setup: the agent catalog (`packages/runner/src/agents/registry.ts`, new) 
 ### TC-AGT-17 The model picker changes only the model flag
 - Layer: L1
 - File: packages/runner/src/claude/args.test.ts
-- Given: `buildClaudeArgs(request)` for the same step request with `model: "sonnet-5.5"` and with `model: "opus-5.5"`, and the same for `buildClaudeChatArgs` (new) with the same schema.
+- Given: `buildClaudeArgs(request)` for the same step request with `model: "claude-sonnet-5-5"` and with `model: "claude-opus-5-5"`, and the same for `buildClaudeChatArgs` (new) with the same schema.
 - When: the two arrays of each pair are compared element by element.
-- Then: the arrays have the same length; they differ at exactly one position, the value after `--model` ("sonnet-5.5" versus "opus-5.5"); no flag is added or removed; the `--model` flag appears once.
+- Then: the arrays have the same length; they differ at exactly one position, the value after `--model` ("claude-sonnet-5-5" versus "claude-opus-5-5"); no flag is added or removed; the `--model` flag appears once.
 - Traces: SR-4, FS-j31.A8, AD-08
 - Build step: B-07
 - Fails first because: `buildClaudeChatArgs` does not exist and the model is derived from the effort table.
@@ -2946,7 +2946,7 @@ Shared setup: the agent catalog (`packages/runner/src/agents/registry.ts`, new) 
 - File: packages/runner/src/claude/args.test.ts
 - Given: the builders and `assertSafeArgs`.
 - When: models "-opus", "opus 5.5", "Opus-5.5", "opus;rm", a 65-character id and "" are passed; and arguments containing each of `--dangerously-skip-permissions`, `--allow-dangerously-skip-permissions`, `--permission-mode`, `--yolo`, `--trust-all-tools` are checked.
-- Then: each bad model throws before any spawn; each refused flag throws; `buildClaudeChatArgs({model: "opus-5.5", schema})` contains `--tools` followed by an empty string, `--json-schema` followed by the schema text, `--strict-mcp-config`, and none of `--add-dir`, `--chrome`.
+- Then: each bad model throws before any spawn; each refused flag throws; `buildClaudeChatArgs({model: "claude-opus-5-5", schema})` contains `--tools` followed by an empty string, `--json-schema` followed by the schema text, `--strict-mcp-config`, and none of `--add-dir`, `--chrome`.
 - Traces: SR-4, AD-10
 - Build step: B-07
 - Fails first because: the chat builder does not exist.
@@ -3055,7 +3055,7 @@ Shared setup: the agent catalog (`packages/runner/src/agents/registry.ts`, new) 
 - Layer: L3
 - File: packages/runner/src/service/settings-handlers.test.ts
 - Given: Codex `needs_login`, later `ready`.
-- When: `settings.update` sets `mainAgent` to `{agent: "codex", model: "gpt-6.1-terra"}`; to `{agent: "codex", model: "gpt-6.1-nova"}`; to `{agent: "claude-code", model: "opus-5.5"}`.
+- When: `settings.update` sets `mainAgent` to `{agent: "codex", model: "gpt-6.1-terra"}`; to `{agent: "codex", model: "gpt-6.1-nova"}`; to `{agent: "claude-code", model: "claude-opus-5-5"}`.
 - Then: the first gives `not_allowed: agent_not_ready`; the second, with Codex ready, gives `invalid_input: model_unknown`; the third saves; `settings.get` returns it; `busyFallback` can be saved only as a boolean.
 - Traces: FS-j12.S4, F-15
 - Build step: B-07
@@ -3094,9 +3094,9 @@ Shared setup: the agent catalog (`packages/runner/src/agents/registry.ts`, new) 
 ### TC-AGT-33 A run uses one model for every call
 - Layer: L3
 - File: packages/runner/src/claude/run-model.test.ts (new)
-- Given: a run of `example.build-apk` with 3 steps (one with effort `low`, one `high`, one judged check), started from a chat on `claude-code` with model `opus-5.5`; a second run started by a schedule with the main agent's default `sonnet-5.5`.
+- Given: a run of `example.build-apk` with 3 steps (one with effort `low`, one `high`, one judged check), started from a chat on `claude-code` with model `claude-opus-5-5`; a second run started by a schedule with the main agent's default `claude-sonnet-5-5`.
 - When: both run on the fake claude.
-- Then: every fake call of the first run (steps, retries, judge) has `--model opus-5.5`; every call of the second has `--model sonnet-5.5`; the effort-to-model table is not used for the choice (a step with effort `low` still uses the run's model); the model is the only value of the command line that differs between the two runs.
+- Then: every fake call of the first run (steps, retries, judge) has `--model claude-opus-5-5`; every call of the second has `--model claude-sonnet-5-5`; the effort-to-model table is not used for the choice (a step with effort `low` still uses the run's model); the model is the only value of the command line that differs between the two runs.
 - Traces: AD-08, FS-j31.A8, SR-4
 - Build step: B-07
 - Fails first because: the model is chosen per step from `keeper.effortModels`.
@@ -3114,7 +3114,7 @@ Shared setup: the agent catalog (`packages/runner/src/agents/registry.ts`, new) 
 ### TC-AGT-35 Conformance: the model flag is the only thing the choice changes
 - Layer: L3
 - File: packages/runner/src/agents/conformance.test.ts (new)
-- Given: the two adapters and, per adapter, two models from its own list (`sonnet-5.5` and `opus-5.5`; `gpt-6.1-terra` and `gpt-6.1-sol`).
+- Given: the two adapters and, per adapter, two models from its own list (`claude-sonnet-5-5` and `claude-opus-5-5`; `gpt-6.1-terra` and `gpt-6.1-sol`).
 - When: the same step and the same chat turn run once per model.
 - Then: per adapter the two argument lists differ only in the value after the model flag (`--model` for Claude Code, the profile's model flag for Codex); the prompt, the environment names and the sandbox are identical.
 - Traces: SR-4, FS-j31.A8, AD-08

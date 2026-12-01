@@ -54,7 +54,7 @@ async function fixture(
   await service.start().settled;
   store.putSetting("agentPermission", "on");
   await service.call("settings.update", {
-    patch: { mainAgent: { agent: "claude-code", model: "sonnet-5.5" } },
+    patch: { mainAgent: { agent: "claude-code", model: "claude-sonnet-5-5" } },
   });
   return {
     home,
@@ -104,7 +104,7 @@ test("TC-AST-25 chats.setAgent changes one chat, posts note, audits and validate
       params: {},
       requirements: [],
       startedAt: "2026-11-23T00:00:05.000Z",
-      agent: { agent: "claude-code", model: "sonnet-5.5", choice: "chat" },
+      agent: { agent: "claude-code", model: "claude-sonnet-5-5", choice: "chat" },
       start: { source: "chat", chatId: c1.chatId },
     });
 
@@ -116,9 +116,9 @@ test("TC-AST-25 chats.setAgent changes one chat, posts note, audits and validate
     expect(summary).toMatchObject({ id: c1.chatId, agent: "codex", model: "gpt-6.1-sol" });
     expect((await f.get(c1.chatId)).chat).toMatchObject({ agent: "codex", model: "gpt-6.1-sol" });
     expect(f.store.getChat(c1.chatId)).toMatchObject({ agentSource: "person" });
-    expect((await f.get(c2.chatId)).chat).toMatchObject({ agent: "claude-code", model: "sonnet-5.5" });
+    expect((await f.get(c2.chatId)).chat).toMatchObject({ agent: "claude-code", model: "claude-sonnet-5-5" });
     expect(await f.service.call("settings.get", {})).toMatchObject({
-      mainAgent: { agent: "claude-code", model: "sonnet-5.5" },
+      mainAgent: { agent: "claude-code", model: "claude-sonnet-5-5" },
     });
     expect((await f.get(c1.chatId)).messages).toMatchObject([
       { kind: "text", text: "first chat" },
@@ -135,7 +135,7 @@ test("TC-AST-25 chats.setAgent changes one chat, posts note, audits and validate
     ).toMatchObject([{ detail: { chatId: c1.chatId, agent: "codex", model: "gpt-6.1-sol" } }]);
     expect(await f.service.call("runs.status", { runId })).toMatchObject({
       agent: "claude-code",
-      model: "sonnet-5.5",
+      model: "claude-sonnet-5-5",
     });
 
     await expect(
@@ -162,7 +162,7 @@ test("TC-AST-26 a model that is no longer offered falls back to default once whi
     await f.service.call("chats.setAgent", {
       chatId: c1.chatId,
       agent: "claude-code",
-      model: "opus-5.5",
+      model: "claude-opus-5-5",
     });
     const { manifest, hash } = seedSampleFlow(f.store, "example.fill-timesheet");
     const runId = "run-000000000001";
@@ -177,33 +177,36 @@ test("TC-AST-26 a model that is no longer offered falls back to default once whi
       params: {},
       requirements: [],
       startedAt: "2026-11-23T00:00:05.000Z",
-      agent: { agent: "claude-code", model: "opus-5.5", choice: "chat" },
+      agent: { agent: "claude-code", model: "claude-opus-5-5", choice: "chat" },
       start: { source: "chat", chatId: c1.chatId },
     });
 
     const claude = f.catalog.find((entry) => entry.id === "claude-code");
     if (!claude) throw new Error("missing catalog");
-    claude.models["2.1.318"] = (claude.models["2.1.318"] ?? []).filter((m) => m.id !== "opus-5.5");
+    claude.models["2.1.318"] = (claude.models["2.1.318"] ?? []).filter((m) => m.id !== "claude-opus-5-5");
     await f.service.call("agents.rescan", {});
 
     const view1 = await f.get(c1.chatId);
     const view2 = await f.get(c1.chatId);
-    expect(view1.chat.model).toBe("sonnet-5.5");
-    expect(view2.chat.model).toBe("sonnet-5.5");
-    expect(f.store.getChat(c1.chatId)).toMatchObject({ model: "sonnet-5.5", agentSource: "model_gone" });
+    expect(view1.chat.model).toBe("claude-sonnet-5-5");
+    expect(view2.chat.model).toBe("claude-sonnet-5-5");
+    expect(f.store.getChat(c1.chatId)).toMatchObject({
+      model: "claude-sonnet-5-5",
+      agentSource: "model_gone",
+    });
     expect(view2.messages.filter((m) => m.line?.key === "chat.modelGone")).toMatchObject([
       {
         role: "flowdriven",
         kind: "note",
         line: {
           key: "chat.modelGone",
-          params: { old: "Opus 5.5", agent: "claude-code", model: "sonnet-5.5" },
+          params: { old: "Opus 5.5", agent: "claude-code", model: "claude-sonnet-5-5" },
         },
       },
     ]);
     expect(await f.service.call("runs.status", { runId })).toMatchObject({
       agent: "claude-code",
-      model: "opus-5.5",
+      model: "claude-opus-5-5",
     });
 
     writeFakeScript(f.home, {
@@ -226,8 +229,8 @@ test("TC-AST-26 a model that is no longer offered falls back to default once whi
     const playCalls = readFakeCalls(f.home).filter((c) => c.kind === "call" && c.args.includes("-p"));
     expect(playCalls).toHaveLength(1);
     const firstArgs = playCalls[0]?.kind === "call" ? playCalls[0].args : [];
-    expect(firstArgs[firstArgs.indexOf("--model") + 1]).toBe("sonnet-5.5");
-    expect(firstArgs[firstArgs.indexOf("--model") + 1]).not.toBe("opus-5.5");
+    expect(firstArgs[firstArgs.indexOf("--model") + 1]).toBe("claude-sonnet-5-5");
+    expect(firstArgs[firstArgs.indexOf("--model") + 1]).not.toBe("claude-opus-5-5");
   } finally {
     f.close();
   }
@@ -244,32 +247,35 @@ test("TC-SR4-06 unlisted model is refused and gone model falls back", async () =
         model: "gpt-6.1-sol",
       }),
     ).rejects.toMatchObject({ code: "invalid_input", reason: "model_unknown" });
-    expect((await f.get(c1.chatId)).chat).toMatchObject({ agent: "claude-code", model: "sonnet-5.5" });
+    expect((await f.get(c1.chatId)).chat).toMatchObject({ agent: "claude-code", model: "claude-sonnet-5-5" });
 
     await f.service.call("chats.setAgent", {
       chatId: c1.chatId,
       agent: "claude-code",
-      model: "haiku-5.5",
+      model: "claude-haiku-5-5",
     });
     const c2 = await f.create();
     await f.service.call("chats.setAgent", {
       chatId: c2.chatId,
       agent: "claude-code",
-      model: "haiku-5.5",
+      model: "claude-haiku-5-5",
     });
     const claude = f.catalog.find((entry) => entry.id === "claude-code");
     if (!claude) throw new Error("missing catalog");
-    claude.models["2.1.318"] = (claude.models["2.1.318"] ?? []).filter((m) => m.id !== "haiku-5.5");
+    claude.models["2.1.318"] = (claude.models["2.1.318"] ?? []).filter((m) => m.id !== "claude-haiku-5-5");
     await f.service.call("agents.rescan", {});
 
     const view = await f.get(c1.chatId);
-    expect(view.chat.model).toBe("sonnet-5.5");
-    expect(f.store.getChat(c1.chatId)).toMatchObject({ model: "sonnet-5.5", agentSource: "model_gone" });
+    expect(view.chat.model).toBe("claude-sonnet-5-5");
+    expect(f.store.getChat(c1.chatId)).toMatchObject({
+      model: "claude-sonnet-5-5",
+      agentSource: "model_gone",
+    });
     expect(view.messages.filter((m) => m.line?.key === "chat.modelGone")).toMatchObject([
       {
         line: {
           key: "chat.modelGone",
-          params: { old: "Haiku 5.5", agent: "claude-code", model: "sonnet-5.5" },
+          params: { old: "Haiku 5.5", agent: "claude-code", model: "claude-sonnet-5-5" },
         },
       },
     ]);
@@ -291,14 +297,17 @@ test("TC-SR4-06 unlisted model is refused and gone model falls back", async () =
     await vi.waitFor(() =>
       expect(f.store.listMessages(c2.chatId).some((m) => m.text === "Fallback ok")).toBe(true),
     );
-    expect(f.store.getChat(c2.chatId)).toMatchObject({ model: "sonnet-5.5", agentSource: "model_gone" });
+    expect(f.store.getChat(c2.chatId)).toMatchObject({
+      model: "claude-sonnet-5-5",
+      agentSource: "model_gone",
+    });
     expect(f.store.listMessages(c2.chatId).filter((m) => m.line?.key === "chat.modelGone")).toHaveLength(1);
     const playCalls = readFakeCalls(f.home).filter((c) => c.kind === "call" && c.args.includes("-p"));
     expect(playCalls).toHaveLength(1);
     for (const call of playCalls) {
       if (call.kind === "call") {
-        expect(call.args[call.args.indexOf("--model") + 1]).toBe("sonnet-5.5");
-        expect(call.args).not.toContain("haiku-5.5");
+        expect(call.args[call.args.indexOf("--model") + 1]).toBe("claude-sonnet-5-5");
+        expect(call.args).not.toContain("claude-haiku-5-5");
       }
     }
   } finally {
@@ -359,7 +368,7 @@ test("TC-STO-35 deleting a chat leaves no text behind and keeps runs, usage and 
       params: {},
       requirements: [],
       startedAt: "2026-11-23T00:00:03.000Z",
-      agent: { agent: "claude-code", model: "sonnet-5.5", choice: "chat" },
+      agent: { agent: "claude-code", model: "claude-sonnet-5-5", choice: "chat" },
       start: { source: "chat", chatId },
     });
     f.store.addUsage({
@@ -370,7 +379,7 @@ test("TC-STO-35 deleting a chat leaves no text behind and keeps runs, usage and 
       attempt: 1,
       kind: "brain",
       harness: "claude-code",
-      models: [{ model: "sonnet-5.5", input: 10, output: 5, cacheRead: 0, cacheWrite: 0 }],
+      models: [{ model: "claude-sonnet-5-5", input: 10, output: 5, cacheRead: 0, cacheWrite: 0 }],
       turns: 1,
       wallMs: 50,
       queuedMs: 0,

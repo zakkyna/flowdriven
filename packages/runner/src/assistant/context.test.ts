@@ -74,7 +74,7 @@ test("TC-j30-08 each turn uses the app language instruction", async () => {
     const h = await createServiceHarness(dirname(tempPath()), { brain });
     try {
       h.store.putSetting("agentPermission", "on");
-      h.store.putSetting("mainAgent", { agent: "claude-code", model: "sonnet-5.5" });
+      h.store.putSetting("mainAgent", { agent: "claude-code", model: "claude-sonnet-5-5" });
       h.store.putHarnessState({
         id: "claude-code",
         state: "ready",
@@ -178,7 +178,7 @@ test("TC-SR5-01 turn records outside context and marks its reply", async () => {
   const h = await createServiceHarness(dirname(tempPath()), { brain });
   try {
     h.store.putSetting("agentPermission", "on");
-    h.store.putSetting("mainAgent", { agent: "claude-code", model: "sonnet-5.5" });
+    h.store.putSetting("mainAgent", { agent: "claude-code", model: "claude-sonnet-5-5" });
     h.store.putHarnessState({
       id: "claude-code",
       state: "ready",

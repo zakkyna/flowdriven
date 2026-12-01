@@ -36,11 +36,11 @@ Each chat has one choice: which AI agent answers and with which model. Flows sta
   - Sees: one group per agent, headed by its name and its status (icon plus words). A ready agent lists its models, each with its note ("Most capable", "Fast and capable", "Fastest" for Claude Code; "All-round", "Careful with code", "Fastest" for Codex), the default tagged "Default", the chosen one marked. The last item is "Manage AI agents".
 - **FS-j31.S3** Choose a model.
   - Person: chooses "Opus 5.5".
-  - FlowDriven: `chats.setAgent {chatId, agent: "claude-code", model: "opus-5.5"}` stores the choice for this chat only. The menu closes.
+  - FlowDriven: `chats.setAgent {chatId, agent: "claude-code", model: "claude-opus-5-5"}` stores the choice for this chat only. The menu closes.
   - Sees: the button "Claude Code · Opus 5.5" and a small note in the chat (not a bubble): "Now using Claude Code · Opus 5.5". Other chats and the Settings default are unchanged. A run that is already going keeps its agent and model.
 - **FS-j31.S4** Run a flow on the choice.
   - Person: sends "run the weekly supplier report".
-  - FlowDriven: the run is started from the chat (a start with source `chat`, inside the chat turn), and the run records `agent: "claude-code"`, `model: "opus-5.5"`. The agent is started with its own model flag set to that model and no other flag added by the picker (SR-4).
+  - FlowDriven: the run is started from the chat (a start with source `chat`, inside the chat turn), and the run records `agent: "claude-code"`, `model: "claude-opus-5-5"`. The agent is started with its own model flag set to that model and no other flag added by the picker (SR-4).
   - Sees: the run card "Claude Code · Opus 5.5"; the run page shows the same.
 - **FS-j31.S5** See a not-ready agent.
   - Person: opens the picker again.

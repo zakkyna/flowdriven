@@ -12,8 +12,8 @@ test("TC-SR4-07 model choice preserves arguments, settings and decisions", () =>
     settingsPath: "/control/settings.json",
     addDirs: ["/app-sources", "/builds-out"],
   };
-  const a = buildClaudeArgs({ ...input, model: "sonnet-5.5" });
-  const b = buildClaudeArgs({ ...input, model: "haiku-5.5" });
+  const a = buildClaudeArgs({ ...input, model: "claude-sonnet-5-5" });
+  const b = buildClaudeArgs({ ...input, model: "claude-haiku-5-5" });
   const modelIndex = a.indexOf("--model");
   expect(a.toSpliced(modelIndex, 2)).toEqual(b.toSpliced(modelIndex, 2));
   const settings = { hooks: { PreToolUse: [{ matcher: "*" }] } };
@@ -212,7 +212,7 @@ test("TC-SR4-07 fake runs preserve limits across model choices", { timeout: 20_0
     const policySpy = vi.spyOn(policyModule, "buildPolicy");
     try {
       const results = [];
-      for (const model of ["sonnet-5.5", "haiku-5.5"])
+      for (const model of ["claude-sonnet-5-5", "claude-haiku-5-5"])
         results.push(await adapter.runStep({ ...request, model }));
       expect(policySpy).toHaveBeenCalledTimes(2);
       const compiledA = policySpy.mock.results[0]?.value as Policy | undefined;
@@ -236,8 +236,8 @@ test("TC-SR4-07 fake runs preserve limits across model choices", { timeout: 20_0
       const [a, b] = calls;
       if (!a || !b) throw new Error("Missing fake calls.");
       const index = a.args.indexOf("--model");
-      expect(a.args.slice(index, index + 2)).toEqual(["--model", "sonnet-5.5"]);
-      expect(b.args.slice(index, index + 2)).toEqual(["--model", "haiku-5.5"]);
+      expect(a.args.slice(index, index + 2)).toEqual(["--model", "claude-sonnet-5-5"]);
+      expect(b.args.slice(index, index + 2)).toEqual(["--model", "claude-haiku-5-5"]);
       expect(a.args.toSpliced(index, 2)).toEqual(b.args.toSpliced(index, 2));
       expect(readFakeCalls(home).filter((call) => call.kind === "init")).toHaveLength(2);
       expect(readFakeCalls(home).filter((call) => call.kind === "tool")).toEqual([
@@ -258,7 +258,7 @@ test("TC-SR4-07 fake runs preserve limits across model choices", { timeout: 20_0
         ],
       });
       const posts = [];
-      for (const model of ["sonnet-5.5", "haiku-5.5"])
+      for (const model of ["claude-sonnet-5-5", "claude-haiku-5-5"])
         posts.push(await adapter.runStep({ ...request, model }));
       expect(policySpy).toHaveBeenCalledTimes(4);
       expect(policySpy.mock.results[3]?.value).toEqual(policySpy.mock.results[2]?.value);

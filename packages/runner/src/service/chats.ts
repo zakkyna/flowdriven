@@ -61,7 +61,7 @@ function catalogDefaultModel(entry: CatalogEntry, version?: string): string {
   const keys = Object.keys(entry.models).sort(compareVersions);
   const matching = version ? keys.filter((k) => compareVersions(k, version) <= 0).at(-1) : undefined;
   const list = entry.models[matching ?? keys[0] ?? ""] ?? [];
-  return list.find((m) => m.isDefault)?.id ?? list.at(0)?.id ?? "sonnet-5.5";
+  return list.find((m) => m.isDefault)?.id ?? list.at(0)?.id ?? "claude-sonnet-5-5";
 }
 
 function defaultModelFor(entry: CatalogEntry, row: StoredAgentRow | undefined): string {
@@ -176,7 +176,7 @@ export function createChatHandlers({
       };
     }
     const fallbackEntry = catalog.find((entry) => entry.id === "claude-code") ?? catalog[0];
-    if (!fallbackEntry) return { agent: "claude-code", model: "sonnet-5.5" };
+    if (!fallbackEntry) return { agent: "claude-code", model: "claude-sonnet-5-5" };
     return {
       agent: fallbackEntry.id,
       model: defaultModelFor(fallbackEntry, store.getHarnessState(fallbackEntry.id)),

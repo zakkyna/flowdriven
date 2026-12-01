@@ -217,7 +217,7 @@ test("TC-CON-26 and TC-CON-46 version 2 run models", async () => {
     state: "stopped",
     source: "schedule",
     agent: "claude-code",
-    model: "sonnet-5.5",
+    model: "claude-sonnet-5-5",
     cause: { code: "permission_off" },
     versionChanged: false,
     startedAt: "2026-11-12T00:00:00Z",

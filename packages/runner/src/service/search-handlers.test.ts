@@ -36,7 +36,7 @@ function seedChat(store: Store, id: string, title: string, updatedAt: string) {
     language: "en",
     languageSource: "app",
     agent: "claude-code",
-    model: "sonnet-5.5",
+    model: "claude-sonnet-5-5",
     agentSource: "main_default",
   });
 }

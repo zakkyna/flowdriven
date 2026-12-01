@@ -4,7 +4,7 @@ import { createFakeBrain } from "./fake-brain.ts";
 const call = {
   chatId: "chat-1",
   agent: "claude-code",
-  model: "sonnet-5.5",
+  model: "claude-sonnet-5-5",
   tools: [] as string[],
   schema: { type: "object" },
   text: "run the report",
@@ -60,7 +60,7 @@ test("additive hang, exit, call and abort signal support on fake brain", async (
       answer: { intent: "answer", reply: "Limited", language: "en" },
       exit: "quota",
       call: {
-        models: [{ model: "sonnet-5.5", input: 1, output: 2, cacheRead: 0, cacheWrite: 0 }],
+        models: [{ model: "claude-sonnet-5-5", input: 1, output: 2, cacheRead: 0, cacheWrite: 0 }],
         turns: 1,
         costUsd: 0.01,
         wallMs: 25,

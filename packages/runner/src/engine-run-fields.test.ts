@@ -31,7 +31,7 @@ test("TC-ENG-19 a run records its agent, language and start and old runs get def
     };
     const modern = {
       ...base,
-      agent: { agent: "claude-code", model: "opus-5.5", choice: "chat" },
+      agent: { agent: "claude-code", model: "claude-opus-5-5", choice: "chat" },
       language: "id",
       flowName: "Build APK and upload it",
       start: { source: "chat", chatId: "chat", messageId: "message" },

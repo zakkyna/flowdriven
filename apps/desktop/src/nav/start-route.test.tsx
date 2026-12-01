@@ -25,7 +25,7 @@ test("TC-j01-02 requires both permission and main agent before opening chat", as
   view.unmount();
   const next = renderApp("", {
     scenario: "first_launch",
-    settings: { agentPermission: "on", mainAgent: { agent: "claude-code", model: "sonnet-5.5" } },
+    settings: { agentPermission: "on", mainAgent: { agent: "claude-code", model: "claude-sonnet-5-5" } },
   });
   await waitFor(() => expect(window.location.hash).toMatch(/^#\/chat\//));
   expect(next.client.calls.filter((call) => call.operation === "chats.create")).toHaveLength(1);
@@ -93,7 +93,7 @@ test("B-21.T7(a) rejected chats.list and chats.create keep hash, show error and 
   let createAttempts = 0;
   const view = renderApp("", {
     scenario: "first_launch",
-    settings: { agentPermission: "on", mainAgent: { agent: "claude-code", model: "sonnet-5.5" } },
+    settings: { agentPermission: "on", mainAgent: { agent: "claude-code", model: "claude-sonnet-5-5" } },
     setup(client) {
       const baseCall = client.call.bind(client);
       client.call = (async (operation, input) => {
