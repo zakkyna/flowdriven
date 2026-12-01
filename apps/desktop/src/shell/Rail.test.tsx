@@ -387,3 +387,52 @@ test("TC-UI-23 Search has its icon and an accessible shortcut", async () => {
   const keycap = within(search).getByText("⌘K");
   expect(keycap.getAttribute("aria-hidden")).toBe("true");
 });
+
+test("B-16.T13 shows each main agent state in both languages and links to settings", async () => {
+  const words = {
+    en: ["Ready", "Not installed", "Not signed in", "Installing", "Waiting for sign-in", "Not checked"],
+    id: ["Siap", "Belum dipasang", "Belum login", "Memasang", "Menunggu login", "Belum diperiksa"],
+  };
+  const states = ["ready", "not_installed", "needs_login", "installing", "waiting_login", "unknown"] as const;
+  for (const language of ["en", "id"] as const) {
+    for (const [index, state] of states.entries()) {
+      const view = renderApp("#/flows", {
+        scenario: "story-v2",
+        language,
+        setup(client) {
+          const agent = client.state.agents.find((item) => item.id === "claude-code");
+          if (!agent) throw new Error("Missing agent");
+          agent.state = state;
+        },
+      });
+      const link = await screen.findByRole("link", { name: `Claude Code ${words[language][index]}` });
+      expect(link.getAttribute("href")).toBe("#/settings");
+      expect(link.querySelector("svg")).not.toBeNull();
+      view.unmount();
+    }
+  }
+});
+
+test("B-16.T13 hides the agent without a main choice", async () => {
+  const view = renderApp("#/flows", { scenario: "story-v2", settings: { mainAgent: null } });
+  await waitFor(() => expect(view.client.calls.some((call) => call.operation === "settings.get")).toBe(true));
+  await waitFor(() => expect(screen.queryByText(/Claude Code/)).toBeNull());
+  expect(screen.queryByRole("link", { name: /Claude Code/ })).toBeNull();
+});
+
+test("B-16.T13 refreshes once for each agents or settings change", async () => {
+  const view = renderApp("#/flows", { scenario: "story-v2" });
+  await screen.findByRole("link", { name: "Claude Code Ready" });
+  const calls = () => view.client.calls.filter((call) => call.operation === "agents.list").length;
+  expect(calls()).toBe(1);
+  const agent = view.client.state.agents.find((item) => item.id === "claude-code");
+  if (!agent) throw new Error("Missing agent");
+  agent.state = "needs_login";
+  act(() => view.client.emit({ type: "changed", topics: ["agents"] }));
+  await screen.findByRole("link", { name: "Claude Code Not signed in" });
+  expect(calls()).toBe(2);
+  view.client.state.settings.mainAgent = { agent: "codex", model: "gpt-6.1-sol" };
+  act(() => view.client.emit({ type: "changed", topics: ["settings"] }));
+  await screen.findByRole("link", { name: "Codex Not installed" });
+  await waitFor(() => expect(calls()).toBe(3));
+});

@@ -1,9 +1,10 @@
-import { type KeyboardEvent, type ReactElement, useId, useState } from "react";
+import type { AgentState } from "@flowdriven/contracts";
+import { type KeyboardEvent, type ReactElement, useEffect, useId, useState } from "react";
 import { APP_NAME } from "../app-info";
 import type { TranslationKey } from "../i18n/t";
 import { AppLink } from "../nav/AppLink";
 import { type Route, useRoute } from "../nav/route";
-import { useRunnerAction, useRunnerQuery } from "../runner/runner-context";
+import { useRunnerAction, useRunnerClient, useRunnerQuery } from "../runner/runner-context";
 import { Icon, type IconName } from "../ui/icons";
 import { ChatList } from "./ChatList";
 import { useLanguage } from "./language";
@@ -23,6 +24,15 @@ export type SecondaryNavItem = {
 export type MorePreferenceStorage = Pick<Storage, "getItem" | "setItem">;
 
 export const V1_SECONDARY_ITEMS: readonly SecondaryNavItem[] = [{ id: "skills", href: "#/skills" }];
+
+const AGENT_ICONS: Record<AgentState, IconName> = {
+  ready: "check",
+  not_installed: "circle-slash",
+  needs_login: "key",
+  installing: "ring",
+  waiting_login: "clock",
+  unknown: "dash",
+};
 
 const SECONDARY_ORDER: readonly SecondaryNavId[] = ["skills", "memory", "marketplace", "phone"];
 
@@ -91,6 +101,20 @@ export function Rail({
   const [, navigate] = useRoute();
   const action = useRunnerAction();
   const activity = useRunnerQuery("activity.summary", {});
+  const client = useRunnerClient();
+  const settings = useRunnerQuery("settings.get", {}, { skip: route.screen === "start" });
+  const skipAgent = !settings.data?.mainAgent;
+  const agents = useRunnerQuery("agents.list", {}, { skip: skipAgent });
+  const reloadAgents = agents.reload;
+  useEffect(
+    () =>
+      client.subscribe((event) => {
+        if (!skipAgent && event.topics.includes("settings") && !event.topics.includes("agents"))
+          reloadAgents();
+      }),
+    [client, reloadAgents, skipAgent],
+  );
+  const mainAgent = agents.data?.find((agent) => agent.id === settings.data?.mainAgent?.agent);
   const needsYouCount = activity.data?.needsYouCount ?? 0;
   const moreListId = useId();
   const [moreOpen, setMoreOpen] = useState(() => readMorePreference(moreStorage));
@@ -274,6 +298,14 @@ export function Rail({
             </span>
             <span className={styles.itemLabel}>{t("rail.settings")}</span>
           </AppLink>
+          {mainAgent && (
+            <AppLink to={{ screen: "settings" }} className={styles.agent}>
+              <Icon name={AGENT_ICONS[mainAgent.state]} />
+              <span>
+                {mainAgent.name} {t(`agentState.${mainAgent.state}`)}
+              </span>
+            </AppLink>
+          )}
         </div>
       </nav>
     </div>
