@@ -11,7 +11,11 @@ test("TC-j20-05 empty chat offers starters from flows in both languages", async 
       expect(await screen.findByText(t("chat.emptyTitle", {}, language))).toBeTruthy();
       expect(screen.getByText(t("chat.emptyDescription", {}, language))).toBeTruthy();
       expect(screen.getByRole("textbox")).toBeTruthy();
-      expect(screen.queryByText(/Claude Code ·/)).toBeNull();
+      expect(
+        await screen.findByRole("button", {
+          name: `Claude Code · Sonnet 5.5, ${t("agentState.ready", {}, language)}`,
+        }),
+      ).toBeTruthy();
       const chainLabel = t(
         "chat.runFlowThen",
         { flow: "Build APK and upload it", next: "fill my timesheet" },

@@ -527,6 +527,7 @@ const agents: Agent[] = [
     models: [
       { id: "claude-opus-5-5", name: "Opus 5.5", note: "mostCapable", isDefault: false },
       { id: "claude-sonnet-5-5", name: "Sonnet 5.5", note: "fastCapable", isDefault: true },
+      { id: "claude-haiku-5-5", name: "Haiku 5.5", note: "fastest", isDefault: false },
     ],
     capability: { tier: "enforced", accountTools: true },
   },

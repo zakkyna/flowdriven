@@ -160,11 +160,22 @@
   gap: 8px;
 }
 .composeBottom .send {
+  flex: none;
   width: 36px;
   height: 36px;
   border-radius: 50%;
   padding: 0;
   margin-left: auto;
+}
+.modelNote {
+  margin: 0;
+  text-align: center;
+  color: var(--text-muted);
+  font-size: var(--text-s);
+  overflow-wrap: anywhere;
+}
+.hero .modelNote {
+  margin: 0 0 12px;
 }
 .card {
   border: 1px solid var(--border);

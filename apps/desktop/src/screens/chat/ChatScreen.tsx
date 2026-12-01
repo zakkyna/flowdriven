@@ -6,6 +6,7 @@ import { ScreenState } from "../../ui/ScreenState";
 import styles from "./Chat.module.css";
 import { Composer } from "./Composer";
 import { EmptyChat } from "./EmptyChat";
+import { ModelPicker } from "./ModelPicker";
 import { Thread } from "./Thread";
 
 export function ChatScreen({
@@ -20,6 +21,7 @@ export function ChatScreen({
   const { t } = useLanguage();
   const { data, loading, error, reload } = useRunnerQuery("chats.get", { chatId });
   const { data: runs } = useRunnerQuery("runs.list", {});
+  const { data: agents } = useRunnerQuery("agents.list", {});
   if (!data)
     return (
       <ScreenState screen="chat" title={t("rail.chats")} loading={loading} error={error} reload={reload} />
@@ -31,16 +33,27 @@ export function ChatScreen({
     relevant?.find((run) => run.state === "running") ??
     relevant?.find((run) => run.state === "waiting_approval");
   const composer = (
-    <Composer key={chatId} chatId={chatId} initialText={data.composerText} flowName={active?.flowName} />
+    <Composer
+      key={chatId}
+      chatId={chatId}
+      initialText={data.composerText}
+      flowName={active?.flowName}
+      trailing={
+        <ModelPicker chatId={chatId} agentId={data.chat.agent} modelId={data.chat.model} agents={agents} />
+      }
+    />
   );
+  const empty = !data.messages.some((message) => message.kind !== "note");
   return (
     <Page screen="chat" ready title={data.chat.title}>
       <div className={styles.chat}>
-        {data.messages.length === 0 ? (
-          <EmptyChat chat={data}>{composer}</EmptyChat>
+        {empty ? (
+          <EmptyChat chat={data} agents={agents}>
+            {composer}
+          </EmptyChat>
         ) : (
           <>
-            <Thread chat={data} now={now} zone={zone} />
+            <Thread chat={data} agents={agents} now={now} zone={zone} />
             {composer}
           </>
         )}

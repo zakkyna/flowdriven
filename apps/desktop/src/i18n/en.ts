@@ -309,7 +309,7 @@ const en = {
       fastCapable: "Fast and capable",
       fastest: "Fastest",
       allRound: "All-round",
-      carefulCoding: "Careful coding",
+      carefulCoding: "Careful with code",
       claudeCode: {
         riskNote:
           "Uses your own Claude plan. Check Anthropic's terms before you let flows run while you are away.",

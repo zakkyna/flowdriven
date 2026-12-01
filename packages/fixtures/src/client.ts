@@ -256,6 +256,16 @@ export function createFixtureRunnerClient(
         throw new RunnerError("invalid_input", "Unknown model.", { reason: "model_unknown" });
       chat.chat.agent = agentId;
       chat.chat.model = model;
+      chat.messages.push({
+        id: `message-fixture-${++state.counters.message}`,
+        seq: Math.max(-1, ...chat.messages.map((m) => m.seq)) + 1,
+        at: now(),
+        role: "flowdriven",
+        kind: "note",
+        line: { key: "chat.agentChanged", params: { agent: agentId, model } },
+        language: state.settings.language,
+        outside: false,
+      });
       audit("chat_agent_changed", { chatId, agent: agentId, model });
       return chat.chat;
     },

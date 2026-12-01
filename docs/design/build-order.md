@@ -1032,6 +1032,8 @@ The register of decision 15 and `test-plan.md` section 1: an existing test whose
 
 | Existing file | What it pins today | The approved change | Task |
 |---|---|---|---|
+| `apps/desktop/src/screens/chat/Composer.test.tsx` (TC-j20-04) | Asserts no agent pill (`Claude Code ·`) in the composer before T6 | Asserts the picker button `"Claude Code · Sonnet 5.5, Ready"` in the composer (TC-j31-02) | B-17.T6 |
+| `apps/desktop/src/screens/chat/EmptyChat.test.tsx` (TC-j20-05) | Asserts no agent pill (`Claude Code ·`) on the empty chat before T6 | Asserts the picker button `"Claude Code · Sonnet 5.5, <Ready>"` in both languages (TC-j20-05, TC-j31-02) | B-17.T6 |
 | `apps/desktop/src/text/SafeText.test.tsx` (TC-SR2-10) | Asserts no non-link button anywhere in the `c1` log while `decision-1` uses the placeholder card | Scopes the non-link button and "Approve" button absence check to the pushed unsafe agent message while retaining the full-log markup check, click check and `approvals.resolve` check (TC-j20-34, TC-SR2-10) | B-17.T4 |
 | `packages/runner/src/service/chats-handlers.test.ts` (TC-AST-13) | Assumes the chat adapter starts synchronously after send | Wait for keeper admission before the same call and thinking-state assertions (B-08.T12); retain immediate storage and composer checks | B-08.T12 |
 | `packages/runner/src/assistant/turn.test.ts` (TC-j20-42, B-08.T9(c)) | Assumes the chat adapter starts synchronously after send | Wait for keeper admission before the same call, queue, deletion and billing assertions (B-08.T12) | B-08.T12 |

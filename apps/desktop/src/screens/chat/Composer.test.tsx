@@ -12,7 +12,7 @@ test("TC-j20-04 Enter sends, Shift+Enter adds a line, blank is not sent", async 
     permission: "on",
   });
   const box = await screen.findByRole("textbox");
-  expect(screen.queryByText(/Claude Code ·/)).toBeNull();
+  expect(await screen.findByRole("button", { name: "Claude Code · Sonnet 5.5, Ready" })).toBeTruthy();
   vi.useFakeTimers();
   try {
     fireEvent.change(box, { target: { value: "   " } });

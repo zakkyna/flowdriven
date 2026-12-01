@@ -1,4 +1,4 @@
-import type { ChatView } from "@flowdriven/contracts";
+import type { Agent, ChatView } from "@flowdriven/contracts";
 import type { ReactElement } from "react";
 import { SafeText } from "../../text/SafeText";
 import { Icon } from "../../ui/icons";
@@ -8,10 +8,12 @@ import { Lines } from "./Lines";
 
 export function Thread({
   chat,
+  agents,
   now,
   zone,
 }: {
   chat: ChatView;
+  agents?: readonly Agent[];
   now?: () => number;
   zone?: string;
 }): ReactElement {
@@ -20,6 +22,22 @@ export function Thread({
       {chat.messages.map((message) => {
         if (message.kind === "card" || message.kind === "result") {
           return <Cards key={message.id} message={message} chatId={chat.chat.id} now={now} zone={zone} />;
+        }
+        if (message.kind === "note") {
+          return (
+            <p key={message.id} role="note" className={styles.modelNote}>
+              {message.line ? (
+                <Lines
+                  line={message.line}
+                  language={message.language ?? chat.chat.language}
+                  outside={message.outside}
+                  agents={agents}
+                />
+              ) : message.text !== undefined ? (
+                <SafeText text={message.text} outside={message.outside} links="clickable" />
+              ) : null}
+            </p>
+          );
         }
         const person = message.role === "person";
         return (
@@ -35,6 +53,7 @@ export function Thread({
                   line={message.line}
                   language={message.language ?? chat.chat.language}
                   outside={message.outside}
+                  agents={agents}
                 />
               ) : message.text !== undefined ? (
                 <SafeText text={message.text} outside={message.outside} links="clickable" />
