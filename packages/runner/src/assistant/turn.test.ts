@@ -10,6 +10,7 @@ import {
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
+  type AuditRecord,
   type ChatView,
   type Notice,
   operations,
@@ -20,6 +21,7 @@ import {
 import { afterEach, expect, test, vi } from "vitest";
 import { AGENT_CATALOG } from "../agents/catalog.ts";
 import { digestCall } from "../connectors/grants.ts";
+import { recordRuleUse } from "../rules/standing.ts";
 import { scriptedHarness } from "../scripted-harness.ts";
 import { createRunnerService } from "../service/service.ts";
 import { openSqliteStore } from "../sqlite-store.ts";
@@ -6476,5 +6478,509 @@ test("TC-SR5-20 Notes keep outside text outside", { timeout: 20000 }, async () =
     releaseStep1();
     await h.close();
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("TC-j20-25 when the first flow ends, no extra report line; the second card says why it started", async () => {
+  const buildGate = gate();
+  const holdTool = {
+    requirementId: "timesheet",
+    tool: "log_entry",
+    input: { duration_h: 2 },
+    digest: digestCall("log_entry", { duration_h: 2 }),
+    effect: "change" as const,
+    touchId: "log-hours",
+    place: { kind: "account" as const, value: "timesheet-account", label: "Timesheet" },
+    fixedPlace: true,
+  };
+  const baseHarness = scriptedHarness({
+    steps: {
+      "build-step": { exit: "ok", text: "Uploaded app-release.apk" },
+      "submit-step": (req) => (req.approvedCalls ? { exit: "ok", text: "ok" } : { hold: holdTool }),
+    },
+  });
+  const harness = {
+    ...baseHarness,
+    async runStep(req: Parameters<typeof baseHarness.runStep>[0]) {
+      if (req.stepId === "build-step") await buildGate.wait();
+      return baseHarness.runStep(req);
+    },
+  };
+  const brain = createFakeBrain([
+    {
+      answer: {
+        intent: "run_chain",
+        flows: [
+          { flowId: "example.build-apk" },
+          { flowId: "example.fill-timesheet", values: { duration: "2 hours", did: "release build" } },
+        ],
+        reply: "",
+        language: "en",
+      },
+    },
+  ]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain, harness, zone: "UTC" });
+  try {
+    seedReadyChatAgent(h);
+    seedConfirmedFlow(h, "example.build-apk", "Build APK and upload it", {
+      steps: [{ id: "build-step", do: "worker", instructions: "Build", checks: [] }],
+    });
+    seedConfirmedFlow(h, "example.fill-timesheet", "Fill timesheet", {
+      inputs: fillTimesheetInputs,
+      result: { kind: "chat" },
+      touches: [
+        {
+          id: "log-hours",
+          sentence: "Create the timesheet entry",
+          effect: "change",
+          place: { kind: "account", value: "timesheet-account", label: "Timesheet" },
+          rule: "asks_first",
+        },
+      ],
+      steps: [{ id: "submit-step", do: "worker", instructions: "Submit", checks: [] }],
+    });
+
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await sendAndWait(h, chatId, "Run Build APK and upload it, then fill my timesheet");
+    const planMsg = ((await h.call("chats.get", { chatId })) as ChatView).messages.find(
+      (m) => m.card?.type === "plan",
+    );
+    if (!planMsg) throw new Error("Missing plan card");
+
+    await h.call("chats.act", { chatId, messageId: planMsg.id, action: "start" });
+    const buildRun = h.store.listRuns().find((r) => r.flowId === "example.build-apk");
+    if (!buildRun) throw new Error("Missing Build APK run");
+
+    buildGate.release();
+    await vi.waitFor(() => expect(h.store.getRun(buildRun.id)?.state).toBe("done"));
+    await vi.waitFor(() =>
+      expect(h.store.listRuns().find((r) => r.flowId === "example.fill-timesheet")?.state).toBe(
+        "waiting_approval",
+      ),
+    );
+
+    const buildReport = (await h.call("runs.report", { runId: buildRun.id })) as RunReport;
+    const buildStatus = (await h.call("runs.status", { runId: buildRun.id })) as RunDetail;
+    const view = (await h.call("chats.get", { chatId })) as ChatView;
+
+    const buildCardIdx = view.messages.findIndex(
+      (m) => m.card?.type === "runs" && m.card.runs.some((r) => r.id === buildRun.id),
+    );
+    const tsCardIdx = view.messages.findIndex(
+      (m) => m.card?.type === "runs" && m.card.runs.some((r) => r.flowId === "example.fill-timesheet"),
+    );
+    expect(buildCardIdx).toBeGreaterThanOrEqual(0);
+    expect(tsCardIdx).toBeGreaterThan(buildCardIdx);
+
+    const buildCard = view.messages[buildCardIdx]?.card;
+    if (!buildCard || buildCard.type !== "runs") throw new Error("Missing Build APK runs card");
+    expect(buildCard.runs[0]).toMatchObject({
+      id: buildRun.id,
+      state: "done",
+      reportFirstLine: buildReport.lines[0],
+    });
+    expect(buildStatus.reportFirstLine).toBe(buildReport.lines[0]);
+    expect(h.store.getRun(buildRun.id)?.result).toEqual({ kind: "report" });
+
+    const afterBuild = view.messages.slice(buildCardIdx + 1);
+    expect(afterBuild.some((m) => m.kind === "text" || m.kind === "result")).toBe(false);
+    expect(afterBuild.some((m) => m.line?.key === "chat.reportInActivity")).toBe(false);
+
+    const betweenCards = view.messages.slice(buildCardIdx + 1, tsCardIdx);
+    expect(betweenCards).toMatchObject([
+      {
+        kind: "line",
+        line: {
+          key: "chat.afterNext",
+          params: { first: "Build APK and upload it", flow: "Fill timesheet" },
+        },
+      },
+    ]);
+
+    const tsCard = view.messages[tsCardIdx]?.card;
+    if (!tsCard || tsCard.type !== "runs") throw new Error("Missing Fill timesheet runs card");
+    expect(tsCard.runs[0]).toMatchObject({
+      flowId: "example.fill-timesheet",
+      startWords: { key: "run.startedAfter", params: { flow: "Build APK and upload it" } },
+    });
+  } finally {
+    buildGate.release();
+    await h.close();
+  }
+});
+
+test("TC-j20-52 every failed turn, start, decision and permission change is in the audit log in plain words", async () => {
+  const timesheetPlace = { kind: "account" as const, value: "timesheet-account", label: "Timesheet" };
+  const holdTimesheet = {
+    requirementId: "timesheet",
+    tool: "log_entry",
+    input: { duration_h: 2 },
+    digest: digestCall("log_entry", { duration_h: 2 }),
+    effect: "change" as const,
+    touchId: "log-hours",
+    place: timesheetPlace,
+    fixedPlace: true,
+  };
+  const holdEmail = {
+    requirementId: "mail",
+    tool: "send_mail",
+    input: { to: "sam@example.test" },
+    digest: digestCall("send_mail", { to: "sam@example.test" }),
+    action: "send" as const,
+    effect: "send" as const,
+    touchId: "mail-send",
+    place: { kind: "account" as const, value: "mailbox:Me", label: "Mail" },
+    fixedPlace: false,
+  };
+  let hRef!: Awaited<ReturnType<typeof createServiceHarness>>;
+  const harness = scriptedHarness({
+    steps: {
+      "build-step": { exit: "ok", text: "ok" },
+      "submit-step": (req) => {
+        if (req.approvedCalls) return { exit: "ok", text: "ok" };
+        const rule = hRef.store
+          .listRules()
+          .find((r) => r.flowId === "example.fill-timesheet" && r.state === "active");
+        if (rule) {
+          recordRuleUse(hRef.store, {
+            ruleId: rule.id,
+            runId: req.runId,
+            stepId: req.stepId,
+            itemKey: req.itemKey,
+            tool: "log_entry",
+            title: "Submit this timesheet entry",
+            at: hRef.clock.now().toISOString(),
+          });
+          return { exit: "ok", text: "ok" };
+        }
+        return { hold: holdTimesheet };
+      },
+      "send-step": (req) => (req.approvedCalls ? { exit: "ok", text: "ok" } : { hold: holdEmail }),
+    },
+  });
+  const brain = createFakeBrain([
+    { answer: "not json" },
+    { answer: "still not json" },
+    {
+      answer: {
+        intent: "run_chain",
+        flows: [{ flowId: "example.build-apk" }, { flowId: "example.fill-timesheet" }],
+        reply: "",
+        language: "en",
+      },
+    },
+    { answer: { intent: "run", flowIds: ["example.fill-timesheet"], values: {}, reply: "", language: "en" } },
+    { answer: { intent: "run", flowIds: ["example.fill-timesheet"], values: {}, reply: "", language: "en" } },
+    { answer: { intent: "run", flowIds: ["example.email-triage"], values: {}, reply: "", language: "en" } },
+  ]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain, harness, zone: "UTC" });
+  hRef = h;
+  try {
+    seedReadyChatAgent(h);
+    seedConfirmedFlow(h, "example.build-apk", "Build APK and upload it", {
+      steps: [{ id: "build-step", do: "worker", title: "Build APK", instructions: "Build", checks: [] }],
+    });
+    seedConfirmedFlow(h, "example.fill-timesheet", "Fill timesheet", {
+      inputs: [],
+      result: { kind: "chat" },
+      touches: [
+        {
+          id: "log-hours",
+          sentence: "Submit this timesheet entry",
+          effect: "change",
+          place: timesheetPlace,
+          rule: "asks_first",
+        },
+      ],
+      steps: [
+        {
+          id: "submit-step",
+          do: "worker",
+          title: "Submit this timesheet entry",
+          instructions: "Submit",
+          checks: [],
+        },
+      ],
+    });
+    seedConfirmedFlow(h, "example.email-triage", "Email triage", {
+      inputs: [],
+      result: { kind: "chat" },
+      touches: [
+        {
+          id: "mail-send",
+          sentence: "Send summary",
+          effect: "send",
+          place: { kind: "account", value: "mailbox:Me", label: "Mail" },
+          rule: "asks_first",
+        },
+      ],
+      steps: [
+        {
+          id: "send-step",
+          do: "worker",
+          title: "Send summary",
+          instructions: "Send",
+          checks: [],
+        },
+      ],
+    });
+
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+
+    // 1. Failed turn
+    const failedSend = (await h.call("chats.send", { chatId, text: "???" })) as { messageId: string };
+    await vi.waitFor(() =>
+      expect(h.store.getMessage(failedSend.messageId)?.turn).toMatchObject({ state: "failed" }),
+    );
+
+    // 2. Chain start (chat -> after) + approve
+    await sendAndWait(h, chatId, "Run Build APK and upload it, then fill timesheet");
+    const planMsg = ((await h.call("chats.get", { chatId })) as ChatView).messages.find(
+      (m) => m.card?.type === "plan",
+    );
+    if (!planMsg) throw new Error("Missing plan card");
+    await h.call("chats.act", { chatId, messageId: planMsg.id, action: "start" });
+
+    await vi.waitFor(() =>
+      expect(
+        h.store
+          .listRuns()
+          .find((r) => r.flowId === "example.fill-timesheet" && r.state === "waiting_approval"),
+      ).toBeDefined(),
+    );
+    const runApprove = h.store
+      .listRuns()
+      .find((r) => r.flowId === "example.fill-timesheet" && r.state === "waiting_approval");
+    if (!runApprove) throw new Error("Missing approve run");
+    const approveApproval = h.store.listApprovals({ runId: runApprove.id, state: "pending" })[0];
+    if (!approveApproval) throw new Error("Missing approve approval");
+    await h.call("approvals.resolve", { approvalId: approveApproval.id, decision: "approve" });
+    await vi.waitFor(() => expect(h.store.getRun(runApprove.id)?.state).toBe("done"));
+
+    // 3. Direct start + always_allow
+    await sendAndWait(h, chatId, "Run Fill timesheet");
+    await vi.waitFor(() =>
+      expect(
+        h.store
+          .listRuns()
+          .find(
+            (r) =>
+              r.flowId === "example.fill-timesheet" &&
+              r.id !== runApprove.id &&
+              r.state === "waiting_approval",
+          ),
+      ).toBeDefined(),
+    );
+    const runAlways = h.store
+      .listRuns()
+      .find((r) => r.flowId === "example.fill-timesheet" && r.id !== runApprove.id);
+    if (!runAlways) throw new Error("Missing always_allow run");
+    const alwaysApproval = h.store.listApprovals({ runId: runAlways.id, state: "pending" })[0];
+    if (!alwaysApproval) throw new Error("Missing always_allow approval");
+    await h.call("approvals.resolve", { approvalId: alwaysApproval.id, decision: "always_allow" });
+    await vi.waitFor(() => expect(h.store.getRun(runAlways.id)?.state).toBe("done"));
+    const createdRule = h.store.listRules().find((r) => r.flowId === "example.fill-timesheet");
+    if (!createdRule) throw new Error("Missing created standing rule");
+
+    // 4. Direct start using the standing rule (doneByRule)
+    await sendAndWait(h, chatId, "Run Fill timesheet");
+    await vi.waitFor(() =>
+      expect(
+        h.store
+          .listRuns()
+          .find(
+            (r) =>
+              r.flowId === "example.fill-timesheet" &&
+              r.id !== runApprove.id &&
+              r.id !== runAlways.id &&
+              r.state === "done",
+          ),
+      ).toBeDefined(),
+    );
+    const runRule = h.store
+      .listRuns()
+      .find((r) => r.flowId === "example.fill-timesheet" && r.id !== runApprove.id && r.id !== runAlways.id);
+    if (!runRule) throw new Error("Missing rule run");
+
+    // 5. Direct start + reject
+    await sendAndWait(h, chatId, "Run Email triage");
+    await vi.waitFor(() =>
+      expect(
+        h.store.listRuns().find((r) => r.flowId === "example.email-triage" && r.state === "waiting_approval"),
+      ).toBeDefined(),
+    );
+    const runReject = h.store.listRuns().find((r) => r.flowId === "example.email-triage");
+    if (!runReject) throw new Error("Missing reject run");
+    const rejectApproval = h.store.listApprovals({ runId: runReject.id, state: "pending" })[0];
+    if (!rejectApproval) throw new Error("Missing reject approval");
+    await h.call("approvals.resolve", { approvalId: rejectApproval.id, decision: "reject" });
+    await vi.waitFor(() => expect(h.store.getRun(runReject.id)?.state).toBe("done"));
+
+    // 6. Permission change
+    await h.call("settings.update", { patch: { agentPermission: "off" } });
+
+    const audit = (await h.call("audit.list", {})) as AuditRecord[];
+    const failedIdx = audit.findIndex((a) => a.kind === "chat_turn_failed");
+    const chatStartIdx = audit.findIndex((a) => a.kind === "start_requested" && a.detail.source === "chat");
+    const afterStartIdx = audit.findIndex((a) => a.kind === "start_requested" && a.detail.source === "after");
+    const approveIdx = audit.findIndex(
+      (a) => a.kind === "decision_made" && a.detail.decision === "approve" && a.detail.via === "window",
+    );
+    const ruleCreatedIdx = audit.findIndex((a) => a.kind === "rule_created");
+    const alwaysIdx = audit.findIndex(
+      (a) => a.kind === "decision_made" && a.detail.decision === "always_allow" && a.detail.via === "window",
+    );
+    const rejectIdx = audit.findIndex(
+      (a) => a.kind === "decision_made" && a.detail.decision === "reject" && a.detail.via === "window",
+    );
+    const permIdx = audit.findIndex((a) => a.kind === "permission_changed");
+
+    expect(failedIdx).toBeGreaterThanOrEqual(0);
+    expect(chatStartIdx).toBeGreaterThan(failedIdx);
+    expect(afterStartIdx).toBeGreaterThan(chatStartIdx);
+    expect(approveIdx).toBeGreaterThan(afterStartIdx);
+    expect(ruleCreatedIdx).toBeGreaterThan(approveIdx);
+    expect(alwaysIdx).toBeGreaterThan(ruleCreatedIdx);
+    expect(rejectIdx).toBeGreaterThan(alwaysIdx);
+    expect(permIdx).toBeGreaterThan(rejectIdx);
+
+    const approveStatus = (await h.call("runs.status", { runId: runApprove.id })) as RunDetail;
+    const ruleStatus = (await h.call("runs.status", { runId: runRule.id })) as RunDetail;
+    const rejectStatus = (await h.call("runs.status", { runId: runReject.id })) as RunDetail;
+
+    expect(approveStatus.decisionLines).toEqual([
+      { key: "report.youApproved", params: { title: approveApproval.summary } },
+    ]);
+    expect(ruleStatus.decisionLines).toEqual([
+      { key: "report.doneByRule", params: { title: "Submit this timesheet entry" } },
+    ]);
+    expect(rejectStatus.decisionLines).toEqual([
+      { key: "report.youSaidNo", params: { title: rejectApproval.summary } },
+    ]);
+
+    const rawIds = [
+      runApprove.id,
+      runAlways.id,
+      runRule.id,
+      runReject.id,
+      approveApproval.id,
+      alwaysApproval.id,
+      rejectApproval.id,
+      createdRule.id,
+      "submit-step",
+      "send-step",
+    ];
+    for (const lines of [approveStatus.decisionLines, ruleStatus.decisionLines, rejectStatus.decisionLines]) {
+      const serialized = JSON.stringify(lines);
+      for (const rawId of rawIds) expect(serialized).not.toContain(rawId);
+    }
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-j30-11 run answer and agent report keep the chat language", async () => {
+  const harness = scriptedHarness({
+    steps: {
+      "report-step": { exit: "ok", text: "Laporan selesai dibuat." },
+      "answer-step": { exit: "ok", text: "ok", outputs: { entry_id: "4812" } },
+    },
+  });
+  const brain = createFakeBrain([
+    {
+      answer: {
+        intent: "run",
+        flowIds: ["example.weekly-supplier-report"],
+        values: {},
+        reply: "",
+        language: "en",
+      },
+    },
+    { answer: { intent: "answer", reply: "3", language: "und" } },
+    {
+      answer: {
+        intent: "run",
+        flowIds: ["example.fill-timesheet"],
+        values: {},
+        reply: "",
+        language: "en",
+      },
+    },
+  ]);
+  const h = await createServiceHarness(dirname(tempPath()), {
+    brain,
+    harness,
+    languages: ["en", "id"],
+    zone: "UTC",
+  });
+  try {
+    seedReadyChatAgent(h);
+    await h.call("settings.update", { patch: { language: "id" } });
+    seedConfirmedFlow(h, "example.weekly-supplier-report", "Weekly supplier report", {
+      inputs: [],
+      result: { kind: "report" },
+      steps: [{ id: "report-step", do: "worker", instructions: "Report", checks: [] }],
+    });
+    seedConfirmedFlow(h, "example.fill-timesheet", "Fill timesheet", {
+      inputs: [],
+      result: { kind: "chat", answer: { en: ["Logged {entry_id}."], id: ["Tercatat {entry_id}."] } },
+      steps: [
+        {
+          id: "answer-step",
+          do: "worker",
+          instructions: "Log",
+          outputs: [{ id: "entry_id", type: "text" }],
+          checks: [],
+        },
+      ],
+    });
+
+    const { chatId: c1 } = (await h.call("chats.create", {})) as { chatId: string };
+    expect(h.store.getChat(c1)?.language).toBe("id");
+
+    await sendAndWait(h, c1, "run the weekly supplier report");
+    expect(h.store.getChat(c1)?.language).toBe("en");
+    const askCard1 = ((await h.call("chats.get", { chatId: c1 })) as ChatView).messages.find(
+      (m) => m.card?.type === "ask_run",
+    );
+    if (!askCard1) throw new Error("Missing ask_run card in c1");
+    await h.call("chats.act", { chatId: c1, messageId: askCard1.id, action: "run" });
+    await vi.waitFor(() =>
+      expect(
+        h.store
+          .listRuns()
+          .find((r) => r.start?.chatId === c1 && r.flowId === "example.weekly-supplier-report")?.state,
+      ).toBe("done"),
+    );
+    const c1View = (await h.call("chats.get", { chatId: c1 })) as ChatView;
+    expect(c1View.messages.some((m) => m.line?.key === "chat.reportInActivity")).toBe(true);
+    expect(h.store.getChat(c1)?.language).toBe("en");
+
+    await sendAndWait(h, c1, "ok");
+    await sendAndWait(h, c1, "3");
+    expect(h.store.getChat(c1)?.language).toBe("en");
+
+    const { chatId: c2 } = (await h.call("chats.create", {})) as { chatId: string };
+    expect(h.store.getChat(c2)?.language).toBe("id");
+
+    // A pasted message asks to run the flow while the brain reports "en", keeping c2 in "id";
+    // clicking Run starts the flow and posts the Indonesian chat answer without changing c2's language.
+    await sendAndWait(h, c2, "jalankan timesheet", true);
+    const askCard = ((await h.call("chats.get", { chatId: c2 })) as ChatView).messages.find(
+      (m) => m.card?.type === "ask_run",
+    );
+    if (!askCard) throw new Error("Missing ask_run card in c2");
+    await h.call("chats.act", { chatId: c2, messageId: askCard.id, action: "run" });
+    await vi.waitFor(() =>
+      expect(
+        h.store.listRuns().find((r) => r.start?.chatId === c2 && r.flowId === "example.fill-timesheet")
+          ?.state,
+      ).toBe("done"),
+    );
+    const c2View = (await h.call("chats.get", { chatId: c2 })) as ChatView;
+    expect(c2View.messages.some((m) => m.kind === "result")).toBe(true);
+    expect(h.store.getChat(c2)?.language).toBe("id");
+  } finally {
+    await h.close();
   }
 });

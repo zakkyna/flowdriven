@@ -461,6 +461,7 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
     stopRun,
     confirmFlow: createFlowHandlers(store, now).confirm,
     waitingOf: engine.waitingOf,
+    getRunView: engine.getRun,
   });
   const appVersion = (
     JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")) as { version: string }

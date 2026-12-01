@@ -37,17 +37,19 @@ import {
   type TurnStartRequest,
   type TurnStopRun,
 } from "../assistant/turn.ts";
+import type { RunView } from "../engine.ts";
 import { flowState } from "../flow-state.ts";
 import { buildAsk, buildForm } from "../inputs/ask.ts";
 import { fillInputs } from "../inputs/fill.ts";
 import { normalizeDecl } from "../inputs/parse.ts";
 import { canUseLast, isValueOutside } from "../inputs/remember.ts";
 import type { ParseInputDecl, TypedValue } from "../inputs/types.ts";
+import { reportLines } from "../report.ts";
 import type { StoredPlanCard, StoredPlanItem } from "../starts/chain.ts";
 import type { ChatRow, MessageRow, Store, StoredAgentRow } from "../storage.ts";
 import { toDecision } from "./map-decision.ts";
 import { toFlowDetail } from "./map-flow.ts";
-import { runLinkage, toRunSummary } from "./map-run.ts";
+import { currentStep, runLinkage, toRunSummary } from "./map-run.ts";
 import { appLanguage, readSettings } from "./settings.ts";
 
 type ChatHandlerDeps = {
@@ -64,6 +66,7 @@ type ChatHandlerDeps = {
   stopRun?: TurnStopRun;
   confirmFlow: ReturnType<typeof import("./flows.ts").createFlowHandlers>["confirm"];
   waitingOf?: (runId: string) => { run?: import("../keeper/types.ts").Waiting };
+  getRunView?: (runId: string) => RunView;
 };
 
 function compareVersions(a: string, b: string): number {
@@ -115,6 +118,7 @@ export function createChatHandlers({
   stopRun,
   confirmFlow,
   waitingOf,
+  getRunView,
 }: ChatHandlerDeps) {
   const turns = createTurns({ brain, now, every, startRequest, stopRun });
   const starters = () => [
@@ -374,14 +378,23 @@ export function createChatHandlers({
               : live.flowId;
           const head = store.getFlowHead(live.flowId);
           const waiting = waitingOf?.(live.id).run;
+          let first: string | undefined;
+          let current: ReturnType<typeof currentStep>;
+          if (getRunView) {
+            try {
+              const view = getRunView(live.id);
+              current = currentStep(view);
+              first = reportLines(view)[0];
+            } catch {}
+          }
           return toRunSummary(
             live,
             live.flowName ?? fallbackName,
-            undefined,
+            first,
             waiting,
             undefined,
             head?.headHash,
-            undefined,
+            current,
             runLinkage(live, store, waiting),
           );
         });
