@@ -21,6 +21,7 @@ import { itemScope, makeScope } from "./exec/scope.ts";
 import type { HarnessAdapter } from "./harness.ts";
 import { saveRememberedAtStart } from "./inputs/remember.ts";
 import type { Waiting } from "./keeper/types.ts";
+import { postRunResult } from "./results/answer.ts";
 import type { Routed } from "./router/types.ts";
 import type { ApprovalState, RunState } from "./states.ts";
 import type {
@@ -213,6 +214,23 @@ export function createEngine(input: EngineDeps): Engine {
     if (!notes?.some((note) => note.state === "waiting")) return undefined;
     return notes.map((note) => (note.state === "waiting" ? { ...note, state: "not_used" as const } : note));
   }
+  function completeRun(runId: string, manifest: FlowManifest) {
+    const at = now().toISOString();
+    store.transaction(() => {
+      const current = store.getRun(runId);
+      if (!current || current.state === "stopped") return;
+      const notes = finishWaitingNotes(current.notes);
+      store.updateRun(runId, {
+        state: "done",
+        endedAt: at,
+        ...(notes ? { notes } : {}),
+      });
+      postRunResult(store, runById(runId), manifest, {
+        now: () => new Date(at),
+        newId: deps.newId,
+      });
+    });
+  }
   function sweep(_flowId?: string) {}
   function blockError(runId: string, error: unknown): RunRow {
     if (store.getRun(runId)?.state === "stopped") return runById(runId);
@@ -283,15 +301,7 @@ export function createEngine(input: EngineDeps): Engine {
                     note: "skipped: the run ended at a choice with no options",
                   });
               }
-              store.transaction(() => {
-                const current = store.getRun(run.id);
-                const notes = finishWaitingNotes(current?.notes);
-                store.updateRun(run.id, {
-                  state: "done",
-                  endedAt: now().toISOString(),
-                  ...(notes ? { notes } : {}),
-                });
-              });
+              completeRun(run.id, manifest);
             }
             return runById(run.id);
           }
@@ -306,16 +316,7 @@ export function createEngine(input: EngineDeps): Engine {
         });
         if (outcome === "halt" || outcome === "failed") return runById(run.id);
       }
-      if (runById(run.id).state !== "stopped")
-        store.transaction(() => {
-          const current = store.getRun(run.id);
-          const notes = finishWaitingNotes(current?.notes);
-          store.updateRun(run.id, {
-            state: "done",
-            endedAt: now().toISOString(),
-            ...(notes ? { notes } : {}),
-          });
-        });
+      if (runById(run.id).state !== "stopped") completeRun(run.id, manifest);
       return runById(run.id);
     } catch (error) {
       return blockError(run.id, error);
@@ -411,6 +412,7 @@ export function createEngine(input: EngineDeps): Engine {
       state: "queued",
       project: options.project,
       inputs,
+      ...(options.outsideInputs?.length ? { outsideInputs: [...options.outsideInputs] } : {}),
       params: Object.fromEntries(entries),
       ...(options.trigger ? { trigger: options.trigger } : {}),
       requirements: structuredClone(manifest.requirements),

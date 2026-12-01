@@ -7,15 +7,9 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function formatResultValue(entry: unknown): string | undefined {
-  if (typeof entry === "string") return entry;
-  if (typeof entry === "number" || typeof entry === "boolean") return String(entry);
   if (!isRecord(entry) || typeof entry.type !== "string") return undefined;
-  if (entry.type === "secret_ref") return undefined;
-  const value = entry.value;
-  if (typeof value === "string") return value;
-  if (typeof value === "number" || typeof value === "boolean") return String(value);
-  if (Array.isArray(value) && value.every((item) => typeof item === "string")) return value.join(", ");
-  return undefined;
+  if (entry.type !== "text" && entry.type !== "choice") return undefined;
+  return typeof entry.value === "string" ? entry.value : undefined;
 }
 
 /** Extracts plain searchable text from a stored chat message, or null when not searchable. */
@@ -30,8 +24,13 @@ export function searchTextOf(message: Pick<MessageRow, "kind" | "text" | "result
     if (lines.length === 0) return null;
     const filled = lines.map((line) =>
       line.replace(/\{([^{}]+)\}/g, (match, key: string) => {
-        if (!Object.hasOwn(values, key)) return match;
-        return formatResultValue(values[key]) ?? match;
+        const lookup = Object.hasOwn(values, key)
+          ? key
+          : key.startsWith("outputs.") && Object.hasOwn(values, key.slice(8))
+            ? key.slice(8)
+            : undefined;
+        if (lookup === undefined) return match;
+        return formatResultValue(values[lookup]) ?? match;
       }),
     );
     return filled.join("\n").slice(0, MAX_SEARCH_TEXT);

@@ -602,7 +602,7 @@ test("TC-SRCH-09 search_text is kept in step with messages", async () => {
     expect(rows[0]?.search_text).toBe("a".repeat(16_000));
     expect(rows[0]?.search_text?.length).toBe(16_000);
     expect(rows[1]?.search_text).toBe("Your invoice was found");
-    expect(rows[2]?.search_text).toBe("Logged 2h for Example Corp.");
+    expect(rows[2]?.search_text).toBe("Logged {duration} for Example Corp.");
     expect(rows[3]?.search_text).toBeNull();
     expect(rows[4]?.search_text).toBeNull();
     expect(rows[5]?.search_text).toBeNull();

@@ -6,10 +6,11 @@ import {
   RunSummary,
   type SkipReason,
 } from "@flowdriven/contracts";
-import type { LeafStep, Value } from "@flowdriven/sdk";
+import type { FlowManifest, LeafStep, Value } from "@flowdriven/sdk";
 import type { RunView } from "../engine.ts";
 import { limits } from "../exec/limits.ts";
 import { reportLines, sumUsage } from "../report.ts";
+import { pickAnswerLines } from "../results/answer.ts";
 import type { AuditEntry, RunRow, StepRow, Store } from "../storage.ts";
 import { triggerWords } from "../triggers/rules.ts";
 import { toApproval } from "./map-approval.ts";
@@ -173,6 +174,23 @@ export function toRunSummary(
     trigger,
   });
 }
+export function runAnswerOf(run: RunRow, manifest: FlowManifest): RunDetail["answer"] {
+  if (
+    run.result?.kind !== "chat" ||
+    run.result.messageId === undefined ||
+    manifest.format !== "flowdriven-flow/1.2"
+  ) {
+    return undefined;
+  }
+  const lines = pickAnswerLines(manifest.result, run.language ?? "en");
+  if (lines.length === 0) return undefined;
+  return {
+    lines,
+    ...(run.result.chatId !== undefined ? { chatId: run.result.chatId } : {}),
+    messageId: run.result.messageId,
+  };
+}
+
 export function toRunDetail(
   view: RunView,
   harnessIdOf: (workerName: string) => string,
@@ -183,6 +201,7 @@ export function toRunDetail(
 ): RunDetail {
   const { run, manifest } = view;
   const lines = reportLines(view);
+  const answer = runAnswerOf(run, manifest);
   function leaf(step: LeafStep, row: StepRow | undefined): LeafStepRun {
     const attempt = row?.attempts.at(-1);
     let picks: { key: string; label: string }[] | undefined;
@@ -361,9 +380,13 @@ export function toRunDetail(
       runId: run.id,
       lines,
       decisionLines: run.decisionLines ?? [],
-      result: { kind: run.result?.kind ?? "report" },
+      result: {
+        kind: run.result?.kind ?? "report",
+        ...(answer ? { answer: answer.lines } : {}),
+      },
     },
     decisionLines: run.decisionLines ?? [],
+    ...(answer ? { answer } : {}),
     costLine:
       usageRows.length > 0 && billedRows.length === 0
         ? { kind: "plan" }

@@ -1052,6 +1052,7 @@ The register of decision 15 and `test-plan.md` section 1: an existing test whose
 
 | Existing file | What it pins today | The approved change | Task |
 |---|---|---|---|
+| `packages/runner/src/sqlite-store-v7.test.ts` (TC-SRCH-09) | Replaces `duration` placeholder `{duration}` in `result` message `search_text` | Replace `text` and `choice` placeholders only and leave `{duration}` intact, retaining all other `search_text` and title checks (TC-RES-04, B-11.T1 Chair decision) | B-11.T1 |
 | `apps/desktop/src/screens/chat/MessageChips.test.tsx` (B-17.T11) | Queries a single `"Not now"` button on an open `ask_run` message while `ask_run` uses the placeholder card | Scopes the `act` chip click to the `"Not now"` button outside `<article>` now that `PlanCard` draws `ask_run`'s own buttons, retaining the exact `chats.act` assertion (TC-j20-56, FS-j20.P3) | B-17.T3 |
 | `packages/runner/src/assistant/turn.test.ts` (TC-AST-12) | Waits one second for the two parallel calls with a five-second test limit | Allow ten seconds for admission and thirty seconds overall under load, retaining the same concurrency and ordering assertions (TC-AST-12) | B-09.T4 |
 | `packages/runner/src/assistant/turn.test.ts` (TC-INP-19, TC-j27-19, TC-j27-30) | Asserts `listRuns()` is empty after completing single-flow inputs before chat starts are built | Assert one run starts with the typed and filled inputs (`duration`, `did`, `question.runId`, `starts` key `answer:<questionId>`) (`FS-j27.S4`, `FS-j27.P1`, `FS-j27.P2`) | B-10.T2 |

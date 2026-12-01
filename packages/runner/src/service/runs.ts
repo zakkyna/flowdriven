@@ -2,7 +2,7 @@ import { type OperationInput, RunnerError } from "@flowdriven/contracts";
 import type { Engine } from "../engine.ts";
 import { reportLines } from "../report.ts";
 import type { RunRow, Store } from "../storage.ts";
-import { currentStep, runLinkage, runTrigger, toRunDetail, toRunSummary } from "./map-run.ts";
+import { currentStep, runAnswerOf, runLinkage, runTrigger, toRunDetail, toRunSummary } from "./map-run.ts";
 
 export function createRunHandlers(store: Store, engine: Engine, harnessIdOf: (name: string) => string) {
   const flowNameOf = (id: string) => {
@@ -91,11 +91,16 @@ export function createRunHandlers(store: Store, engine: Engine, harnessIdOf: (na
     },
     report: ({ runId }: OperationInput<"runs.report">) => {
       const row = run(runId);
+      const view = engine.getRun(runId);
+      const answer = runAnswerOf(row, view.manifest);
       return {
         runId,
-        lines: reportLines(engine.getRun(runId)),
+        lines: reportLines(view),
         decisionLines: row.decisionLines ?? [],
-        result: { kind: row.result?.kind ?? ("report" as const) },
+        result: {
+          kind: row.result?.kind ?? ("report" as const),
+          ...(answer ? { answer: answer.lines } : {}),
+        },
       };
     },
   };

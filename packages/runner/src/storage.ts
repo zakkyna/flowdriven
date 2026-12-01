@@ -98,6 +98,7 @@ export type RunRow = {
   state: RunState;
   project: string;
   inputs: Record<string, Value>;
+  outsideInputs?: string[];
   params: Record<string, Value>;
   trigger?: { kind: string; payload?: Value; index?: number };
   requirements: Requirement[];

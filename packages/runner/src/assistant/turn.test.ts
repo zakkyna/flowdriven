@@ -9,7 +9,14 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { type ChatView, type Notice, operations, type RunSummary } from "@flowdriven/contracts";
+import {
+  type ChatView,
+  type Notice,
+  operations,
+  type RunDetail,
+  type RunReport,
+  type RunSummary,
+} from "@flowdriven/contracts";
 import { afterEach, expect, test, vi } from "vitest";
 import { AGENT_CATALOG } from "../agents/catalog.ts";
 import { digestCall } from "../connectors/grants.ts";
@@ -3943,6 +3950,77 @@ test("TC-AST-03 and TC-j20-17 a clear request starts one flow in the chat", asyn
     );
     expect(brain.calls).toHaveLength(1);
     expect(brain.calls[0]?.tools).toEqual([]);
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-j20-17 report flow started from chat posts chat.reportInActivity when done", async () => {
+  const brain = createFakeBrain([
+    {
+      answer: {
+        intent: "run",
+        flowIds: ["example.weekly-supplier-report"],
+        values: {},
+        reply: "Starting.",
+        language: "en",
+      },
+    },
+  ]);
+  const harness = scriptedHarness({
+    steps: {
+      collect: { text: "ok", outputs: {} },
+    },
+  });
+  const h = await createServiceHarness(dirname(tempPath()), { brain, harness });
+  try {
+    seedReadyChatAgent(h);
+    const { manifest, hash } = flowWithRules(h.store, [], {
+      id: "example.weekly-supplier-report",
+      name: "Weekly supplier report",
+      steps: [
+        {
+          id: "collect",
+          do: "worker",
+          instructions: "Collect",
+          checks: [{ type: "contains", pattern: "ok" }],
+        },
+      ],
+      result: { kind: "report" },
+    });
+    h.store.confirmFlow({
+      confirmation: {
+        flowId: manifest.id,
+        hash,
+        at: h.clock.now().toISOString(),
+        by: "confirm_dialog",
+        onItsOwn: [],
+        pins: { skills: {}, folders: {} },
+      },
+      rules: [],
+    });
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await sendAndWait(h, chatId, "run weekly supplier report");
+    await vi.waitFor(() => expect(h.store.listRuns()[0]?.state).toBe("done"));
+    const runId = h.store.listRuns()[0]?.id;
+    if (!runId) throw new Error("Missing run id");
+    const view = (await h.call("chats.get", { chatId })) as ChatView;
+    expect(view.messages).toContainEqual(
+      expect.objectContaining({ line: { key: "chat.starting", params: { flow: "Weekly supplier report" } } }),
+    );
+    expect(view.messages).toContainEqual(
+      expect.objectContaining({
+        role: "flowdriven",
+        kind: "line",
+        line: { key: "chat.reportInActivity" },
+      }),
+    );
+    const report = (await h.call("runs.report", { runId })) as RunReport;
+    expect(report.lines.length).toBeGreaterThanOrEqual(1);
+    expect(report.lines.length).toBeLessThanOrEqual(3);
+    expect(report.result).toEqual({ kind: "report" });
+    const detail = (await h.call("runs.status", { runId })) as RunDetail;
+    expect(detail.answer).toBeUndefined();
   } finally {
     await h.close();
   }

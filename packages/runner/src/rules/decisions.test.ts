@@ -2,6 +2,7 @@ import { parseManifest } from "@flowdriven/sdk";
 import { afterEach, expect, test, vi } from "vitest";
 import { digestCall } from "../connectors/grants.ts";
 import { approvedCallsOf } from "../exec/held.ts";
+import { toRunDetail } from "../service/map-run.ts";
 import { openSqliteStore } from "../sqlite-store.ts";
 import type { Store } from "../storage.ts";
 import { approvedDecision } from "../test-helpers/builders.ts";
@@ -178,6 +179,136 @@ test("TC-j20-28 approval lets the exact held call run once and preserves outputs
       detail: expect.objectContaining({ decision: "approve", via: "window" }),
     }),
   );
+});
+
+test("TC-j20-28 approval posts the chat result answer lines and exposes RunDetail.answer", async () => {
+  const answerLines = [
+    "Logged {date}, {start}-{end} ({duration}): {project} ({customer}), {activity}.",
+    '"{what_you_did}" Entry {outputs.entry_id}.',
+    "Note: {note}",
+  ];
+  const parsed = parseManifest({
+    format: "flowdriven-flow/1.2",
+    id: "local.timesheet-answer",
+    name: "Timesheet",
+    kind: "build",
+    inputs: [
+      { id: "duration", type: "duration", label: "Duration" },
+      { id: "what_you_did", type: "text", label: "Work" },
+      { id: "date", type: "date", label: "Date" },
+      { id: "start", type: "time", label: "Start" },
+      { id: "end", type: "time", label: "End" },
+      { id: "project", type: "text", label: "Project" },
+      { id: "customer", type: "text", label: "Customer" },
+      { id: "activity", type: "text", label: "Activity" },
+      { id: "note", type: "text", label: "Note" },
+    ],
+    steps: [
+      {
+        id: "log",
+        do: "worker",
+        instructions: "Log",
+        outputs: [
+          { id: "entry", type: "json" },
+          { id: "entry_id", type: "text" },
+          { id: "message", type: "text" },
+        ],
+        checks: [{ type: "contains", pattern: "ok", of: "message" }],
+      },
+    ],
+    result: { kind: "chat", answer: answerLines },
+  });
+  if (!parsed.ok) throw new Error(JSON.stringify(parsed.issues));
+  const input = { duration_h: 2 };
+  const tool = "log_entry";
+  const digest = digestCall(tool, input);
+  let ran = 0;
+  const c = await setup(parsed.manifest, {
+    steps: {
+      log: (req) => {
+        if (!req.approvedCalls)
+          return { hold: { requirementId: "timesheet", tool, input, digest, effect: "change" } };
+        ran++;
+        return { text: "ok", outputs: { entry: { entry_id: 4812 }, entry_id: "4812", message: "ok" } };
+      },
+    },
+  });
+  stores.push(c.store);
+  const at = c.clock.now().toISOString();
+  c.store.putChat({
+    id: "chat-timesheet",
+    title: "Timesheet",
+    titleSource: "flowdriven",
+    createdAt: at,
+    updatedAt: at,
+    from: "flowdriven",
+    language: "en",
+    languageSource: "app",
+    agent: "claude-code",
+    model: "default",
+    agentSource: "main_default",
+  });
+  const inputs = {
+    duration: 120,
+    what_you_did: "Release build for Project Example.",
+    date: "2026-11-19",
+    start: "13:00",
+    end: "15:00",
+    project: "Project Example",
+    customer: "Example Corp",
+    activity: "Feature work",
+  };
+  const started = c.engine.beginStart(parsed.manifest.id, {
+    project: ".",
+    inputs,
+    language: "en",
+    start: { source: "chat", chatId: "chat-timesheet" },
+  });
+  const run = await started.settled;
+  const decision = c.store.listApprovals({ runId: run.id, state: "pending" }).at(0);
+  if (!decision) throw new Error("missing decision");
+  const settled = await c.engine.beginDecide(decision.id, "approve").settled;
+  expect(c.store.getApproval(decision.id)?.state).toBe("approved");
+  expect(ran).toBe(1);
+  expect(settled.state).toBe("done");
+  expect(settled.decisionLines).toContainEqual({
+    key: "report.youApproved",
+    params: { title: decision.summary },
+  });
+  const resultMsg = c.store.listMessages("chat-timesheet").find((message) => message.kind === "result");
+  expect(resultMsg).toMatchObject({
+    role: "flowdriven",
+    kind: "result",
+    language: "en",
+    outside: false,
+    result: {
+      runId: run.id,
+      lines: answerLines,
+      values: {
+        duration: { type: "duration", value: 120 },
+        what_you_did: { type: "text", value: "Release build for Project Example." },
+        date: { type: "date", value: "2026-11-19" },
+        start: { type: "time", value: "13:00" },
+        end: { type: "time", value: "15:00" },
+        project: { type: "text", value: "Project Example" },
+        customer: { type: "text", value: "Example Corp" },
+        activity: { type: "text", value: "Feature work" },
+        entry_id: { type: "text", value: "4812" },
+      },
+    },
+  });
+  expect(
+    Object.hasOwn(
+      (resultMsg?.result as { values?: Record<string, unknown> } | undefined)?.values ?? {},
+      "entry",
+    ),
+  ).toBe(false);
+  const detail = toRunDetail(c.engine.getRun(run.id), () => "claude-code");
+  expect(detail.answer).toEqual({
+    lines: answerLines,
+    chatId: "chat-timesheet",
+    messageId: resultMsg?.id,
+  });
 });
 
 test("TC-j24-44 signing in after approval preserves the unused grant", async () => {
