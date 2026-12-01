@@ -409,6 +409,19 @@ const chats: ChatView[] = [
       language: "en",
       waiting: false,
     },
+    starters: [
+      {
+        index: 0,
+        code: "run_chain",
+        label: {
+          key: "chat.runFlowThen",
+          params: { flow: "Build APK and upload it", next: "fill my timesheet" },
+        },
+      },
+      { index: 1, code: "run", label: { key: "chat.runFlow", params: { flow: "Weekly supplier report" } } },
+      { index: 2, code: "make_flow", label: { key: "common.makeNewFlow" } },
+      { index: 3, code: "status", label: { key: "chat.needsMe" } },
+    ],
     messages: [],
     more: false,
     turn: { state: "idle", queued: 0 },

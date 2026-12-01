@@ -205,6 +205,10 @@ export function createFixtureRunnerClient(
             ...(subject ? { subject } : {}),
           },
           messages: [],
+          starters: [
+            { index: 0, code: "make_flow", label: { key: "common.makeNewFlow" } },
+            { index: 1, code: "status", label: { key: "chat.needsMe" } },
+          ],
           more: false,
           turn: { state: "idle", queued: 0 },
           composerText: "",

@@ -53,6 +53,8 @@ test("TC-CON-38 lists the runner and notice keys without duplicates", () => {
     "chat.agentCannotRunFlow",
     "flows.empty",
     "chat.nothingWaiting",
+    "chat.runFlow",
+    "chat.runFlowThen",
   ])
     expect(LINE_KEYS).toContain(key);
   expect(LINE_KEYS).not.toContain("decision.askAgainAfterNo");

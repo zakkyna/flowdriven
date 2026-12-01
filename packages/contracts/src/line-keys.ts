@@ -46,6 +46,8 @@ export const LINE_KEYS = [
   "chat.improveWeekday",
   "common.makeNewFlow",
   "chat.needsMe",
+  "chat.runFlow",
+  "chat.runFlowThen",
   "chat.alwaysAllowed",
   "step.toolRanUnchecked",
   "hold.tooLarge",

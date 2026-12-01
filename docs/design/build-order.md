@@ -869,6 +869,8 @@ A case moves only when its code, its file or the screen it checks belongs to ano
 
 | Case | First stated step | Now | Reason |
 |---|---|---|---|
+| j20-05 (agent pill clause) | B-17.T2 | B-17.T6 | The agent picker is built in T6; T2 supplies a trailing slot. |
+| j27-28 (form clause) | B-17.T2 | B-17.T5 | The form is built in T5; T2 checks the send clause. |
 | SR5-03 (real skill acquisition clause) | B-08.T10 | B-15.T2 | T10 checks outside skill context and the stored turn through a seam; skill acquisition is built in B-15.T2. |
 | j01-01 (Welcome heading, cards and agents.list clauses), j01-02 (ready text and Start chatting clauses) | B-21.T1 | B-21.T2 | Welcome cards and ready screen are built in T2; T1 tests routing and calls. |
 | j01-31 (chat creation and failed-turn clauses) | B-07.T5 | B-07.T7, B-08.T5 | The chat operations are built later; T5 checks the existing operations and Set up. |

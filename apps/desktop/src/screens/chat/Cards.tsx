@@ -1,6 +1,112 @@
-import type { MessageView } from "@flowdriven/contracts";
+import type { CardView, MessageView } from "@flowdriven/contracts";
 import type { ReactElement } from "react";
+import { useLanguage } from "../../shell/language";
+import { SafeText } from "../../text/SafeText";
+import { AgentNeededCard } from "./AgentNeededCard";
+import styles from "./Chat.module.css";
+import { Lines } from "./Lines";
+import { StatusCard } from "./StatusCard";
+import { StopCard } from "./StopCard";
 
-export function Cards(_props: { message: MessageView }): ReactElement | null {
+function UnhandledCard({ card }: { card: CardView }): ReactElement | null {
+  const { t } = useLanguage();
+  if (card.type === "choose") {
+    return (
+      <div className={styles.card}>
+        <p>{t("chat.choose")}</p>
+        <ul>
+          {card.options.map((option) => (
+            <li key={option.value}>{option.label}</li>
+          ))}
+        </ul>
+      </div>
+    );
+  }
+  if (card.type === "turn_failed") {
+    return (
+      <div className={styles.card}>
+        <p>{t("status.failed")}</p>
+        {card.agentName && <p>{card.agentName}</p>}
+      </div>
+    );
+  }
+  if ("name" in card) {
+    return (
+      <div className={styles.card}>
+        <p>{card.name}</p>
+        {card.type === "repeat_offer" && <p>{card.afterName}</p>}
+      </div>
+    );
+  }
+  if ("draft" in card) {
+    return (
+      <div className={styles.card}>
+        <p>{card.draft.name}</p>
+      </div>
+    );
+  }
+  if (card.type === "decision") {
+    return (
+      <div className={styles.card}>
+        <p>{card.decision.summary}</p>
+      </div>
+    );
+  }
+  if (card.type === "plan") {
+    return (
+      <div className={styles.card}>
+        <ul>
+          {card.items.map((item) => (
+            <li key={item.flowId}>{item.name}</li>
+          ))}
+        </ul>
+      </div>
+    );
+  }
+  if (card.type === "runs") {
+    return (
+      <div className={styles.card}>
+        <ul>
+          {card.runs.map((run) => (
+            <li key={run.id}>{run.flowName}</li>
+          ))}
+        </ul>
+      </div>
+    );
+  }
   return null;
+}
+
+export function Cards({ message, chatId }: { message: MessageView; chatId: string }): ReactElement | null {
+  const card = message.card;
+  const header =
+    message.line || message.text ? (
+      <div>
+        {message.line && (
+          <Lines line={message.line} language={message.language ?? "en"} outside={message.outside} />
+        )}
+        {message.text && <SafeText text={message.text} outside={message.outside} links="text" />}
+      </div>
+    ) : null;
+
+  const body =
+    card?.type === "stop" ? (
+      <StopCard card={card} chatId={chatId} messageId={message.id} />
+    ) : card?.type === "status" ? (
+      <StatusCard card={card} />
+    ) : card?.type === "agent_needed" ? (
+      <AgentNeededCard card={card} />
+    ) : card ? (
+      <UnhandledCard card={card} />
+    ) : null;
+
+  if (!header && !body) return null;
+  if (!header) return body;
+  if (!body) return header;
+  return (
+    <div>
+      {header}
+      {body}
+    </div>
+  );
 }

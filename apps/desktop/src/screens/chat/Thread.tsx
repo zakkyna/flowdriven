@@ -11,7 +11,7 @@ export function Thread({ chat }: { chat: ChatView }): ReactElement {
     <div role="log" className={styles.thread}>
       {chat.messages.map((message) => {
         if (message.kind === "card" || message.kind === "result") {
-          return <Cards key={message.id} message={message} />;
+          return <Cards key={message.id} message={message} chatId={chat.chat.id} />;
         }
         const person = message.role === "person";
         return (
