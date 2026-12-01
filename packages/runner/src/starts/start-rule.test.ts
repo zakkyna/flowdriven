@@ -1,5 +1,5 @@
-import { readFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { mkdirSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type {
   ActivitySummary,
@@ -7,13 +7,166 @@ import type {
   StartOutcome as ContractStartOutcome,
   StartSource as ContractStartSource,
 } from "@flowdriven/contracts";
-import { afterEach, expect, expectTypeOf, test } from "vitest";
+import { afterEach, expect, expectTypeOf, test, vi } from "vitest";
+import { AGENT_CATALOG } from "../agents/catalog.ts";
+import { scriptedHarness } from "../scripted-harness.ts";
 import { flowWithRules, seedSampleFlow } from "../test-helpers/builders.ts";
+import { FAKE_CLAUDE_PATH, makeFakeHome, readFakeCalls } from "../test-helpers/fake-claude-script.ts";
 import { createServiceHarness } from "../test-helpers/service-harness.ts";
 import { cleanup, tempPath } from "../test-helpers/tmp.ts";
 import { decideStart, type StartOutcome, type StartSource } from "./start-rule.ts";
 
 afterEach(() => cleanup());
+
+function maskClaudeRunArgs(args: string[]): string[] {
+  const out = [...args];
+  for (const flag of ["--model", "--session-id", "--settings"]) {
+    const idx = out.indexOf(flag);
+    if (idx !== -1 && idx + 1 < out.length) out[idx + 1] = `<${flag}>`;
+  }
+  return out;
+}
+
+test("TC-SR4-09 chat and scheduled runs use their recorded models", { timeout: 30_000 }, async () => {
+  const home = makeFakeHome({
+    plays: [
+      {
+        when: "hello",
+        actions: [
+          {
+            do: "result",
+            structured: { intent: "answer", reply: "Hi.", language: "en" },
+          },
+        ],
+      },
+      { when: "", actions: [{ do: "result", result: "done" }] },
+    ],
+  });
+  const bin = join(home, "bin");
+  mkdirSync(bin);
+  symlinkSync(FAKE_CLAUDE_PATH, join(bin, "claude"));
+  const claudePath = join(bin, "claude");
+  const h = await createServiceHarness(dirname(tempPath()), {
+    mode: "live",
+    claudePath,
+    env: { HOME: home, PATH: `${bin}:${process.env.PATH}` },
+    agents: { extraDirs: [], claudePath },
+  });
+  try {
+    const models = AGENT_CATALOG.find((entry) => entry.id === "claude-code")?.models["2.1.318"];
+    if (!models) throw new Error("Missing claude-code catalog models");
+    h.store.putSetting("agentPermission", "on");
+    h.store.putSetting("mainAgent", { agent: "claude-code", model: "claude-sonnet-5-5" });
+    h.store.putHarnessState({
+      id: "claude-code",
+      state: "ready",
+      version: "2.1.318",
+      stateAt: h.clock.now().toISOString(),
+      billing: "plan",
+      models: { list: models, at: h.clock.now().toISOString(), source: "catalog" },
+    });
+    const { manifest, hash } = flowWithRules(h.store, [], {
+      id: "example.model-test",
+      name: "Model test",
+      steps: [{ id: "work", do: "worker", instructions: "Work.", checks: [] }],
+    });
+    h.store.confirmFlow({
+      confirmation: {
+        flowId: manifest.id,
+        hash,
+        at: h.clock.now().toISOString(),
+        by: "confirm_dialog",
+        onItsOwn: [],
+        pins: { skills: {}, folders: {} },
+      },
+      rules: [],
+    });
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await h.call("chats.setAgent", { chatId, agent: "claude-code", model: "claude-opus-5-5" });
+    const fromChat = h.service.starts.request(manifest.id, "chat", { chatId });
+    const scheduled = h.service.starts.request(manifest.id, "schedule", {});
+    if (fromChat.outcome !== "started" || scheduled.outcome !== "started")
+      throw new Error("Runs did not start");
+    expect(h.store.getRun(fromChat.runId)?.agent).toEqual({
+      agent: "claude-code",
+      model: "claude-opus-5-5",
+      choice: "chat",
+    });
+    expect(h.store.getRun(scheduled.runId)?.agent).toEqual({
+      agent: "claude-code",
+      model: "claude-sonnet-5-5",
+      choice: "main",
+    });
+    await vi.waitFor(() => {
+      expect(h.store.getRun(fromChat.runId)?.state).toBe("done");
+      expect(h.store.getRun(scheduled.runId)?.state).toBe("done");
+    });
+    const runCalls = readFakeCalls(home).filter((c) => c.kind === "call" && c.args.includes("-p"));
+    expect(runCalls).toHaveLength(2);
+    const [chatRunCall, schedRunCall] = runCalls;
+    if (chatRunCall?.kind !== "call" || schedRunCall?.kind !== "call") throw new Error("Missing calls");
+    expect(chatRunCall.args[chatRunCall.args.indexOf("--model") + 1]).toBe("claude-opus-5-5");
+    expect(schedRunCall.args[schedRunCall.args.indexOf("--model") + 1]).toBe("claude-sonnet-5-5");
+    expect(maskClaudeRunArgs(chatRunCall.args)).toEqual(maskClaudeRunArgs(schedRunCall.args));
+
+    await h.call("chats.send", { chatId, text: "hello" });
+    await vi.waitFor(() =>
+      expect(h.store.listMessages(chatId).some((m) => m.kind === "reply" && m.text === "Hi.")).toBe(true),
+    );
+    const allCalls = readFakeCalls(home).filter((c) => c.kind === "call" && c.args.includes("-p"));
+    const turnCall = allCalls.at(-1);
+    if (turnCall?.kind !== "call") throw new Error("Missing chat turn call");
+    expect(turnCall.args[turnCall.args.indexOf("--model") + 1]).toBe("claude-opus-5-5");
+    expect(turnCall.args).toContain("--restricted");
+    expect(turnCall.args[turnCall.args.indexOf("--tools") + 1]).toBe("");
+  } finally {
+    await h.close();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test.each(["live", "demo"] as const)(
+  "TC-j31-08 an unavailable agent never reaches the Claude adapter in %s mode",
+  async (mode) => {
+    const scripted = scriptedHarness({ steps: { work: { text: "done" } } });
+    const h = await createServiceHarness(dirname(tempPath()), {
+      mode,
+      harness: { ...scripted, id: "claude-code" },
+    });
+    try {
+      h.store.putSetting("agentPermission", "on");
+      const { manifest, hash } = flowWithRules(h.store, [], {
+        id: "example.agent-test",
+        name: "Agent test",
+        steps: [{ id: "work", do: "worker", instructions: "Work.", checks: [] }],
+      });
+      h.store.confirmFlow({
+        confirmation: {
+          flowId: manifest.id,
+          hash,
+          at: h.clock.now().toISOString(),
+          by: "confirm_dialog",
+          onItsOwn: [],
+          pins: { skills: {}, folders: {} },
+        },
+        rules: [],
+      });
+      const started = h.service.starts.request(manifest.id, "chat", {
+        agent: { agent: "codex", model: "gpt-6.1-sol", choice: "chat" },
+      });
+      if (started.outcome !== "started") throw new Error("Run did not start");
+      await vi.waitFor(() =>
+        expect(h.store.getRun(started.runId)).toMatchObject({
+          state: "blocked",
+          cause: { code: "agent_not_set_up" },
+        }),
+      );
+      expect(scripted.calls).toHaveLength(0);
+    } finally {
+      await h.close();
+    }
+  },
+);
 
 test("start-rule types match the contracts StartSource and StartOutcome", () => {
   expectTypeOf<StartSource>().toEqualTypeOf<ContractStartSource>();

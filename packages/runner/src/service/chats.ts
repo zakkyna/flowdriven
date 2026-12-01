@@ -15,7 +15,9 @@ import { AGENT_CATALOG, type CatalogEntry } from "../agents/catalog.ts";
 import type { createAgentRegistry } from "../agents/registry.ts";
 import {
   agentNeededCardMessage,
+  runsCardMessage,
   type StatusSnapshot,
+  startingLineMessage,
   statusMessage,
   turnFailedCardMessage,
 } from "../assistant/cards.ts";
@@ -40,6 +42,7 @@ import type { ParseInputDecl, TypedValue } from "../inputs/types.ts";
 import type { ChatRow, MessageRow, Store, StoredAgentRow } from "../storage.ts";
 import { toDecision } from "./map-decision.ts";
 import { toFlowDetail } from "./map-flow.ts";
+import { toRunSummary } from "./map-run.ts";
 import { appLanguage, readSettings } from "./settings.ts";
 
 type ChatHandlerDeps = {
@@ -53,6 +56,7 @@ type ChatHandlerDeps = {
   newId: (prefix: string) => string;
   markChanged?: (topic: RunnerTopic) => void;
   startRequest?: TurnStartRequest;
+  confirmFlow: ReturnType<typeof import("./flows.ts").createFlowHandlers>["confirm"];
 };
 
 function compareVersions(a: string, b: string): number {
@@ -101,6 +105,7 @@ export function createChatHandlers({
   newId,
   markChanged,
   startRequest,
+  confirmFlow,
 }: ChatHandlerDeps) {
   const turns = createTurns({ brain, now, every, startRequest });
   const starters = () => [
@@ -322,6 +327,35 @@ export function createChatHandlers({
           ...(agentName !== undefined ? { agentName } : {}),
         });
         if (parsed.success) card = parsed.data;
+      } else if (row.card.type === "runs" && "runs" in row.card && Array.isArray(row.card.runs)) {
+        const refreshed = row.card.runs.map((item) => {
+          const live =
+            item && typeof item === "object" && "id" in item && typeof item.id === "string"
+              ? store.getRun(item.id)
+              : undefined;
+          if (!live) return item;
+          const fallbackName =
+            item && typeof item === "object" && "flowName" in item && typeof item.flowName === "string"
+              ? item.flowName
+              : live.flowId;
+          const head = store.getFlowHead(live.flowId);
+          return toRunSummary(
+            live,
+            live.flowName ?? fallbackName,
+            undefined,
+            undefined,
+            undefined,
+            head?.headHash,
+          );
+        });
+        const parsed = CardView.safeParse({ ...row.card, runs: refreshed });
+        if (parsed.success) card = parsed.data;
+      } else if (row.card.type === "choose") {
+        const { pendingValues: _pendingValues, ...visible } = row.card as typeof row.card & {
+          pendingValues?: unknown;
+        };
+        const parsed = CardView.safeParse(visible);
+        if (parsed.success) card = parsed.data;
       } else {
         const head =
           row.card.type === "confirm" && "flowId" in row.card && typeof row.card.flowId === "string"
@@ -342,6 +376,7 @@ export function createChatHandlers({
       outside,
       ...(row.text === undefined ? {} : { text: row.text }),
       ...(row.line === undefined ? {} : { line: row.line }),
+      ...(row.values === undefined ? {} : { values: row.values }),
       ...(row.result === undefined ? {} : { result: row.result }),
       ...(card === undefined ? {} : { card }),
       ...(row.chips === undefined ? {} : { chips: row.chips }),
@@ -399,12 +434,62 @@ export function createChatHandlers({
     };
   };
 
+  const postStart = (
+    chat: ChatRow,
+    outcome: ReturnType<NonNullable<TurnStartRequest>>,
+    values: Record<string, TypedValue>,
+    outsideInputs: string[],
+    language = chat.language,
+  ) => {
+    if (outcome.outcome !== "started") return;
+    const run = store.getRun(outcome.runId);
+    if (!run) return;
+    const flow = store.getFlow(run.flowId, run.flowHash) ?? store.getFlow(run.flowId);
+    const manifest = flow?.manifest as { name?: string; inputs?: ParseInputDecl[] } | undefined;
+    const name = run.flowName ?? manifest?.name ?? run.flowId;
+    let seq = store.listMessages(chat.id).at(-1)?.seq ?? 0;
+    const at = now().toISOString();
+    const messageValues = (manifest?.inputs ?? [])
+      .flatMap((decl) => {
+        if (decl.type === "secret_ref") return [];
+        const value = values[decl.id];
+        return value && value.type !== "secret_ref" ? [{ inputId: decl.id, label: decl.label, value }] : [];
+      })
+      .slice(0, 50);
+    store.putMessage({
+      id: newId("msg"),
+      chatId: chat.id,
+      seq: ++seq,
+      at,
+      ...startingLineMessage({
+        flowName: name,
+        values: messageValues,
+        outside: outsideInputs.length > 0,
+        language,
+      }),
+    });
+    store.putMessage({
+      id: newId("msg"),
+      chatId: chat.id,
+      seq: ++seq,
+      at,
+      ...(runsCardMessage({
+        mode: "single",
+        runs: [toRunSummary(run, name)],
+        notStarted: [],
+        language,
+      }) as Pick<MessageRow, "role" | "kind" | "outside" | "language" | "card">),
+    });
+  };
+
   const inputTurn = (
     chatId: string,
     messageId: string,
     intent: Extract<ParsedIntent, { intent: "run" | "run_chain" | "run_together" | "fill_inputs" }>,
     language: string,
     outside: boolean,
+    directStart = false,
+    starts?: ReturnType<NonNullable<TurnStartRequest>>[],
   ) => {
     const open = store.listQuestions().find((q) => q.chatId === chatId && q.state === "open");
     if (intent.intent === "fill_inputs" && intent.cancel && open) {
@@ -463,6 +548,24 @@ export function createChatHandlers({
         ...(intent.intent === "fill_inputs" && intent.useLast ? { last: remembered } : {}),
         ctx: { now: now(), zone: Intl.DateTimeFormat().resolvedOptions().timeZone },
       });
+      if (
+        intent.intent === "run" &&
+        directStart &&
+        startRequest &&
+        (flowState(store, flow.id) !== "confirmed" || (!result.missing.length && !result.invalid.length))
+      ) {
+        const chat = store.getChat(chatId);
+        if (!chat) continue;
+        const outcome = startRequest(flow.id, "chat", {
+          chatId,
+          messageId,
+          inputs: result.values,
+          agent: { agent: chat.agent, model: chat.model, choice: "chat" },
+        });
+        starts?.push(outcome);
+        postStart(chat, outcome, result.values, [], language);
+        continue;
+      }
       if (intent.intent === "fill_inputs" && intent.useLast) {
         for (const row of remembered) {
           const value = result.values[row.inputId];
@@ -511,7 +614,16 @@ export function createChatHandlers({
           flowHash: flow.hash,
           given,
           missing: [...result.missing, ...result.invalid.map((x) => x.inputId)],
-          pendingStart: question?.pendingStart ?? { startId: newId("start"), source: "chat", request: {} },
+          pendingStart: question?.pendingStart ?? {
+            startId: newId("start"),
+            source: "chat",
+            request:
+              intent.intent === "run_chain"
+                ? { mode: "chain" }
+                : intent.intent === "run_together"
+                  ? { mode: "together" }
+                  : {},
+          },
         });
         const seq = (store.listMessages(chatId).at(-1)?.seq ?? 0) + 1;
         store.putMessage({
@@ -539,65 +651,114 @@ export function createChatHandlers({
               }),
         });
       } else {
-        if (question) {
+        const isMultiFlow =
+          question?.pendingStart.request.mode === "chain" ||
+          question?.pendingStart.request.mode === "together";
+        const at = now().toISOString();
+        const outsideInputs = Object.entries(result.values)
+          .filter(
+            ([id, value]) =>
+              value.type !== "secret_ref" &&
+              Object.hasOwn(given, id) &&
+              isValueOutside(value, {
+                hasOutsideContext: outside,
+                personMessage: store.getMessage(messageId)?.outside ? "" : store.getMessage(messageId)?.text,
+                decl: inputs.find((input) => input.id === id),
+              }),
+          )
+          .map(([id]) => id);
+        if (question && isMultiFlow) {
           store.putQuestion({
             ...question,
             given,
             missing: [],
             state: "answered",
-            updatedAt: now().toISOString(),
-            answeredAt: now().toISOString(),
+            updatedAt: at,
+            answeredAt: at,
           });
           const old = store.getMessage(question.messageId);
           if (old?.card) store.putMessage({ ...old, card: { ...old.card, state: "answered" } });
-        }
-        if (intent.intent === "run") {
-          const values = inputs.flatMap((decl) => {
-            const value = result.values[decl.id];
-            if (!value || value.type === "secret_ref") return [];
-            return [
-              {
-                label: decl.label,
-                text:
-                  value.type === "choice"
-                    ? (normalizeDecl(decl).choices?.find((choice) => choice.key === value.value)?.label ??
-                      String(value.value))
-                    : Array.isArray(value.value)
-                      ? value.value.join(", ")
-                      : String(value.value),
+        } else if (intent.intent === "fill_inputs" && question && !outside && startRequest) {
+          const chat = store.getChat(chatId);
+          let runId: string | undefined;
+          if (chat) {
+            const outcome = startRequest(flow.id, "chat", {
+              chatId,
+              messageId,
+              questionId: question.id,
+              inputs: result.values,
+              agent: { agent: chat.agent, model: chat.model, choice: "chat" },
+            });
+            starts?.push(outcome);
+            if (outcome.outcome === "started") {
+              runId = outcome.runId;
+              postStart(chat, outcome, result.values, [], language);
+            }
+          }
+          store.putQuestion({
+            ...question,
+            given,
+            missing: [],
+            state: "answered",
+            updatedAt: at,
+            answeredAt: at,
+            ...(runId ? { runId } : {}),
+          });
+          const old = store.getMessage(question.messageId);
+          if (old?.card) store.putMessage({ ...old, card: { ...old.card, state: "answered" } });
+        } else {
+          if (question) {
+            store.putQuestion({
+              ...question,
+              given,
+              missing: [],
+              state: "answered",
+              updatedAt: at,
+              answeredAt: at,
+            });
+            const old = store.getMessage(question.messageId);
+            if (old?.card) store.putMessage({ ...old, card: { ...old.card, state: "answered" } });
+          }
+          if (intent.intent === "run" || (intent.intent === "fill_inputs" && question && outside)) {
+            const values = inputs.flatMap((decl) => {
+              if (decl.type === "secret_ref") return [];
+              const value = result.values[decl.id];
+              if (!value || value.type === "secret_ref") return [];
+              return [
+                {
+                  label: decl.label,
+                  text:
+                    value.type === "choice"
+                      ? (normalizeDecl(decl).choices?.find((choice) => choice.key === value.value)?.label ??
+                        String(value.value))
+                      : Array.isArray(value.value)
+                        ? value.value.join(", ")
+                        : String(value.value),
+                },
+              ];
+            });
+            posted.push({
+              role: "flowdriven",
+              kind: "card",
+              outside,
+              language,
+              card: {
+                type: "ask_run",
+                state: "open",
+                flowId: flow.id,
+                name: manifest.name,
+                values,
+                typedValues: Object.fromEntries(
+                  Object.entries(result.values).filter(
+                    ([id, value]) =>
+                      value.type !== "secret_ref" &&
+                      inputs.find((decl) => decl.id === id)?.type !== "secret_ref",
+                  ),
+                ),
+                outsideInputs,
               },
-            ];
-          });
-          posted.push({
-            role: "flowdriven",
-            kind: "card",
-            outside,
-            language,
-            card: {
-              type: "ask_run",
-              state: "open",
-              flowId: flow.id,
-              name: manifest.name,
-              values,
-              typedValues: Object.fromEntries(
-                Object.entries(result.values).filter(([, value]) => value.type !== "secret_ref"),
-              ),
-              outsideInputs: Object.entries(result.values)
-                .filter(
-                  ([id, value]) =>
-                    value.type !== "secret_ref" &&
-                    Object.hasOwn(given, id) &&
-                    isValueOutside(value, {
-                      hasOutsideContext: outside,
-                      personMessage: store.getMessage(messageId)?.outside
-                        ? ""
-                        : store.getMessage(messageId)?.text,
-                      decl: inputs.find((input) => input.id === id),
-                    }),
-                )
-                .map(([id]) => id),
-            },
-          });
+            });
+          }
         }
       }
     }
@@ -812,6 +973,7 @@ export function createChatHandlers({
                 outcome.inputIntent,
                 outcome.language ?? current.language,
                 Boolean((message.turn as { outsideInContext?: boolean } | undefined)?.outsideInContext),
+                outcome.directStart,
               )
             : [];
           let seq = store.listMessages(chatId).at(-1)?.seq ?? 0;
@@ -1138,7 +1300,12 @@ export function createChatHandlers({
         (input.action !== "retry_turn" || cardMsg.card?.type !== "turn_failed") &&
         (input.action !== "use_form" || cardMsg.card?.type !== "inputs_ask") &&
         (input.action !== "use_last_answers" || cardMsg.card?.type !== "inputs_ask") &&
-        (input.action !== "not_now" || cardMsg.card?.type !== "ask_run") &&
+        (input.action !== "not_now" ||
+          (cardMsg.card?.type !== "ask_run" && cardMsg.card?.type !== "run_offer")) &&
+        (input.action !== "run" || cardMsg.card?.type !== "ask_run") &&
+        (input.action !== "run_now" || cardMsg.card?.type !== "run_offer") &&
+        (input.action !== "confirm_flow" || cardMsg.card?.type !== "confirm") &&
+        (input.action !== "choose" || cardMsg.card?.type !== "choose") &&
         (input.action !== "submit_form" || cardMsg.card?.type !== "form") &&
         (input.action !== "cancel_question" ||
           (cardMsg.card?.type !== "form" && cardMsg.card?.type !== "inputs_ask"))
@@ -1152,6 +1319,116 @@ export function createChatHandlers({
         const reason =
           state === "replaced" ? "card_replaced" : state === "stale" ? "card_stale" : "card_answered";
         throw new RunnerError("conflict", "Card already answered.", { reason });
+      }
+      if (
+        (input.action === "run" ||
+          input.action === "run_now" ||
+          input.action === "confirm_flow" ||
+          input.action === "choose") &&
+        cardMsg.card &&
+        startRequest
+      ) {
+        const action = ChatAct.parse({
+          action: input.action,
+          ...(input.values === undefined ? {} : { values: input.values }),
+        });
+        const raw = cardMsg.card as typeof cardMsg.card & {
+          flowId?: string;
+          hash?: string;
+          then?: string;
+          purpose?: string;
+          options?: { value: string; label: string }[];
+          typedValues?: Record<string, TypedValue>;
+          outsideInputs?: string[];
+          pendingValues?: Record<string, string>;
+        };
+        if (action.action === "choose") {
+          if (
+            raw.purpose !== "flow" ||
+            !raw.options?.some((option) => option.value === action.values.option)
+          ) {
+            throw new RunnerError("invalid_input", "Unknown option.", { reason: "unknown_action" });
+          }
+        }
+        const targetFlowId = action.action === "choose" ? action.values.option : raw.flowId;
+        if (!targetFlowId) throw new RunnerError("invalid_input", "Missing flow.");
+        const question =
+          action.action === "confirm_flow"
+            ? store.listQuestions().find((q) => q.messageId === cardMsg.id && q.state === "open")
+            : undefined;
+        if (action.action === "confirm_flow") {
+          if (!question || raw.then !== "start") {
+            throw new RunnerError("conflict", "Question already answered.", {
+              reason: "question_answered",
+            });
+          }
+          if (action.values.hash !== raw.hash) {
+            throw new RunnerError("conflict", "Flow changed.", { reason: "hash_mismatch" });
+          }
+        }
+        const head = store.getFlowHead(targetFlowId);
+        if (!head) throw new RunnerError("not_found", "Flow not found.");
+        if (head.deletedAt) throw new RunnerError("not_found", "Flow deleted.", { reason: "flow_deleted" });
+        if (store.getSetting("agentPermission") !== "on") {
+          throw new RunnerError("not_allowed", "Permission is off.", { reason: "permission_off" });
+        }
+        const before = new Set(store.listMessages(chat.id).map((message) => message.id));
+        const outcome = store.transaction(() => {
+          let values = raw.typedValues;
+          if (!values) {
+            const flow = store.getFlow(targetFlowId);
+            const manifest = flow?.manifest as { inputs?: ParseInputDecl[] } | undefined;
+            const inputs = manifest?.inputs ?? [];
+            const given =
+              action.action === "confirm_flow"
+                ? (question?.given ?? {})
+                : action.action === "choose"
+                  ? (raw.pendingValues ?? {})
+                  : {};
+            values = fillInputs(inputs, {
+              given,
+              remembered: store.listRemembered(targetFlowId),
+              ctx: { now: now(), zone: Intl.DateTimeFormat().resolvedOptions().timeZone },
+            }).values;
+          }
+          if (action.action === "confirm_flow") {
+            confirmFlow({ flowId: targetFlowId, ...action.values });
+          }
+          const startOutcome = startRequest(targetFlowId, "chat", {
+            chatId: chat.id,
+            messageId: cardMsg.id,
+            ...(question ? { questionId: question.id } : {}),
+            inputs: values,
+            outsideInputs: raw.outsideInputs,
+            agent: { agent: chat.agent, model: chat.model, choice: "chat" },
+          });
+          if (startOutcome.outcome !== "refused") {
+            const at = now().toISOString();
+            const card = { ...raw, state: "answered" as const, answer: { action: action.action, at } };
+            store.putMessage({ ...cardMsg, card });
+            if (question) {
+              store.putQuestion({
+                ...question,
+                state: "answered",
+                answeredAt: at,
+                updatedAt: at,
+                ...(startOutcome.outcome === "started" ? { runId: startOutcome.runId } : {}),
+              });
+            }
+            postStart(chat, startOutcome, values, raw.outsideInputs ?? []);
+          }
+          return startOutcome;
+        });
+        markChanged?.("chats");
+        const updated = toMessageView(store.getMessage(cardMsg.id) ?? cardMsg);
+        return {
+          ...(updated.card ? { card: CardView.parse(updated.card) } : {}),
+          posted: store
+            .listMessages(chat.id)
+            .filter((message) => !before.has(message.id))
+            .map((message) => message.id),
+          starts: [outcome],
+        };
       }
       if (input.action === "submit_form" || input.action === "cancel_question") {
         const action = ChatAct.parse({
@@ -1200,7 +1477,59 @@ export function createChatHandlers({
             ...result.missing.map((inputId) => ({ inputId, problem: "empty" as const })),
           ];
           const fields = inputs.flatMap((decl) => problems.filter((problem) => problem.inputId === decl.id));
-          return { card: CardView.parse(cardMsg.card), posted: [], ...(fields.length ? { fields } : {}) };
+          if (fields.length > 0) {
+            return { card: CardView.parse(cardMsg.card), posted: [], fields };
+          }
+          const isMultiFlow =
+            question.pendingStart.request.mode === "chain" ||
+            question.pendingStart.request.mode === "together";
+          if (!isMultiFlow && startRequest) {
+            if (store.getSetting("agentPermission") !== "on") {
+              throw new RunnerError("not_allowed", "Permission is off.", { reason: "permission_off" });
+            }
+            const before = new Set(store.listMessages(chat.id).map((message) => message.id));
+            const at = now().toISOString();
+            const nextGiven = { ...question.given, ...action.values.fields };
+            const outcome = store.transaction(() => {
+              const startOutcome = startRequest(flow.id, "chat", {
+                chatId: chat.id,
+                messageId: cardMsg.id,
+                questionId: question.id,
+                inputs: result.values,
+                agent: { agent: chat.agent, model: chat.model, choice: "chat" },
+              });
+              if (startOutcome.outcome !== "refused" && cardMsg.card) {
+                const nextCard = {
+                  ...cardMsg.card,
+                  state: "answered" as const,
+                  answer: { action: "submit_form" as const, at },
+                };
+                store.putMessage({ ...cardMsg, card: nextCard });
+                store.putQuestion({
+                  ...question,
+                  given: nextGiven,
+                  missing: [],
+                  state: "answered",
+                  answeredAt: at,
+                  updatedAt: at,
+                  ...(startOutcome.outcome === "started" ? { runId: startOutcome.runId } : {}),
+                });
+                postStart(chat, startOutcome, result.values, [], chat.language);
+              }
+              return startOutcome;
+            });
+            markChanged?.("chats");
+            const updated = toMessageView(store.getMessage(cardMsg.id) ?? cardMsg);
+            return {
+              card: CardView.parse(updated.card ?? cardMsg.card),
+              posted: store
+                .listMessages(chat.id)
+                .filter((message) => !before.has(message.id))
+                .map((message) => message.id),
+              starts: [outcome],
+            };
+          }
+          return { card: CardView.parse(cardMsg.card), posted: [] };
         }
       }
       if (input.action === "not_now" && cardMsg.card) {
@@ -1236,7 +1565,22 @@ export function createChatHandlers({
           throw new RunnerError("invalid_input", "Last answers are unavailable.", {
             reason: "unknown_action",
           });
+        const isMultiFlow =
+          question.pendingStart.request.mode === "chain" || question.pendingStart.request.mode === "together";
+        if (!isMultiFlow && store.getSetting("agentPermission") !== "on") {
+          const remembered = store.listRemembered(flow.id);
+          const preview = fillInputs(manifest.inputs ?? [], {
+            given: { ...question.given },
+            remembered,
+            last: remembered,
+            ctx: { now: now(), zone: Intl.DateTimeFormat().resolvedOptions().timeZone },
+          });
+          if (!preview.missing.length && !preview.invalid.length) {
+            throw new RunnerError("not_allowed", "Permission is off.", { reason: "permission_off" });
+          }
+        }
         const before = new Set(store.listMessages(chat.id).map((message) => message.id));
+        const starts: ReturnType<NonNullable<TurnStartRequest>>[] = [];
         store.transaction(() => {
           inputTurn(
             chat.id,
@@ -1244,6 +1588,8 @@ export function createChatHandlers({
             { intent: "fill_inputs", values: {}, useLast: true, reply: "", language: chat.language },
             chat.language,
             false,
+            false,
+            starts,
           );
         });
         markChanged?.("chats");
@@ -1253,6 +1599,7 @@ export function createChatHandlers({
             .listMessages(chat.id)
             .filter((message) => !before.has(message.id))
             .map((message) => message.id),
+          ...(starts.length ? { starts } : {}),
         };
       }
       if (input.action === "use_form") {

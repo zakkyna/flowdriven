@@ -46,6 +46,7 @@ export type StartContext = {
   questionId?: string;
   slotAt?: string;
   inputs?: Record<string, TypedValue>;
+  outsideInputs?: string[];
   agent?: StartAgent;
 };
 
@@ -495,7 +496,7 @@ export function createStartRule(deps: StartRuleDeps) {
             source,
             proactive,
             flowHash: liveFlow.hash,
-            given: {},
+            given,
             missing: [],
             pendingStart: { startId, source, request: requestMeta },
           });
@@ -700,11 +701,14 @@ export function createStartRule(deps: StartRuleDeps) {
             ? { agent: chatForAgent.agent, model: chatForAgent.model, choice: "chat" }
             : { ...resolveMainAgent(store), choice: "main" });
 
-        const begun = engine.beginStart(flowId, { project: projectDir, inputs: runInputs });
         const chatId = context.chatId;
-        store.updateRun(begun.run.id, {
+        const begun = engine.beginStart(flowId, {
+          project: projectDir,
+          inputs: runInputs,
+          outsideInputs: context.outsideInputs,
           flowName,
           agent: resolvedAgent,
+          language: (chatId ? store.getChat(chatId)?.language : undefined) ?? appLanguageOf(store, languages),
           start: {
             source,
             startId,

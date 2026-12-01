@@ -1,5 +1,6 @@
 import { dirname } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
+import { seedSampleFlow } from "../test-helpers/builders.ts";
 import { createFakeBrain } from "../test-helpers/fake-brain.ts";
 import { createServiceHarness } from "../test-helpers/service-harness.ts";
 import { cleanup, tempPath } from "../test-helpers/tmp.ts";
@@ -251,6 +252,56 @@ test("TC-AST-29 permission off refuses retry and suggestion without answering", 
       expect(h.store.getMessage("failed")?.card?.state).toBe("open");
       expect(h.store.listMessages(chatId)).toHaveLength(2);
     }
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-AST-29 TC-SR2-07 TC-j31-18 run action obeys permission, caller, and single-answer rules", async () => {
+  const h = await createServiceHarness(dirname(tempPath()));
+  try {
+    seedSampleFlow(h.store, "example.build-apk");
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    const at = h.clock.now().toISOString();
+    h.store.putMessage({
+      id: "ask-run-1",
+      chatId,
+      seq: 1,
+      at,
+      role: "flowdriven",
+      kind: "card",
+      outside: false,
+      card: {
+        type: "ask_run",
+        state: "open",
+        flowId: "example.build-apk",
+        name: "Build APK",
+        values: [],
+      } as NonNullable<ReturnType<typeof h.store.getMessage>>["card"],
+    });
+    for (const caller of ["tool", "phone"] as const) {
+      await expect(
+        h.service.call("chats.act", { chatId, messageId: "ask-run-1", action: "run" }, caller),
+      ).rejects.toMatchObject({ code: "not_allowed", reason: "caller_not_allowed" });
+    }
+    await expect(
+      h.call("chats.act", { chatId, messageId: "ask-run-1", action: "run" }),
+    ).rejects.toMatchObject({ code: "not_allowed", reason: "permission_off" });
+    expect(h.store.getMessage("ask-run-1")?.card?.state).toBe("open");
+    expect(h.store.listRuns()).toEqual([]);
+
+    h.store.putSetting("agentPermission", "on");
+    const first = (await h.call("chats.act", { chatId, messageId: "ask-run-1", action: "run" })) as {
+      card?: { state: string };
+      starts?: { outcome: string; runId?: string }[];
+    };
+    expect(first.card?.state).toBe("answered");
+    expect(first.starts).toMatchObject([{ outcome: "started" }]);
+    expect(h.store.listRuns()).toMatchObject([{ start: { source: "chat", chatId } }]);
+    await expect(
+      h.call("chats.act", { chatId, messageId: "ask-run-1", action: "run" }),
+    ).rejects.toMatchObject({ code: "conflict", reason: "card_answered" });
+    expect(h.store.listRuns()).toHaveLength(1);
   } finally {
     await h.close();
   }

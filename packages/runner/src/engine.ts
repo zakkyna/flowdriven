@@ -37,6 +37,7 @@ import { localDay } from "./triggers/schedule.ts";
 export type EngineDeps = {
   store: Store;
   harness: HarnessAdapter;
+  harnessForRun?: (run: RunRow) => HarnessAdapter | undefined;
   now?: () => Date;
   dayOf?: (date: Date) => string;
   newId?: (prefix: string) => string;
@@ -64,6 +65,10 @@ export type StartOptions = {
   params?: Record<string, Value>;
   trigger?: { kind: string; payload?: Value; index?: number };
   outsideInputs?: string[];
+  agent?: RunRow["agent"];
+  language?: string;
+  start?: RunRow["start"];
+  flowName?: string;
 };
 export type RunView = {
   run: RunRow;
@@ -170,6 +175,12 @@ export function createEngine(input: EngineDeps): Engine {
   }
   async function walk(run: RunRow): Promise<RunRow> {
     try {
+      const harness = deps.harnessForRun ? deps.harnessForRun(runById(run.id)) : deps.harness;
+      if (!harness) {
+        store.updateRun(run.id, { state: "blocked", cause: { code: "agent_not_set_up" } });
+        return runById(run.id);
+      }
+      const runDeps = { ...deps, harness };
       const manifest = flowFor(run).manifest as FlowManifest;
       for (const step of manifest.steps) {
         if (runById(run.id).state === "stopped") return runById(run.id);
@@ -193,7 +204,7 @@ export function createEngine(input: EngineDeps): Engine {
         }
         if ("for_each" in step) {
           const outcome = await runLoop(step, {
-            deps,
+            deps: runDeps,
             run: runById(run.id),
             manifest,
             scope: makeScope(runById(run.id), store.listSteps(run.id), manifest, store.listItems(run.id)),
@@ -203,7 +214,7 @@ export function createEngine(input: EngineDeps): Engine {
         }
         if (step.do === "ask") {
           const outcome = runAsk(step, {
-            deps,
+            deps: runDeps,
             run: runById(run.id),
             manifest,
             scope: makeScope(runById(run.id), store.listSteps(run.id), manifest, store.listItems(run.id)),
@@ -231,7 +242,7 @@ export function createEngine(input: EngineDeps): Engine {
           continue;
         }
         const outcome = await runLeaf(step, {
-          deps,
+          deps: runDeps,
           run: runById(run.id),
           manifest,
           scope: makeScope(runById(run.id), store.listSteps(run.id), manifest, store.listItems(run.id)),
@@ -249,6 +260,10 @@ export function createEngine(input: EngineDeps): Engine {
   async function checkAndWalk(run: RunRow): Promise<RunRow> {
     try {
       if (runById(run.id).state === "stopped") return runById(run.id);
+      if (deps.harnessForRun && !deps.harnessForRun(runById(run.id))) {
+        store.updateRun(run.id, { state: "blocked", cause: { code: "agent_not_set_up" } });
+        return runById(run.id);
+      }
       store.updateRun(run.id, { state: "checking" });
       const ready = deps.readiness?.(flowFor(run).manifest as FlowManifest, {
         flowId: run.flowId,
@@ -337,6 +352,10 @@ export function createEngine(input: EngineDeps): Engine {
       requirements: structuredClone(manifest.requirements),
       ...(deps.routeOf ? { routes: structuredClone(deps.routeOf(manifest.requirements)) } : {}),
       startedAt: now().toISOString(),
+      ...(options.agent ? { agent: options.agent } : {}),
+      ...(options.language ? { language: options.language } : {}),
+      ...(options.start ? { start: options.start } : {}),
+      ...(options.flowName ? { flowName: options.flowName } : {}),
     };
     const day = deps.dayOf(now());
     const key = `runs:${flowId}`;

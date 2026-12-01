@@ -179,6 +179,30 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
     dayOf,
     clearNotice: (id) => options.clearNotice?.(id),
     harness: mode === "live" ? wired.harness : harness,
+    harnessForRun: (run) => {
+      if (!run.agent) return mode === "live" ? wired.harness : harness;
+      if (options.harness) {
+        if (
+          options.harness.id === run.agent.agent ||
+          (options.harness.id === "scripted" && run.agent.agent === "claude-code")
+        ) {
+          return mode === "live" ? wired.harness : options.harness;
+        }
+        return undefined;
+      }
+      if (mode === "demo" && run.agent.agent === "claude-code") {
+        return harness;
+      }
+      const adapter = adapterFor(run.agent.agent);
+      if (!adapter) return undefined;
+      if (mode !== "live") return adapter;
+      let kept = keptAdapters.get(adapter);
+      if (!kept) {
+        kept = wired.keep(adapter);
+        keptAdapters.set(adapter, kept);
+      }
+      return kept;
+    },
     keepAwake:
       options.keepAwake ??
       createKeepAwake({
@@ -413,6 +437,7 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
     newId,
     markChanged: options.markChanged,
     startRequest: starts.request,
+    confirmFlow: createFlowHandlers(store, now).confirm,
   });
   const appVersion = (
     JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")) as { version: string }

@@ -1,3 +1,5 @@
+import type { TypedValue } from "../inputs/types.ts";
+
 export type AssistantLine = {
   key: string;
   params?: Record<string, string | number>;
@@ -54,6 +56,13 @@ export type AssistantCard =
       running: { runId: string; flowName: string }[];
       latest?: { flowName: string; state: string; at: string };
       problems: { runId: string; flowName: string }[];
+    }
+  | {
+      type: "runs";
+      state: "open";
+      mode: "single" | "chain" | "together";
+      runs: Record<string, unknown>[];
+      notStarted: string[];
     };
 
 export type StatusSnapshot = {
@@ -76,6 +85,7 @@ export type PostedMessage = {
   outside: boolean;
   text?: string;
   line?: AssistantLine;
+  values?: { inputId: string; label: string; value: TypedValue }[];
   card?: AssistantCard;
   chips?: AssistantChip[];
   language?: string;
@@ -218,6 +228,43 @@ export function chooseFlowMessage(flows: { id: string; name?: string }[], langua
       state: "open",
       purpose: "flow",
       options: flows.slice(0, 50).map((flow) => ({ value: flow.id, label: flow.name ?? flow.id })),
+    },
+  };
+}
+
+export function startingLineMessage(input: {
+  flowName: string;
+  values?: { inputId: string; label: string; value: TypedValue }[];
+  outside: boolean;
+  language: string;
+}): PostedMessage {
+  return {
+    role: "flowdriven",
+    kind: "line",
+    outside: input.outside,
+    language: input.language,
+    line: { key: "chat.starting", params: { flow: input.flowName } },
+    ...(input.values && input.values.length > 0 ? { values: input.values } : {}),
+  };
+}
+
+export function runsCardMessage(input: {
+  mode: "single" | "chain" | "together";
+  runs: Record<string, unknown>[];
+  notStarted?: string[];
+  language: string;
+}): PostedMessage {
+  return {
+    role: "flowdriven",
+    kind: "card",
+    outside: false,
+    language: input.language,
+    card: {
+      type: "runs",
+      state: "open",
+      mode: input.mode,
+      runs: input.runs,
+      notStarted: input.notStarted ?? [],
     },
   };
 }

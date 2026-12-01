@@ -1,3 +1,4 @@
+import type { TypedValue } from "../inputs/types.ts";
 import {
   type AssistantChip,
   answerReplyMessage,
@@ -119,6 +120,7 @@ export type TurnOutcome = {
   language?: string;
   posted: PostedMessage[];
   inputIntent?: Extract<ParsedIntent, { intent: "run" | "run_chain" | "run_together" | "fill_inputs" }>;
+  directStart?: boolean;
   cancelQuestion?: boolean;
 };
 
@@ -138,6 +140,9 @@ export type TurnStartRequest = (
   context: {
     chatId?: string;
     messageId?: string;
+    questionId?: string;
+    inputs?: Record<string, TypedValue>;
+    outsideInputs?: string[];
     agent?: { agent: string; model: string; choice: "chat" | "main" | "busy_fallback" };
   },
 ) => TurnStartOutcome;
@@ -612,37 +617,6 @@ async function runSingleTurn(
     };
   }
 
-  if (intent.intent === "run" && intent.flows.length === 1 && deps.startRequest) {
-    const target = intent.flows[0];
-    const flow = target ? prep.intentState.flows.find((item) => item.id === target.flowId) : undefined;
-    if (
-      target &&
-      flow &&
-      (flow.state === "new" || flow.state === "changed") &&
-      canDirectStart({
-        text: prep.personText,
-        flowNames: prep.flowNames,
-        targetFlowName: flow.name ?? flow.id,
-        outsideInContext: prep.outsideInContext,
-      })
-    ) {
-      const outcome = deps.startRequest(target.flowId, "chat", {
-        chatId: prep.call.chatId,
-        messageId: prep.messageId,
-        agent: { agent: prep.call.agent, model: prep.call.model, choice: "chat" },
-      });
-      if (outcome.outcome === "needs_confirmation") {
-        return {
-          state: "done",
-          attempts,
-          intent: intent.intent,
-          ...(language ? { language } : {}),
-          posted: [],
-        };
-      }
-    }
-  }
-
   if (
     intent.intent === "fill_inputs" ||
     intent.intent === "run_chain" ||
@@ -656,6 +630,18 @@ async function runSingleTurn(
       ...(language ? { language } : {}),
       posted: [],
       inputIntent: intent,
+      ...(intent.intent === "run" && intent.flows.length === 1 && intent.flows[0]
+        ? {
+            directStart: canDirectStart({
+              text: prep.personText,
+              flowNames: prep.flowNames,
+              targetFlowName:
+                prep.intentState.flows.find((flow) => flow.id === intent.flows[0]?.flowId)?.name ??
+                intent.flows[0].flowId,
+              outsideInContext: prep.outsideInContext,
+            }),
+          }
+        : {}),
     };
   }
   if (intent.intent === "answer" && prep.intentState.openQuestions?.some((q) => q.state === "open")) {

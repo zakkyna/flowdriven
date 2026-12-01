@@ -301,6 +301,7 @@ export type MessageRow = {
   outside: boolean;
   text?: string;
   line?: Line;
+  values?: { inputId: string; label: string; value: TypedValue }[];
   card?: {
     type: string;
     state: "open" | "answered" | "replaced" | "cancelled";
