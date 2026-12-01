@@ -469,6 +469,17 @@ export function createStartRule(deps: StartRuleDeps) {
           });
 
           if (source === "after" && context.chainId !== undefined) {
+            const planCard = store.getMessage(context.chainId)?.card as
+              | { type?: string; items?: { name?: string }[] }
+              | undefined;
+            const notStartedNames =
+              planCard?.type === "plan" && Array.isArray(planCard.items)
+                ? planCard.items
+                    .slice(context.chainIndex ?? 0)
+                    .map((item) => item.name)
+                    .filter((name): name is string => typeof name === "string" && name.length > 0)
+                    .join(", ")
+                : "";
             seq += 1;
             store.putMessage({
               id: newId("msg"),
@@ -479,7 +490,7 @@ export function createStartRule(deps: StartRuleDeps) {
               kind: "line",
               outside: false,
               language: chat.language,
-              line: { key: "chat.chainStopped", params: { names: flowName } },
+              line: { key: "chat.chainStopped", params: { names: notStartedNames || flowName } },
             });
           }
 

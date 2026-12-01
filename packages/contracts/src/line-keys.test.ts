@@ -95,3 +95,20 @@ test("TC-j27-10 TC-j27-13 input problem and question line keys", () => {
   ])
     expect(LINE_KEYS).toContain(key);
 });
+
+test("B-10.T3 plan, chain and after-start line keys", () => {
+  const lines = [
+    { key: "chat.started" },
+    { key: "chat.tellMeWhatToChange" },
+    { key: "chat.afterNext", params: { first: "Build APK", flow: "Fill timesheet" } },
+    { key: "chat.chainFailed", params: { flow: "Build APK", names: "Fill timesheet" } },
+    { key: "chat.chainStuck", params: { flow: "Build APK", names: "Fill timesheet" } },
+    { key: "chat.chainNeedsLogin", params: { flow: "Build APK", names: "Fill timesheet" } },
+    { key: "chat.chainInterrupted", params: { flow: "Build APK", names: "Fill timesheet" } },
+    { key: "run.startedAfter", params: { flow: "Build APK" } },
+  ];
+  for (const line of lines) {
+    expect(LINE_KEYS).toContain(line.key);
+    expect(Line.parse(line)).toEqual(line);
+  }
+});

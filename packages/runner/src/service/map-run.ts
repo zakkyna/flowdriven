@@ -10,10 +10,57 @@ import type { LeafStep, Value } from "@flowdriven/sdk";
 import type { RunView } from "../engine.ts";
 import { limits } from "../exec/limits.ts";
 import { reportLines, sumUsage } from "../report.ts";
-import type { AuditEntry, RunRow, StepRow } from "../storage.ts";
+import type { AuditEntry, RunRow, StepRow, Store } from "../storage.ts";
 import { triggerWords } from "../triggers/rules.ts";
 import { toApproval } from "./map-approval.ts";
 import { coreVersion } from "./map-flow.ts";
+
+export type RunSummaryExtra = {
+  startWords?: RunSummary["startWords"];
+  startedAfter?: RunSummary["startedAfter"];
+  behind?: RunSummary["behind"];
+};
+
+export function runLinkage(
+  run: RunRow,
+  store: Pick<Store, "getRun" | "getFlow" | "getFlowHead" | "listRuns">,
+  waiting?: import("../keeper/types.ts").Waiting,
+): RunSummaryExtra {
+  const extra: RunSummaryExtra = {};
+  if (run.start?.source === "after" && run.start.afterRunId) {
+    const prev = store.getRun(run.start.afterRunId);
+    const prevManifest = prev
+      ? (store.getFlow(prev.flowId)?.manifest as { name?: string } | undefined)
+      : undefined;
+    const prevName =
+      prev?.flowName ??
+      (prev ? (store.getFlowHead(prev.flowId)?.name ?? prevManifest?.name ?? prev.flowId) : undefined);
+    if (prevName) {
+      extra.startedAfter = { runId: run.start.afterRunId, flowName: prevName };
+      extra.startWords = { key: "run.startedAfter", params: { flow: prevName } };
+    }
+  }
+  if (run.state === "queued" && waiting?.reason === "flow_overlap") {
+    const active = store
+      .listRuns({ flowId: run.flowId })
+      .filter(
+        (r) =>
+          r.id !== run.id &&
+          ["waiting_approval", "running", "checking", "retrying", "needs_login", "queued"].includes(r.state),
+      )
+      .sort((a, b) => {
+        const aQueued = a.state === "queued" ? 1 : 0;
+        const bQueued = b.state === "queued" ? 1 : 0;
+        if (aQueued !== bQueued) return aQueued - bQueued;
+        return a.startedAt.localeCompare(b.startedAt);
+      });
+    const earlier = active[0];
+    if (earlier) {
+      extra.behind = { runId: earlier.id, needsYou: earlier.state === "waiting_approval" };
+    }
+  }
+  return extra;
+}
 export function blockedCalls(
   audit: AuditEntry[],
   stepId: string,
@@ -98,6 +145,7 @@ export function toRunSummary(
   trigger?: { kind: string; words: string },
   currentHash?: string,
   current?: RunSummary["currentStep"],
+  extra?: RunSummaryExtra,
 ): RunSummary {
   return RunSummary.parse({
     id: run.id,
@@ -105,9 +153,12 @@ export function toRunSummary(
     flowName: run.flowName ?? flowName,
     flowHash: run.flowHash,
     source: run.start?.source ?? "flows",
+    ...(extra?.startWords ? { startWords: extra.startWords } : {}),
     agent: run.agent?.agent ?? "claude-code",
     model: run.agent?.model,
     chatId: run.start?.chatId,
+    ...(extra?.startedAfter ? { startedAfter: extra.startedAfter } : {}),
+    ...(extra?.behind ? { behind: extra.behind } : {}),
     cause: run.cause,
     versionChanged: currentHash !== undefined && currentHash !== run.flowHash,
     currentStep: current,
@@ -128,6 +179,7 @@ export function toRunDetail(
   flowNameOf: (id: string) => string | undefined = () => undefined,
   flowExists = true,
   currentHash?: string,
+  extra?: RunSummaryExtra,
 ): RunDetail {
   const { run, manifest } = view;
   const lines = reportLines(view);
@@ -273,6 +325,7 @@ export function toRunDetail(
       runTrigger(run, flowNameOf),
       currentHash,
       currentStep(view),
+      extra,
     ),
     inputs,
     steps,

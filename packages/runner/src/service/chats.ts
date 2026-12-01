@@ -15,10 +15,13 @@ import { AGENT_CATALOG, type CatalogEntry } from "../agents/catalog.ts";
 import type { createAgentRegistry } from "../agents/registry.ts";
 import {
   agentNeededCardMessage,
+  planCardMessage,
   runsCardMessage,
   type StatusSnapshot,
+  startedLineMessage,
   startingLineMessage,
   statusMessage,
+  tellMeWhatToChangeMessage,
   turnFailedCardMessage,
 } from "../assistant/cards.ts";
 import { buildContext, renderPrompt } from "../assistant/context.ts";
@@ -39,10 +42,11 @@ import { fillInputs } from "../inputs/fill.ts";
 import { normalizeDecl } from "../inputs/parse.ts";
 import { canUseLast, isValueOutside } from "../inputs/remember.ts";
 import type { ParseInputDecl, TypedValue } from "../inputs/types.ts";
+import type { StoredPlanCard, StoredPlanItem } from "../starts/chain.ts";
 import type { ChatRow, MessageRow, Store, StoredAgentRow } from "../storage.ts";
 import { toDecision } from "./map-decision.ts";
 import { toFlowDetail } from "./map-flow.ts";
-import { toRunSummary } from "./map-run.ts";
+import { runLinkage, toRunSummary } from "./map-run.ts";
 import { appLanguage, readSettings } from "./settings.ts";
 
 type ChatHandlerDeps = {
@@ -57,6 +61,7 @@ type ChatHandlerDeps = {
   markChanged?: (topic: RunnerTopic) => void;
   startRequest?: TurnStartRequest;
   confirmFlow: ReturnType<typeof import("./flows.ts").createFlowHandlers>["confirm"];
+  waitingOf?: (runId: string) => { run?: import("../keeper/types.ts").Waiting };
 };
 
 function compareVersions(a: string, b: string): number {
@@ -106,6 +111,7 @@ export function createChatHandlers({
   markChanged,
   startRequest,
   confirmFlow,
+  waitingOf,
 }: ChatHandlerDeps) {
   const turns = createTurns({ brain, now, every, startRequest });
   const starters = () => [
@@ -327,8 +333,33 @@ export function createChatHandlers({
           ...(agentName !== undefined ? { agentName } : {}),
         });
         if (parsed.success) card = parsed.data;
+      } else if (row.card.type === "plan" && "items" in row.card && Array.isArray(row.card.items)) {
+        const rawPlan = row.card as StoredPlanCard;
+        const anyDeleted = rawPlan.items.some((item) => store.getFlowHead(item.flowId)?.deletedAt);
+        const viewState = rawPlan.state === "open" && anyDeleted ? ("flow_deleted" as const) : rawPlan.state;
+        const visiblePlan = {
+          type: "plan" as const,
+          state: viewState,
+          ...(rawPlan.answer ? { answer: rawPlan.answer } : {}),
+          mode: rawPlan.mode,
+          items: rawPlan.items.map((item) => {
+            const head = store.getFlowHead(item.flowId);
+            return {
+              flowId: item.flowId,
+              name: item.name,
+              flowState: head && !head.deletedAt ? flowState(store, item.flowId) : item.flowState,
+              values: item.values,
+            };
+          }),
+          agent: rawPlan.agent,
+          model: rawPlan.model,
+        };
+        const parsed = CardView.safeParse(visiblePlan);
+        if (parsed.success) card = parsed.data;
       } else if (row.card.type === "runs" && "runs" in row.card && Array.isArray(row.card.runs)) {
-        const refreshed = row.card.runs.map((item) => {
+        const rawRunsCard = row.card as typeof row.card & { chainId?: string; notStarted?: string[] };
+        const { chainId, ...visibleRunsCard } = rawRunsCard;
+        const refreshed = (rawRunsCard.runs as unknown[]).map((item) => {
           const live =
             item && typeof item === "object" && "id" in item && typeof item.id === "string"
               ? store.getRun(item.id)
@@ -339,16 +370,38 @@ export function createChatHandlers({
               ? item.flowName
               : live.flowId;
           const head = store.getFlowHead(live.flowId);
+          const waiting = waitingOf?.(live.id).run;
           return toRunSummary(
             live,
             live.flowName ?? fallbackName,
             undefined,
-            undefined,
+            waiting,
             undefined,
             head?.headHash,
+            undefined,
+            runLinkage(live, store, waiting),
           );
         });
-        const parsed = CardView.safeParse({ ...row.card, runs: refreshed });
+        let notStarted = rawRunsCard.notStarted;
+        if (typeof chainId === "string") {
+          const planMsg = store.getMessage(chainId);
+          if (
+            planMsg?.card?.type === "plan" &&
+            "items" in planMsg.card &&
+            Array.isArray(planMsg.card.items)
+          ) {
+            const startedIndices = new Set(
+              store
+                .listRuns()
+                .filter((r) => r.start?.chainId === chainId && typeof r.start.chainIndex === "number")
+                .map((r) => r.start?.chainIndex as number),
+            );
+            notStarted = (planMsg.card.items as StoredPlanItem[]).flatMap((item, idx) =>
+              startedIndices.has(idx) ? [] : [item.name],
+            );
+          }
+        }
+        const parsed = CardView.safeParse({ ...visibleRunsCard, runs: refreshed, notStarted });
         if (parsed.success) card = parsed.data;
       } else if (row.card.type === "choose") {
         const { pendingValues: _pendingValues, ...visible } = row.card as typeof row.card & {
@@ -468,6 +521,8 @@ export function createChatHandlers({
         language,
       }),
     });
+    const waiting = waitingOf?.(run.id).run;
+    const head = store.getFlowHead(run.flowId);
     store.putMessage({
       id: newId("msg"),
       chatId: chat.id,
@@ -475,11 +530,155 @@ export function createChatHandlers({
       at,
       ...(runsCardMessage({
         mode: "single",
-        runs: [toRunSummary(run, name)],
+        runs: [
+          toRunSummary(
+            run,
+            name,
+            undefined,
+            waiting,
+            undefined,
+            head?.headHash,
+            undefined,
+            runLinkage(run, store, waiting),
+          ),
+        ],
         notStarted: [],
         language,
       }) as Pick<MessageRow, "role" | "kind" | "outside" | "language" | "card">),
     });
+  };
+
+  const displayValuesFor = (
+    inputs: readonly ParseInputDecl[],
+    values: Record<string, TypedValue>,
+  ): { label: string; text: string }[] =>
+    inputs.flatMap((decl) => {
+      if (decl.type === "secret_ref") return [];
+      const value = values[decl.id];
+      if (!value || value.type === "secret_ref") return [];
+      return [
+        {
+          label: decl.label,
+          text:
+            value.type === "choice"
+              ? (normalizeDecl(decl).choices?.find((choice) => choice.key === value.value)?.label ??
+                String(value.value))
+              : Array.isArray(value.value)
+                ? value.value.join(", ")
+                : String(value.value),
+        },
+      ];
+    });
+
+  const typedValuesWithoutSecrets = (
+    inputs: readonly ParseInputDecl[],
+    values: Record<string, TypedValue>,
+  ): Record<string, TypedValue> =>
+    Object.fromEntries(
+      Object.entries(values).filter(
+        ([id, value]) =>
+          value.type !== "secret_ref" && inputs.find((decl) => decl.id === id)?.type !== "secret_ref",
+      ),
+    );
+
+  const typedValueToGivenString = (decl: ParseInputDecl | undefined, val: TypedValue): string | undefined => {
+    if (val.type === "secret_ref") return undefined;
+    if (decl && normalizeDecl(decl).type === "secret_ref") return undefined;
+    if (val.type === "duration") return `${val.value} minutes`;
+    return Array.isArray(val.value) ? val.value.join(", ") : String(val.value);
+  };
+
+  const evaluatePlanFlows = (
+    chatId: string,
+    messageId: string,
+    outside: boolean,
+    flows: { flowId: string; values: Record<string, string> }[],
+    useLast = false,
+  ) =>
+    flows.flatMap((target) => {
+      const flow = store.getFlow(target.flowId);
+      if (!flow) return [];
+      const manifest = flow.manifest as { name: string; inputs?: ParseInputDecl[] };
+      const inputs = manifest.inputs ?? [];
+      const remembered = store.listRemembered(flow.id);
+      const given = { ...target.values };
+      const result = fillInputs(inputs, {
+        given,
+        remembered,
+        ...(useLast ? { last: remembered } : {}),
+        ctx: { now: now(), zone: Intl.DateTimeFormat().resolvedOptions().timeZone },
+      });
+      for (const invalid of result.invalid) delete given[invalid.inputId];
+      const msg = store.getMessage(messageId);
+      const outsideInputs = Object.entries(result.values)
+        .filter(
+          ([id, value]) =>
+            value.type !== "secret_ref" &&
+            Object.hasOwn(given, id) &&
+            isValueOutside(value, {
+              hasOutsideContext: outside,
+              personMessage: msg?.outside ? "" : msg?.text,
+              decl: inputs.find((input) => input.id === id),
+            }),
+        )
+        .map(([id]) => id);
+      return [{ flow, manifest, inputs, remembered, given, result, outsideInputs }];
+    });
+
+  const postPlanCard = (
+    chat: ChatRow,
+    mode: "chain" | "together",
+    evaluated: ReturnType<typeof evaluatePlanFlows>,
+    language: string,
+    outside: boolean,
+    replacingCardId?: string,
+  ) => {
+    const at = now().toISOString();
+    if (replacingCardId) {
+      const oldPlan = store.getMessage(replacingCardId);
+      if (oldPlan?.card && oldPlan.card.type === "plan") {
+        const { changing: _changing, ...rest } = oldPlan.card as StoredPlanCard;
+        store.putMessage({ ...oldPlan, card: { ...rest, state: "replaced" } });
+      }
+    }
+    const items: StoredPlanItem[] = evaluated.map((entry) => ({
+      flowId: entry.flow.id,
+      name: entry.manifest.name,
+      flowState: flowState(store, entry.flow.id),
+      values: displayValuesFor(entry.inputs, entry.result.values),
+      typedValues: typedValuesWithoutSecrets(entry.inputs, entry.result.values),
+      outsideInputs: entry.outsideInputs,
+    }));
+    const visibleItems = items.map(({ typedValues: _t, outsideInputs: _o, ...rest }) => rest);
+    const posted = planCardMessage({
+      mode,
+      items: visibleItems,
+      agent: chat.agent,
+      model: chat.model,
+      outside,
+      language,
+    });
+    const storedCard: StoredPlanCard = {
+      type: "plan",
+      state: "open",
+      mode,
+      items,
+      agent: chat.agent,
+      model: chat.model,
+    };
+    const id = newId("msg");
+    store.putMessage({
+      id,
+      chatId: chat.id,
+      seq: (store.listMessages(chat.id).at(-1)?.seq ?? 0) + 1,
+      at,
+      role: posted.role,
+      kind: posted.kind,
+      outside: posted.outside,
+      language: posted.language,
+      card: storedCard,
+    });
+    return id;
   };
 
   const inputTurn = (
@@ -508,6 +707,115 @@ export function createChatHandlers({
           },
         },
       ];
+    }
+    const changingPlanMsg = store
+      .listMessages(chatId)
+      .find(
+        (m) =>
+          m.card?.type === "plan" && m.card.state === "open" && Boolean((m.card as StoredPlanCard).changing),
+      );
+    const isPlanIntent =
+      intent.intent === "run_chain" ||
+      intent.intent === "run_together" ||
+      (intent.intent === "run" && changingPlanMsg !== undefined);
+    if (isPlanIntent) {
+      const chat = store.getChat(chatId);
+      if (!chat) return [];
+      const planMode: "chain" | "together" = intent.intent === "run_together" ? "together" : "chain";
+      const priorItems = changingPlanMsg ? (changingPlanMsg.card as StoredPlanCard).items : [];
+      const mergedTargets = intent.flows.map((target) => {
+        const prior = priorItems.find((item) => item.flowId === target.flowId);
+        const priorGiven: Record<string, string> = {};
+        if (prior?.typedValues) {
+          const flow = store.getFlow(target.flowId);
+          const decls = (flow?.manifest as { inputs?: ParseInputDecl[] } | undefined)?.inputs ?? [];
+          for (const [id, val] of Object.entries(prior.typedValues)) {
+            const str = typedValueToGivenString(
+              decls.find((d) => d.id === id),
+              val,
+            );
+            if (str !== undefined) priorGiven[id] = str;
+          }
+        }
+        return { flowId: target.flowId, values: { ...priorGiven, ...target.values } };
+      });
+      const evaluated = evaluatePlanFlows(chatId, messageId, outside, mergedTargets);
+      const incomplete = evaluated.filter(
+        (entry) => entry.result.missing.length > 0 || entry.result.invalid.length > 0,
+      );
+      if (incomplete.length === 0) {
+        if (evaluated.length > 0) {
+          postPlanCard(chat, planMode, evaluated, language, outside, changingPlanMsg?.id);
+        }
+        return [];
+      }
+      const startId = newId("start");
+      const planRequest = {
+        mode: planMode,
+        flows: evaluated.map((entry) => ({ flowId: entry.flow.id, values: entry.given })),
+        ...(changingPlanMsg ? { replacingCardId: changingPlanMsg.id } : {}),
+      };
+      const at = now().toISOString();
+      for (const entry of incomplete) {
+        const questionId = newId("question");
+        const cardId = newId("msg");
+        const card = buildAsk(
+          { id: entry.flow.id, name: entry.manifest.name, inputs: entry.inputs },
+          entry.result,
+          {
+            questionId,
+            canUseLast: canUseLast(entry.inputs, entry.remembered),
+            remembered: entry.remembered,
+            given: entry.given,
+          },
+        );
+        store.putQuestion({
+          id: questionId,
+          flowId: entry.flow.id,
+          chatId,
+          messageId: cardId,
+          kind: "inputs",
+          state: "open",
+          createdAt: at,
+          updatedAt: at,
+          source: "chat",
+          proactive: false,
+          flowHash: entry.flow.hash,
+          given: entry.given,
+          missing: [...entry.result.missing, ...entry.result.invalid.map((x) => x.inputId)],
+          pendingStart: {
+            startId,
+            source: "chat",
+            request: planRequest,
+          },
+        });
+        const seq = (store.listMessages(chatId).at(-1)?.seq ?? 0) + 1;
+        store.putMessage({
+          id: cardId,
+          chatId,
+          seq,
+          at,
+          role: "flowdriven",
+          kind: "card",
+          outside: false,
+          language,
+          card,
+          ...(card.type === "form"
+            ? { line: { key: "chat.chooseFileDetails" } }
+            : {
+                chips: [
+                  ...(card.missing.length === 1 && card.missing[0]?.choices?.length
+                    ? card.missing[0].choices.map((choice) => choice.label)
+                    : [card.missing.flatMap((item) => (item.example ? [item.example] : [])).join(", ")]
+                  )
+                    .filter((text) => text.length > 0 && text.length <= 200)
+                    .map((text, index) => ({ kind: "suggestion", index, label: { text } })),
+                  { kind: "act", action: "use_form", label: { key: "chat.useForm" } },
+                ],
+              }),
+        });
+      }
+      return [];
     }
     const targets =
       intent.intent === "fill_inputs"
@@ -678,6 +986,40 @@ export function createChatHandlers({
           });
           const old = store.getMessage(question.messageId);
           if (old?.card) store.putMessage({ ...old, card: { ...old.card, state: "answered" } });
+          const req = question.pendingStart.request as {
+            mode: "chain" | "together";
+            flows?: { flowId: string; values: Record<string, string> }[];
+            replacingCardId?: string;
+          };
+          const sameStartQuestions = store
+            .listQuestions()
+            .filter((q) => q.chatId === chatId && q.pendingStart.startId === question.pendingStart.startId);
+          const stillOpen = sameStartQuestions.some((q) => q.state === "open");
+          if (!stillOpen) {
+            const chat = store.getChat(chatId);
+            if (chat) {
+              const flowEntries = (req.flows ?? [{ flowId: question.flowId, values: {} }]).map((entry) => {
+                const answered = sameStartQuestions.find((q) => q.flowId === entry.flowId);
+                const merged: Record<string, string> = {};
+                for (const [k, v] of Object.entries(entry.values)) {
+                  if (typeof v === "string") merged[k] = v;
+                }
+                if (answered) {
+                  for (const [k, v] of Object.entries(answered.given)) {
+                    if (typeof v === "string") merged[k] = v;
+                  }
+                }
+                return { flowId: entry.flowId, values: merged };
+              });
+              const evaluated = evaluatePlanFlows(chatId, messageId, outside, flowEntries);
+              if (
+                evaluated.length > 0 &&
+                evaluated.every((e) => e.result.missing.length === 0 && e.result.invalid.length === 0)
+              ) {
+                postPlanCard(chat, req.mode, evaluated, language, outside, req.replacingCardId);
+              }
+            }
+          }
         } else if (intent.intent === "fill_inputs" && question && !outside && startRequest) {
           const chat = store.getChat(chatId);
           let runId: string | undefined;
@@ -1304,6 +1646,8 @@ export function createChatHandlers({
           (cardMsg.card?.type !== "ask_run" && cardMsg.card?.type !== "run_offer")) &&
         (input.action !== "run" || cardMsg.card?.type !== "ask_run") &&
         (input.action !== "run_now" || cardMsg.card?.type !== "run_offer") &&
+        (input.action !== "start" || cardMsg.card?.type !== "plan") &&
+        (input.action !== "change_plan" || cardMsg.card?.type !== "plan") &&
         (input.action !== "confirm_flow" || cardMsg.card?.type !== "confirm") &&
         (input.action !== "choose" || cardMsg.card?.type !== "choose") &&
         (input.action !== "submit_form" || cardMsg.card?.type !== "form") &&
@@ -1319,6 +1663,221 @@ export function createChatHandlers({
         const reason =
           state === "replaced" ? "card_replaced" : state === "stale" ? "card_stale" : "card_answered";
         throw new RunnerError("conflict", "Card already answered.", { reason });
+      }
+      if (input.action === "change_plan" && cardMsg.card?.type === "plan") {
+        ChatAct.parse({ action: input.action });
+        const planCard = cardMsg.card as StoredPlanCard;
+        if (planCard.items.some((item) => store.getFlowHead(item.flowId)?.deletedAt)) {
+          throw new RunnerError("not_found", "Flow deleted.", { reason: "flow_deleted" });
+        }
+        const at = now().toISOString();
+        const msgId = newId("msg");
+        const post = tellMeWhatToChangeMessage(chat.language);
+        store.transaction(() => {
+          store.putMessage({
+            ...cardMsg,
+            card: { ...planCard, changing: true } as StoredPlanCard,
+          });
+          store.putMessage({
+            id: msgId,
+            chatId: chat.id,
+            seq: (store.listMessages(chat.id).at(-1)?.seq ?? 0) + 1,
+            at,
+            role: post.role,
+            kind: post.kind,
+            outside: post.outside,
+            language: post.language,
+            line: post.line,
+          });
+        });
+        markChanged?.("chats");
+        const updated = toMessageView(store.getMessage(cardMsg.id) ?? cardMsg);
+        return {
+          ...(updated.card ? { card: CardView.parse(updated.card) } : {}),
+          posted: [msgId],
+        };
+      }
+      if (input.action === "start" && cardMsg.card?.type === "plan" && startRequest) {
+        ChatAct.parse({ action: input.action });
+        const planCard = cardMsg.card as StoredPlanCard;
+        for (const item of planCard.items) {
+          const head = store.getFlowHead(item.flowId);
+          if (!head) throw new RunnerError("not_found", "Flow not found.");
+          if (head.deletedAt) throw new RunnerError("not_found", "Flow deleted.", { reason: "flow_deleted" });
+        }
+        if (store.getSetting("agentPermission") !== "on") {
+          throw new RunnerError("not_allowed", "Permission is off.", { reason: "permission_off" });
+        }
+        const before = new Set(store.listMessages(chat.id).map((message) => message.id));
+        const at = now().toISOString();
+        const startedAgent = { agent: chat.agent, model: chat.model, choice: "chat" as const };
+        const starts: ReturnType<NonNullable<TurnStartRequest>>[] = [];
+        store.transaction(() => {
+          const { changing: _changing, ...cleanPlan } = planCard;
+          if (planCard.mode === "chain") {
+            const first = planCard.items[0];
+            if (!first) throw new RunnerError("invalid_input", "Empty plan.");
+            const outcome = startRequest(first.flowId, "chat", {
+              chatId: chat.id,
+              messageId: cardMsg.id,
+              chainId: cardMsg.id,
+              chainIndex: 0,
+              ...(first.typedValues !== undefined ? { inputs: first.typedValues } : {}),
+              ...(first.outsideInputs !== undefined ? { outsideInputs: first.outsideInputs } : {}),
+              agent: startedAgent,
+            });
+            starts.push(outcome);
+            if (outcome.outcome !== "refused") {
+              store.putMessage({
+                ...cardMsg,
+                card: {
+                  ...cleanPlan,
+                  state: "answered",
+                  answer: { action: "start", at },
+                  agent: chat.agent,
+                  model: chat.model,
+                  startedAgent,
+                } as StoredPlanCard,
+              });
+              if (outcome.outcome === "started") {
+                const run = store.getRun(outcome.runId);
+                let seq = store.listMessages(chat.id).at(-1)?.seq ?? 0;
+                const linePost = startedLineMessage(chat.language);
+                seq += 1;
+                store.putMessage({
+                  id: newId("msg"),
+                  chatId: chat.id,
+                  seq,
+                  at,
+                  role: linePost.role,
+                  kind: linePost.kind,
+                  outside: linePost.outside,
+                  language: linePost.language,
+                  line: linePost.line,
+                });
+                if (run) {
+                  const waiting = waitingOf?.(run.id).run;
+                  const head = store.getFlowHead(run.flowId);
+                  const summary = toRunSummary(
+                    run,
+                    run.flowName ?? first.name,
+                    undefined,
+                    waiting,
+                    undefined,
+                    head?.headHash,
+                    undefined,
+                    runLinkage(run, store, waiting),
+                  );
+                  seq += 1;
+                  store.putMessage({
+                    id: newId("msg"),
+                    chatId: chat.id,
+                    seq,
+                    at,
+                    role: "flowdriven",
+                    kind: "card",
+                    outside: false,
+                    language: chat.language,
+                    card: {
+                      type: "runs",
+                      state: "open",
+                      mode: "chain",
+                      chainId: cardMsg.id,
+                      runs: [summary],
+                      notStarted: planCard.items.slice(1).map((item) => item.name),
+                    } as unknown as NonNullable<MessageRow["card"]>,
+                  });
+                }
+              }
+            }
+          } else {
+            const startedRuns: ReturnType<typeof toRunSummary>[] = [];
+            const notStarted: string[] = [];
+            for (const item of planCard.items) {
+              const outcome = startRequest(item.flowId, "chat", {
+                chatId: chat.id,
+                messageId: cardMsg.id,
+                ...(item.typedValues !== undefined ? { inputs: item.typedValues } : {}),
+                ...(item.outsideInputs !== undefined ? { outsideInputs: item.outsideInputs } : {}),
+                agent: startedAgent,
+              });
+              starts.push(outcome);
+              if (outcome.outcome === "started") {
+                const run = store.getRun(outcome.runId);
+                if (run) {
+                  const waiting = waitingOf?.(run.id).run;
+                  const head = store.getFlowHead(run.flowId);
+                  startedRuns.push(
+                    toRunSummary(
+                      run,
+                      run.flowName ?? item.name,
+                      undefined,
+                      waiting,
+                      undefined,
+                      head?.headHash,
+                      undefined,
+                      runLinkage(run, store, waiting),
+                    ),
+                  );
+                }
+              } else {
+                notStarted.push(item.name);
+              }
+            }
+            if (starts.some((outcome) => outcome.outcome !== "refused")) {
+              store.putMessage({
+                ...cardMsg,
+                card: {
+                  ...cleanPlan,
+                  state: "answered",
+                  answer: { action: "start", at },
+                  agent: chat.agent,
+                  model: chat.model,
+                  startedAgent,
+                } as StoredPlanCard,
+              });
+            }
+            if (startedRuns.length > 0) {
+              let seq = store.listMessages(chat.id).at(-1)?.seq ?? 0;
+              const linePost = startedLineMessage(chat.language);
+              seq += 1;
+              store.putMessage({
+                id: newId("msg"),
+                chatId: chat.id,
+                seq,
+                at,
+                role: linePost.role,
+                kind: linePost.kind,
+                outside: linePost.outside,
+                language: linePost.language,
+                line: linePost.line,
+              });
+              seq += 1;
+              store.putMessage({
+                id: newId("msg"),
+                chatId: chat.id,
+                seq,
+                at,
+                ...(runsCardMessage({
+                  mode: "together",
+                  runs: startedRuns,
+                  notStarted,
+                  language: chat.language,
+                }) as Pick<MessageRow, "role" | "kind" | "outside" | "language" | "card">),
+              });
+            }
+          }
+        });
+        markChanged?.("chats");
+        const updated = toMessageView(store.getMessage(cardMsg.id) ?? cardMsg);
+        return {
+          ...(updated.card ? { card: CardView.parse(updated.card) } : {}),
+          posted: store
+            .listMessages(chat.id)
+            .filter((message) => !before.has(message.id))
+            .map((message) => message.id),
+          starts,
+        };
       }
       if (
         (input.action === "run" ||
@@ -1483,6 +2042,69 @@ export function createChatHandlers({
           const isMultiFlow =
             question.pendingStart.request.mode === "chain" ||
             question.pendingStart.request.mode === "together";
+          if (isMultiFlow) {
+            const before = new Set(store.listMessages(chat.id).map((message) => message.id));
+            const at = now().toISOString();
+            const nextGiven = { ...question.given, ...action.values.fields };
+            store.transaction(() => {
+              if (cardMsg.card) {
+                store.putMessage({
+                  ...cardMsg,
+                  card: {
+                    ...cardMsg.card,
+                    state: "answered" as const,
+                    answer: { action: "submit_form" as const, at },
+                  },
+                });
+              }
+              store.putQuestion({
+                ...question,
+                given: nextGiven,
+                missing: [],
+                state: "answered",
+                answeredAt: at,
+                updatedAt: at,
+              });
+              const req = question.pendingStart.request as {
+                mode: "chain" | "together";
+                flows?: { flowId: string; values: Record<string, string> }[];
+                replacingCardId?: string;
+              };
+              const sameStartQuestions = store
+                .listQuestions()
+                .filter(
+                  (q) => q.chatId === chat.id && q.pendingStart.startId === question.pendingStart.startId,
+                );
+              if (!sameStartQuestions.some((q) => q.state === "open")) {
+                const flowEntries = (req.flows ?? [{ flowId: question.flowId, values: {} }]).map((entry) => {
+                  const answered = sameStartQuestions.find((q) => q.flowId === entry.flowId);
+                  const merged: Record<string, string> = { ...entry.values };
+                  if (answered) {
+                    for (const [k, v] of Object.entries(answered.given)) {
+                      if (typeof v === "string") merged[k] = v;
+                    }
+                  }
+                  return { flowId: entry.flowId, values: merged };
+                });
+                const evaluated = evaluatePlanFlows(chat.id, cardMsg.id, false, flowEntries);
+                if (
+                  evaluated.length > 0 &&
+                  evaluated.every((e) => e.result.missing.length === 0 && e.result.invalid.length === 0)
+                ) {
+                  postPlanCard(chat, req.mode, evaluated, chat.language, false, req.replacingCardId);
+                }
+              }
+            });
+            markChanged?.("chats");
+            const updated = toMessageView(store.getMessage(cardMsg.id) ?? cardMsg);
+            return {
+              card: CardView.parse(updated.card ?? cardMsg.card),
+              posted: store
+                .listMessages(chat.id)
+                .filter((message) => !before.has(message.id))
+                .map((message) => message.id),
+            };
+          }
           if (!isMultiFlow && startRequest) {
             if (store.getSetting("agentPermission") !== "on") {
               throw new RunnerError("not_allowed", "Permission is off.", { reason: "permission_off" });

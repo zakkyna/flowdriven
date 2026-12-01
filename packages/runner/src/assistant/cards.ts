@@ -63,6 +63,19 @@ export type AssistantCard =
       mode: "single" | "chain" | "together";
       runs: Record<string, unknown>[];
       notStarted: string[];
+    }
+  | {
+      type: "plan";
+      state: "open";
+      mode: "chain" | "together";
+      items: {
+        flowId: string;
+        name: string;
+        flowState: "new" | "confirmed" | "changed";
+        values: { label: string; text: string }[];
+      }[];
+      agent: string;
+      model: string;
     };
 
 export type StatusSnapshot = {
@@ -266,5 +279,54 @@ export function runsCardMessage(input: {
       runs: input.runs,
       notStarted: input.notStarted ?? [],
     },
+  };
+}
+
+export function planCardMessage(input: {
+  mode: "chain" | "together";
+  items: {
+    flowId: string;
+    name: string;
+    flowState: "new" | "confirmed" | "changed";
+    values: { label: string; text: string }[];
+  }[];
+  agent: string;
+  model: string;
+  outside: boolean;
+  language: string;
+}): PostedMessage {
+  return {
+    role: "flowdriven",
+    kind: "card",
+    outside: input.outside,
+    language: input.language,
+    card: {
+      type: "plan",
+      state: "open",
+      mode: input.mode,
+      items: input.items,
+      agent: input.agent,
+      model: input.model,
+    },
+  };
+}
+
+export function startedLineMessage(language: string): PostedMessage {
+  return {
+    role: "flowdriven",
+    kind: "line",
+    outside: false,
+    language,
+    line: { key: "chat.started" },
+  };
+}
+
+export function tellMeWhatToChangeMessage(language: string): PostedMessage {
+  return {
+    role: "flowdriven",
+    kind: "line",
+    outside: false,
+    language,
+    line: { key: "chat.tellMeWhatToChange" },
   };
 }

@@ -2,7 +2,7 @@ import { type OperationInput, RunnerError } from "@flowdriven/contracts";
 import type { Engine } from "../engine.ts";
 import { reportLines } from "../report.ts";
 import type { RunRow, Store } from "../storage.ts";
-import { currentStep, runTrigger, toRunDetail, toRunSummary } from "./map-run.ts";
+import { currentStep, runLinkage, runTrigger, toRunDetail, toRunSummary } from "./map-run.ts";
 
 export function createRunHandlers(store: Store, engine: Engine, harnessIdOf: (name: string) => string) {
   const flowNameOf = (id: string) => {
@@ -37,14 +37,16 @@ export function createRunHandlers(store: Store, engine: Engine, harnessIdOf: (na
             current = currentStep(view);
             first = reportLines(view)[0];
           } catch {}
+          const waiting = engine.waitingOf(row.id).run;
           return toRunSummary(
             row,
             row.flowName ?? flowNameOf(row.flowId) ?? row.flowId,
             first,
-            engine.waitingOf(row.id).run,
+            waiting,
             runTrigger(row, flowNameOf),
             headHash(row),
             current,
+            runLinkage(row, store, waiting),
           );
         }),
     stop: ({ runId }: OperationInput<"runs.stop">) => {
@@ -59,27 +61,32 @@ export function createRunHandlers(store: Store, engine: Engine, harnessIdOf: (na
       ].includes(row.state)
         ? engine.stopRun(runId, "person")
         : { run: row, changed: false };
+      const waiting = engine.waitingOf(runId).run;
       return {
         changed: result.changed,
         run: toRunSummary(
           result.run,
           result.run.flowName ?? flowNameOf(result.run.flowId) ?? result.run.flowId,
           undefined,
-          engine.waitingOf(runId).run,
+          waiting,
           runTrigger(result.run, flowNameOf),
           headHash(result.run),
+          undefined,
+          runLinkage(result.run, store, waiting),
         ),
       };
     },
     status: ({ runId }: OperationInput<"runs.status">) => {
       const row = run(runId);
       const head = store.getFlowHead(row.flowId);
+      const view = engine.getRun(runId);
       return toRunDetail(
-        engine.getRun(runId),
+        view,
         harnessIdOf,
         flowNameOf,
         head ? !head.deletedAt : !!store.getFlow(row.flowId),
         headHash(row),
+        runLinkage(view.run, store, view.waiting?.run),
       );
     },
     report: ({ runId }: OperationInput<"runs.report">) => {

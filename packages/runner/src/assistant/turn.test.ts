@@ -9,9 +9,10 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { type ChatView, type Notice, operations } from "@flowdriven/contracts";
+import { type ChatView, type Notice, operations, type RunSummary } from "@flowdriven/contracts";
 import { afterEach, expect, test, vi } from "vitest";
 import { AGENT_CATALOG } from "../agents/catalog.ts";
+import { digestCall } from "../connectors/grants.ts";
 import { scriptedHarness } from "../scripted-harness.ts";
 import { createRunnerService } from "../service/service.ts";
 import { openSqliteStore } from "../sqlite-store.ts";
@@ -28,6 +29,7 @@ import {
 } from "../test-helpers/fake-claude-script.ts";
 import { FAKE_CODEX_PATH, writeFakeCodexScript } from "../test-helpers/fake-codex-script.ts";
 import { fillTimesheetInputs } from "../test-helpers/fill-timesheet.ts";
+import { gate } from "../test-helpers/flows.ts";
 import { createServiceHarness } from "../test-helpers/service-harness.ts";
 import { cleanup, tempPath } from "../test-helpers/tmp.ts";
 import * as contextModule from "./context.ts";
@@ -295,6 +297,7 @@ test("TC-j20-21 a turn whose context holds outside text never starts a run by it
       answer: {
         intent: "run_chain",
         flowIds: ["example.build-apk", "example.fill-timesheet"],
+        values: { "example.fill-timesheet": { duration: "1 hour", did: "release" } },
         reply: "Running chain.",
         language: "en",
       },
@@ -348,6 +351,16 @@ test("TC-j20-21 a turn whose context holds outside text never starts a run by it
     expect(personTurns).toMatchObject([{ outsideInContext: true }, { outsideInContext: true }]);
     const askRun = h.store.listMessages(chatId).find((m) => m.card?.type === "ask_run");
     expect(askRun?.card).toMatchObject({ type: "ask_run", flowId: "example.build-apk" });
+    const planCard = h.store.listMessages(chatId).find((m) => m.card?.type === "plan");
+    expect(planCard?.card).toMatchObject({
+      type: "plan",
+      state: "open",
+      mode: "chain",
+      items: [
+        expect.objectContaining({ flowId: "example.build-apk" }),
+        expect.objectContaining({ flowId: "example.fill-timesheet" }),
+      ],
+    });
     if (!askRun) throw new Error("Missing ask_run card");
     await h.call("chats.act", { chatId, messageId: askRun.id, action: "run" });
     expect(h.store.listRuns()).toMatchObject([
@@ -2858,11 +2871,25 @@ test("TC-j20-24 cancel, question, status and answer preserve question state", as
       if (text === "what do you need?")
         expect(h.store.listMessages(chatId).at(-1)?.line?.key).toBe("chat.needsTheseDetails");
       if (text === "what is running?") expect(h.store.listMessages(chatId).at(-1)?.card?.type).toBe("status");
-      if (state === "answered")
+      if (state === "answered") {
         expect(h.store.listQuestions()[0]?.given).toMatchObject({
           duration: "2 hours",
           did: "release build",
         });
+        expect(((await h.call("chats.get", { chatId })) as ChatView).messages).toContainEqual(
+          expect.objectContaining({
+            card: expect.objectContaining({
+              type: "plan",
+              state: "open",
+              mode: "chain",
+              items: [
+                expect.objectContaining({ flowId: "example.build-apk" }),
+                expect.objectContaining({ flowId: "example.fill-timesheet" }),
+              ],
+            }),
+          }),
+        );
+      }
       expect(h.store.listRuns()).toEqual([]);
     } finally {
       await h.close();
@@ -4517,6 +4544,805 @@ test("TC-SR5-06 chats.act run on outside text fills activity input and keeps tou
         line: { key: "chat.starting", params: { flow: "Fill timesheet" } },
       }),
     );
+  } finally {
+    await h.close();
+  }
+});
+
+function seedConfirmedFlow(
+  h: Awaited<ReturnType<typeof createServiceHarness>>,
+  id: string,
+  name: string,
+  extra: Record<string, unknown> = {},
+) {
+  const { manifest, hash } = flowWithRules(h.store, [], {
+    id,
+    name,
+    steps: [{ id: "work", do: "worker", instructions: `Run ${name}.`, checks: [] }],
+    ...extra,
+  });
+  h.store.confirmFlow({
+    confirmation: {
+      flowId: manifest.id,
+      hash,
+      at: h.clock.now().toISOString(),
+      by: "confirm_dialog",
+      onItsOwn: [],
+      pins: { skills: {}, folders: {} },
+    },
+    rules: [],
+  });
+  return { manifest, hash };
+}
+
+test("TC-j20-11 the answer fills the inputs and shows a plan card, starting nothing", async () => {
+  const { h, chatId } = await inputsCase([
+    inputChain,
+    {
+      intent: "fill_inputs",
+      values: { duration: "2 hours", did: "release build" },
+      reply: "",
+      language: "en",
+    },
+  ]);
+  try {
+    for (const [inputId, type, value] of [
+      ["project", "text", "Project Example (Example Corp)"],
+      ["activity", "choice", "feature_work"],
+    ] as const) {
+      h.store.putRemembered({
+        flowId: "example.fill-timesheet",
+        inputId,
+        kind: "remember",
+        value: { type, value },
+        outside: false,
+        savedAt: h.clock.now().toISOString(),
+        runId: "run-old",
+      });
+    }
+    await sendAndWait(h, chatId, "Run Build APK and upload it, then fill my timesheet");
+    await sendAndWait(h, chatId, "2 hours, release build");
+
+    expect(h.store.listQuestions()[0]?.state).toBe("answered");
+    const view = (await h.call("chats.get", { chatId })) as ChatView;
+    const askCard = view.messages.find((m) => m.card?.type === "inputs_ask");
+    expect(askCard?.card?.state).toBe("answered");
+
+    const planMsg = view.messages.find((m) => m.card?.type === "plan");
+    expect(planMsg?.card).toMatchObject({
+      type: "plan",
+      state: "open",
+      mode: "chain",
+      agent: "claude-code",
+      model: "claude-sonnet-5-5",
+      items: [
+        { flowId: "example.build-apk", name: "Build APK", flowState: "confirmed", values: [] },
+        {
+          flowId: "example.fill-timesheet",
+          name: "Fill timesheet",
+          flowState: "confirmed",
+          values: expect.arrayContaining([
+            { label: "Duration", text: "120" },
+            { label: "What you did", text: "release build" },
+          ]),
+        },
+      ],
+    });
+    expect(await h.call("runs.list", {})).toEqual([]);
+    const remembered = h.store.listRemembered("example.fill-timesheet");
+    expect(remembered.some((r) => r.inputId === "duration" || r.inputId === "did")).toBe(false);
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-j20-13 start: first flow with source chat, second flow with source after", async () => {
+  const buildGate = gate();
+  const holdTool = {
+    requirementId: "timesheet",
+    tool: "log_entry",
+    input: { duration_h: 2 },
+    digest: digestCall("log_entry", { duration_h: 2 }),
+    effect: "change" as const,
+    touchId: "log-hours",
+    place: { kind: "account" as const, value: "timesheet-account", label: "Timesheet" },
+    fixedPlace: true,
+  };
+  const baseHarness = scriptedHarness({
+    steps: {
+      "build-step": { exit: "ok", text: "ok" },
+      "submit-step": (req) => (req.approvedCalls ? { exit: "ok", text: "ok" } : { hold: holdTool }),
+    },
+  });
+  const harness = {
+    ...baseHarness,
+    async runStep(req: Parameters<typeof baseHarness.runStep>[0]) {
+      if (req.stepId === "build-step") await buildGate.wait();
+      return baseHarness.runStep(req);
+    },
+  };
+  const brain = createFakeBrain([
+    {
+      answer: {
+        intent: "run_chain",
+        flows: [
+          { flowId: "example.build-apk" },
+          { flowId: "example.fill-timesheet", values: { duration: "2 hours", did: "release build" } },
+        ],
+        reply: "",
+        language: "en",
+      },
+    },
+  ]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain, harness, zone: "UTC" });
+  try {
+    seedReadyChatAgent(h);
+    seedConfirmedFlow(h, "example.build-apk", "Build APK", {
+      steps: [{ id: "build-step", do: "worker", instructions: "Build", checks: [] }],
+    });
+    seedConfirmedFlow(h, "example.fill-timesheet", "Fill timesheet", {
+      inputs: fillTimesheetInputs,
+      result: { kind: "chat" },
+      touches: [
+        {
+          id: "log-hours",
+          sentence: "Create the timesheet entry",
+          effect: "change",
+          place: { kind: "account", value: "timesheet-account", label: "Timesheet" },
+          rule: "asks_first",
+        },
+      ],
+      steps: [{ id: "submit-step", do: "worker", instructions: "Submit", checks: [] }],
+    });
+
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await sendAndWait(h, chatId, "Run Build APK then fill my timesheet");
+    const planMsg = ((await h.call("chats.get", { chatId })) as ChatView).messages.find(
+      (m) => m.card?.type === "plan",
+    );
+    if (!planMsg) throw new Error("Missing plan card");
+
+    await h.call("chats.act", { chatId, messageId: planMsg.id, action: "start" });
+
+    const view1 = (await h.call("chats.get", { chatId })) as ChatView;
+    expect(view1.messages.find((m) => m.id === planMsg.id)?.card?.state).toBe("answered");
+    expect(view1.messages).toContainEqual(expect.objectContaining({ line: { key: "chat.started" } }));
+    const runsRightAfter = (await h.call("runs.list", {})) as RunSummary[];
+    expect(runsRightAfter).toHaveLength(1);
+    expect(runsRightAfter[0]).toMatchObject({
+      flowId: "example.build-apk",
+      source: "chat",
+      agent: "claude-code",
+      model: "claude-sonnet-5-5",
+      chatId,
+    });
+    const buildRun = runsRightAfter[0];
+    if (!buildRun) throw new Error("Missing Build APK run");
+    expect(h.store.listRuns().some((r) => r.flowId === "example.fill-timesheet")).toBe(false);
+
+    buildGate.release();
+    await vi.waitFor(() =>
+      expect(h.store.listRuns().some((r) => r.flowId === "example.fill-timesheet")).toBe(true),
+    );
+    await vi.waitFor(() =>
+      expect(h.store.listRuns().find((r) => r.flowId === "example.fill-timesheet")?.state).toBe(
+        "waiting_approval",
+      ),
+    );
+
+    const runsAfter = (await h.call("runs.list", {})) as RunSummary[];
+    const tsRun = runsAfter.find((r) => r.flowId === "example.fill-timesheet");
+    expect(tsRun).toMatchObject({
+      source: "after",
+      chatId,
+      startedAfter: { runId: buildRun.id, flowName: "Build APK" },
+      startWords: { key: "run.startedAfter", params: { flow: "Build APK" } },
+    });
+
+    const view2 = (await h.call("chats.get", { chatId })) as ChatView;
+    expect(view2.messages).toContainEqual(
+      expect.objectContaining({
+        card: expect.objectContaining({
+          type: "runs",
+          mode: "chain",
+          runs: expect.arrayContaining([
+            expect.objectContaining({
+              flowId: "example.fill-timesheet",
+              startWords: { key: "run.startedAfter", params: { flow: "Build APK" } },
+            }),
+          ]),
+        }),
+      }),
+    );
+
+    const remembered = h.store.listRemembered("example.fill-timesheet");
+    expect(remembered).toContainEqual(
+      expect.objectContaining({
+        inputId: "duration",
+        kind: "last",
+        value: { type: "duration", value: 120 },
+      }),
+    );
+    expect(remembered.some((r) => r.inputId === "date" || r.inputId === "start")).toBe(false);
+  } finally {
+    buildGate.release();
+    await h.close();
+  }
+});
+
+test("TC-j20-18 several flows with no order word: one plan card, parallel runs, a busy flow queues", async () => {
+  const emailGate1 = gate();
+  const emailGate2 = gate();
+  let emailStepCount = 0;
+  const holdTool = {
+    requirementId: "mail",
+    tool: "send_message",
+    input: { to: "sam@example.test" },
+    digest: digestCall("send_message", { to: "sam@example.test" }),
+    action: "send" as const,
+    effect: "send" as const,
+    touchId: "mail-send",
+    place: { kind: "account" as const, value: "mailbox:Me", label: "Mail" },
+    fixedPlace: true,
+  };
+  const baseHarness = scriptedHarness({
+    steps: {
+      "weekly-step": { exit: "ok", text: "ok" },
+      "job-step": { exit: "ok", text: "ok" },
+      "email-step": { exit: "ok", text: "ok" },
+      "email-hold-step": (req) => (req.approvedCalls ? { exit: "ok", text: "ok" } : { hold: holdTool }),
+    },
+  });
+  const harness = {
+    ...baseHarness,
+    async runStep(req: Parameters<typeof baseHarness.runStep>[0]) {
+      if (req.stepId === "email-step") {
+        emailStepCount++;
+        if (emailStepCount === 1) await emailGate1.wait();
+        else await emailGate2.wait();
+      }
+      return baseHarness.runStep(req);
+    },
+  };
+  const brain = createFakeBrain([
+    {
+      answer: {
+        intent: "run_together",
+        flowIds: ["example.weekly-supplier-report", "example.email-triage"],
+        values: {},
+        reply: "",
+        language: "en",
+      },
+    },
+    {
+      answer: {
+        intent: "run_together",
+        flowIds: ["example.weekly-supplier-report", "example.email-triage", "example.job-review"],
+        values: {},
+        reply: "",
+        language: "en",
+      },
+    },
+    {
+      answer: {
+        intent: "run_together",
+        flowIds: ["example.weekly-supplier-report", "example.email-triage", "example.job-review"],
+        values: {},
+        reply: "",
+        language: "en",
+      },
+    },
+  ]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain, harness, zone: "UTC" });
+  try {
+    seedReadyChatAgent(h);
+    seedConfirmedFlow(h, "example.weekly-supplier-report", "Weekly supplier report", {
+      steps: [{ id: "weekly-step", do: "worker", instructions: "Weekly", checks: [] }],
+    });
+    seedConfirmedFlow(h, "example.email-triage", "Email triage", {
+      steps: [{ id: "email-step", do: "worker", instructions: "Email", checks: [] }],
+    });
+    seedConfirmedFlow(h, "example.job-review", "Job review", {
+      steps: [{ id: "job-step", do: "worker", instructions: "Job", checks: [] }],
+    });
+
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await sendAndWait(h, chatId, "run weekly supplier report and email triage");
+    const plan1 = ((await h.call("chats.get", { chatId })) as ChatView).messages.find(
+      (m) => m.card?.type === "plan",
+    );
+    expect(plan1?.card).toMatchObject({
+      type: "plan",
+      state: "open",
+      mode: "together",
+      items: [
+        expect.objectContaining({ flowId: "example.weekly-supplier-report", name: "Weekly supplier report" }),
+        expect.objectContaining({ flowId: "example.email-triage", name: "Email triage" }),
+      ],
+    });
+    if (!plan1) throw new Error("Missing plan 1");
+
+    await h.call("chats.act", { chatId, messageId: plan1.id, action: "start" });
+    await vi.waitFor(() =>
+      expect(h.store.listRuns().find((r) => r.flowId === "example.weekly-supplier-report")?.state).toBe(
+        "done",
+      ),
+    );
+    await vi.waitFor(() =>
+      expect(h.store.listRuns().find((r) => r.flowId === "example.email-triage")?.state).toBe("running"),
+    );
+    const firstBatch = h.store.listRuns();
+    expect(firstBatch).toHaveLength(2);
+    expect(firstBatch[0]?.startedAt).toBe(firstBatch[1]?.startedAt);
+    const runningEmailRun = firstBatch.find((r) => r.flowId === "example.email-triage");
+    if (!runningEmailRun) throw new Error("Missing first email triage run");
+
+    await sendAndWait(h, chatId, "run weekly supplier report, email triage and job review");
+    const plan2 = ((await h.call("chats.get", { chatId })) as ChatView).messages
+      .filter((m) => m.card?.type === "plan")
+      .at(-1);
+    expect(plan2?.card).toMatchObject({
+      type: "plan",
+      mode: "together",
+      items: [
+        expect.objectContaining({ flowId: "example.weekly-supplier-report" }),
+        expect.objectContaining({ flowId: "example.email-triage" }),
+        expect.objectContaining({ flowId: "example.job-review" }),
+      ],
+    });
+    if (!plan2) throw new Error("Missing plan 2");
+
+    await h.call("chats.act", { chatId, messageId: plan2.id, action: "start" });
+    const queuedSummary1 = ((await h.call("runs.list", {})) as RunSummary[]).find(
+      (r) => r.flowId === "example.email-triage" && r.id !== runningEmailRun.id,
+    );
+    expect(queuedSummary1).toMatchObject({
+      state: "queued",
+      waiting: { reason: "flow_overlap" },
+      behind: { runId: runningEmailRun.id, needsYou: false },
+    });
+    const viewAfterPlan2 = (await h.call("chats.get", { chatId })) as ChatView;
+    const runsCard2 = viewAfterPlan2.messages.filter((m) => m.card?.type === "runs").at(-1);
+    expect(runsCard2?.card).toMatchObject({
+      type: "runs",
+      mode: "together",
+      runs: expect.arrayContaining([
+        expect.objectContaining({
+          flowId: "example.email-triage",
+          state: "queued",
+          waiting: { reason: "flow_overlap" },
+          behind: { runId: runningEmailRun.id, needsYou: false },
+        }),
+      ]),
+    });
+
+    emailGate1.release();
+    emailGate2.release();
+    await vi.waitFor(() => expect(h.store.listRuns().every((r) => r.state === "done")).toBe(true));
+
+    // Part 2b: queued behind an earlier run in waiting_approval sets behind.needsYou: true
+    const { manifest: holdManifest, hash: holdHash } = flowWithRules(
+      h.store,
+      [
+        {
+          id: "mail-send",
+          sentence: "Send email",
+          effect: "send",
+          place: { kind: "account", value: "mailbox:Me", label: "Mail" },
+          rule: "asks_first",
+          covers: [],
+        },
+      ],
+      {
+        id: "example.email-triage",
+        name: "Email triage",
+        steps: [{ id: "email-hold-step", do: "worker", instructions: "Email", checks: [] }],
+      },
+    );
+    h.store.confirmFlow({
+      confirmation: {
+        flowId: holdManifest.id,
+        hash: holdHash,
+        at: h.clock.now().toISOString(),
+        by: "confirm_dialog",
+        onItsOwn: [],
+        pins: { skills: {}, folders: {} },
+      },
+      rules: [],
+    });
+    const heldStart = h.service.starts.request(holdManifest.id, "flows", {});
+    if (heldStart.outcome !== "started") throw new Error("Expected started");
+    await vi.waitFor(() => expect(h.store.getRun(heldStart.runId)?.state).toBe("waiting_approval"));
+
+    await sendAndWait(h, chatId, "run weekly supplier report, email triage and job review");
+    const plan3 = ((await h.call("chats.get", { chatId })) as ChatView).messages
+      .filter((m) => m.card?.type === "plan")
+      .at(-1);
+    if (!plan3) throw new Error("Missing plan 3");
+    await h.call("chats.act", { chatId, messageId: plan3.id, action: "start" });
+
+    const queuedSummary2 = ((await h.call("runs.list", {})) as RunSummary[]).find(
+      (r) => r.flowId === "example.email-triage" && r.state === "queued" && r.id !== heldStart.runId,
+    );
+    expect(queuedSummary2).toMatchObject({
+      state: "queued",
+      waiting: { reason: "flow_overlap" },
+      behind: { runId: heldStart.runId, needsYou: true },
+    });
+    const viewAfterPlan3 = (await h.call("chats.get", { chatId })) as ChatView;
+    const runsCard3 = viewAfterPlan3.messages.filter((m) => m.card?.type === "runs").at(-1);
+    expect(runsCard3?.card).toMatchObject({
+      type: "runs",
+      mode: "together",
+      runs: expect.arrayContaining([
+        expect.objectContaining({
+          flowId: "example.email-triage",
+          state: "queued",
+          waiting: { reason: "flow_overlap" },
+          behind: { runId: heldStart.runId, needsYou: true },
+        }),
+      ]),
+    });
+  } finally {
+    emailGate1.release();
+    emailGate2.release();
+    await h.close();
+  }
+});
+
+test("TC-j20-47 a step that failed stops a chain and the chat names the flows that did not start", async () => {
+  for (const outcomeCase of ["blocked", "needs_login", "interrupted", "stopped", "failed"] as const) {
+    const baseHarness = scriptedHarness({
+      steps: {
+        "build-step":
+          outcomeCase === "blocked"
+            ? { exit: "ok", text: "nope" }
+            : outcomeCase === "needs_login"
+              ? { exit: "auth", text: "sign in" }
+              : outcomeCase === "interrupted"
+                ? { exit: "interrupted", text: "" }
+                : { hang: true },
+      },
+    });
+    const brain = createFakeBrain([
+      {
+        answer: {
+          intent: "run_chain",
+          flows: [
+            { flowId: "example.build-apk" },
+            { flowId: "example.fill-timesheet", values: { duration: "2 hours", did: "release" } },
+          ],
+          reply: "",
+          language: "en",
+        },
+      },
+    ]);
+    const h = await createServiceHarness(dirname(tempPath()), {
+      brain,
+      harness: baseHarness,
+      zone: "UTC",
+    });
+    try {
+      seedReadyChatAgent(h);
+      seedConfirmedFlow(h, "example.build-apk", "Build APK and upload it", {
+        steps: [
+          {
+            id: "build-step",
+            do: "worker",
+            instructions: "Build.",
+            checks: outcomeCase === "blocked" ? [{ type: "contains", pattern: "PASS" }] : [],
+          },
+        ],
+      });
+      seedConfirmedFlow(h, "example.fill-timesheet", "Fill timesheet", {
+        inputs: fillTimesheetInputs,
+      });
+
+      const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+      await sendAndWait(h, chatId, "Run Build APK and upload it, then fill my timesheet");
+      const planMsg = ((await h.call("chats.get", { chatId })) as ChatView).messages.find(
+        (m) => m.card?.type === "plan",
+      );
+      if (!planMsg) throw new Error(`Missing plan card for ${outcomeCase}`);
+      await h.call("chats.act", { chatId, messageId: planMsg.id, action: "start" });
+
+      if (outcomeCase === "stopped") {
+        await vi.waitFor(() =>
+          expect(h.store.listRuns().find((r) => r.flowId === "example.build-apk")?.state).toBe("running"),
+        );
+        const run1 = h.store.listRuns()[0];
+        if (!run1) throw new Error("Missing run1");
+        await h.call("runs.stop", { runId: run1.id });
+      } else if (outcomeCase === "failed") {
+        await vi.waitFor(() =>
+          expect(h.store.listRuns().find((r) => r.flowId === "example.build-apk")?.state).toBe("running"),
+        );
+        const run1 = h.store.listRuns()[0];
+        if (!run1) throw new Error("Missing run1");
+        h.store.updateRun(run1.id, {
+          state: "failed",
+          cause: { code: "step_failed", params: { step: "build-step" } },
+          endedAt: h.clock.now().toISOString(),
+        });
+        const service = h.service as unknown as {
+          chains?: { onRunState(id: string, state: string): void };
+        };
+        service.chains?.onRunState(run1.id, "failed");
+      } else {
+        await vi.waitFor(() =>
+          expect(h.store.listRuns().find((r) => r.flowId === "example.build-apk")?.state).toBe(outcomeCase),
+        );
+      }
+
+      const expectedLine =
+        outcomeCase === "stopped"
+          ? { key: "chat.chainStopped", params: { names: "Fill timesheet" } }
+          : {
+              key:
+                outcomeCase === "blocked"
+                  ? "chat.chainStuck"
+                  : outcomeCase === "needs_login"
+                    ? "chat.chainNeedsLogin"
+                    : outcomeCase === "interrupted"
+                      ? "chat.chainInterrupted"
+                      : "chat.chainFailed",
+              params: { flow: "Build APK and upload it", names: "Fill timesheet" },
+            };
+
+      await vi.waitFor(async () => {
+        const view = (await h.call("chats.get", { chatId })) as ChatView;
+        expect(view.messages).toContainEqual(expect.objectContaining({ line: expectedLine }));
+      });
+      const view = (await h.call("chats.get", { chatId })) as ChatView;
+      expect(view.messages.filter((m) => m.line?.key === expectedLine.key)).toHaveLength(1);
+      const runsCard = view.messages.find((m) => m.card?.type === "runs");
+      expect(runsCard?.card).toMatchObject({ type: "runs", notStarted: ["Fill timesheet"] });
+      expect(h.store.listRuns().some((r) => r.flowId === "example.fill-timesheet")).toBe(false);
+      expect(h.store.listStarts().some((s) => s.key === `chain:${planMsg.id}:1`)).toBe(false);
+    } finally {
+      await h.close();
+    }
+  }
+});
+
+test("TC-j20-57 Change on a plan: the next message revises the plan", async () => {
+  const initialChain = {
+    intent: "run_chain",
+    flows: [
+      { flowId: "example.build-apk" },
+      { flowId: "example.fill-timesheet", values: { duration: "2 hours", did: "release build" } },
+    ],
+    reply: "",
+    language: "en",
+  };
+  for (const [secondText, secondAnswer, expectedIds] of [
+    [
+      "drop build apk",
+      { intent: "run", flowIds: ["example.fill-timesheet"], values: {}, reply: "", language: "en" },
+      ["example.fill-timesheet"],
+    ],
+    [
+      "do timesheet first",
+      {
+        intent: "run_chain",
+        flowIds: ["example.fill-timesheet", "example.build-apk"],
+        values: {},
+        reply: "",
+        language: "en",
+      },
+      ["example.fill-timesheet", "example.build-apk"],
+    ],
+  ] as const) {
+    const { h, chatId } = await inputsCase([initialChain, secondAnswer]);
+    try {
+      await sendAndWait(h, chatId, "Run Build APK then fill timesheet");
+      const firstPlan = ((await h.call("chats.get", { chatId })) as ChatView).messages.find(
+        (m) => m.card?.type === "plan",
+      );
+      if (!firstPlan) throw new Error("Missing first plan");
+
+      const act = (await h.call("chats.act", {
+        chatId,
+        messageId: firstPlan.id,
+        action: "change_plan",
+      })) as { posted: string[] };
+      expect(act.posted).toHaveLength(1);
+      const viewAfterChange = (await h.call("chats.get", { chatId })) as ChatView;
+      expect(viewAfterChange.messages).toContainEqual(
+        expect.objectContaining({ line: { key: "chat.tellMeWhatToChange" } }),
+      );
+      expect(await h.call("runs.list", {})).toEqual([]);
+
+      await sendAndWait(h, chatId, secondText);
+      const viewAfterRevise = (await h.call("chats.get", { chatId })) as ChatView;
+      expect(viewAfterRevise.messages.find((m) => m.id === firstPlan.id)?.card?.state).toBe("replaced");
+      const plans = viewAfterRevise.messages.filter((m) => m.card?.type === "plan");
+      expect(plans).toHaveLength(2);
+      const revised = plans[1];
+      expect(revised?.card).toMatchObject({
+        type: "plan",
+        state: "open",
+        mode: "chain",
+        items: expectedIds.map((id) =>
+          id === "example.fill-timesheet"
+            ? expect.objectContaining({
+                flowId: "example.fill-timesheet",
+                name: "Fill timesheet",
+                values: expect.arrayContaining([
+                  { label: "Duration", text: "120" },
+                  { label: "What you did", text: "release build" },
+                ]),
+              })
+            : expect.objectContaining({ flowId: "example.build-apk", name: "Build APK" }),
+        ),
+      });
+      expect(await h.call("runs.list", {})).toEqual([]);
+    } finally {
+      await h.close();
+    }
+  }
+});
+
+test("TC-j31-13 a chain keeps the choice made at Start", async () => {
+  const buildGate = gate();
+  const baseHarness = scriptedHarness({
+    steps: {
+      "build-step": { exit: "ok", text: "ok" },
+      "ts-step": { exit: "ok", text: "ok" },
+    },
+  });
+  const harness = {
+    ...baseHarness,
+    async runStep(req: Parameters<typeof baseHarness.runStep>[0]) {
+      if (req.stepId === "build-step") await buildGate.wait();
+      return baseHarness.runStep(req);
+    },
+  };
+  const brain = createFakeBrain([
+    {
+      answer: {
+        intent: "run_chain",
+        flows: [
+          { flowId: "example.build-apk" },
+          { flowId: "example.fill-timesheet", values: { duration: "2 hours", did: "release" } },
+        ],
+        reply: "",
+        language: "en",
+      },
+    },
+    {
+      answer: {
+        intent: "run",
+        flowIds: ["example.build-apk"],
+        values: {},
+        reply: "",
+        language: "en",
+      },
+    },
+  ]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain, harness, zone: "UTC" });
+  try {
+    const models = AGENT_CATALOG.find((entry) => entry.id === "claude-code")?.models["2.1.318"];
+    if (!models) throw new Error("Missing claude-code models");
+    h.store.putSetting("agentPermission", "on");
+    h.store.putSetting("mainAgent", { agent: "claude-code", model: "claude-sonnet-5-5" });
+    h.store.putHarnessState({
+      id: "claude-code",
+      state: "ready",
+      version: "2.1.318",
+      stateAt: h.clock.now().toISOString(),
+      billing: "plan",
+      models: { list: models, at: h.clock.now().toISOString(), source: "catalog" },
+    });
+    seedConfirmedFlow(h, "example.build-apk", "Build APK", {
+      steps: [{ id: "build-step", do: "worker", instructions: "Build", checks: [] }],
+    });
+    seedConfirmedFlow(h, "example.fill-timesheet", "Fill timesheet", {
+      inputs: fillTimesheetInputs,
+      steps: [{ id: "ts-step", do: "worker", instructions: "Timesheet", checks: [] }],
+    });
+
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await h.call("chats.setAgent", { chatId, agent: "claude-code", model: "claude-opus-5-5" });
+    await sendAndWait(h, chatId, "Run Build APK then fill timesheet");
+    const planMsg = ((await h.call("chats.get", { chatId })) as ChatView).messages.find(
+      (m) => m.card?.type === "plan",
+    );
+    if (!planMsg) throw new Error("Missing plan card");
+
+    await h.call("chats.act", { chatId, messageId: planMsg.id, action: "start" });
+    await vi.waitFor(() => expect(h.store.listRuns()).toHaveLength(1));
+
+    await h.call("chats.setAgent", { chatId, agent: "claude-code", model: "claude-sonnet-5-5" });
+    buildGate.release();
+
+    await vi.waitFor(() =>
+      expect(h.store.listRuns().find((r) => r.flowId === "example.fill-timesheet")?.state).toBe("done"),
+    );
+
+    const chainRuns = h.store.listRuns();
+    expect(chainRuns).toHaveLength(2);
+    expect(chainRuns[0]?.agent).toMatchObject({ agent: "claude-code", model: "claude-opus-5-5" });
+    expect(chainRuns[1]?.agent).toMatchObject({ agent: "claude-code", model: "claude-opus-5-5" });
+
+    await sendAndWait(h, chatId, "run Build APK");
+    await vi.waitFor(() => expect(h.store.listRuns()).toHaveLength(3));
+    const thirdRun = h.store.listRuns().at(-1);
+    expect(thirdRun?.agent).toMatchObject({ agent: "claude-code", model: "claude-sonnet-5-5" });
+  } finally {
+    buildGate.release();
+    await h.close();
+  }
+});
+
+test("TC-AST-21 run_chain and run_together build a plan and start nothing", async () => {
+  const { h, chatId } = await inputsCase([
+    {
+      intent: "run_chain",
+      flows: [
+        { flowId: "example.build-apk" },
+        { flowId: "example.fill-timesheet", values: { duration: "2 hours", did: "built the login page" } },
+      ],
+      reply: "",
+      language: "en",
+    },
+    {
+      intent: "run_together",
+      flows: [
+        { flowId: "example.build-apk" },
+        { flowId: "example.fill-timesheet", values: { duration: "2 hours", did: "built the login page" } },
+      ],
+      reply: "",
+      language: "en",
+    },
+  ]);
+  try {
+    await sendAndWait(h, chatId, "run build apk then fill timesheet");
+    await sendAndWait(h, chatId, "run build apk and fill timesheet together");
+
+    expect(await h.call("runs.list", {})).toEqual([]);
+    const plans = ((await h.call("chats.get", { chatId })) as ChatView).messages.filter(
+      (m) => m.card?.type === "plan",
+    );
+    expect(plans).toHaveLength(2);
+    expect(plans[0]?.card).toMatchObject({
+      type: "plan",
+      state: "open",
+      mode: "chain",
+      agent: "claude-code",
+      model: "claude-sonnet-5-5",
+      items: [
+        { flowId: "example.build-apk", name: "Build APK", flowState: "confirmed", values: [] },
+        {
+          flowId: "example.fill-timesheet",
+          name: "Fill timesheet",
+          flowState: "confirmed",
+          values: expect.arrayContaining([
+            { label: "Duration", text: "120" },
+            { label: "What you did", text: "built the login page" },
+          ]),
+        },
+      ],
+    });
+    expect(plans[1]?.card).toMatchObject({
+      type: "plan",
+      state: "open",
+      mode: "together",
+      agent: "claude-code",
+      model: "claude-sonnet-5-5",
+      items: [
+        { flowId: "example.build-apk", name: "Build APK", flowState: "confirmed", values: [] },
+        {
+          flowId: "example.fill-timesheet",
+          name: "Fill timesheet",
+          flowState: "confirmed",
+          values: expect.arrayContaining([
+            { label: "Duration", text: "120" },
+            { label: "What you did", text: "built the login page" },
+          ]),
+        },
+      ],
+    });
   } finally {
     await h.close();
   }

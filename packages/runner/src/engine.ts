@@ -121,32 +121,75 @@ export function createEngine(input: EngineDeps): Engine {
   const chain = createChain();
   const overlapping = new Set<string>();
   const skipPromote = new Set<string>();
+  const deferredByFlow = new Map<
+    string,
+    Array<{ run: RunRow; task: () => Promise<RunRow>; resolve: (row: RunRow) => void }>
+  >();
   let stopping = false;
   function assertRunning() {
     if (stopping) throw new EngineError("unavailable", "The engine is stopping.");
   }
+  function promoteDeferred(flowId: string) {
+    if (stopping || !deferredByFlow.has(flowId) || chain.pending(flowId)) return;
+    try {
+      if (store.listRuns({ flowId }).some((r) => r.state === "waiting_approval")) return;
+    } catch {
+      return;
+    }
+    const list = deferredByFlow.get(flowId);
+    if (!list?.length) return;
+    while (list.length > 0) {
+      const entry = list.shift();
+      if (!entry) break;
+      if (list.length === 0) deferredByFlow.delete(flowId);
+      if (store.getRun(entry.run.id)?.state === "stopped" || skipPromote.delete(entry.run.id)) {
+        overlapping.delete(entry.run.id);
+        entry.resolve(runById(entry.run.id));
+        continue;
+      }
+      const begun = enqueue(entry.run, entry.task);
+      void begun.settled.then(entry.resolve);
+      return;
+    }
+  }
   function enqueue(run: RunRow, task: () => Promise<RunRow>): Begun {
     if (chain.pending(run.flowId)) overlapping.add(run.id);
-    return {
-      run,
-      settled: chain.enqueue(
-        run.flowId,
-        () => {
-          overlapping.delete(run.id);
-          return store.getRun(run.id)?.state === "stopped" || skipPromote.delete(run.id)
-            ? Promise.resolve(runById(run.id))
-            : task();
-        },
-        () => {
-          overlapping.delete(run.id);
-          try {
-            return store.getRun(run.id) ?? run;
-          } catch {
-            return run;
-          }
-        },
-      ),
-    };
+    const settled = chain.enqueue(
+      run.flowId,
+      () => {
+        overlapping.delete(run.id);
+        return store.getRun(run.id)?.state === "stopped" || skipPromote.delete(run.id)
+          ? Promise.resolve(runById(run.id))
+          : task();
+      },
+      () => {
+        overlapping.delete(run.id);
+        try {
+          return store.getRun(run.id) ?? run;
+        } catch {
+          return run;
+        }
+      },
+    );
+    void settled.finally(() => {
+      promoteDeferred(run.flowId);
+    });
+    return { run, settled };
+  }
+  function enqueueOrDefer(run: RunRow, task: () => Promise<RunRow>): Begun {
+    const waitingEarlier = store
+      .listRuns({ flowId: run.flowId })
+      .some((r) => r.id !== run.id && r.state === "waiting_approval");
+    if (waitingEarlier || deferredByFlow.has(run.flowId)) {
+      overlapping.add(run.id);
+      const list = deferredByFlow.get(run.flowId) ?? [];
+      deferredByFlow.set(run.flowId, list);
+      const settled = new Promise<RunRow>((resolve) => {
+        list.push({ run, task, resolve });
+      });
+      return { run, settled };
+    }
+    return enqueue(run, task);
   }
   function waitingOf(runId: string): ReturnType<Engine["waitingOf"]> {
     const steps = deps.queue?.waitingOf(runId) ?? [];
@@ -373,7 +416,7 @@ export function createEngine(input: EngineDeps): Engine {
       });
       if (kind !== "manual") store.increment(key, day);
     });
-    return enqueue(run, () => checkAndWalk(run));
+    return enqueueOrDefer(run, () => checkAndWalk(run));
   }
   function beginAnswer(id: string, answer: { picks: string[] }): Begun {
     assertRunning();
@@ -1013,6 +1056,16 @@ export function createEngine(input: EngineDeps): Engine {
       for (const controller of deps.active.get(runId) ?? []) controller.abort();
       for (const approval of pending) deps.clearNotice?.(`approval:${approval.id}`);
       overlapping.delete(runId);
+      const deferredList = deferredByFlow.get(run.flowId);
+      if (deferredList) {
+        const idx = deferredList.findIndex((entry) => entry.run.id === runId);
+        if (idx !== -1) {
+          const [removed] = deferredList.splice(idx, 1);
+          if (deferredList.length === 0) deferredByFlow.delete(run.flowId);
+          removed?.resolve(runById(runId));
+        }
+      }
+      if (by !== "permission_off") promoteDeferred(run.flowId);
       return { run: runById(runId), changed: true };
     },
     beginStart,
@@ -1087,6 +1140,17 @@ export function createEngine(input: EngineDeps): Engine {
       if (stopping) return;
       stopping = true;
       chain.stop();
+      for (const list of deferredByFlow.values()) {
+        for (const entry of list) {
+          overlapping.delete(entry.run.id);
+          try {
+            entry.resolve(store.getRun(entry.run.id) ?? entry.run);
+          } catch {
+            entry.resolve(entry.run);
+          }
+        }
+      }
+      deferredByFlow.clear();
       try {
         deps.harness.stop?.();
       } catch {}

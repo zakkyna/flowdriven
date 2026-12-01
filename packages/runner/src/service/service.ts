@@ -22,6 +22,7 @@ import { KeeperAbortError } from "../keeper/keeper.ts";
 import type { Probes, Slot } from "../keeper/types.ts";
 import { routeAll } from "../router/route.ts";
 import { bundledSkill, readSkillFolder, skillSource } from "../skills/skill-folder.ts";
+import { createChainDriver } from "../starts/chain.ts";
 import { createStartRule } from "../starts/start-rule.ts";
 import type { Store } from "../storage.ts";
 import { localDay } from "../triggers/schedule.ts";
@@ -87,6 +88,7 @@ export type ServiceOptions = {
 export type RunnerService = {
   engine: Engine;
   starts: ReturnType<typeof createStartRule>;
+  chains: ReturnType<typeof createChainDriver>;
   call(name: string, input: unknown, caller?: Caller): Promise<unknown>;
   knows(name: string): boolean;
   start(): { settled: Promise<unknown> };
@@ -98,6 +100,7 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
   const now = options.now ?? (() => new Date());
   const dayOf = options.triggers?.dayOf ?? localDay;
   let triggers: TriggerService;
+  let chainDriver: ReturnType<typeof createChainDriver> | undefined;
   const notifier = createNotifier({
     store: options.store,
     languages: options.languages,
@@ -118,6 +121,7 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
       }
       // A challenge that paused its trigger is told once, by the trigger-paused notice.
       if (!paused) notifier.onRunState(id, state);
+      chainDriver?.onRunState(id, state);
       if (mode === "live" && (state === "done" || state === "failed" || state === "blocked")) triggers.poke();
     },
   });
@@ -426,6 +430,14 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
     languages: options.languages ?? ["en"],
     markChanged: options.markChanged,
   });
+  chainDriver = createChainDriver({
+    store,
+    starts,
+    now,
+    newId,
+    waitingOf: engine.waitingOf,
+    markChanged: options.markChanged,
+  });
   const chats = createChatHandlers({
     store,
     registry,
@@ -438,6 +450,7 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
     markChanged: options.markChanged,
     startRequest: starts.request,
     confirmFlow: createFlowHandlers(store, now).confirm,
+    waitingOf: engine.waitingOf,
   });
   const appVersion = (
     JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")) as { version: string }
@@ -445,6 +458,7 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
   return {
     engine,
     starts,
+    chains: chainDriver,
     call: createDispatcher({
       v2: {
         "chats.create": (input) => {

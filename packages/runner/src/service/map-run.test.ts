@@ -210,3 +210,27 @@ test("at most twenty rows, and no key when nothing was blocked", () => {
   );
   expect(map(view()).steps.at(0)).not.toHaveProperty("blocked");
 });
+
+test("toRunSummary carries startWords, startedAfter and behind when supplied", () => {
+  const base = view().run;
+  const summary = (toRunSummary as (...args: unknown[]) => ReturnType<typeof toRunSummary>)(
+    base,
+    "Fill timesheet",
+    undefined,
+    { reason: "flow_overlap" },
+    undefined,
+    undefined,
+    undefined,
+    {
+      startWords: { key: "run.startedAfter", params: { flow: "Build APK" } },
+      startedAfter: { runId: "run-0", flowName: "Build APK" },
+      behind: { runId: "run-0", needsYou: true },
+    },
+  );
+  expect(RunSummary.parse(summary)).toMatchObject({
+    startWords: { key: "run.startedAfter", params: { flow: "Build APK" } },
+    startedAfter: { runId: "run-0", flowName: "Build APK" },
+    waiting: { reason: "flow_overlap" },
+    behind: { runId: "run-0", needsYou: true },
+  });
+});

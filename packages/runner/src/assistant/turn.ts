@@ -136,10 +136,13 @@ export type TurnStartOutcome =
 
 export type TurnStartRequest = (
   flowId: string,
-  source: "chat",
+  source: "chat" | "after",
   context: {
     chatId?: string;
     messageId?: string;
+    chainId?: string;
+    chainIndex?: number;
+    afterRunId?: string;
     questionId?: string;
     inputs?: Record<string, TypedValue>;
     outsideInputs?: string[];
