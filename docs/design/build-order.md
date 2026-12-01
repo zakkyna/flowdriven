@@ -928,6 +928,7 @@ A case moves only when its code, its file or the screen it checks belongs to ano
 | j25-31 | B-07 | B-12 | it needs a due schedule slot recorded `missed`, built in B-12.T7 |
 | j25-35 | B-07 | B-22 | it resumes a run on Codex, so it needs the Codex adapter (B-22) |
 | j25-40 | B-17 | B-19 | the run page is built in B-19 |
+| j27-07 (fillInputs default-today clause) | B-09.T1 | B-09.T3 | T1 asserts parseValue("today") in Bangkok and UTC; fillInputs is built in B-09.T3. |
 | j27-21 | B-06 | B-08 | its file is `assistant/turn.test.ts`, which B-08 creates |
 | j27-21 (run, input question and renderer clauses) | B-08.T8 | B-10.T2, B-09.T6, B-17 | The run, inputs and renderer are built later; T8 pins the chat language on an existing FlowDriven Line. |
 | j30-11 (form and run-answer clauses) | B-08.T8 | B-09.T6, B-11.T3 | Form submission and run answers are built later; T8 checks typed, und, pasted and suggestion messages. |
