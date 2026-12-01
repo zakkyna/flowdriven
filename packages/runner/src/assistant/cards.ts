@@ -117,10 +117,10 @@ export function statusMessage(snapshot: StatusSnapshot, language: string): Poste
     card: {
       type: "status",
       state: "open",
-      needsYou: snapshot.needsYou.map(({ outside: _outside, ...item }) => item),
-      running: snapshot.running,
+      needsYou: snapshot.needsYou.slice(0, 50).map(({ outside: _outside, ...item }) => item),
+      running: snapshot.running.slice(0, 50),
       ...(snapshot.latest ? { latest: snapshot.latest } : {}),
-      problems: snapshot.problems,
+      problems: snapshot.problems.slice(0, 50),
     },
   };
 }
@@ -217,7 +217,7 @@ export function chooseFlowMessage(flows: { id: string; name?: string }[], langua
       type: "choose",
       state: "open",
       purpose: "flow",
-      options: flows.map((flow) => ({ value: flow.id, label: flow.name ?? flow.id })),
+      options: flows.slice(0, 50).map((flow) => ({ value: flow.id, label: flow.name ?? flow.id })),
     },
   };
 }

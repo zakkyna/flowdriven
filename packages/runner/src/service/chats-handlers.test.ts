@@ -833,3 +833,37 @@ test("TC-AST-15 an agent that is not ready posts agent_needed and runs no turn",
     f3.close();
   }
 });
+
+test("B-08.T11(c) status starter shows a pending decision", async () => {
+  const f = await fixture();
+  try {
+    const { chatId } = await f.create();
+    const decision = pendingDecision(f.store, {
+      id: "ap-000000000099",
+      createdAt: "2026-11-23T00:00:00.000Z",
+    });
+    await f.service.call("chats.send", { chatId, starter: 1 });
+    const view = await f.get(chatId);
+    expect(view.messages.at(-1)?.card).toMatchObject({
+      type: "status",
+      needsYou: [{ kind: "decision", runId: decision.runId }],
+    });
+  } finally {
+    f.close();
+  }
+});
+
+test("B-08.T11(a) omits an invalid message and audits it", async () => {
+  const f = await fixture();
+  try {
+    const { chatId } = await f.create();
+    f.addMessage(chatId, "person", "valid");
+    f.addMessage(chatId, "person", "x".repeat(16001));
+    const before = f.store.listAudit().length;
+    const view = await f.get(chatId);
+    expect(view.messages).toHaveLength(1);
+    expect(f.store.listAudit()).toHaveLength(before + 1);
+  } finally {
+    f.close();
+  }
+});

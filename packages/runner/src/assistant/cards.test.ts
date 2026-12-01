@@ -208,3 +208,16 @@ test("B-08.T10 status card retains outside decision provenance", () => {
   );
   expect(result.outside).toBe(true);
 });
+
+test("B-08.T11(b) caps status and choice lists at 50", () => {
+  const problems = Array.from({ length: 51 }, (_, i) => ({ runId: `run-${i}`, flowName: `Flow ${i}` }));
+  const card = statusMessage(
+    { needsYou: [{ kind: "decision", title: "Review" }], running: [], problems },
+    "en",
+  ).card;
+  expect(card?.type).toBe("status");
+  if (card?.type !== "status") throw new Error("Expected status card");
+  expect(card.needsYou).toHaveLength(1);
+  expect(card.problems).toHaveLength(50);
+  expect(CardView.safeParse(card).success).toBe(true);
+});

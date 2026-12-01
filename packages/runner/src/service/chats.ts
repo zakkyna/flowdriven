@@ -4,6 +4,7 @@ import {
   ChatSummary,
   ChatView,
   ChipView,
+  MessageView,
   type OperationInput,
   RunnerError,
   type RunnerTopic,
@@ -14,8 +15,8 @@ import { AGENT_CATALOG, type CatalogEntry } from "../agents/catalog.ts";
 import type { createAgentRegistry } from "../agents/registry.ts";
 import {
   agentNeededCardMessage,
-  nothingWaitingMessage,
   type StatusSnapshot,
+  statusMessage,
   turnFailedCardMessage,
 } from "../assistant/cards.ts";
 import { buildContext, renderPrompt } from "../assistant/context.ts";
@@ -331,6 +332,56 @@ export function createChatHandlers({
     };
   };
 
+  const statusSnapshot = (): StatusSnapshot => {
+    const flowNameOf = (flowId: string) => {
+      const head = store.getFlowHead(flowId);
+      if (head?.name) return head.name;
+      const flow = store.getFlow(flowId);
+      return (flow?.manifest as { name?: string } | undefined)?.name ?? flowId;
+    };
+    const runs = store.listRuns().sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+    const newest = new Map<string, (typeof runs)[number]>();
+    for (const run of runs) if (!newest.has(run.flowId)) newest.set(run.flowId, run);
+    return {
+      needsYou: [
+        ...store.listApprovals({ state: "pending" }).map((a) => ({
+          at: a.createdAt,
+          item: {
+            kind: "decision" as const,
+            title: a.summary,
+            outside: a.outside === true,
+            runId: a.runId,
+            ...(a.chatId ? { chatId: a.chatId } : {}),
+          },
+        })),
+        ...store
+          .listQuestions()
+          .filter((q) => q.state === "open")
+          .map((q) => ({
+            at: q.createdAt,
+            item: { kind: "question" as const, title: flowNameOf(q.flowId), chatId: q.chatId },
+          })),
+      ]
+        .sort((a, b) => b.at.localeCompare(a.at))
+        .map(({ item }) => item),
+      running: runs
+        .filter((r) => ["queued", "checking", "running", "retrying", "waiting_approval"].includes(r.state))
+        .map((r) => ({ runId: r.id, flowName: r.flowName ?? flowNameOf(r.flowId) })),
+      problems: [...newest.values()]
+        .filter((r) => ["needs_login", "blocked", "failed", "interrupted"].includes(r.state))
+        .map((r) => ({ runId: r.id, flowName: r.flowName ?? flowNameOf(r.flowId) })),
+      results: [...newest.values()].flatMap((run) => {
+        if (!run.result?.messageId) return [];
+        const message = store.getMessage(run.result.messageId);
+        if (message?.chatId !== run.result.chatId) return [];
+        const result = message?.result as { lines?: unknown } | undefined;
+        const text =
+          Array.isArray(result?.lines) && typeof result.lines[0] === "string" ? result.lines[0] : undefined;
+        return text ? [{ flowId: run.flowId, flowName: run.flowName ?? flowNameOf(run.flowId), text }] : [];
+      }),
+    };
+  };
+
   const enqueueMessageTurn = (chatId: string, messageId: string) => {
     let callAgent: string | undefined;
     let callBilling: "plan" | "per_use" | undefined;
@@ -383,54 +434,9 @@ export function createChatHandlers({
             outsideInContext: context.hasOutside,
           },
         });
-        const flowNameOf = (flowId: string) => {
-          const head = store.getFlowHead(flowId);
-          if (head?.name) return head.name;
-          const flow = store.getFlow(flowId);
-          const manifest = flow?.manifest as { name?: string } | undefined;
-          return manifest?.name ?? flowId;
-        };
         const flowNames = activeFlows
           .map((flow) => (flow.manifest as { name?: string } | undefined)?.name)
           .filter((name): name is string => typeof name === "string" && name.length > 0);
-        const statusSnapshot: StatusSnapshot = {
-          needsYou: [
-            ...openQuestions.map((q) => ({
-              kind: "question" as const,
-              title: flowNameOf(q.flowId),
-              chatId: q.chatId,
-            })),
-            ...pendingApprovals.map((a) => ({
-              kind: "decision" as const,
-              title: a.summary,
-              outside: a.outside === true,
-              runId: a.runId,
-              ...(a.chatId ? { chatId: a.chatId } : {}),
-            })),
-          ],
-          running: allRuns
-            .filter((r) =>
-              ["queued", "checking", "running", "retrying", "waiting_approval"].includes(r.state),
-            )
-            .map((r) => ({ runId: r.id, flowName: r.flowName ?? flowNameOf(r.flowId) })),
-          results: allRuns.flatMap((run) => {
-            if (!run.result?.chatId || !run.result.messageId) return [];
-            const message = store
-              .listMessages(run.result.chatId)
-              .find((item) => item.id === run.result?.messageId);
-            const result = message?.result as { lines?: unknown } | undefined;
-            const text =
-              Array.isArray(result?.lines) && typeof result.lines[0] === "string"
-                ? result.lines[0]
-                : undefined;
-            return text
-              ? [{ flowId: run.flowId, flowName: run.flowName ?? flowNameOf(run.flowId), text }]
-              : [];
-          }),
-          problems: allRuns
-            .filter((r) => ["needs_login", "blocked", "failed", "interrupted"].includes(r.state))
-            .map((r) => ({ runId: r.id, flowName: r.flowName ?? flowNameOf(r.flowId) })),
-        };
         const openCards = allMessages
           .filter((m) => m.card?.state === "open")
           .map((m) => {
@@ -492,7 +498,7 @@ export function createChatHandlers({
           },
           activeFlowCount: store.listFlowHeads().filter((head) => !head.deletedAt).length,
           flowNames,
-          statusSnapshot,
+          statusSnapshot: () => statusSnapshot(),
           starterChips: starterChips(),
         };
       },
@@ -552,6 +558,16 @@ export function createChatHandlers({
           });
           let seq = store.listMessages(chatId).at(-1)?.seq ?? 0;
           for (const post of outcome.posted) {
+            if (post.line?.params) {
+              post.line.params = Object.fromEntries(
+                Object.entries(post.line.params).map(([key, value]) => {
+                  if (typeof value !== "string" || value.length <= 400) return [key, value];
+                  let cut = value.slice(0, 400);
+                  if (/[\uD800-\uDBFF]$/.test(cut)) cut = cut.slice(0, -1);
+                  return [key, cut];
+                }),
+              );
+            }
             seq += 1;
             store.putMessage({
               id: newId("msg"),
@@ -738,6 +754,8 @@ export function createChatHandlers({
       if (store.getSetting("agentPermission") !== "on") {
         throw new RunnerError("not_allowed", "Permission is off.", { reason: "permission_off" });
       }
+      if (!starter && turns.state(input.chatId).queued >= 20)
+        throw new RunnerError("unavailable", "Chat is busy.");
       const chat = starter ? existingChat : reconcileModel(existingChat);
       const agentRow = starter ? undefined : store.getHarnessState(chat.agent);
       const need = starter ? undefined : agentNeedForState(agentRow?.state, agentRow?.problem?.code);
@@ -819,7 +837,7 @@ export function createChatHandlers({
             chips: [{ kind: "suggestion", index: 0, label: { key: "chat.exampleMake" } }],
           });
         } else {
-          const msg = nothingWaitingMessage(chat.language);
+          const msg = statusMessage(statusSnapshot(), chat.language);
           store.putMessage({
             id: newId("msg"),
             chatId: chat.id,
@@ -865,6 +883,7 @@ export function createChatHandlers({
           throw new RunnerError("invalid_input", "Unknown action.", { reason: "unknown_action" });
         if (store.getSetting("agentPermission") !== "on")
           throw new RunnerError("not_allowed", "Permission is off.", { reason: "permission_off" });
+        if (turns.state(chat.id).queued >= 20) throw new RunnerError("unavailable", "Chat is busy.");
         const current = reconcileModel(chat);
         const row = store.getHarnessState(current.agent);
         const need = agentNeedForState(row?.state, row?.problem?.code);
@@ -931,6 +950,7 @@ export function createChatHandlers({
       const targetMsg = store.listMessages(chat.id).find((item) => item.id === forMessageId);
       if (!targetMsg) throw new RunnerError("not_found", "Message not found.");
 
+      if (turns.state(chat.id).queued >= 20) throw new RunnerError("unavailable", "Chat is busy.");
       const currentChat = reconcileModel(chat);
       const at = now().toISOString();
       const agentRow = store.getHarnessState(currentChat.agent);
@@ -996,7 +1016,17 @@ export function createChatHandlers({
       const filtered = before === undefined ? all : all.filter((m) => m.seq < before);
       const limit = input.limit ?? 200;
       const more = filtered.length > limit;
-      const messages = filtered.slice(-limit).map(toMessageView);
+      const messages = filtered.slice(-limit).flatMap((row) => {
+        const mapped = toMessageView(row);
+        const view = MessageView.safeParse(mapped);
+        if (view.success && (!row.card || mapped.card)) return [view.data];
+        store.appendAudit({
+          at: now().toISOString(),
+          kind: "invalid_chat_message",
+          detail: { chatId: chat.id, messageId: row.id },
+        });
+        return [];
+      });
       return ChatView.parse({
         chat: {
           ...toChatSummary(chat),

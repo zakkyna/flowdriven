@@ -2346,3 +2346,195 @@ test("B-08.T10 direct start includes the target and normalizes apostrophes", () 
     }),
   ).toBe(true);
 });
+
+test("B-08.T11(a) bounds the last result without splitting an emoji", async () => {
+  const brain = createFakeBrain([
+    { answer: { intent: "status", flowIds: ["example.fill-timesheet"], reply: "", language: "en" } },
+  ]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain });
+  try {
+    seedReadyChatAgent(h);
+    const { hash, manifest } = seedSampleFlow(h.store, "example.fill-timesheet");
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    h.store.putMessage({
+      id: "result-1",
+      chatId,
+      seq: 1,
+      at: h.clock.now().toISOString(),
+      role: "flowdriven",
+      kind: "result",
+      outside: true,
+      result: { runId: "run-1", lines: [`${"x".repeat(399)}😀`], values: {} },
+    });
+    h.store.createRun({
+      id: "run-1",
+      flowId: manifest.id,
+      flowHash: hash,
+      flowVersion: manifest.version,
+      state: "done",
+      project: ".",
+      inputs: {},
+      params: {},
+      requirements: [],
+      startedAt: h.clock.now().toISOString(),
+      result: { kind: "chat", chatId, messageId: "result-1" },
+    });
+    await h.call("chats.send", { chatId, text: "How did Fill timesheet go?" });
+    await vi.waitFor(() =>
+      expect(h.store.listMessages(chatId).some((m) => m.line?.key === "chat.lastResult")).toBe(true),
+    );
+    const line = h.store.listMessages(chatId).find((m) => m.line?.key === "chat.lastResult")?.line;
+    expect(line?.params?.text).toBe("x".repeat(399));
+    await expect(h.call("chats.get", { chatId })).resolves.toBeDefined();
+  } finally {
+    await h.close();
+  }
+});
+
+test("B-08.T11(d) reads only the newest result by id for status among 1000 runs", async () => {
+  const brain = createFakeBrain([
+    { answer: { intent: "status", flowIds: ["example.fill-timesheet"], reply: "", language: "en" } },
+  ]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain });
+  try {
+    seedReadyChatAgent(h);
+    const { hash, manifest } = seedSampleFlow(h.store, "example.fill-timesheet");
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    h.store.putMessage({
+      id: "result-1",
+      chatId,
+      seq: 1,
+      at: h.clock.now().toISOString(),
+      role: "flowdriven",
+      kind: "result",
+      outside: false,
+      result: { runId: "run-1", lines: ["latest"], values: {} },
+    });
+    for (let i = 0; i < 1000; i++)
+      h.store.createRun({
+        id: `run-${i}`,
+        flowId: manifest.id,
+        flowHash: hash,
+        flowVersion: manifest.version,
+        state: "done",
+        project: ".",
+        inputs: {},
+        params: {},
+        requirements: [],
+        startedAt: new Date(Date.parse("2026-01-01T00:00:00Z") + i * 1000).toISOString(),
+        result: { kind: "chat", chatId, messageId: "result-1" },
+      });
+    const lists = vi.spyOn(h.store, "listMessages");
+    const reads = vi.spyOn(h.store, "getMessage");
+    await h.call("chats.send", { chatId, text: "How did Fill timesheet go?" });
+    await vi.waitFor(() => expect(reads).toHaveBeenCalled());
+    await vi.waitFor(() =>
+      expect(h.store.listMessages(chatId).some((m) => m.line?.key === "chat.lastResult")).toBe(true),
+    );
+    expect(lists.mock.calls.length).toBeLessThan(20);
+    expect(reads.mock.calls.filter(([id]) => id === "result-1")).toHaveLength(1);
+  } finally {
+    await h.close();
+  }
+});
+
+test("B-08.T11(e) refuses a twenty-first waiting turn without storing it", async () => {
+  let release = () => {};
+  const hold = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const brain = createFakeBrain([{ answer: { intent: "answer", reply: "ok", language: "en" }, hold }]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain });
+  try {
+    seedReadyChatAgent(h);
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    for (let i = 0; i < 21; i++) await h.call("chats.send", { chatId, text: `Message ${i}` });
+    const before = h.store.listMessages(chatId).length;
+    await expect(h.call("chats.send", { chatId, text: "Too many" })).rejects.toMatchObject({
+      code: "unavailable",
+    });
+    expect(h.store.listMessages(chatId)).toHaveLength(before);
+  } finally {
+    release();
+    await h.close();
+  }
+});
+
+test("B-08.T11(b) shows 50 newest unresolved problems alongside a decision", async () => {
+  const brain = createFakeBrain([{ answer: { intent: "status", reply: "", language: "en" } }]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain });
+  try {
+    seedReadyChatAgent(h);
+    const { hash, manifest } = seedSampleFlow(h.store, "example.fill-timesheet");
+    pendingDecision(h.store, { id: "ap-000000000001", createdAt: "2026-01-01T00:00:00.000Z" });
+    for (let i = 0; i < 51; i++)
+      h.store.createRun({
+        id: `run-problem-${i}`,
+        flowId: `flow-${i}`,
+        flowHash: hash,
+        flowVersion: manifest.version,
+        state: "failed",
+        project: ".",
+        inputs: {},
+        params: {},
+        requirements: [],
+        startedAt: new Date(Date.parse("2026-01-01T00:00:00Z") + i * 1000).toISOString(),
+      });
+    h.store.createRun({
+      id: "run-resolved",
+      flowId: "flow-0",
+      flowHash: hash,
+      flowVersion: manifest.version,
+      state: "done",
+      project: ".",
+      inputs: {},
+      params: {},
+      requirements: [],
+      startedAt: "2026-02-01T00:00:00.000Z",
+    });
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await h.call("chats.send", { chatId, text: "What needs me?" });
+    await vi.waitFor(() =>
+      expect(h.store.listMessages(chatId).some((m) => m.card?.type === "status")).toBe(true),
+    );
+    const view = (await h.call("chats.get", { chatId })) as ChatView;
+    const card = view.messages.find((m) => m.card?.type === "status")?.card;
+    expect(card?.type).toBe("status");
+    if (card?.type !== "status") throw new Error("Expected status");
+    expect(card.needsYou).toHaveLength(1);
+    expect(card.problems).toHaveLength(50);
+    expect(card.problems[0]?.runId).toBe("run-problem-50");
+    expect(card.problems.some((item) => item.runId === "run-problem-0")).toBe(false);
+  } finally {
+    await h.close();
+  }
+});
+
+test("B-08.T11(d) an answer intent does not read run result messages", async () => {
+  const brain = createFakeBrain([{ answer: { intent: "answer", reply: "Hello", language: "en" } }]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain });
+  try {
+    seedReadyChatAgent(h);
+    const { hash, manifest } = seedSampleFlow(h.store, "example.fill-timesheet");
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    h.store.createRun({
+      id: "run-1",
+      flowId: manifest.id,
+      flowHash: hash,
+      flowVersion: manifest.version,
+      state: "done",
+      project: ".",
+      inputs: {},
+      params: {},
+      requirements: [],
+      startedAt: h.clock.now().toISOString(),
+      result: { kind: "chat", chatId, messageId: "result-1" },
+    });
+    const reads = vi.spyOn(h.store, "getMessage");
+    await h.call("chats.send", { chatId, text: "Hello" });
+    await vi.waitFor(() => expect(h.store.listMessages(chatId).some((m) => m.role === "agent")).toBe(true));
+    expect(reads.mock.calls.some(([id]) => id === "result-1")).toBe(false);
+  } finally {
+    await h.close();
+  }
+});

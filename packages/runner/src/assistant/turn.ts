@@ -97,7 +97,7 @@ export type PreparedTurn = {
   intentState: IntentState;
   activeFlowCount: number;
   flowNames: readonly string[];
-  statusSnapshot: StatusSnapshot;
+  statusSnapshot: () => StatusSnapshot;
   starterChips: AssistantChip[];
   agentName?: string;
   canCall?: () => boolean;
@@ -515,20 +515,21 @@ async function runSingleTurn(
   const effectiveLanguage = language ?? prep.chatLanguage;
 
   if (intent.intent === "status") {
+    const snapshot = prep.statusSnapshot();
     return {
       state: "done",
       attempts,
       intent: intent.intent,
       ...(language ? { language } : {}),
       posted: [
-        statusMessage(prep.statusSnapshot, effectiveLanguage),
-        ...(prep.statusSnapshot.results
+        statusMessage(snapshot, effectiveLanguage),
+        ...(snapshot.results
           ?.filter(
             (result) =>
               intent.flowIds.includes(result.flowId) ||
               (intent.flowName && result.flowName.toLowerCase() === intent.flowName.toLowerCase()),
           )
-          .slice(-1)
+          .slice(0, 1)
           .map((result) => ({
             role: "flowdriven" as const,
             kind: "line" as const,
