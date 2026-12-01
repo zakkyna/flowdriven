@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { fillTimesheetInputs } from "../test-helpers/fill-timesheet.ts";
-import { buildAsk } from "./ask.ts";
+import { buildAsk, buildForm } from "./ask.ts";
 import { fillInputs } from "./fill.ts";
 import type { RememberedInputRow } from "./types.ts";
 
@@ -118,4 +118,31 @@ test("TC-INP-18 remembered text over 400 characters remains a valid question car
   if (card.type !== "inputs_ask") throw new Error("Expected an inputs question");
   expect(card.known).toEqual([{ label: "Customer", text: "x".repeat(401) }]);
   expect(card.lastTime?.params.values).toBe(`${"x".repeat(79)}…`);
+});
+
+test("TC-INP-21 form fields retain declarations and known values", () => {
+  const result = fillInputs(fillTimesheetInputs, {
+    remembered,
+    ctx: { now: new Date("2026-11-19T10:00:00Z"), zone: "UTC" },
+  });
+  const form = buildForm(
+    { id: "example.fill-timesheet", name: "Fill timesheet", inputs: fillTimesheetInputs },
+    result,
+    "q1",
+  );
+  expect(form.fields.map((field) => field.type)).toEqual([
+    "date",
+    "time",
+    "duration",
+    "text",
+    "text",
+    "choice",
+    "longtext",
+  ]);
+  expect(form.fields).toHaveLength(7);
+  expect(form.fields[1]).toMatchObject({ inputId: "start", required: false });
+  expect(form.fields[2]).toMatchObject({ inputId: "duration", required: true, example: "2 hours" });
+  expect(form.fields[3]).toMatchObject({ value: "Example Corp" });
+  expect(form.fields[5]?.choices).toHaveLength(3);
+  expect(form.fields[6]).toMatchObject({ inputId: "did", required: true });
 });

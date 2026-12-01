@@ -3159,3 +3159,163 @@ test("TC-j27-30 a later answer does not replace a value already supplied", async
     await h.close();
   }
 });
+
+async function openInputsForm(h: Awaited<ReturnType<typeof createServiceHarness>>, chatId: string) {
+  await sendAndWait(h, chatId, "fill timesheet");
+  const ask = h.store.listMessages(chatId).find((m) => m.card?.type === "inputs_ask");
+  if (!ask) throw new Error("Missing inputs question");
+  await h.call("chats.act", { chatId, messageId: ask.id, action: "use_form" });
+  const form = h.store.listMessages(chatId).find((m) => m.card?.type === "form");
+  if (!form) throw new Error("Missing form");
+  return form;
+}
+
+test("TC-AST-16 open form blocks chat turns", async () => {
+  const { h, brain, chatId } = await inputsCase([inputStart]);
+  try {
+    await openInputsForm(h, chatId);
+    const count = brain.calls.length;
+    expect(await h.call("chats.send", { chatId, text: "2 hours" })).toMatchObject({ turn: "form_open" });
+    expect(h.store.listMessages(chatId).at(-1)).toMatchObject({
+      line: { key: "chat.fillInForm" },
+      language: "en",
+    });
+    expect(brain.calls).toHaveLength(count);
+    expect(h.store.listQuestions()[0]?.state).toBe("open");
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-j27-16 cancel closes the form and question", async () => {
+  const { h, chatId } = await inputsCase([inputStart]);
+  try {
+    const form = await openInputsForm(h, chatId);
+    const result = await h.call("chats.act", { chatId, messageId: form.id, action: "cancel_question" });
+    expect(result).toMatchObject({ card: { state: "cancelled" }, posted: [expect.any(String)] });
+    expect(h.store.listMessages(chatId).at(-1)?.line).toEqual({ key: "chat.questionCancelled" });
+    expect(h.store.listQuestions()[0]?.state).toBe("cancelled");
+    expect(h.store.listRuns()).toEqual([]);
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-INP-22 invalid form returns ordered problems without changes", async () => {
+  const { h, chatId } = await inputsCase([inputStart]);
+  try {
+    const form = await openInputsForm(h, chatId);
+    const result = await h.call("chats.act", {
+      chatId,
+      messageId: form.id,
+      action: "submit_form",
+      values: { fields: { duration: "0 hours", did: "", date: "someday" } },
+    });
+    expect(result).toMatchObject({
+      fields: [
+        { inputId: "date", problem: "unreadable" },
+        { inputId: "duration", problem: "zero" },
+        { inputId: "did", problem: "empty" },
+      ],
+      posted: [],
+      card: { state: "open" },
+    });
+    expect(h.store.getMessage(form.id)?.card?.state).toBe("open");
+    expect(h.store.listQuestions()[0]?.state).toBe("open");
+    expect(h.store.listRemembered("example.fill-timesheet")).toEqual([]);
+    expect(h.store.listRuns()).toEqual([]);
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-j27-13 form rejects hidden characters without posting", async () => {
+  const { h, chatId } = await inputsCase([inputStart]);
+  try {
+    const form = await openInputsForm(h, chatId);
+    const result = await h.call("chats.act", {
+      chatId,
+      messageId: form.id,
+      action: "submit_form",
+      values: { fields: { duration: "2 hours", did: `built${String.fromCodePoint(0x200b)}login` } },
+    });
+    expect(result).toMatchObject({ fields: [{ inputId: "did", problem: "hidden_characters" }], posted: [] });
+    expect(h.store.listQuestions()[0]?.state).toBe("open");
+    expect(h.store.listRuns()).toEqual([]);
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-j27-27 form validation works when the agent needs login", async () => {
+  const { h, chatId } = await inputsCase([inputStart]);
+  try {
+    const form = await openInputsForm(h, chatId);
+    h.store.putHarnessState({
+      id: "claude-code",
+      state: "needs_login",
+      stateAt: h.clock.now().toISOString(),
+      billing: "plan",
+    });
+    const result = await h.call("chats.act", {
+      chatId,
+      messageId: form.id,
+      action: "submit_form",
+      values: { fields: { duration: "0 hours", did: "work" } },
+    });
+    expect(result).toMatchObject({ fields: [{ inputId: "duration", problem: "zero" }], posted: [] });
+    expect(h.store.listQuestions()[0]?.state).toBe("open");
+    expect(h.store.listRuns()).toEqual([]);
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-j30-11 form actions keep the chat language", async () => {
+  const { h, chatId } = await inputsCase([inputStart]);
+  try {
+    const form = await openInputsForm(h, chatId);
+    const chat = h.store.getChat(chatId);
+    if (!chat) throw new Error("Missing chat");
+    h.store.putChat({ ...chat, language: "id" });
+    await h.call("chats.act", {
+      chatId,
+      messageId: form.id,
+      action: "submit_form",
+      values: { fields: { duration: "0 hours", did: "work" } },
+    });
+    expect(h.store.getChat(chatId)?.language).toBe("id");
+    await h.call("chats.act", { chatId, messageId: form.id, action: "cancel_question" });
+    expect(h.store.listMessages(chatId).at(-1)).toMatchObject({
+      language: "id",
+      line: { key: "chat.questionCancelled" },
+    });
+    expect(h.store.getChat(chatId)?.language).toBe("id");
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-j27-34 outside answers are not offered as last answers", async () => {
+  const { h, chatId } = await inputsCase([inputStart]);
+  try {
+    h.store.putRemembered({
+      flowId: "example.fill-timesheet",
+      inputId: "did",
+      kind: "last",
+      value: { type: "longtext", value: "outside work" },
+      outside: true,
+      savedAt: h.clock.now().toISOString(),
+      runId: "old",
+    });
+    await sendAndWait(h, chatId, "fill timesheet");
+    const ask = h.store.listMessages(chatId).find((m) => m.card?.type === "inputs_ask");
+    expect(ask?.card).toMatchObject({ canUseLast: false });
+    await expect(
+      h.call("chats.act", { chatId, messageId: ask?.id, action: "use_last_answers" }),
+    ).rejects.toMatchObject({ code: "invalid_input" });
+    expect(h.store.listRuns()).toEqual([]);
+  } finally {
+    await h.close();
+  }
+});

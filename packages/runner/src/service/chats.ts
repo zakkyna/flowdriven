@@ -1009,9 +1009,13 @@ export function createChatHandlers({
       }
       if (!starter && turns.state(input.chatId).queued >= 20)
         throw new RunnerError("unavailable", "Chat is busy.");
-      const chat = starter ? existingChat : reconcileModel(existingChat);
-      const agentRow = starter ? undefined : store.getHarnessState(chat.agent);
-      const need = starter ? undefined : agentNeedForState(agentRow?.state, agentRow?.problem?.code);
+      const formOpen = store
+        .listMessages(input.chatId)
+        .some((message) => message.card?.type === "form" && message.card.state === "open");
+      const chat = starter || formOpen ? existingChat : reconcileModel(existingChat);
+      const agentRow = starter || formOpen ? undefined : store.getHarnessState(chat.agent);
+      const need =
+        starter || formOpen ? undefined : agentNeedForState(agentRow?.state, agentRow?.problem?.code);
       const text = "text" in input ? input.text : "";
       const at = now().toISOString();
       const id = newId("msg");
@@ -1041,7 +1045,7 @@ export function createChatHandlers({
             : {
                 text,
                 pasted: "pasted" in input && input.pasted === true,
-                ...(need
+                ...(need || formOpen
                   ? {}
                   : {
                       turn: {
@@ -1055,7 +1059,20 @@ export function createChatHandlers({
                     }),
               }),
         });
-        if (need) {
+        if (formOpen) {
+          seq += 1;
+          store.putMessage({
+            id: newId("msg"),
+            chatId: chat.id,
+            seq,
+            at,
+            role: "flowdriven",
+            kind: "line",
+            outside: false,
+            language: chat.language,
+            line: { key: "chat.fillInForm" },
+          });
+        } else if (need) {
           seq += 1;
           store.putMessage({
             id: newId("msg"),
@@ -1072,6 +1089,7 @@ export function createChatHandlers({
         }
       });
       markChanged?.("chats");
+      if (formOpen) return { messageId: id, turn: "form_open" as const };
       if (need) {
         return { messageId: id, turn: "not_ready" as const };
       }
@@ -1115,7 +1133,10 @@ export function createChatHandlers({
         (input.action !== "retry_turn" || cardMsg.card?.type !== "turn_failed") &&
         (input.action !== "use_form" || cardMsg.card?.type !== "inputs_ask") &&
         (input.action !== "use_last_answers" || cardMsg.card?.type !== "inputs_ask") &&
-        (input.action !== "not_now" || cardMsg.card?.type !== "ask_run")
+        (input.action !== "not_now" || cardMsg.card?.type !== "ask_run") &&
+        (input.action !== "submit_form" || cardMsg.card?.type !== "form") &&
+        (input.action !== "cancel_question" ||
+          (cardMsg.card?.type !== "form" && cardMsg.card?.type !== "inputs_ask"))
       ) {
         throw new RunnerError("invalid_input", "Unknown action.", { reason: "unknown_action" });
       }
@@ -1126,6 +1147,56 @@ export function createChatHandlers({
         const reason =
           state === "replaced" ? "card_replaced" : state === "stale" ? "card_stale" : "card_answered";
         throw new RunnerError("conflict", "Card already answered.", { reason });
+      }
+      if (input.action === "submit_form" || input.action === "cancel_question") {
+        const action = ChatAct.parse({
+          action: input.action,
+          ...(input.values === undefined ? {} : { values: input.values }),
+        });
+        const question = store
+          .listQuestions()
+          .find((q) => q.messageId === cardMsg.id && q.chatId === chat.id && q.state === "open");
+        if (!question)
+          throw new RunnerError("conflict", "Question already answered.", { reason: "question_answered" });
+        if (action.action === "cancel_question" && cardMsg.card) {
+          const at = now().toISOString();
+          const id = newId("msg");
+          const card = { ...cardMsg.card, state: "cancelled" as const };
+          store.transaction(() => {
+            store.putQuestion({ ...question, state: "cancelled", updatedAt: at });
+            store.putMessage({ ...cardMsg, card });
+            store.putMessage({
+              id,
+              chatId: chat.id,
+              seq: (store.listMessages(chat.id).at(-1)?.seq ?? 0) + 1,
+              at,
+              role: "flowdriven",
+              kind: "line",
+              outside: false,
+              language: chat.language,
+              line: { key: "chat.questionCancelled" },
+            });
+          });
+          markChanged?.("chats");
+          return { card: CardView.parse(card), posted: [id] };
+        }
+        if (action.action === "submit_form") {
+          const flow = store.getFlow(question.flowId);
+          if (!flow) throw new RunnerError("not_found", "Flow not found.");
+          const inputs = (flow.manifest as { inputs?: ParseInputDecl[] }).inputs ?? [];
+          const result = fillInputs(inputs, {
+            given: { ...question.given, ...action.values.fields },
+            remembered: store.listRemembered(flow.id),
+            ctx: { now: now(), zone: Intl.DateTimeFormat().resolvedOptions().timeZone },
+          });
+          const problems = [
+            ...result.invalid,
+            ...result.dropped,
+            ...result.missing.map((inputId) => ({ inputId, problem: "empty" as const })),
+          ];
+          const fields = inputs.flatMap((decl) => problems.filter((problem) => problem.inputId === decl.id));
+          return { card: CardView.parse(cardMsg.card), posted: [], ...(fields.length ? { fields } : {}) };
+        }
       }
       if (input.action === "not_now" && cardMsg.card) {
         ChatAct.parse({
