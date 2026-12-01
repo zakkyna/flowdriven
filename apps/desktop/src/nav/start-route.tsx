@@ -19,10 +19,14 @@ export function StartRoute({ children }: { children: ReactNode }): ReactElement 
   const [error, setError] = useState<RunnerError>();
   const [attempt, setAttempt] = useState(0);
   const statusRef = useRef<"idle" | "running" | "error" | "done">("idle");
+  const changedWhileRunning = useRef(false);
+  const automaticRetry = useRef(false);
 
   const retry = useCallback(() => {
     if (statusRef.current !== "error") return;
     statusRef.current = "running";
+    automaticRetry.current = false;
+    changedWhileRunning.current = false;
     setError(undefined);
     setAttempt((n) => n + 1);
   }, []);
@@ -30,7 +34,9 @@ export function StartRoute({ children }: { children: ReactNode }): ReactElement 
   useEffect(() => {
     if (!start) return;
     return client.subscribe((event) => {
-      if (event.type === "changed" && statusRef.current === "error") retry();
+      if (event.type !== "changed") return;
+      if (statusRef.current === "error") retry();
+      else if (statusRef.current === "running" && !automaticRetry.current) changedWhileRunning.current = true;
     });
   }, [client, start, retry]);
 
@@ -38,6 +44,8 @@ export function StartRoute({ children }: { children: ReactNode }): ReactElement 
   useEffect(() => {
     if (!start) {
       statusRef.current = "idle";
+      changedWhileRunning.current = false;
+      automaticRetry.current = false;
       setError(undefined);
       return;
     }
@@ -61,8 +69,16 @@ export function StartRoute({ children }: { children: ReactNode }): ReactElement 
         }
       } catch (caught) {
         if (!active) return;
-        statusRef.current = "error";
-        setError(asRunnerError(caught));
+        if (changedWhileRunning.current && !automaticRetry.current) {
+          changedWhileRunning.current = false;
+          automaticRetry.current = true;
+          setAttempt((n) => n + 1);
+        } else {
+          automaticRetry.current = false;
+          changedWhileRunning.current = false;
+          statusRef.current = "error";
+          setError(asRunnerError(caught));
+        }
       }
     })();
     return () => {

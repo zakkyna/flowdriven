@@ -93,6 +93,8 @@ export class RunnerLink {
     }
     this.child = child;
     let ended = false;
+    let infoAnswered = false;
+    const infoId = this.nextId;
     const fail = (kill: boolean) => {
       if (ended) return;
       ended = true;
@@ -110,11 +112,11 @@ export class RunnerLink {
       const reason =
         code === 3
           ? "data_folder_locked"
-          : code === 5
+          : !infoAnswered && code === 5
             ? "store_newer"
-            : code === 6
+            : !infoAnswered && code === 6
               ? "migration_failed"
-              : code === 7
+              : !infoAnswered && code === 7
                 ? "backup_failed"
                 : undefined;
       if (reason) this.fatal = new LinkError("unavailable", "The engine could not start.", reason);
@@ -161,6 +163,7 @@ export class RunnerLink {
           const pending = this.pending.get(value.id);
           if (!pending) continue;
           this.pending.delete(value.id);
+          if (value.id === infoId) infoAnswered = true;
           if (Object.hasOwn(value, "result")) pending.resolve(value.result);
           else if (
             object(value.error) &&

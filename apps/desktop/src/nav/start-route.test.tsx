@@ -128,3 +128,66 @@ test("B-21.T7(a) rejected chats.list and chats.create keep hash, show error and 
   expect(createAttempts).toBe(2);
   expect(view.client.calls.filter((call) => call.operation === "chats.create")).toHaveLength(1);
 });
+
+test("B-21.T8(a) TC-j01-01 retries one pending start after changed", async () => {
+  let rejectFirst: (error: Error) => void = () => {};
+  let attempts = 0;
+  let releaseSecond: () => void = () => {};
+  const view = renderApp("", {
+    scenario: "first_launch",
+    language: "en",
+    setup(client) {
+      const baseCall = client.call.bind(client);
+      client.call = (async (operation, input) => {
+        if (operation === "settings.get" && ++attempts === 1) {
+          return new Promise((_resolve, reject) => {
+            rejectFirst = reject;
+          });
+        }
+        if (operation === "settings.get" && attempts === 2) {
+          await new Promise<void>((resolve) => {
+            releaseSecond = resolve;
+          });
+        }
+        return baseCall(operation, input);
+      }) as typeof client.call;
+    },
+  });
+  await waitFor(() => expect(attempts).toBe(1));
+  view.client.emit({ type: "changed", topics: ["settings"] });
+  rejectFirst(new RunnerError("unavailable", "First failure"));
+  await waitFor(() => expect(attempts).toBe(2));
+  expect(attempts).toBe(2);
+  releaseSecond();
+  await waitFor(() => expect(window.location.hash).toBe("#/welcome"));
+});
+
+test("B-21.T8(a) TC-j01-01 stops after two pending failures with an event each", async () => {
+  const rejects: ((error: Error) => void)[] = [];
+  let attempts = 0;
+  const view = renderApp("", {
+    scenario: "first_launch",
+    language: "en",
+    setup(client) {
+      const baseCall = client.call.bind(client);
+      client.call = (async (operation, input) => {
+        if (operation === "settings.get") {
+          attempts += 1;
+          return new Promise((_resolve, reject) => {
+            rejects.push(reject);
+          });
+        }
+        return baseCall(operation, input);
+      }) as typeof client.call;
+    },
+  });
+  await waitFor(() => expect(attempts).toBe(1));
+  view.client.emit({ type: "changed", topics: ["settings"] });
+  rejects[0]?.(new RunnerError("unavailable", "First failure"));
+  await waitFor(() => expect(attempts).toBe(2));
+  view.client.emit({ type: "changed", topics: ["settings"] });
+  rejects[1]?.(new RunnerError("unavailable", "Second failure"));
+  expect((await screen.findByRole("alert")).textContent).toBe("Second failure");
+  expect(attempts).toBe(2);
+  expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+});

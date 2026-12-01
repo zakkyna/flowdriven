@@ -346,3 +346,30 @@ test("TC-IPC-17 fatal exit codes retain their reason and never restart", async (
     expect(spawnFn).toHaveBeenCalledOnce();
   }
 });
+
+test("B-21.T8(b) TC-IPC-17 and TC-IPC-18 treat exit 7 after runner.info as a crash", async () => {
+  for (const code of [5, 6, 7]) {
+    const children: FakeChild[] = [];
+    const link = make({
+      spawn: () => {
+        const child = new FakeChild();
+        children.push(child);
+        return child;
+      },
+      stopWaitMs: 1,
+    });
+    const first = link.call("flows.list", {});
+    const rejected = expect(first).rejects.toMatchObject({ reason: "engine_stopped" });
+    const child = children[0];
+    child?.stdout.write(
+      `${JSON.stringify({ jsonrpc: "2.0", id: 1, result: { contractVersion: CONTRACT_VERSION } })}\n`,
+    );
+    child?.emit("exit", code, null);
+    await rejected;
+    const next = link.call("flows.list", {});
+    const nextRejected = expect(next).rejects.toMatchObject({ reason: "engine_stopped" });
+    expect(children).toHaveLength(2);
+    children[1]?.emit("exit", 1, null);
+    await nextRejected;
+  }
+});
