@@ -330,6 +330,8 @@ export function createChatHandlers({
   };
 
   const enqueueMessageTurn = (chatId: string, messageId: string) => {
+    let callAgent: string | undefined;
+    let callBilling: "plan" | "per_use" | undefined;
     turns.enqueue({
       chatId,
       start() {
@@ -475,6 +477,10 @@ export function createChatHandlers({
         };
       },
       onAttempt(attempt) {
+        const chat = store.getChat(chatId);
+        callAgent = chat?.agent;
+        const billing = callAgent ? store.getHarnessState(callAgent)?.billing : undefined;
+        callBilling = billing === "plan" || billing === "per_use" ? billing : undefined;
         const message = store.listMessages(chatId).find((item) => item.id === messageId);
         if (!message) return;
         store.putMessage({
@@ -486,11 +492,7 @@ export function createChatHandlers({
         });
       },
       onAttemptDone(usage) {
-        const current = store.getChat(chatId);
-        if (!current) return;
-        const agentRow = store.getHarnessState(current.agent);
-        const billing =
-          agentRow?.billing === "plan" || agentRow?.billing === "per_use" ? agentRow.billing : undefined;
+        if (!callAgent) return;
         store.addUsage({
           at: now().toISOString(),
           runId: chatId,
@@ -498,14 +500,14 @@ export function createChatHandlers({
           itemKey: "",
           attempt: usage.attempt,
           kind: "brain",
-          harness: current.agent,
+          harness: callAgent,
           models: usage.call?.models ?? [],
           turns: usage.call?.turns ?? 0,
           wallMs: usage.call?.wallMs ?? usage.wallMs,
           queuedMs: 0,
           exit: usage.exit,
           ...(usage.call?.costUsd !== undefined ? { costUsd: usage.call.costUsd } : {}),
-          ...(billing ? { billing } : {}),
+          ...(callBilling ? { billing: callBilling } : {}),
         });
       },
       complete(outcome) {
@@ -1037,6 +1039,7 @@ export function createChatHandlers({
 
     delete(input: OperationInput<"chats.delete">) {
       if (!store.getChat(input.chatId)) throw new RunnerError("not_found", "Chat not found.");
+      turns.cancel(input.chatId);
       store.deleteChat(input.chatId, now().toISOString());
       return { deleted: true as const };
     },

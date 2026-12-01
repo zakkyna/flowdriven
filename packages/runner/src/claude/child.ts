@@ -30,7 +30,10 @@ export function startChild(
   });
   let tail: Buffer = Buffer.alloc(0);
   let spawnFailed = false;
+  let closed = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let bound: ReturnType<typeof setTimeout> | undefined;
+  let finish: ((value: { code: number | null; signal: string | null }) => void) | undefined;
   const append = (data: Buffer) => {
     tail = Buffer.concat([tail, data]).subarray(-65536);
   };
@@ -41,7 +44,11 @@ export function startChild(
     append(Buffer.from(error.message));
   });
   const done = new Promise<{ code: number | null; signal: string | null }>((resolve) => {
+    finish = resolve;
     child.on("close", (code, signal) => {
+      closed = true;
+      if (timer !== undefined) clearTimeout(timer);
+      if (bound !== undefined) clearTimeout(bound);
       resolve({ code: spawnFailed ? null : code, signal });
     });
   });
@@ -53,6 +60,18 @@ export function startChild(
         /* The process group could not be signalled. */
       }
     }
+  }
+  function boundWait() {
+    if (closed || bound !== undefined) return;
+    bound = setTimeout(
+      () => {
+        child.stdin.destroy();
+        child.stdout.destroy();
+        child.stderr.destroy();
+        finish?.({ code: null, signal: null });
+      },
+      (options.graceMs ?? 1000) + 2000,
+    );
   }
   return {
     get pid() {
@@ -66,10 +85,12 @@ export function startChild(
       return tail.toString("utf8");
     },
     stop() {
+      boundWait();
       signalGroup("SIGTERM");
       if (timer === undefined) timer = setTimeout(() => signalGroup("SIGKILL"), options.graceMs ?? 1000);
     },
     kill() {
+      boundWait();
       signalGroup("SIGKILL");
     },
     destroyPipes() {

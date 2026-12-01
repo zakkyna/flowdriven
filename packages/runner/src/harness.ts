@@ -125,6 +125,7 @@ export type ChatRequest = {
   signal: AbortSignal;
 };
 export type ChatResult = {
+  noCall?: true;
   exit: ExitClass;
   text: string;
   structured?: unknown;

@@ -550,6 +550,7 @@ export function createTurns(
   const queues = new Map<string, Turn[]>();
   const running = new Set<string>();
   const activeAborts = new Set<AbortController>();
+  const chatAborts = new Map<string, AbortController>();
   let stopped = false;
   const now = options.now ?? (() => new Date());
   const every: Every =
@@ -566,8 +567,10 @@ export function createTurns(
     const turn = queues.get(chatId)?.shift();
     if (!turn) return;
     running.add(chatId);
+    let prep: PreparedTurn | undefined;
+    let attempts = 0;
     try {
-      const prep = turn.start();
+      prep = turn.start();
       if (prep) {
         const outcome = await runSingleTurn(options.brain, prep, {
           now,
@@ -576,9 +579,14 @@ export function createTurns(
           isStopped: () => stopped,
           registerAbort: (controller) => {
             activeAborts.add(controller);
-            return () => activeAborts.delete(controller);
+            chatAborts.set(chatId, controller);
+            return () => {
+              activeAborts.delete(controller);
+              chatAborts.delete(chatId);
+            };
           },
           onAttempt: (attempt) => {
+            attempts = attempt;
             if (!stopped) turn.onAttempt?.(attempt);
           },
           onAttemptDone: (usage) => {
@@ -586,6 +594,22 @@ export function createTurns(
           },
         });
         if (!stopped && outcome) turn.complete(outcome);
+      }
+    } catch {
+      if (!stopped) {
+        try {
+          turn.complete(
+            prep
+              ? failedOutcome(prep, { state: "failed", attempts, failure: "agent_failed" })
+              : {
+                  state: "failed",
+                  attempts,
+                  failure: "agent_failed",
+                  auditFailure: "agent_failed",
+                  posted: [],
+                },
+          );
+        } catch {}
       }
     } finally {
       running.delete(chatId);
@@ -599,6 +623,10 @@ export function createTurns(
       queues.clear();
       for (const controller of activeAborts) controller.abort();
       activeAborts.clear();
+    },
+    cancel(chatId: string) {
+      queues.delete(chatId);
+      chatAborts.get(chatId)?.abort();
     },
     enqueue(turn: Turn) {
       if (stopped) return;

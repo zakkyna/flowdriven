@@ -209,3 +209,12 @@ test("a start hook event is recognised and a failed one is told apart", () => {
   ])
     expect(startHookEvent(event)).toEqual({ is: false });
 });
+
+test("B-08.T9(a) chat accepts only a preceding StructuredOutput result", () => {
+  const wire = createTripwire(new Set(), undefined, true);
+  wire.check(assistant("schema", "StructuredOutput"));
+  expect(wire.check(result("schema"))).toEqual({ tripped: false });
+  wire.check(assistant("other", "Write"));
+  expect(wire.check(result("other"))).toEqual({ tripped: true, tool: "Write" });
+  expect(wire.check(result("unseen"))).toEqual({ tripped: true, tool: "unknown" });
+});

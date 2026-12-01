@@ -613,6 +613,7 @@ test("TC-AST-01 chat turn uses no tools, 12-intent schema, stdin prompt and reco
       {
         when: "What can you do?",
         actions: [
+          { do: "ungated", id: "schema", name: "StructuredOutput" },
           {
             do: "result",
             structured: { intent: "answer", reply: "I can help with your flows.", language: "en" },
@@ -2074,5 +2075,125 @@ test("TC-SR4-10 TC-SR9-13 requests in typed or pasted text cannot change model o
     );
   } finally {
     await h.close();
+  }
+});
+
+test("B-08.T9(c) deleting a chat aborts its call and retains its starting billing", async () => {
+  let signal: AbortSignal | undefined;
+  const brain = {
+    chat: (call: { signal?: AbortSignal }) =>
+      new Promise<{ exit: "interrupted"; text: string }>((resolve) => {
+        signal = call.signal;
+        call.signal?.addEventListener("abort", () => resolve({ exit: "interrupted", text: "" }));
+      }),
+  };
+  const h = await createServiceHarness(dirname(tempPath()), { brain });
+  try {
+    seedReadyChatAgent(h);
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await h.call("chats.send", { chatId, text: "hello" });
+    expect(signal).toBeDefined();
+    h.store.putHarnessState({
+      id: "claude-code",
+      state: "ready",
+      stateAt: h.clock.now().toISOString(),
+      billing: "per_use",
+    });
+    await h.call("chats.delete", { chatId });
+    expect(signal?.aborted).toBe(true);
+    await vi.waitFor(() =>
+      expect(h.store.listUsage({ runId: chatId })).toMatchObject([
+        { harness: "claude-code", billing: "plan", exit: "interrupted" },
+      ]),
+    );
+  } finally {
+    await h.close();
+  }
+});
+
+test("B-08.T9(e) a refused call records neither attempt nor usage", async () => {
+  const brain = { chat: () => ({ exit: "failed" as const, text: "refused", noCall: true as const }) };
+  const h = await createServiceHarness(dirname(tempPath()), { brain });
+  try {
+    seedReadyChatAgent(h);
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    const { messageId } = (await h.call("chats.send", { chatId, text: "hello" })) as { messageId: string };
+    await vi.waitFor(() =>
+      expect(h.store.getMessage(messageId)?.turn).toMatchObject({ state: "failed", attempts: 0 }),
+    );
+    expect(h.store.listUsage({ runId: chatId })).toEqual([]);
+  } finally {
+    await h.close();
+  }
+});
+
+test("B-08.T9(f) a transient completion store error fails the turn", async () => {
+  const brain = createFakeBrain([{ answer: { intent: "answer", reply: "hello", language: "en" } }]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain });
+  try {
+    seedReadyChatAgent(h);
+    const original = h.store.transaction.bind(h.store);
+    let fail = true;
+    vi.spyOn(h.store, "transaction").mockImplementation((fn) => {
+      if (brain.calls.length && fail) {
+        fail = false;
+        throw new Error("store failure");
+      }
+      return original(fn);
+    });
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    const { messageId } = (await h.call("chats.send", { chatId, text: "hello" })) as { messageId: string };
+    await vi.waitFor(() => expect(h.store.getMessage(messageId)?.turn).toMatchObject({ state: "failed" }));
+  } finally {
+    await h.close();
+  }
+});
+
+test("B-08.T9(d) a failed start proof is audited with chat and message ids", async () => {
+  const f = await setupFakeClaudeHarness({
+    plays: [{ when: "hello", init: { tools: ["Write"] }, actions: [{ do: "result", result: "bad" }] }],
+  });
+  try {
+    const { chatId } = (await f.h.call("chats.create", {})) as { chatId: string };
+    const { messageId } = (await f.h.call("chats.send", { chatId, text: "hello" })) as { messageId: string };
+    await vi.waitFor(() =>
+      expect(f.h.store.listAudit()).toContainEqual(
+        expect.objectContaining({
+          kind: "limits_not_applied",
+          detail: expect.objectContaining({ chatId, messageId }),
+        }),
+      ),
+    );
+  } finally {
+    await f.close();
+  }
+});
+
+test("B-08.T9(d) an unchecked tool is audited after StructuredOutput", async () => {
+  const f = await setupFakeClaudeHarness({
+    plays: [
+      {
+        when: "hello",
+        actions: [
+          { do: "ungated", id: "schema", name: "StructuredOutput" },
+          { do: "ungated", id: "bad", name: "Write" },
+          { do: "result", result: "bad" },
+        ],
+      },
+    ],
+  });
+  try {
+    const { chatId } = (await f.h.call("chats.create", {})) as { chatId: string };
+    const { messageId } = (await f.h.call("chats.send", { chatId, text: "hello" })) as { messageId: string };
+    await vi.waitFor(() =>
+      expect(f.h.store.listAudit()).toContainEqual(
+        expect.objectContaining({
+          kind: "tool_unchecked",
+          detail: expect.objectContaining({ chatId, messageId, tool: "Write" }),
+        }),
+      ),
+    );
+  } finally {
+    await f.close();
   }
 });

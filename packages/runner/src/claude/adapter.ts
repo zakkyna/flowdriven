@@ -496,11 +496,12 @@ export function createClaudeAdapter(options: ClaudeAdapterOptions): ClaudeAdapte
     },
     async chat(req) {
       const reason = guard();
-      if (stopped) return { exit: "interrupted", text: "" };
-      if (reason !== undefined) return { exit: "failed", text: reason };
+      if (stopped) return { exit: "interrupted", text: "", noCall: true };
+      if (reason !== undefined) return { exit: "failed", text: reason, noCall: true };
       const path = options.claudePath();
-      if (path === undefined) return { exit: "failed", text: "Claude Code was not found." };
+      if (path === undefined) return { exit: "failed", text: "Claude Code was not found.", noCall: true };
       return runClaudeChat(req, {
+        audit: options.audit,
         claudePath: path,
         env: options.env(),
         controlRoot: options.controlRoot,

@@ -1029,6 +1029,7 @@ The register of decision 15 and `test-plan.md` section 1: an existing test whose
 
 | Existing file | What it pins today | The approved change | Task |
 |---|---|---|---|
+| `packages/runner/src/assistant/turn.test.ts` (TC-AST-01) | Fake Claude returns a structured result without the output tool stream | Emit the `StructuredOutput` tool use and result before the structured result; retain all call and usage assertions (TC-AST-01) | B-08.T9 |
 | `packages/runner/src/service/handlers.test.ts` (TC-SR2-02) | `runner.info` allows a tool caller | Refuse the tool caller and retain the window success assertion (TC-AGT-31, caller columns) | B-08.T8 |
 | `packages/runner/src/assistant/context.test.ts` (TC-j30-08, TC-SR5-01) | `chats.send` tests did not seed `agentPermission: "on"` and `claude-code` `ready` | Seed `agentPermission: "on"` and `claude-code` `ready` before `chats.send` while keeping every prompt-language and outside-mark assertion equally strict (B-08.T5 pre-call permission/readiness guard) | B-08.T5 |
 | `packages/runner/src/assistant/turn.test.ts` (TC-j20-42), `packages/runner/src/assistant/context.test.ts` (TC-j30-08, TC-SR5-01), `packages/runner/src/service/chats-handlers.test.ts` (TC-AST-13) | Fake brain fixtures return plain strings instead of JSON intent objects | Fake brain fixtures return valid `answer` JSON intent objects while keeping every queue, language, outside-mark and composer assertion equally strict (TC-AST-02, TC-SR2-05, AD-10) | B-08.T4 |

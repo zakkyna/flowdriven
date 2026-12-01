@@ -31,11 +31,16 @@ export type ChatDeps = {
   killGroup?: (pid: number, signal: NodeJS.Signals) => void;
   exitWaitMs?: number;
   maxLineBytes?: number;
+  audit?: (
+    kind: string,
+    runId: string,
+    detail: { chatId: string; messageId: string; attempt: number; why?: string; tool?: string },
+  ) => void;
   register?: (stop: (sentence?: string) => void) => () => void;
 };
 
 export async function runClaudeChat(input: ChatRequest, deps: ChatDeps): Promise<ChatResult> {
-  if (input.signal.aborted) return { exit: "interrupted", text: "" };
+  if (input.signal.aborted) return { exit: "interrupted", text: "", noCall: true };
   const nowMs = deps.nowMs ?? Date.now;
   const sessionId = deps.newSessionId();
   mkdirSync(deps.controlRoot, { recursive: true, mode: 0o700 });
@@ -73,7 +78,7 @@ export async function runClaudeChat(input: ChatRequest, deps: ChatDeps): Promise
     });
     startedAt = nowMs();
     const reader = new LineReader(deps.maxLineBytes ?? MAX_LINE_BYTES);
-    const tripwire = createTripwire(new Set());
+    const tripwire = createTripwire(new Set(), undefined, true);
     let first = true;
     let startEvents = 0;
     let auth = false;
@@ -107,6 +112,14 @@ export async function runClaudeChat(input: ChatRequest, deps: ChatDeps): Promise
                 started: true,
               });
           if (!proof.ok) {
+            try {
+              deps.audit?.("limits_not_applied", input.chatId, {
+                chatId: input.chatId,
+                messageId: input.messageId,
+                attempt: input.attempt,
+                why: proof.why,
+              });
+            } catch {}
             forced = { exit: "failed", text: LIMITS_NOT_APPLIED };
             child?.kill();
             break;
@@ -116,6 +129,14 @@ export async function runClaudeChat(input: ChatRequest, deps: ChatDeps): Promise
         if (!event) continue;
         const trip = tripwire.check(event);
         if (trip.tripped) {
+          try {
+            deps.audit?.("tool_unchecked", input.chatId, {
+              chatId: input.chatId,
+              messageId: input.messageId,
+              attempt: input.attempt,
+              tool: trip.tool,
+            });
+          } catch {}
           forced = { exit: "failed", text: tripSentence(trip.tool) };
           child?.kill();
           break;
@@ -138,6 +159,7 @@ export async function runClaudeChat(input: ChatRequest, deps: ChatDeps): Promise
 
     child.send(input.prompt);
     const done = await child.done;
+    if (child.pid === undefined) return { exit: "failed", text: child.stderrTail(), noCall: true };
     const call: CallInfo | undefined =
       startedAt === undefined
         ? undefined
@@ -174,6 +196,7 @@ export async function runClaudeChat(input: ChatRequest, deps: ChatDeps): Promise
     return {
       exit: "failed",
       text: error instanceof Error ? error.message : "Claude Code chat failed.",
+      ...(startedAt === undefined ? { noCall: true as const } : {}),
     };
   } finally {
     input.signal.removeEventListener("abort", onAbort);
