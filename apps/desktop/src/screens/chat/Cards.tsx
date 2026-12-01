@@ -4,6 +4,7 @@ import { useLanguage } from "../../shell/language";
 import { SafeText } from "../../text/SafeText";
 import { AgentNeededCard } from "./AgentNeededCard";
 import styles from "./Chat.module.css";
+import { DecisionCard } from "./DecisionCard";
 import { Lines } from "./Lines";
 import { StatusCard } from "./StatusCard";
 import { StopCard } from "./StopCard";
@@ -45,13 +46,6 @@ function UnhandledCard({ card }: { card: CardView }): ReactElement | null {
       </div>
     );
   }
-  if (card.type === "decision") {
-    return (
-      <div className={styles.card}>
-        <p>{card.decision.summary}</p>
-      </div>
-    );
-  }
   if (card.type === "plan") {
     return (
       <div className={styles.card}>
@@ -77,7 +71,17 @@ function UnhandledCard({ card }: { card: CardView }): ReactElement | null {
   return null;
 }
 
-export function Cards({ message, chatId }: { message: MessageView; chatId: string }): ReactElement | null {
+export function Cards({
+  message,
+  chatId,
+  now,
+  zone,
+}: {
+  message: MessageView;
+  chatId: string;
+  now?: () => number;
+  zone?: string;
+}): ReactElement | null {
   const card = message.card;
   const header =
     message.line || message.text ? (
@@ -96,6 +100,8 @@ export function Cards({ message, chatId }: { message: MessageView; chatId: strin
       <StatusCard card={card} />
     ) : card?.type === "agent_needed" ? (
       <AgentNeededCard card={card} />
+    ) : card?.type === "decision" ? (
+      <DecisionCard card={card} now={now} zone={zone} />
     ) : card ? (
       <UnhandledCard card={card} />
     ) : null;

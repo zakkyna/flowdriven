@@ -1,5 +1,5 @@
 import type { WindowReply } from "@flowdriven/contracts";
-import { act, cleanup, createEvent, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, createEvent, fireEvent, render, screen, within } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import { LanguageProvider } from "../shell/language";
@@ -262,9 +262,13 @@ test("TC-SR2-10 card-shaped and HTML-shaped chat text cannot act", async () => {
   const log = await screen.findByRole("log");
   expect(log.textContent).toContain(input);
   expect(log.querySelector("img, a[href^='javascript']")).toBeNull();
-  expect(log.querySelector("button:not([role=link])")).toBeNull();
+  const unsafeText = within(log).getByText(/"type":"decision"/);
+  const unsafeMessage = unsafeText.closest("[data-wrap]")?.parentElement;
+  expect(unsafeMessage).toBeTruthy();
+  expect(unsafeMessage?.querySelector("button:not([role=link])")).toBeNull();
+  expect(within(unsafeMessage as HTMLElement).queryByRole("button", { name: "Approve" })).toBeNull();
   expect(openLink).not.toHaveBeenCalled();
-  fireEvent.click(log);
+  fireEvent.click(unsafeMessage as HTMLElement);
   fireEvent.click(screen.getByRole("link", { name: "https://example.test/x" }));
   expect(openLink).toHaveBeenCalledWith("https://example.test/x");
   expect(client.calls.filter(({ operation }) => operation === "approvals.resolve")).toEqual([]);

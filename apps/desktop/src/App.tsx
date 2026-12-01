@@ -171,7 +171,7 @@ function AppContent({ now, zone, secondaryItems, moreStorage }: AppProps): React
         <main id="main-content" tabIndex={-1} ref={mainRef} className={styles.main}>
           <StartRoute>
             {route.screen === "chat" && route.chatId ? (
-              <ChatScreen chatId={route.chatId} />
+              <ChatScreen chatId={route.chatId} now={now} zone={zone} />
             ) : route.screen === "settings" ? (
               <Settings />
             ) : route.screen === "welcome" ? (

@@ -6,12 +6,20 @@ import { Cards } from "./Cards";
 import styles from "./Chat.module.css";
 import { Lines } from "./Lines";
 
-export function Thread({ chat }: { chat: ChatView }): ReactElement {
+export function Thread({
+  chat,
+  now,
+  zone,
+}: {
+  chat: ChatView;
+  now?: () => number;
+  zone?: string;
+}): ReactElement {
   return (
     <div role="log" className={styles.thread}>
       {chat.messages.map((message) => {
         if (message.kind === "card" || message.kind === "result") {
-          return <Cards key={message.id} message={message} chatId={chat.chat.id} />;
+          return <Cards key={message.id} message={message} chatId={chat.chat.id} now={now} zone={zone} />;
         }
         const person = message.role === "person";
         return (

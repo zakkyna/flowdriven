@@ -8,7 +8,15 @@ import { Composer } from "./Composer";
 import { EmptyChat } from "./EmptyChat";
 import { Thread } from "./Thread";
 
-export function ChatScreen({ chatId }: { chatId: string }): ReactElement {
+export function ChatScreen({
+  chatId,
+  now,
+  zone,
+}: {
+  chatId: string;
+  now?: () => number;
+  zone?: string;
+}): ReactElement {
   const { t } = useLanguage();
   const { data, loading, error, reload } = useRunnerQuery("chats.get", { chatId });
   const { data: runs } = useRunnerQuery("runs.list", {});
@@ -32,7 +40,7 @@ export function ChatScreen({ chatId }: { chatId: string }): ReactElement {
           <EmptyChat chat={data}>{composer}</EmptyChat>
         ) : (
           <>
-            <Thread chat={data} />
+            <Thread chat={data} now={now} zone={zone} />
             {composer}
           </>
         )}
