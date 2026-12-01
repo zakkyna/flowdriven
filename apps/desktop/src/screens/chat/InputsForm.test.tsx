@@ -164,6 +164,13 @@ test("TC-j27-15 validates and makes submitted form read-only", async () => {
   expect(
     client.state.chats.find((c) => c.chat.id === "c1")?.messages.some((m) => m.card?.type === "runs"),
   ).toBe(true);
+  const runCard = (await screen.findByText("Waiting to start")).closest("article");
+  expect(runCard).toBeTruthy();
+  if (!runCard) throw new Error("Missing run card");
+  expect(within(runCard).getByText("Fill timesheet")).toBeTruthy();
+  expect(within(runCard).getByText("Claude Code · Sonnet 5.5")).toBeTruthy();
+  expect(within(runCard).getByRole("button", { name: "Stop" })).toBeTruthy();
+  expect(within(runCard).getByRole("link", { name: "Details" })).toBeTruthy();
 });
 
 test("TC-j30-13 form words use app language", async () => {

@@ -181,10 +181,19 @@ export function createFixtureRunnerClient(
       const messages = chat.messages
         .filter((m) => before === undefined || m.seq < before)
         .map((m) => {
-          if (m.card?.type !== "decision") return m;
-          const decisionId = m.card.decision.id;
-          const decision = state.decisions.find((d) => d.id === decisionId);
-          return decision ? { ...m, card: { ...m.card, decision } } : m;
+          if (m.card?.type === "decision") {
+            const decisionId = m.card.decision.id;
+            const decision = state.decisions.find((d) => d.id === decisionId);
+            return decision ? { ...m, card: { ...m.card, decision } } : m;
+          }
+          if (m.card?.type === "runs") {
+            const runs = m.card.runs.map((item) => {
+              const live = state.runs.find((r) => r.id === item.id);
+              return live ? RunSummary.strip().parse(live) : item;
+            });
+            return { ...m, card: { ...m.card, runs } };
+          }
+          return m;
         });
       return { ...chat, messages: messages.slice(-(limit ?? 200)), more: messages.length > (limit ?? 200) };
     },

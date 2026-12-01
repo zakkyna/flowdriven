@@ -37,6 +37,7 @@ export function Thread({
               message={message}
               chatId={chat.chat.id}
               chatLanguage={chat.chat.language}
+              agents={agents}
               showChips={showChips}
               now={now}
               zone={zone}

@@ -94,7 +94,11 @@ test("B-17.T11 act chip calls chats.act once with its action", async () => {
     },
   });
 
-  fireEvent.click(await screen.findByRole("button", { name: "Not now" }));
+  const notNowButtons = await screen.findAllByRole("button", { name: "Not now" });
+  const actChip = notNowButtons.find((button) => button.closest("article") === null);
+  expect(actChip).toBeTruthy();
+  if (!actChip) throw new Error("Missing act chip button");
+  fireEvent.click(actChip);
   await waitFor(() =>
     expect(client.calls.filter((call) => call.operation === "chats.act")).toEqual([
       {
@@ -162,7 +166,11 @@ test("B-17.T11 refusal shows toast and permission off shows composer notice and 
     },
   });
 
-  fireEvent.click(await screen.findByRole("button", { name: "Not now" }));
+  const notNowButtons = await screen.findAllByRole("button", { name: "Not now" });
+  const actChip = notNowButtons.find((button) => button.closest("article") === null);
+  expect(actChip).toBeTruthy();
+  if (!actChip) throw new Error("Missing act chip button");
+  fireEvent.click(actChip);
   expect((await screen.findByRole("status")).textContent).toContain("Card answered.");
 
   cleanup();

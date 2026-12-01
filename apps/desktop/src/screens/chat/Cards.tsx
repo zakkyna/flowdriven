@@ -1,4 +1,4 @@
-import type { CardView, MessageView } from "@flowdriven/contracts";
+import type { Agent, CardView, MessageView } from "@flowdriven/contracts";
 import type { ReactElement } from "react";
 import { useLanguage } from "../../shell/language";
 import { SafeText } from "../../text/SafeText";
@@ -9,6 +9,8 @@ import { Form } from "./Form";
 import { InputsForm } from "./InputsForm";
 import { Lines } from "./Lines";
 import { MessageChips } from "./MessageChips";
+import { PlanCard } from "./PlanCard";
+import { RunCardGroup } from "./RunCard";
 import { StatusCard } from "./StatusCard";
 import { StopCard } from "./StopCard";
 
@@ -49,28 +51,6 @@ function UnhandledCard({ card }: { card: CardView }): ReactElement | null {
       </div>
     );
   }
-  if (card.type === "plan") {
-    return (
-      <div className={styles.card}>
-        <ul>
-          {card.items.map((item) => (
-            <li key={item.flowId}>{item.name}</li>
-          ))}
-        </ul>
-      </div>
-    );
-  }
-  if (card.type === "runs") {
-    return (
-      <div className={styles.card}>
-        <ul>
-          {card.runs.map((run) => (
-            <li key={run.id}>{run.flowName}</li>
-          ))}
-        </ul>
-      </div>
-    );
-  }
   return null;
 }
 
@@ -80,6 +60,7 @@ export function Cards({
   now,
   zone,
   chatLanguage,
+  agents,
   showChips = false,
 }: {
   message: MessageView;
@@ -87,6 +68,7 @@ export function Cards({
   now?: () => number;
   zone?: string;
   chatLanguage: string;
+  agents?: readonly Agent[];
   showChips?: boolean;
 }): ReactElement | null {
   const card = message.card;
@@ -94,7 +76,12 @@ export function Cards({
     message.line || message.text ? (
       <div>
         {message.line && (
-          <Lines line={message.line} language={message.language ?? chatLanguage} outside={message.outside} />
+          <Lines
+            line={message.line}
+            language={message.language ?? chatLanguage}
+            outside={message.outside}
+            agents={agents}
+          />
         )}
         {message.text && <SafeText text={message.text} outside={message.outside} links="text" />}
       </div>
@@ -105,6 +92,10 @@ export function Cards({
       <InputsForm card={card} chatId={chatId} messageId={message.id} chatLanguage={chatLanguage} />
     ) : card?.type === "form" ? (
       <Form card={card} chatId={chatId} messageId={message.id} zone={zone} />
+    ) : card?.type === "plan" || card?.type === "ask_run" ? (
+      <PlanCard card={card} chatId={chatId} messageId={message.id} />
+    ) : card?.type === "runs" ? (
+      <RunCardGroup runs={card.runs} agents={agents} />
     ) : card?.type === "stop" ? (
       <StopCard card={card} chatId={chatId} messageId={message.id} />
     ) : card?.type === "status" ? (

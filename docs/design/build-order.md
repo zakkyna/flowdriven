@@ -1041,8 +1041,10 @@ A case moves only when its code, its file or the screen it checks belongs to ano
 | j29-14 (draft card follows clause) | B-17.T5 | B-15.T2 | T5 checks the file form and submit_form call; the skill draft card follows in B-15.T2. |
 | SR3-10 (chain driver clause) | B-10.T1 | B-10.T3 | T1 asserts `starts.request` with source `after`, key `chain:<id>:1`, `needs_confirmation`, confirm card and `chat.chainStopped`; the chain driver ending the first run moves to B-10.T3. |
 | START-08 (chain driver clauses) | B-10.T1 | B-10.T3 | T1 asserts `starts.request` with source `after`, key `chain:<id>:1` (`needs_confirmation` and `asked`); the chain driver after first run `done`/`failed` and rejected action move to B-10.T3. |
+| j31-09 (run-page half) | B-17.T3 | B-19.T5 | T3 asserts the run card shows recorded agent and model after `chats.setAgent` and that Details opens `#/activity/<runId>`; the run-page half moves to `RunPage.test.tsx` in B-19.T5. |
+| SR8-02 (run-page Stop half) | B-17.T3 | B-19.T5 | T3 asserts the run card Stop button calls `runs.stop` with no dialog and a second Stop returns `{changed: false}`; the run-page Stop half moves to `RunPage.test.tsx` in B-19.T5. |
 
-129 cases moved.
+131 cases moved.
 
 ### Tests that change
 
@@ -1050,6 +1052,7 @@ The register of decision 15 and `test-plan.md` section 1: an existing test whose
 
 | Existing file | What it pins today | The approved change | Task |
 |---|---|---|---|
+| `apps/desktop/src/screens/chat/MessageChips.test.tsx` (B-17.T11) | Queries a single `"Not now"` button on an open `ask_run` message while `ask_run` uses the placeholder card | Scopes the `act` chip click to the `"Not now"` button outside `<article>` now that `PlanCard` draws `ask_run`'s own buttons, retaining the exact `chats.act` assertion (TC-j20-56, FS-j20.P3) | B-17.T3 |
 | `packages/runner/src/assistant/turn.test.ts` (TC-AST-12) | Waits one second for the two parallel calls with a five-second test limit | Allow ten seconds for admission and thirty seconds overall under load, retaining the same concurrency and ordering assertions (TC-AST-12) | B-09.T4 |
 | `packages/runner/src/assistant/turn.test.ts` (TC-INP-19, TC-j27-19, TC-j27-30) | Asserts `listRuns()` is empty after completing single-flow inputs before chat starts are built | Assert one run starts with the typed and filled inputs (`duration`, `did`, `question.runId`, `starts` key `answer:<questionId>`) (`FS-j27.S4`, `FS-j27.P1`, `FS-j27.P2`) | B-10.T2 |
 | `packages/runner/src/assistant/turn.test.ts` (TC-j20-21, TC-j20-24) | `TC-j20-21` omits values on the second `run_chain` answer and does not assert a plan card; `TC-j20-24` asserts answered question and filled values without a plan card | Supply values on `TC-j20-21`'s `run_chain` answer and assert the open `plan` card on both `TC-j20-21` and `TC-j20-24`, retaining every prior assertion (`FS-j20.S3`, `FS-j20.P4`, `FS-j20.P13`) | B-10.T3 |
