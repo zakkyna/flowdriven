@@ -16,9 +16,11 @@ import {
 import {
   INTENT_JSON_SCHEMA,
   type IntentName,
+  type IntentProblemField,
   type IntentState,
   type ParsedIntent,
-  parseIntent,
+  type ParseFailureReason,
+  parseIntentDetail,
   selectNoteTarget,
   validateIntent,
 } from "./intents.ts";
@@ -493,6 +495,16 @@ function outcomeForInvokeError(
   return failedOutcome(prep, { state: "failed", attempts: currentAttempt, failure: "agent_failed" });
 }
 
+function retryInstruction(reason: ParseFailureReason, field: IntentProblemField): string {
+  if (reason === "invalid_json") {
+    return "Your last answer was not valid JSON. Return valid JSON only.";
+  }
+  if (field === "root") {
+    return "Your last answer was not a JSON object. Return valid JSON only matching the schema.";
+  }
+  return `Your last answer had an invalid \`${field}\` field. Return valid JSON only matching the schema.`;
+}
+
 async function runSingleTurn(
   brain: Brain | undefined,
   prep: PreparedTurn,
@@ -545,11 +557,11 @@ async function runSingleTurn(
   }
 
   let attempts = 1;
-  let parsed = parseIntent(first.structured !== undefined ? first.structured : first.text);
+  let parsed = parseIntentDetail(first.structured !== undefined ? first.structured : first.text);
   if (!parsed.ok) {
     const retryCall: BrainCall = {
       ...prep.call,
-      text: `${prep.call.text}\nYour last answer was not valid JSON matching the schema. Return valid JSON only.`,
+      text: `${prep.call.text}\n${retryInstruction(parsed.reason, parsed.field)}`,
     };
     const second = await invokeBrainAttempt(brain, retryCall, 2, {
       ...deps,
@@ -559,7 +571,7 @@ async function runSingleTurn(
       return outcomeForInvokeError(prep, second, 1, 2);
     }
     attempts = 2;
-    parsed = parseIntent(second.structured !== undefined ? second.structured : second.text);
+    parsed = parseIntentDetail(second.structured !== undefined ? second.structured : second.text);
     if (!parsed.ok) {
       return failedOutcome(prep, { state: "failed", attempts, failure: "not_understood" });
     }
@@ -727,6 +739,7 @@ async function runSingleTurn(
       intent: intent.intent,
       ...(language ? { language } : {}),
       posted: [
+        ...(intent.reply.trim().length > 0 ? [answerReplyMessage(intent.reply, prep.outsideInContext)] : []),
         {
           role: "flowdriven",
           kind: "line",

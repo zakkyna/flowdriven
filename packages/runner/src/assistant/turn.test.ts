@@ -6984,3 +6984,81 @@ test("TC-j30-11 run answer and agent report keep the chat language", async () =>
     await h.close();
   }
 });
+
+test("B-10.T7(d) retry says which field was wrong in fixed words and never echoes agent text", async () => {
+  const brain = createFakeBrain([
+    {
+      answer: {
+        intent: "run",
+        flowId: "example.fill-timesheet",
+        values: { duration: { leak: "AGENT_OBJ_LEAK" } },
+        reply: "AGENT_REPLY_LEAK",
+        language: "en",
+      },
+    },
+    { answer: { intent: "answer", reply: "ok1", language: "en" } },
+    { answer: { intent: "answer", reply: "AGENT_REPLY_LEAK", language: "AGENT_LANG_LEAK" } },
+    { answer: { intent: "answer", reply: "ok2", language: "en" } },
+    { answer: { intent: "AGENT_INTENT_LEAK", reply: "AGENT_REPLY_LEAK", language: "en" } },
+    { answer: { intent: "answer", reply: "ok3", language: "en" } },
+  ]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain });
+  try {
+    seedReadyChatAgent(h);
+    seedSampleFlow(h.store, "example.fill-timesheet");
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+
+    await sendAndWait(h, chatId, "first message");
+    await sendAndWait(h, chatId, "second message");
+    await sendAndWait(h, chatId, "third message");
+
+    expect(brain.calls).toHaveLength(6);
+    for (const [idx, field] of [
+      [1, "values"],
+      [3, "language"],
+      [5, "intent"],
+    ] as const) {
+      const retryPrompt = brain.calls[idx]?.text ?? "";
+      const retrySuffix = retryPrompt.slice((brain.calls[idx - 1]?.text ?? "").length);
+      expect(retrySuffix).toContain(field);
+      expect(retrySuffix).toMatch(/valid JSON only/i);
+      expect(retryPrompt).not.toContain("AGENT_OBJ_LEAK");
+      expect(retryPrompt).not.toContain("AGENT_LANG_LEAK");
+      expect(retryPrompt).not.toContain("AGENT_INTENT_LEAK");
+      expect(retryPrompt).not.toContain("AGENT_REPLY_LEAK");
+    }
+  } finally {
+    await h.close();
+  }
+});
+
+test("B-10.T7(e) answer while a question is open posts reply first then chat.needsTheseDetails; empty reply posts only the line", async () => {
+  const { h, chatId } = await inputsCase([
+    inputStart,
+    { intent: "answer", reply: "Fill timesheet logs your hours.", language: "en" },
+    { intent: "answer", reply: "", language: "en" },
+  ]);
+  try {
+    await sendAndWait(h, chatId, "fill timesheet");
+    const beforeFirst = h.store.listMessages(chatId).length;
+    await sendAndWait(h, chatId, "what does it do?");
+    const afterFirst = h.store.listMessages(chatId).slice(beforeFirst + 1);
+    expect(afterFirst).toMatchObject([
+      { role: "agent", kind: "reply", text: "Fill timesheet logs your hours." },
+      { role: "flowdriven", kind: "line", line: { key: "chat.needsTheseDetails" } },
+    ]);
+    expect(h.store.listQuestions()[0]?.state).toBe("open");
+    expect(h.store.listRuns()).toEqual([]);
+
+    const beforeEmpty = h.store.listMessages(chatId).length;
+    await sendAndWait(h, chatId, "hmm");
+    const afterEmpty = h.store.listMessages(chatId).slice(beforeEmpty + 1);
+    expect(afterEmpty).toMatchObject([
+      { role: "flowdriven", kind: "line", line: { key: "chat.needsTheseDetails" } },
+    ]);
+    expect(h.store.listQuestions()[0]?.state).toBe("open");
+    expect(h.store.listRuns()).toEqual([]);
+  } finally {
+    await h.close();
+  }
+});

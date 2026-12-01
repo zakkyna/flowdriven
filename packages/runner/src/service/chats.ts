@@ -1168,6 +1168,7 @@ export function createChatHandlers({
           remembered: allFlows.flatMap((flow) => store.listRemembered(flow.id)),
           runs: allRuns,
           decisions: pendingApprovals,
+          questions: openQuestions,
           now: now(),
         });
         const existingTurn =

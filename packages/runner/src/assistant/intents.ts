@@ -127,6 +127,30 @@ export type ParsedIntent =
     };
 
 export type ParseFailureReason = "invalid_json" | "unknown_intent" | "shape";
+export type IntentProblemField =
+  | "json"
+  | "root"
+  | "intent"
+  | "reply"
+  | "language"
+  | "flowId"
+  | "flowIds"
+  | "flows"
+  | "flowName"
+  | "values"
+  | "useLast"
+  | "cancel"
+  | "runId"
+  | "runIds"
+  | "text"
+  | "schedule"
+  | "description"
+  | "question"
+  | "change"
+  | "skillId"
+  | "skillName"
+  | "draft";
+
 export type ValidateFailureReason =
   | ParseFailureReason
   | "unknown_flow"
@@ -139,6 +163,10 @@ export type ValidateFailureReason =
 export type ParseIntentResult =
   | { ok: true; intent: ParsedIntent }
   | { ok: false; reason: ParseFailureReason };
+
+export type ParseIntentDetailResult =
+  | { ok: true; intent: ParsedIntent }
+  | { ok: false; reason: ParseFailureReason; field: IntentProblemField };
 
 export type ValidateIntentResult =
   | { ok: true; intent: ParsedIntent }
@@ -273,12 +301,33 @@ function isNonEmptyString(value: unknown, max = 200): value is string {
   return typeof value === "string" && value.length >= 1 && value.length <= max;
 }
 
+function coerceInputScalar(value: unknown): string | undefined {
+  if (typeof value === "string") return value;
+  if (typeof value === "number" && Number.isFinite(value)) return String(value);
+  if (typeof value === "boolean") return String(value);
+  return undefined;
+}
+
+function coerceInputValue(value: unknown): string | undefined {
+  const scalar = coerceInputScalar(value);
+  if (scalar !== undefined) return scalar;
+  if (!Array.isArray(value)) return undefined;
+  const items: string[] = [];
+  for (const item of value) {
+    const itemScalar = coerceInputScalar(item);
+    if (itemScalar === undefined) return undefined;
+    items.push(itemScalar);
+  }
+  return items.join(", ");
+}
+
 function parseFlatStringRecord(value: unknown): Record<string, string> | undefined {
   if (!isRecord(value)) return undefined;
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(value)) {
-    if (typeof v !== "string") return undefined;
-    out[k] = v;
+    const coerced = coerceInputValue(v);
+    if (coerced === undefined) return undefined;
+    out[k] = coerced;
   }
   return out;
 }
@@ -291,14 +340,11 @@ function parseValuesMap(
   if (!isRecord(rawValues)) return undefined;
   const entries = Object.entries(rawValues);
   if (entries.length === 0) return {};
-  const allStrings = entries.every(([, v]) => typeof v === "string");
-  if (allStrings) {
+  const allCoercible = entries.every(([, v]) => coerceInputValue(v) !== undefined);
+  if (allCoercible) {
     if (flowIds.length !== 1) return undefined;
-    const flat: Record<string, string> = {};
-    for (const [k, v] of entries) {
-      if (typeof v !== "string") return undefined;
-      flat[k] = v;
-    }
+    const flat = parseFlatStringRecord(rawValues);
+    if (!flat) return undefined;
     const targetId = flowIds[0];
     return targetId ? { [targetId]: flat } : undefined;
   }
@@ -311,32 +357,33 @@ function parseValuesMap(
   return keyed;
 }
 
-function parseFlowTargets(
-  raw: Record<string, unknown>,
-  allowValues: boolean,
-): { targets: FlowTarget[]; valuesByFlow: Record<string, Record<string, string>> } | undefined {
+type FlowTargetsResult =
+  | { ok: true; targets: FlowTarget[]; valuesByFlow: Record<string, Record<string, string>> }
+  | { ok: false; field: "flowIds" | "flows" | "flowId" | "values" };
+
+function parseFlowTargets(raw: Record<string, unknown>, allowValues: boolean): FlowTargetsResult {
   const targets: FlowTarget[] = [];
   if (raw.flowIds !== undefined) {
-    if (!Array.isArray(raw.flowIds)) return undefined;
+    if (!Array.isArray(raw.flowIds)) return { ok: false, field: "flowIds" };
     for (const id of raw.flowIds) {
-      if (!isNonEmptyString(id, 100)) return undefined;
+      if (!isNonEmptyString(id, 100)) return { ok: false, field: "flowIds" };
       targets.push({ flowId: id, values: {} });
     }
   } else if (raw.flows !== undefined) {
-    if (!Array.isArray(raw.flows)) return undefined;
+    if (!Array.isArray(raw.flows)) return { ok: false, field: "flows" };
     for (const entry of raw.flows) {
       if (isNonEmptyString(entry, 100)) {
         targets.push({ flowId: entry, values: {} });
       } else if (isRecord(entry) && isNonEmptyString(entry.flowId, 100)) {
         const itemValues = entry.values === undefined ? {} : parseFlatStringRecord(entry.values);
-        if (!itemValues) return undefined;
+        if (!itemValues) return { ok: false, field: "values" };
         targets.push({ flowId: entry.flowId, values: itemValues });
       } else {
-        return undefined;
+        return { ok: false, field: "flows" };
       }
     }
   } else if (raw.flowId !== undefined) {
-    if (!isNonEmptyString(raw.flowId, 100)) return undefined;
+    if (!isNonEmptyString(raw.flowId, 100)) return { ok: false, field: "flowId" };
     targets.push({ flowId: raw.flowId, values: {} });
   }
 
@@ -346,16 +393,16 @@ function parseFlowTargets(
       raw.values,
       targets.map((t) => t.flowId),
     );
-    if (!parsedValues) return undefined;
+    if (!parsedValues) return { ok: false, field: "values" };
     for (const [id, vals] of Object.entries(parsedValues)) {
       valuesByFlow[id] = vals;
     }
   } else if (!allowValues && raw.values !== undefined) {
-    return undefined;
+    return { ok: false, field: "values" };
   }
 
   if (Object.keys(valuesByFlow).some((id) => !targets.some((target) => target.flowId === id)))
-    return undefined;
+    return { ok: false, field: "values" };
 
   const normalized = targets.map((t) => {
     const merged = { ...t.values, ...(valuesByFlow[t.flowId] ?? {}) };
@@ -365,7 +412,7 @@ function parseFlowTargets(
     return { flowId: t.flowId, values: merged };
   });
 
-  return { targets: normalized, valuesByFlow };
+  return { ok: true, targets: normalized, valuesByFlow };
 }
 
 function parseScheduleDraft(raw: unknown): ScheduleDraft | undefined {
@@ -398,28 +445,28 @@ function parseStringArray(raw: unknown): string[] | undefined {
   return out;
 }
 
-export function parseIntent(raw: unknown): ParseIntentResult {
+export function parseIntentDetail(raw: unknown): ParseIntentDetailResult {
   let data: unknown = raw;
   if (typeof raw === "string") {
     try {
       data = JSON.parse(raw);
     } catch {
-      return { ok: false, reason: "invalid_json" };
+      return { ok: false, reason: "invalid_json", field: "json" };
     }
   }
-  if (!isRecord(data)) return { ok: false, reason: "shape" };
-  if (typeof data.intent !== "string") return { ok: false, reason: "shape" };
-  if (!INTENT_SET.has(data.intent)) return { ok: false, reason: "unknown_intent" };
+  if (!isRecord(data)) return { ok: false, reason: "shape", field: "root" };
+  if (typeof data.intent !== "string") return { ok: false, reason: "shape", field: "intent" };
+  if (!INTENT_SET.has(data.intent)) return { ok: false, reason: "unknown_intent", field: "intent" };
   if (typeof data.reply !== "string" || data.reply.length > 4000) {
-    return { ok: false, reason: "shape" };
+    return { ok: false, reason: "shape", field: "reply" };
   }
   const language = data.language === undefined ? "und" : data.language;
   if (typeof language !== "string" || !LANGUAGE_RE.test(language)) {
-    return { ok: false, reason: "shape" };
+    return { ok: false, reason: "shape", field: "language" };
   }
-  for (const key of ["description", "question", "change"]) {
+  for (const key of ["description", "question", "change"] as const) {
     if (data[key] !== undefined && (typeof data[key] !== "string" || data[key].length > 4000))
-      return { ok: false, reason: "shape" };
+      return { ok: false, reason: "shape", field: key };
   }
   const intent = data.intent as IntentName;
   const reply = data.reply;
@@ -430,10 +477,10 @@ export function parseIntent(raw: unknown): ParseIntentResult {
 
   if (intent === "run" || intent === "run_together" || intent === "run_chain") {
     const parsedFlows = parseFlowTargets(data, true);
-    if (!parsedFlows) return { ok: false, reason: "shape" };
+    if (!parsedFlows.ok) return { ok: false, reason: "shape", field: parsedFlows.field };
     if (intent === "run") {
       if (data.flowName !== undefined && !isNonEmptyString(data.flowName, 200)) {
-        return { ok: false, reason: "shape" };
+        return { ok: false, reason: "shape", field: "flowName" };
       }
       return {
         ok: true,
@@ -463,12 +510,12 @@ export function parseIntent(raw: unknown): ParseIntentResult {
 
   if (intent === "stop") {
     const parsedFlows = parseFlowTargets(data, false);
-    if (!parsedFlows) return { ok: false, reason: "shape" };
+    if (!parsedFlows.ok) return { ok: false, reason: "shape", field: parsedFlows.field };
     if (data.flowName !== undefined && !isNonEmptyString(data.flowName, 200)) {
-      return { ok: false, reason: "shape" };
+      return { ok: false, reason: "shape", field: "flowName" };
     }
     const runIds = data.runIds === undefined ? undefined : parseStringArray(data.runIds);
-    if (data.runIds !== undefined && !runIds) return { ok: false, reason: "shape" };
+    if (data.runIds !== undefined && !runIds) return { ok: false, reason: "shape", field: "runIds" };
     return {
       ok: true,
       intent: {
@@ -485,9 +532,9 @@ export function parseIntent(raw: unknown): ParseIntentResult {
 
   if (intent === "status") {
     const parsedFlows = parseFlowTargets(data, false);
-    if (!parsedFlows) return { ok: false, reason: "shape" };
+    if (!parsedFlows.ok) return { ok: false, reason: "shape", field: parsedFlows.field };
     if (data.flowName !== undefined && !isNonEmptyString(data.flowName, 200)) {
-      return { ok: false, reason: "shape" };
+      return { ok: false, reason: "shape", field: "flowName" };
     }
     return {
       ok: true,
@@ -504,12 +551,12 @@ export function parseIntent(raw: unknown): ParseIntentResult {
 
   if (intent === "schedule") {
     const parsedFlows = parseFlowTargets(data, false);
-    if (!parsedFlows) return { ok: false, reason: "shape" };
+    if (!parsedFlows.ok) return { ok: false, reason: "shape", field: parsedFlows.field };
     if (data.flowName !== undefined && !isNonEmptyString(data.flowName, 200)) {
-      return { ok: false, reason: "shape" };
+      return { ok: false, reason: "shape", field: "flowName" };
     }
     const schedule = data.schedule === undefined ? undefined : parseScheduleDraft(data.schedule);
-    if (data.schedule !== undefined && !schedule) return { ok: false, reason: "shape" };
+    if (data.schedule !== undefined && !schedule) return { ok: false, reason: "shape", field: "schedule" };
     return {
       ok: true,
       intent: {
@@ -526,9 +573,9 @@ export function parseIntent(raw: unknown): ParseIntentResult {
 
   if (intent === "unschedule") {
     const parsedFlows = parseFlowTargets(data, false);
-    if (!parsedFlows) return { ok: false, reason: "shape" };
+    if (!parsedFlows.ok) return { ok: false, reason: "shape", field: parsedFlows.field };
     if (data.flowName !== undefined && !isNonEmptyString(data.flowName, 200)) {
-      return { ok: false, reason: "shape" };
+      return { ok: false, reason: "shape", field: "flowName" };
     }
     return {
       ok: true,
@@ -545,12 +592,13 @@ export function parseIntent(raw: unknown): ParseIntentResult {
 
   if (intent === "make_flow") {
     if (data.description !== undefined && typeof data.description !== "string") {
-      return { ok: false, reason: "shape" };
+      return { ok: false, reason: "shape", field: "description" };
     }
     if (data.question !== undefined && typeof data.question !== "string") {
-      return { ok: false, reason: "shape" };
+      return { ok: false, reason: "shape", field: "question" };
     }
-    if (data.draft !== undefined && !isRecord(data.draft)) return { ok: false, reason: "shape" };
+    if (data.draft !== undefined && !isRecord(data.draft))
+      return { ok: false, reason: "shape", field: "draft" };
     return {
       ok: true,
       intent: {
@@ -566,15 +614,16 @@ export function parseIntent(raw: unknown): ParseIntentResult {
 
   if (intent === "make_flow_from_skill") {
     if (data.skillId !== undefined && !isNonEmptyString(data.skillId, 100)) {
-      return { ok: false, reason: "shape" };
+      return { ok: false, reason: "shape", field: "skillId" };
     }
     if (data.skillName !== undefined && !isNonEmptyString(data.skillName, 200)) {
-      return { ok: false, reason: "shape" };
+      return { ok: false, reason: "shape", field: "skillName" };
     }
     if (data.description !== undefined && typeof data.description !== "string") {
-      return { ok: false, reason: "shape" };
+      return { ok: false, reason: "shape", field: "description" };
     }
-    if (data.draft !== undefined && !isRecord(data.draft)) return { ok: false, reason: "shape" };
+    if (data.draft !== undefined && !isRecord(data.draft))
+      return { ok: false, reason: "shape", field: "draft" };
     return {
       ok: true,
       intent: {
@@ -591,14 +640,15 @@ export function parseIntent(raw: unknown): ParseIntentResult {
 
   if (intent === "improve_flow") {
     const parsedFlows = parseFlowTargets(data, false);
-    if (!parsedFlows) return { ok: false, reason: "shape" };
+    if (!parsedFlows.ok) return { ok: false, reason: "shape", field: parsedFlows.field };
     if (data.flowName !== undefined && !isNonEmptyString(data.flowName, 200)) {
-      return { ok: false, reason: "shape" };
+      return { ok: false, reason: "shape", field: "flowName" };
     }
     if (data.change !== undefined && typeof data.change !== "string") {
-      return { ok: false, reason: "shape" };
+      return { ok: false, reason: "shape", field: "change" };
     }
-    if (data.draft !== undefined && !isRecord(data.draft)) return { ok: false, reason: "shape" };
+    if (data.draft !== undefined && !isRecord(data.draft))
+      return { ok: false, reason: "shape", field: "draft" };
     return {
       ok: true,
       intent: {
@@ -616,10 +666,10 @@ export function parseIntent(raw: unknown): ParseIntentResult {
 
   if (intent === "note_run") {
     if (data.runId !== undefined && !isNonEmptyString(data.runId, 100)) {
-      return { ok: false, reason: "shape" };
+      return { ok: false, reason: "shape", field: "runId" };
     }
     if (data.text !== undefined && (typeof data.text !== "string" || data.text.length > 16000)) {
-      return { ok: false, reason: "shape" };
+      return { ok: false, reason: "shape", field: "text" };
     }
     return {
       ok: true,
@@ -636,20 +686,20 @@ export function parseIntent(raw: unknown): ParseIntentResult {
   // fill_inputs
   let flowId: string | undefined;
   if (data.flowId !== undefined) {
-    if (!isNonEmptyString(data.flowId, 100)) return { ok: false, reason: "shape" };
+    if (!isNonEmptyString(data.flowId, 100)) return { ok: false, reason: "shape", field: "flowId" };
     flowId = data.flowId;
   } else if (data.flowIds !== undefined) {
     const ids = parseStringArray(data.flowIds);
-    if (!ids || ids.length > 1) return { ok: false, reason: "shape" };
+    if (!ids || ids.length > 1) return { ok: false, reason: "shape", field: "flowIds" };
     flowId = ids[0];
   }
   const values = data.values === undefined ? {} : parseFlatStringRecord(data.values);
-  if (!values) return { ok: false, reason: "shape" };
+  if (!values) return { ok: false, reason: "shape", field: "values" };
   if (data.useLast !== undefined && typeof data.useLast !== "boolean") {
-    return { ok: false, reason: "shape" };
+    return { ok: false, reason: "shape", field: "useLast" };
   }
   if (data.cancel !== undefined && typeof data.cancel !== "boolean") {
-    return { ok: false, reason: "shape" };
+    return { ok: false, reason: "shape", field: "cancel" };
   }
   return {
     ok: true,
@@ -663,6 +713,11 @@ export function parseIntent(raw: unknown): ParseIntentResult {
       language,
     },
   };
+}
+
+export function parseIntent(raw: unknown): ParseIntentResult {
+  const res = parseIntentDetail(raw);
+  return res.ok ? res : { ok: false, reason: res.reason };
 }
 
 function checkFlowInputs(

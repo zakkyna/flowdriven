@@ -3,7 +3,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { createFakeBrain } from "../test-helpers/fake-brain.ts";
 import { createServiceHarness } from "../test-helpers/service-harness.ts";
 import { cleanup, tempPath } from "../test-helpers/tmp.ts";
-import { INTENTS, type IntentState, parseIntent, validateIntent } from "./intents.ts";
+import { INTENTS, type IntentState, parseIntent, parseIntentDetail, validateIntent } from "./intents.ts";
 
 afterEach(() => cleanup());
 
@@ -408,4 +408,109 @@ test("B-08.T10 stop rejects a run that is not active", () => {
       { intent: "stop", runIds: ["finished"], reply: "", language: "en" },
     ).ok,
   ).toBe(false);
+});
+
+test("B-10.T7(d) coerces number, boolean and scalar list values and refuses objects", () => {
+  const state = sampleState();
+  expect(
+    validateIntent(state, {
+      intent: "run",
+      flowId: "example.fill-timesheet",
+      values: { duration: 3, notes: true },
+      reply: "",
+      language: "en",
+    }),
+  ).toMatchObject({
+    ok: true,
+    intent: { values: { "example.fill-timesheet": { duration: "3", notes: "true" } } },
+  });
+
+  expect(
+    validateIntent(state, {
+      intent: "fill_inputs",
+      values: { duration: 3, notes: ["a", "b"] },
+      reply: "",
+      language: "en",
+    }),
+  ).toMatchObject({
+    ok: true,
+    intent: { values: { duration: "3", notes: "a, b" } },
+  });
+
+  expect(
+    validateIntent(state, {
+      intent: "run_chain",
+      flows: [
+        { flowId: "example.build-apk" },
+        { flowId: "example.fill-timesheet", values: { duration: 3, notes: [1, false, "x"] } },
+      ],
+      reply: "",
+      language: "en",
+    }),
+  ).toMatchObject({
+    ok: true,
+    intent: { values: { "example.fill-timesheet": { duration: "3", notes: "1, false, x" } } },
+  });
+
+  expect(
+    validateIntent(state, {
+      intent: "run_together",
+      flowIds: ["example.build-apk", "example.fill-timesheet"],
+      values: { "example.fill-timesheet": { duration: 3, notes: ["a", "b"] } },
+      reply: "",
+      language: "en",
+    }),
+  ).toMatchObject({
+    ok: true,
+    intent: { values: { "example.fill-timesheet": { duration: "3", notes: "a, b" } } },
+  });
+
+  for (const bad of [
+    {
+      intent: "run",
+      flowId: "example.fill-timesheet",
+      values: { duration: { hours: 3 } },
+      reply: "",
+      language: "en",
+    },
+    {
+      intent: "run_chain",
+      flows: [
+        { flowId: "example.build-apk" },
+        { flowId: "example.fill-timesheet", values: { duration: { hours: 3 } } },
+      ],
+      reply: "",
+      language: "en",
+    },
+    { intent: "fill_inputs", values: { duration: { hours: 3 } }, reply: "", language: "en" },
+    { intent: "fill_inputs", values: { notes: [{ a: 1 }] }, reply: "", language: "en" },
+    { intent: "fill_inputs", values: { notes: null }, reply: "", language: "en" },
+  ]) {
+    expect(parseIntent(bad)).toEqual({ ok: false, reason: "shape" });
+  }
+
+  expect(
+    parseIntentDetail({
+      intent: "fill_inputs",
+      values: { duration: { hours: 3 } },
+      reply: "",
+      language: "en",
+    }),
+  ).toEqual({ ok: false, reason: "shape", field: "values" });
+  expect(parseIntentDetail({ intent: "answer", reply: "ok", language: "english" })).toEqual({
+    ok: false,
+    reason: "shape",
+    field: "language",
+  });
+  expect(parseIntentDetail({ intent: "answer", language: "en" })).toEqual({
+    ok: false,
+    reason: "shape",
+    field: "reply",
+  });
+  expect(parseIntentDetail({ intent: "bogus", reply: "", language: "en" })).toEqual({
+    ok: false,
+    reason: "unknown_intent",
+    field: "intent",
+  });
+  expect(parseIntentDetail("{")).toEqual({ ok: false, reason: "invalid_json", field: "json" });
 });

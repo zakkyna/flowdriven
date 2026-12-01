@@ -37,8 +37,11 @@ export function createFakeBrain(script: ScriptEntry[]) {
         text: call.text,
         parts: call.parts,
       });
+      const newestHeading = "\n## Newest message, written by the person\n";
+      const newestStart = call.text.lastIndexOf(newestHeading);
+      const matchText = newestStart === -1 ? call.text : call.text.slice(newestStart + newestHeading.length);
       const index = remaining.findIndex(
-        (entry) => entry.when === undefined || call.text.includes(entry.when),
+        (entry) => entry.when === undefined || matchText.includes(entry.when),
       );
       const entry = remaining[index];
       if (!entry) throw new Error("No matching fake brain answer");
