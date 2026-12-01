@@ -1,5 +1,6 @@
 import {
   CardAction,
+  ChatAct,
   CONTRACT_VERSION,
   FlowsConfirmInput,
   isResumable,
@@ -356,6 +357,118 @@ export function createFixtureRunnerClient(
       )
         throw new RunnerError("not_allowed", "Permission is off.", { reason: "permission_off" });
       if (input.action === "suggestion") return postSuggestion();
+      if (input.action === "use_form" && card.type === "inputs_ask") {
+        const f = flow(card.flowId);
+        const known = new Map(card.known.map((item) => [item.label, item.text]));
+        const fields = f.inputs.map((item) => ({
+          inputId: item.id,
+          label: item.label,
+          type: item.type,
+          required: item.required,
+          ...(item.ask ? { ask: item.ask } : {}),
+          ...(item.example ? { example: item.example } : {}),
+          ...(item.choices ? { choices: item.choices } : {}),
+          ...((known.get(item.label) ??
+            item.remembered ??
+            (item.default?.kind === "value"
+              ? item.default.value
+              : item.default?.kind === "today"
+                ? now().slice(0, 10)
+                : undefined)) !== undefined
+            ? {
+                value:
+                  known.get(item.label) ??
+                  item.remembered ??
+                  (item.default?.kind === "value" ? item.default.value : now().slice(0, 10)),
+              }
+            : {}),
+        }));
+        card.state = "answered";
+        card.answer = { action: "use_form", at: now() };
+        const form: import("@flowdriven/contracts").CardView = {
+          type: "form",
+          state: "open",
+          flowId: card.flowId,
+          name: card.name,
+          questionId: card.questionId,
+          fields,
+        };
+        const id = `message-fixture-${++state.counters.message}`;
+        chat.messages.push({
+          id,
+          seq: Math.max(-1, ...chat.messages.map((m) => m.seq)) + 1,
+          at: now(),
+          role: "flowdriven",
+          kind: "card",
+          outside: false,
+          card: form,
+        });
+        return { card, posted: [id] };
+      }
+      if (input.action === "submit_form" && card.type === "form") {
+        const submitted = ChatAct.parse({ action: "submit_form", values: input.values });
+        if (submitted.action !== "submit_form") throw new Error("Invalid form action");
+        const fields = card.fields.flatMap((field) =>
+          field.required && !submitted.values.fields[field.inputId]?.trim()
+            ? [{ inputId: field.inputId, problem: "empty" as const }]
+            : [],
+        );
+        if (fields.length) return { card, posted: [], fields };
+        card.fields = card.fields.map((field) => ({
+          ...field,
+          value: submitted.values.fields[field.inputId] ?? "",
+        }));
+        card.state = "answered";
+        card.answer = { action: "submit_form", at: now() };
+        const f = state.flows.find((item) => item.summary.id === card.flowId);
+        if (f) {
+          const runId = `run-fixture-${++state.counters.run}`;
+          const summary = RunSummary.parse({
+            id: runId,
+            flowId: card.flowId,
+            flowName: card.name,
+            flowVersion: f.version,
+            flowHash: f.hash,
+            source: "chat",
+            agent: mainAgent().agent,
+            model: mainAgent().model,
+            chatId: chat.chat.id,
+            versionChanged: false,
+            oneTime: false,
+            project: "",
+            state: "queued",
+            startedAt: now(),
+          });
+          state.runs.push({
+            ...summary,
+            inputs: [],
+            steps: [],
+            notes: [],
+            skippedStarts: [],
+            attemptLog: [],
+            approvalIds: [],
+            outputs: [],
+            usage: [],
+            estimatedCostUsd: 0,
+            decisionLines: [],
+            costLine: { kind: "plan" },
+            canRunAgain: true,
+            canTryAgain: false,
+          });
+          const id = `message-fixture-${++state.counters.message}`;
+          chat.messages.push({
+            id,
+            seq: Math.max(-1, ...chat.messages.map((m) => m.seq)) + 1,
+            at: now(),
+            role: "flowdriven",
+            kind: "card",
+            outside: false,
+            card: { type: "runs", state: "open", mode: "single", runs: [summary], notStarted: [] },
+          });
+          return { card, posted: [id] };
+        }
+        return { card, posted: [] };
+      }
       const starts: import("@flowdriven/contracts").StartOutcome[] = [];
       if (input.action === "confirm_flow" && card.type === "confirm")
         handlers["flows.confirm"]?.(

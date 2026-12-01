@@ -5,6 +5,8 @@ import { SafeText } from "../../text/SafeText";
 import { AgentNeededCard } from "./AgentNeededCard";
 import styles from "./Chat.module.css";
 import { DecisionCard } from "./DecisionCard";
+import { Form } from "./Form";
+import { InputsForm } from "./InputsForm";
 import { Lines } from "./Lines";
 import { StatusCard } from "./StatusCard";
 import { StopCard } from "./StopCard";
@@ -76,25 +78,31 @@ export function Cards({
   chatId,
   now,
   zone,
+  chatLanguage,
 }: {
   message: MessageView;
   chatId: string;
   now?: () => number;
   zone?: string;
+  chatLanguage: string;
 }): ReactElement | null {
   const card = message.card;
   const header =
     message.line || message.text ? (
       <div>
         {message.line && (
-          <Lines line={message.line} language={message.language ?? "en"} outside={message.outside} />
+          <Lines line={message.line} language={message.language ?? chatLanguage} outside={message.outside} />
         )}
         {message.text && <SafeText text={message.text} outside={message.outside} links="text" />}
       </div>
     ) : null;
 
   const body =
-    card?.type === "stop" ? (
+    card?.type === "inputs_ask" ? (
+      <InputsForm card={card} chatId={chatId} messageId={message.id} chatLanguage={chatLanguage} />
+    ) : card?.type === "form" ? (
+      <Form card={card} chatId={chatId} messageId={message.id} zone={zone} />
+    ) : card?.type === "stop" ? (
       <StopCard card={card} chatId={chatId} messageId={message.id} />
     ) : card?.type === "status" ? (
       <StatusCard card={card} />

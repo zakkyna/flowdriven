@@ -21,7 +21,16 @@ export function Thread({
     <div role="log" className={styles.thread}>
       {chat.messages.map((message) => {
         if (message.kind === "card" || message.kind === "result") {
-          return <Cards key={message.id} message={message} chatId={chat.chat.id} now={now} zone={zone} />;
+          return (
+            <Cards
+              key={message.id}
+              message={message}
+              chatId={chat.chat.id}
+              chatLanguage={chat.chat.language}
+              now={now}
+              zone={zone}
+            />
+          );
         }
         if (message.kind === "note") {
           return (

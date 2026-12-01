@@ -7,6 +7,7 @@ export default {
   words: {
     notice: noticeWords.id,
     inputs: {
+      formExample: "Misalnya: {example}",
       lastTime: "Seperti terakhir kali, saya pakai {values}.",
       questions: "{questions}?",
       and: "{first}, dan {last}",
@@ -399,6 +400,7 @@ export default {
       needsTheseDetails: "Saya perlu detail ini untuk menjalankan alur.",
       questionCancelled: "Baik, saya tidak akan menjalankannya.",
       chooseFileDetails: "Pilih file dan isi detailnya.",
+      chooseFileAndFillIn: "Pilih file dan isi detailnya.",
       useForm: "Pakai form",
       formInstructions: "Ubah yang perlu, lalu pilih Mulai.",
       formAllRequired: "Semua kolom perlu diisi.",

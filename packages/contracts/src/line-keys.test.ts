@@ -90,6 +90,7 @@ test("TC-j27-10 TC-j27-13 input problem and question line keys", () => {
     "chat.needsTheseDetails",
     "chat.questionCancelled",
     "chat.chooseFileDetails",
+    "chat.chooseFileAndFillIn",
     "chat.useForm",
   ])
     expect(LINE_KEYS).toContain(key);

@@ -7,6 +7,7 @@ const en = {
   words: {
     notice: noticeWords.en,
     inputs: {
+      formExample: "For example: {example}",
       lastTime: "Like last time, I'll use {values}.",
       questions: "{questions}?",
       and: "{first}, and {last}",
@@ -399,6 +400,7 @@ const en = {
       needsTheseDetails: "I need these details to start the flow.",
       questionCancelled: "Okay, I won't start it.",
       chooseFileDetails: "Choose the file and fill in the details.",
+      chooseFileAndFillIn: "Choose the file and fill in the details.",
       useForm: "Use a form",
       formInstructions: "Change anything, then Start.",
       formAllRequired: "All fields are needed.",

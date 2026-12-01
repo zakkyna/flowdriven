@@ -1037,8 +1037,10 @@ A case moves only when its code, its file or the screen it checks belongs to ano
 | j27-04, j27-18, j27-19, j27-23, j27-30 (start, run-card, Starting-line and starts-row clauses) | B-09.T5 | B-10.T2 | T5 checks parsed values, questions and cards without starting; starts.request is built in B-10.T2. |
 | INP-22, j27-27 (valid form starts run and agent login state) | B-09.T6 | B-10.T2 | T6 validates form problems without starting; valid submission and its start await starts.request. |
 | INP-27, INP-28 (start and Starting line clauses) | B-09.T4 | B-10.T2 | T4 checks the values, outside mark and no run; starting and its line are built in B-10.T2. |
+| j27-15 (run card appears clause) | B-17.T5 | B-17.T3 | T5 checks submit_form, disabled fields and the fixture runs card; RunCard rendering is built in B-17.T3. |
+| j29-14 (draft card follows clause) | B-17.T5 | B-15.T2 | T5 checks the file form and submit_form call; the skill draft card follows in B-15.T2. |
 
-125 cases moved.
+127 cases moved.
 
 ### Tests that change
 

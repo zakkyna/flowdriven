@@ -56,6 +56,7 @@ export const LINE_KEYS = [
   "chat.needsTheseDetails",
   "chat.questionCancelled",
   "chat.chooseFileDetails",
+  "chat.chooseFileAndFillIn",
   "chat.noSuchFlow",
   "chat.makeNewFlow",
   "chat.tellMe",
