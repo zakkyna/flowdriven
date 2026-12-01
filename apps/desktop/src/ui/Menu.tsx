@@ -34,6 +34,7 @@ export type MenuPlacement = {
   width: number;
   maxHeight: number;
   offsetLeft: number;
+  direction: "above" | "below";
 };
 
 export type MenuProps = {
@@ -54,6 +55,8 @@ export function computeMenuPlacement(
   innerHeight: number,
   gutter = 16,
   preferredWidth = 280,
+  containerTop = 0,
+  containerBottom = innerHeight,
 ): MenuPlacement {
   const width = Math.min(preferredWidth, Math.max(0, innerWidth - gutter * 2));
   const maxLeft = Math.max(0, innerWidth - gutter - width);
@@ -61,9 +64,11 @@ export function computeMenuPlacement(
   const left = Math.max(minLeft, Math.min(anchorRect.left, maxLeft));
   const right = left + width;
   const offsetLeft = left - anchorRect.left;
-  const availableAbove = anchorRect.top > 0 ? anchorRect.top - 48 : innerHeight * 0.6;
-  const maxHeight = Math.max(80, Math.min(Math.floor(innerHeight * 0.6), Math.floor(availableAbove)));
-  return { left, right, width, maxHeight, offsetLeft };
+  const above = Math.max(0, anchorRect.top - containerTop - 16);
+  const below = Math.max(0, containerBottom - anchorRect.bottom - 16);
+  const direction = below > above ? "below" : "above";
+  const maxHeight = Math.floor(direction === "above" ? above : below);
+  return { left, right, width, maxHeight, offsetLeft, direction };
 }
 
 function joinClasses(...names: (string | undefined)[]): string {
@@ -90,6 +95,7 @@ export function Menu({
     width: 280,
     maxHeight: 360,
     offsetLeft: 0,
+    direction: "above",
   }));
 
   const containerRef = useRef<HTMLDivElement>(null);
@@ -104,7 +110,19 @@ export function Menu({
   const updatePlacement = useCallback(() => {
     const button = buttonRef.current;
     if (!button) return;
-    setPlacement(computeMenuPlacement(button.getBoundingClientRect(), window.innerWidth, window.innerHeight));
+    const scrollContainer = button.closest<HTMLElement>('[data-scroll="top"]');
+    const bounds = scrollContainer?.getBoundingClientRect();
+    setPlacement(
+      computeMenuPlacement(
+        button.getBoundingClientRect(),
+        window.innerWidth,
+        window.innerHeight,
+        16,
+        280,
+        bounds?.top ?? 0,
+        bounds?.bottom || window.innerHeight,
+      ),
+    );
   }, []);
 
   const openMenu = useCallback((focusTarget: "first" | "last") => {
@@ -239,7 +257,7 @@ export function Menu({
           ref={menuRef}
           role="menu"
           aria-labelledby={buttonId}
-          data-placement="above"
+          data-placement={placement.direction}
           data-left={placement.left}
           data-right={placement.right}
           data-width={placement.width}

@@ -1,4 +1,4 @@
-import { type ReactElement, type ReactNode, useLayoutEffect, useRef } from "react";
+import { type ReactElement, type ReactNode, useEffect, useLayoutEffect, useRef } from "react";
 import styles from "./Page.module.css";
 export function Page({
   screen,
@@ -8,6 +8,7 @@ export function Page({
   actions,
   before,
   size = "medium",
+  identity,
   children,
 }: {
   screen: string;
@@ -16,13 +17,17 @@ export function Page({
   description?: string;
   actions?: ReactNode;
   before?: ReactNode;
-  size?: "narrow" | "medium" | "wide";
+  size?: "narrow" | "medium" | "wide" | "dock";
+  identity?: string;
   children?: ReactNode;
 }): ReactElement {
   const headingRef = useRef<HTMLHeadingElement>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: focus follows the screen and its identity.
   useLayoutEffect(() => {
-    document.title = `${title} - FlowDriven`;
     headingRef.current?.focus({ preventScroll: true });
+  }, [screen, identity]);
+  useEffect(() => {
+    document.title = `${title} - FlowDriven`;
   }, [title]);
   return (
     <section className={styles.page} data-screen={screen} data-screen-ready={String(ready)}>

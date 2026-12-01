@@ -2,6 +2,7 @@ import { createFixtureRunnerClient, type FixtureRunnerClient, type Scenario } fr
 import { cleanup, type RenderResult, render, waitFor } from "@testing-library/react";
 import { App } from "../App";
 import { languages } from "../i18n/languages";
+import { type TranslationKey, t } from "../i18n/t";
 import { RunnerProvider } from "../runner/runner-context";
 import { LanguageProvider } from "../shell/language";
 
@@ -44,6 +45,7 @@ export function renderApp(
     settings: options?.settings,
     agents: options?.agents,
     languages: languages.map((language) => language.code),
+    lineWords: (line, language) => t(line.key as TranslationKey, line.params, language),
     permission: options?.permission,
     failSettingsUpdate: options?.failSettingsUpdate,
   });

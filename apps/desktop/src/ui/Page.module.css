@@ -46,3 +46,16 @@
   font-size: 13.5px;
   color: var(--text-muted);
 }
+
+.column[data-size="dock"] {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  max-width: var(--dock-width);
+  min-height: 100%;
+  margin: 0 auto;
+}
+.body:has(> [data-size="dock"]) {
+  display: flex;
+  padding-bottom: 0;
+}

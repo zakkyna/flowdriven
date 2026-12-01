@@ -1,4 +1,4 @@
-import { type ReactElement, type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactElement, type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
 import { useRunnerAction } from "../../runner/runner-context";
 import { useLanguage } from "../../shell/language";
 import { Button } from "../../ui/Button";
@@ -10,11 +10,15 @@ export function Composer({
   initialText,
   flowName,
   trailing,
+  restoreFocus,
+  empty,
 }: {
   chatId: string;
   initialText: string;
   flowName?: string;
   trailing?: ReactNode;
+  restoreFocus?: RefObject<boolean>;
+  empty?: boolean;
 }): ReactElement {
   const { t } = useLanguage();
   const action = useRunnerAction();
@@ -24,6 +28,14 @@ export function Composer({
   const [sending, setSending] = useState(false);
   const composerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pastedRef = useRef(false);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    if (restoreFocus?.current) {
+      inputRef.current?.focus();
+      restoreFocus.current = false;
+    }
+  }, [restoreFocus]);
 
   useEffect(() => {
     return () => {
@@ -52,6 +64,7 @@ export function Composer({
       clearTimeout(composerTimerRef.current);
       composerTimerRef.current = null;
     }
+    if (restoreFocus) restoreFocus.current = Boolean(empty && document.activeElement === inputRef.current);
     setSending(true);
     const result = await action("chats.send", {
       chatId,
@@ -67,7 +80,7 @@ export function Composer({
   };
 
   return (
-    <div className={styles.composer}>
+    <div className={styles.composer} data-composer="sticky">
       {permissionOff && (
         <div role="alert" className={styles.permissionNotice}>
           <span>{t("chat.permissionOff")}</span>
@@ -76,6 +89,7 @@ export function Composer({
       )}
       <div className={styles.composeRow}>
         <textarea
+          ref={inputRef}
           aria-label={placeholder}
           placeholder={placeholder}
           rows={2}

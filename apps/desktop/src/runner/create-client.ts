@@ -1,6 +1,7 @@
 import type { RunnerClient } from "@flowdriven/contracts";
 import { createFixtureRunnerClient, type Scenario } from "@flowdriven/fixtures";
 import { languages } from "../i18n/languages";
+import { type TranslationKey, t } from "../i18n/t";
 import { runnerBridge } from "../shell";
 import { IpcRunnerClient } from "./ipc-client";
 
@@ -15,5 +16,6 @@ export function createRunnerClient(search?: string): RunnerClient {
   return createFixtureRunnerClient({
     scenario: scenarioFromSearch(search ?? location.search),
     languages: languages.map((language) => language.code),
+    lineWords: (line, language) => t(line.key as TranslationKey, line.params, language),
   });
 }

@@ -158,3 +158,13 @@ test("TC-UI-19 Escape and Tab close a menu and focus returns", () => {
   expect(screen.queryByRole("menu")).toBeNull();
   expect(onChoose).not.toHaveBeenCalled();
 });
+
+test("B-17.T10(d) placement uses scroll container bounds and chooses the larger side", async () => {
+  const { computeMenuPlacement } = await import("./Menu");
+  expect(
+    computeMenuPlacement({ left: 20, right: 120, top: 700, bottom: 736 }, 375, 812, 16, 280, 52),
+  ).toMatchObject({ direction: "above", maxHeight: 632 });
+  expect(
+    computeMenuPlacement({ left: 20, right: 120, top: 100, bottom: 136 }, 375, 812, 16, 280, 52),
+  ).toMatchObject({ direction: "below", maxHeight: 660 });
+});

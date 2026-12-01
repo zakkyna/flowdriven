@@ -3,6 +3,7 @@ import {
   CONTRACT_VERSION,
   FlowsConfirmInput,
   isResumable,
+  type Line,
   type LiveOperationName,
   type OperationInput,
   type OperationName,
@@ -66,6 +67,7 @@ export function createFixtureRunnerClient(
     scenario?: Scenario;
     now?: () => Date;
     languages?: readonly string[];
+    lineWords?: (line: Line, language: string) => string;
     permission?: "on" | "off" | "unset";
     failSettingsUpdate?: boolean;
     contractVersion?: number;
@@ -222,18 +224,20 @@ export function createFixtureRunnerClient(
       const chat = find(state.chats, (c) => c.chat.id === input.chatId);
       if (state.settings.agentPermission !== "on")
         throw new RunnerError("not_allowed", "Permission is off.", { reason: "permission_off" });
-      const text =
-        "text" in input ? input.text : chat.starters?.find((s) => s.index === input.starter)?.label.key;
-      if (!text) throw new RunnerError("invalid_input", "Unknown starter.");
+      const line =
+        "starter" in input ? chat.starters?.find((s) => s.index === input.starter)?.label : undefined;
+      const text = "text" in input ? input.text : line && options.lineWords?.(line, chat.chat.language);
+      if (!line && !text) throw new RunnerError("invalid_input", "Unknown starter.");
       const messageId = `message-fixture-${++state.counters.message}`;
-      if (!chat.messages.some((m) => m.role === "person")) chat.chat.title = text.slice(0, 40);
+      if (!chat.messages.some((m) => m.role === "person") && text) chat.chat.title = text.slice(0, 40);
       chat.messages.push({
         id: messageId,
         seq: Math.max(-1, ...chat.messages.map((m) => m.seq)) + 1,
         at: now(),
         role: "person",
-        kind: "text",
-        text,
+        ...(line
+          ? { kind: "line" as const, line, language: chat.chat.language }
+          : { kind: "text" as const, text: text ?? "" }),
         outside: "pasted" in input && !!input.pasted,
       });
       chat.chat.updatedAt = now();
@@ -283,7 +287,7 @@ export function createFixtureRunnerClient(
       const chat = find(state.chats, (c) => c.chat.id === input.chatId);
       const message = find(chat.messages, (m) => m.id === input.messageId);
       const card = message.card;
-      if (!card) {
+      const postSuggestion = () => {
         const chipIndex =
           input.action === "suggestion" &&
           typeof input.values === "object" &&
@@ -293,11 +297,31 @@ export function createFixtureRunnerClient(
             : undefined;
         const chip = message.chips?.find((c) => c.kind === "suggestion" && c.index === chipIndex);
         if (!chip || chip.kind !== "suggestion") throw new RunnerError("not_found", "Card not found.");
-        const text = "text" in chip.label ? chip.label.text : chip.label.key;
-        const sent = handlers["chats.send"]?.({ chatId: input.chatId, text });
-        if (!sent) throw new RunnerError("not_found", "Chat not found.");
-        return { posted: [sent.messageId] };
-      }
+        if ("text" in chip.label) {
+          const sent = handlers["chats.send"]?.({ chatId: input.chatId, text: chip.label.text });
+          if (!sent) throw new RunnerError("not_found", "Chat not found.");
+          return { posted: [sent.messageId] };
+        }
+        if (state.settings.agentPermission !== "on")
+          throw new RunnerError("not_allowed", "Permission is off.", { reason: "permission_off" });
+        const messageId = `message-fixture-${++state.counters.message}`;
+        const words = options.lineWords?.(chip.label, chat.chat.language);
+        if (!chat.messages.some((m) => m.role === "person") && words) chat.chat.title = words.slice(0, 40);
+        chat.messages.push({
+          id: messageId,
+          seq: Math.max(-1, ...chat.messages.map((m) => m.seq)) + 1,
+          at: now(),
+          role: "person",
+          kind: "line",
+          line: chip.label,
+          language: chat.chat.language,
+          outside: false,
+        });
+        chat.chat.updatedAt = now();
+        chat.composerText = "";
+        return { posted: [messageId] };
+      };
+      if (!card) return postSuggestion();
       const actions: Record<string, string[]> = {
         plan: ["start", "change_plan"],
         ask_run: ["run", "not_now"],
@@ -331,6 +355,7 @@ export function createFixtureRunnerClient(
         state.settings.agentPermission !== "on"
       )
         throw new RunnerError("not_allowed", "Permission is off.", { reason: "permission_off" });
+      if (input.action === "suggestion") return postSuggestion();
       const starts: import("@flowdriven/contracts").StartOutcome[] = [];
       if (input.action === "confirm_flow" && card.type === "confirm")
         handlers["flows.confirm"]?.(

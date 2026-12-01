@@ -1,4 +1,5 @@
 .chat {
+  flex: 1;
   max-width: var(--dock-width);
   min-height: 100%;
   margin: 0 auto;

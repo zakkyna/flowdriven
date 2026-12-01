@@ -1,4 +1,4 @@
-import type { ReactElement } from "react";
+import { type ReactElement, useLayoutEffect, useRef } from "react";
 import { useRunnerQuery } from "../../runner/runner-context";
 import { useLanguage } from "../../shell/language";
 import { Page } from "../../ui/Page";
@@ -19,9 +19,34 @@ export function ChatScreen({
   zone?: string;
 }): ReactElement {
   const { t } = useLanguage();
+  const chatRef = useRef<HTMLDivElement>(null);
+  const atBottom = useRef(true);
+  const previous = useRef({ chatId: "", count: 0 });
+  const restoreFocus = useRef(false);
   const { data, loading, error, reload } = useRunnerQuery("chats.get", { chatId });
   const { data: runs } = useRunnerQuery("runs.list", {});
   const { data: agents } = useRunnerQuery("agents.list", {});
+  useLayoutEffect(() => {
+    const body = chatRef.current?.closest<HTMLElement>('[data-scroll="top"]');
+    if (!body || !data) return;
+    const changedChat = previous.current.chatId !== chatId;
+    const added = data.messages.length > previous.current.count;
+    if (
+      changedChat ||
+      (added &&
+        (atBottom.current ||
+          data.messages.slice(previous.current.count).some((message) => message.role === "person")))
+    ) {
+      body.scrollTo({ top: body.scrollHeight });
+      atBottom.current = true;
+    }
+    previous.current = { chatId, count: data.messages.length };
+    const onScroll = () => {
+      atBottom.current = body.scrollHeight - body.scrollTop - body.clientHeight <= 80;
+    };
+    body.addEventListener("scroll", onScroll);
+    return () => body.removeEventListener("scroll", onScroll);
+  }, [chatId, data]);
   if (!data)
     return (
       <ScreenState screen="chat" title={t("rail.chats")} loading={loading} error={error} reload={reload} />
@@ -32,9 +57,12 @@ export function ChatScreen({
   const active =
     relevant?.find((run) => run.state === "running") ??
     relevant?.find((run) => run.state === "waiting_approval");
+  const empty = !data.messages.some((message) => message.kind !== "note");
   const composer = (
     <Composer
       key={chatId}
+      restoreFocus={restoreFocus}
+      empty={empty}
       chatId={chatId}
       initialText={data.composerText}
       flowName={active?.flowName}
@@ -43,10 +71,9 @@ export function ChatScreen({
       }
     />
   );
-  const empty = !data.messages.some((message) => message.kind !== "note");
   return (
-    <Page screen="chat" ready title={data.chat.title}>
-      <div className={styles.chat}>
+    <Page screen="chat" identity={chatId} ready title={data.chat.title} size="dock">
+      <div ref={chatRef} className={styles.chat}>
         {empty ? (
           <EmptyChat chat={data} agents={agents}>
             {composer}
