@@ -11,6 +11,7 @@ export const INTENTS = [
   "make_flow_from_skill",
   "improve_flow",
   "fill_inputs",
+  "note_run",
 ] as const;
 
 export type IntentName = (typeof INTENTS)[number];
@@ -116,6 +117,13 @@ export type ParsedIntent =
       cancel?: boolean;
       reply: string;
       language: string;
+    }
+  | {
+      intent: "note_run";
+      runId?: string;
+      text?: string;
+      reply: string;
+      language: string;
     };
 
 export type ParseFailureReason = "invalid_json" | "unknown_intent" | "shape";
@@ -125,7 +133,8 @@ export type ValidateFailureReason =
   | "duplicate_flow"
   | "too_few_flows"
   | "too_many_flows"
-  | "unknown_input";
+  | "unknown_input"
+  | "no_active_run";
 
 export type ParseIntentResult =
   | { ok: true; intent: ParsedIntent }
@@ -156,13 +165,46 @@ export type IntentOpenCardState = {
   flowId?: string;
 };
 
+export type NoteTargetRun = {
+  runId: string;
+  flowId?: string;
+  flowName?: string;
+  state: string;
+  startedAt: string;
+};
+
 export type IntentState = {
   flows: readonly IntentFlowState[];
   agent?: string;
   activeRunIds?: readonly string[];
+  chatRuns?: readonly NoteTargetRun[];
   openQuestions?: readonly IntentQuestionState[];
   openCards?: readonly IntentOpenCardState[];
 };
+
+const RUNNING_NOTE_STATES = new Set(["running", "retrying", "checking"]);
+const WAITING_NOTE_STATES = new Set(["waiting_approval"]);
+const QUEUED_NOTE_STATES = new Set(["queued"]);
+
+export function isNoteEligibleState(state: string): boolean {
+  return RUNNING_NOTE_STATES.has(state) || WAITING_NOTE_STATES.has(state) || QUEUED_NOTE_STATES.has(state);
+}
+
+export function selectNoteTarget(runs: readonly NoteTargetRun[] | undefined): NoteTargetRun | undefined {
+  if (!runs?.length) return undefined;
+  const pickNewest = (subset: readonly NoteTargetRun[]) => {
+    let best: NoteTargetRun | undefined;
+    for (const run of subset) {
+      if (!best || run.startedAt >= best.startedAt) best = run;
+    }
+    return best;
+  };
+  return (
+    pickNewest(runs.filter((run) => RUNNING_NOTE_STATES.has(run.state))) ??
+    pickNewest(runs.filter((run) => WAITING_NOTE_STATES.has(run.state))) ??
+    pickNewest(runs.filter((run) => QUEUED_NOTE_STATES.has(run.state)))
+  );
+}
 
 export const INTENT_JSON_SCHEMA = {
   type: "object",
@@ -195,7 +237,9 @@ export const INTENT_JSON_SCHEMA = {
     values: { type: "object" },
     useLast: { type: "boolean" },
     cancel: { type: "boolean" },
+    runId: { type: "string", minLength: 1, maxLength: 100 },
     runIds: { type: "array", items: { type: "string", minLength: 1, maxLength: 100 } },
+    text: { type: "string", maxLength: 16000 },
     schedule: {
       type: "object",
       additionalProperties: false,
@@ -570,6 +614,25 @@ export function parseIntent(raw: unknown): ParseIntentResult {
     };
   }
 
+  if (intent === "note_run") {
+    if (data.runId !== undefined && !isNonEmptyString(data.runId, 100)) {
+      return { ok: false, reason: "shape" };
+    }
+    if (data.text !== undefined && (typeof data.text !== "string" || data.text.length > 16000)) {
+      return { ok: false, reason: "shape" };
+    }
+    return {
+      ok: true,
+      intent: {
+        intent: "note_run",
+        ...(data.runId !== undefined ? { runId: data.runId } : {}),
+        ...(data.text !== undefined ? { text: data.text } : {}),
+        reply,
+        language,
+      },
+    };
+  }
+
   // fill_inputs
   let flowId: string | undefined;
   if (data.flowId !== undefined) {
@@ -688,6 +751,18 @@ export function validateIntent(state: IntentState, input: unknown): ValidateInte
       if (target && intent.schedule.afterFlowId === target.flowId) return { ok: false, reason: "shape" };
     }
     return { ok: true, intent };
+  }
+
+  if (intent.intent === "note_run") {
+    const target = selectNoteTarget(state.chatRuns);
+    if (!target) return { ok: false, reason: "no_active_run" };
+    if (
+      intent.runId !== undefined &&
+      !state.chatRuns?.some((r) => r.runId === intent.runId && isNoteEligibleState(r.state))
+    ) {
+      return { ok: false, reason: "shape" };
+    }
+    return { ok: true, intent: { ...intent, runId: target.runId } };
   }
 
   if (intent.intent !== "fill_inputs") return { ok: false, reason: "shape" };

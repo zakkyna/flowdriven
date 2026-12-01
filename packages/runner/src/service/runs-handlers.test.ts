@@ -261,3 +261,111 @@ test("TC-RES-09 runs.status shows billing, flow availability and retry", async (
     store.close();
   }
 });
+
+test("TC-j20-64 TC-SR5-20 runs.status, runs.report and audit.list expose note states without text in audit", async () => {
+  const { RunDetail } = await import("@flowdriven/contracts");
+  const store = await openSqliteStore(":memory:");
+  const service = createRunnerService({ store, dataDir: ".", mode: "demo" });
+  try {
+    const { demoFlow } = await import("../demo/demo-flow.ts");
+    const { manifest, files } = demoFlow();
+    const hash = `sha256:${"a".repeat(64)}`;
+    store.putFlow({
+      id: manifest.id,
+      hash,
+      version: manifest.version,
+      manifest,
+      files,
+      registeredAt: "2026-11-19T00:00:00.000Z",
+    });
+    store.createRun({
+      id: "run-notes",
+      flowId: manifest.id,
+      flowHash: hash,
+      flowVersion: manifest.version,
+      flowName: manifest.name,
+      state: "done",
+      project: ".",
+      inputs: {},
+      params: {},
+      requirements: [],
+      startedAt: "2026-11-19T10:00:00.000Z",
+      endedAt: "2026-11-19T10:05:00.000Z",
+      notes: [
+        {
+          id: "n-used",
+          text: "Clean used note",
+          at: "2026-11-19T10:01:00.000Z",
+          fromStep: 2,
+          state: "used",
+          usedAt: "2026-11-19T10:02:00.000Z",
+          outside: false,
+        },
+        {
+          id: "n-unused",
+          text: "Pasted unused note",
+          at: "2026-11-19T10:03:00.000Z",
+          state: "not_used",
+          outside: true,
+        },
+      ],
+      decisionLines: [{ key: "report.usedNote", params: { text: "Clean used note" } }],
+    });
+    store.appendAudit({
+      at: "2026-11-19T10:01:00.000Z",
+      kind: "run_note_added",
+      runId: "run-notes",
+      detail: { runId: "run-notes", noteId: "n-used", outside: false },
+    });
+    store.appendAudit({
+      at: "2026-11-19T10:02:00.000Z",
+      kind: "run_note_used",
+      runId: "run-notes",
+      detail: { runId: "run-notes", noteId: "n-used", step: 2 },
+    });
+
+    const detail = RunDetail.parse(await service.call("runs.status", { runId: "run-notes" }));
+    expect(detail.notes).toEqual([
+      {
+        id: "n-used",
+        text: "Clean used note",
+        at: "2026-11-19T10:01:00.000Z",
+        fromStep: 2,
+        state: "used",
+        usedAt: "2026-11-19T10:02:00.000Z",
+        outside: false,
+      },
+      {
+        id: "n-unused",
+        text: "Pasted unused note",
+        at: "2026-11-19T10:03:00.000Z",
+        state: "not_used",
+        outside: true,
+      },
+    ]);
+    expect(await service.call("runs.report", { runId: "run-notes" })).toMatchObject({
+      decisionLines: [{ key: "report.usedNote", params: { text: "Clean used note" } }],
+    });
+    const audit = await service.call("audit.list", { runId: "run-notes" });
+    expect(audit).toEqual([
+      {
+        id: 1,
+        at: "2026-11-19T10:01:00.000Z",
+        kind: "run_note_added",
+        runId: "run-notes",
+        detail: { runId: "run-notes", noteId: "n-used", outside: false },
+      },
+      {
+        id: 2,
+        at: "2026-11-19T10:02:00.000Z",
+        kind: "run_note_used",
+        runId: "run-notes",
+        detail: { runId: "run-notes", noteId: "n-used", step: 2 },
+      },
+    ]);
+    expect(JSON.stringify(audit)).not.toContain("Clean used note");
+  } finally {
+    service.stop();
+    store.close();
+  }
+});

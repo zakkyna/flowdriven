@@ -146,6 +146,7 @@ test("routes on a run and outside on a step round-trip, and a run stored without
     flowName: "f",
     start: { source: "flows" },
     decisionLines: [],
+    notes: [],
   };
   expect(store.getRun("r")).toEqual({ ...run, ...defaults });
   expect(store.getStep("r", "s")).toEqual(step);

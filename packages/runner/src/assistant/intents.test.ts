@@ -99,7 +99,7 @@ test("TC-j20-08 validateIntent checks answers against FlowDriven state", () => {
   expect(badInput).not.toHaveProperty("start");
 });
 
-test("TC-AST-02 intent schema parses all 12 intents, strips extras, and validates bounds", () => {
+test("TC-AST-02 intent schema parses all 13 intents, strips extras, and validates bounds", () => {
   expect(INTENTS).toEqual([
     "answer",
     "run",
@@ -113,6 +113,7 @@ test("TC-AST-02 intent schema parses all 12 intents, strips extras, and validate
     "make_flow_from_skill",
     "improve_flow",
     "fill_inputs",
+    "note_run", // TC-AST-37 / FS-j20.P20
   ]);
 
   const samples: unknown[] = [
@@ -164,6 +165,11 @@ test("TC-AST-02 intent schema parses all 12 intents, strips extras, and validate
       values: { duration: "2 hours" },
       useLast: false,
       reply: "Got it.",
+      language: "en",
+    },
+    {
+      intent: "note_run",
+      reply: "Noted.",
       language: "en",
     },
   ];
@@ -272,6 +278,7 @@ test("TC-j31-25 no intent changes agent or model", async () => {
     "make_flow_from_skill",
     "improve_flow",
     "fill_inputs",
+    "note_run", // TC-AST-37 / FS-j20.P20
   ]);
   const bad = {
     intent: "set_agent",

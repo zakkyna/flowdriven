@@ -13,9 +13,10 @@ import { visible } from "../claude/text.ts";
 import { callGrant } from "../connectors/grants.ts";
 import type { ResolvedDeps } from "../engine.ts";
 import type { StepResult } from "../harness.ts";
+import { usedNoteLine } from "../report.ts";
 import { validChoicePayload } from "../service/choice-payload.ts";
 import { toDecision } from "../service/map-decision.ts";
-import type { ApprovalRow, RunRow, StepRow } from "../storage.ts";
+import type { ApprovalRow, RunNote, RunRow, StepRow, Store } from "../storage.ts";
 import {
   anotherWayOf,
   approvedCallsOf,
@@ -38,6 +39,45 @@ export const LONG_STEP = {
   timedOut: (minutes: number) =>
     `This step ran for its whole time limit of ${minutes} minutes, so FlowDriven does not try it again.`,
 };
+
+function stepPosition(manifest: FlowManifest, stepId: string): number {
+  const index = manifest.steps.findIndex(
+    (s) => s.id === stepId || ("for_each" in s && s.steps.some((nested) => nested.id === stepId)),
+  );
+  return index >= 0 ? index + 1 : 1;
+}
+
+function claimStepNotes(store: Store, runId: string, stepNum: number, at: string): RunNote[] {
+  const current = store.getRun(runId)?.notes ?? [];
+  if (current.some((note) => note.state === "waiting")) {
+    store.transaction(() => {
+      const latest = store.getRun(runId);
+      if (!latest) return;
+      const notes = latest.notes ?? [];
+      const newlyUsed: RunNote[] = [];
+      const nextNotes = notes.map((note) => {
+        if (note.state !== "waiting") return note;
+        const used: RunNote = { ...note, state: "used", fromStep: stepNum, usedAt: at };
+        newlyUsed.push(used);
+        return used;
+      });
+      if (!newlyUsed.length) return;
+      store.updateRun(runId, {
+        notes: nextNotes,
+        decisionLines: [...(latest.decisionLines ?? []), ...newlyUsed.map((note) => usedNoteLine(note.text))],
+      });
+      for (const note of newlyUsed) {
+        store.appendAudit({
+          at,
+          kind: "run_note_used",
+          runId,
+          detail: { runId, noteId: note.id, step: stepNum },
+        });
+      }
+    });
+  }
+  return (store.getRun(runId)?.notes ?? []).filter((note) => note.state === "used");
+}
 
 export async function runLeaf(
   step: LeafStep,
@@ -98,10 +138,15 @@ export async function runLeaf(
     block(e instanceof Error ? e.message : "Invalid instructions");
     return "halt";
   }
+  const stepNotes =
+    step.do === "builtin"
+      ? []
+      : claimStepNotes(store, run.id, stepPosition(manifest, step.id), now().toISOString());
+  const hasOutsideNote = stepNotes.some((note) => note.outside);
   if (
     step.do !== "builtin" &&
     row.outside !== true &&
-    stepTakesOutsideText(step, manifest, run, itemKey, store.listSteps(run.id))
+    (hasOutsideNote || stepTakesOutsideText(step, manifest, run, itemKey, store.listSteps(run.id)))
   ) {
     row.outside = true;
     save();
@@ -216,10 +261,14 @@ export async function runLeaf(
             project: run.project,
             requirements: step.uses.flatMap((id) => run.requirements.filter((r) => r.id === id)),
             routes: run.routes ?? [],
-            takesOutside: stepTakesOutsideText(step, manifest, run, itemKey, store.listSteps(run.id)),
+            takesOutside:
+              hasOutsideNote || stepTakesOutsideText(step, manifest, run, itemKey, store.listSteps(run.id)),
             ...(approvedCalls.length ? { approvedCalls } : {}),
             ...(rejectedCalls.length ? { rejectedCalls } : {}),
             ...(anotherWayText === undefined ? {} : { anotherWay: { text: anotherWayText } }),
+            ...(stepNotes.length
+              ? { notes: stepNotes.map(({ id, text, outside }) => ({ id, text, outside })) }
+              : {}),
             onOutside: () => {
               row.outside = true;
               save();

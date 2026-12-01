@@ -300,6 +300,28 @@ export function createClaudeAdapter(options: ClaudeAdapterOptions): ClaudeAdapte
                       );
                   } catch {}
                 }
+                let notesToken: string | undefined;
+                if (req.notes?.length) {
+                  const haystacks = [
+                    req.instructions,
+                    req.lastFailure ?? "",
+                    prepared?.skill.body ?? "",
+                    req.anotherWay?.text ?? "",
+                    ...req.notes.map((note) => note.text),
+                  ];
+                  for (let i = 0; i < 3; i++) {
+                    const candidate = (options.newToken ?? (() => randomBytes(8).toString("hex")))();
+                    if (
+                      /^[a-f0-9]{16}$/.test(candidate) &&
+                      haystacks.every((part) => !part.includes(candidate))
+                    ) {
+                      notesToken = candidate;
+                      break;
+                    }
+                  }
+                  if (notesToken === undefined)
+                    throw new Error("FlowDriven could not mark the owner's words.");
+                }
                 let anotherWay: { text: string; token: string } | undefined;
                 if (req.anotherWay !== undefined) {
                   const haystacks = [
@@ -354,6 +376,7 @@ export function createClaudeAdapter(options: ClaudeAdapterOptions): ClaudeAdapte
                   instructions: req.instructions,
                   outputs: req.outputs,
                   ...(req.lastFailure === undefined ? {} : { lastFailure: req.lastFailure }),
+                  ...(req.notes?.length ? { notes: req.notes, notesToken } : {}),
                   ...(anotherWay === undefined ? {} : { anotherWay }),
                 });
               },

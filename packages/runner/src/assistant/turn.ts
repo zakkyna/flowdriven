@@ -19,6 +19,7 @@ import {
   type IntentState,
   type ParsedIntent,
   parseIntent,
+  selectNoteTarget,
   validateIntent,
 } from "./intents.ts";
 
@@ -123,6 +124,7 @@ export type TurnOutcome = {
   language?: string;
   posted: PostedMessage[];
   inputIntent?: Extract<ParsedIntent, { intent: "run" | "run_chain" | "run_together" | "fill_inputs" }>;
+  noteRun?: { runId: string; text: string; outside: boolean };
   directStart?: boolean;
   cancelQuestion?: boolean;
 };
@@ -682,6 +684,40 @@ async function runSingleTurn(
             }),
           }
         : {}),
+    };
+  }
+  if (intent.intent === "note_run") {
+    const target = selectNoteTarget(prep.intentState.chatRuns);
+    if (!target) {
+      return failedOutcome(prep, {
+        state: "failed",
+        attempts,
+        intent: intent.intent,
+        failure: "not_understood",
+      });
+    }
+    return {
+      state: "done",
+      attempts,
+      intent: intent.intent,
+      ...(language ? { language } : {}),
+      posted: [
+        {
+          role: "flowdriven",
+          kind: "line",
+          outside: false,
+          language: effectiveLanguage,
+          line: {
+            key: "chat.noteAdded",
+            params: { flow: target.flowName ?? target.flowId ?? target.runId },
+          },
+        },
+      ],
+      noteRun: {
+        runId: target.runId,
+        text: prep.personText,
+        outside: prep.outside || prep.outsideInContext,
+      },
     };
   }
   if (intent.intent === "answer" && prep.intentState.openQuestions?.some((q) => q.state === "open")) {

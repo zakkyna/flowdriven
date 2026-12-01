@@ -62,6 +62,7 @@ export type StepRequest = {
   approvedCalls?: { tool: string; input: Value; outsideFlow?: true }[];
   rejectedCalls?: { tool: string; digest: string }[];
   anotherWay?: { text: string };
+  notes?: { id: string; text: string; outside: boolean }[];
   takesOutside?: boolean;
   onOutside?: () => void;
   onEvent?: (event: StepEvent) => void;

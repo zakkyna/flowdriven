@@ -180,6 +180,7 @@ export async function openSqliteStore(
               : "schedule",
       },
       decisionLines: run.decisionLines ?? [],
+      notes: run.notes ?? [],
       ...(run.cause
         ? {}
         : run.state === "interrupted"

@@ -35,6 +35,11 @@ export function sumUsage(rows: UsageEventRow[]) {
   };
 }
 
+export function usedNoteLine(text: string): { key: "report.usedNote"; params: { text: string } } {
+  let cut = text.length > 4000 ? text.slice(0, 4000) : text;
+  if (/[\uD800-\uDBFF]$/.test(cut)) cut = cut.slice(0, -1);
+  return { key: "report.usedNote", params: { text: cut } };
+}
 export function escapeText(text: string, max = 200): string {
   const escaped = text
     .replace(/\r\n|\r|\n/g, " ")
@@ -98,6 +103,15 @@ export function renderRunReport(view: RunView): string {
   lines.push(
     ...(inputs.length ? inputs.map(([id, value]) => `- ${e(id)}: ${e(JSON.stringify(value))}`) : ["- none"]),
   );
+  if (run.notes?.length) {
+    lines.push("", "## Notes", "");
+    for (const note of run.notes) {
+      const origin = note.outside ? " [outside]" : "";
+      const usage =
+        note.state === "used" && note.fromStep !== undefined ? `used from step ${note.fromStep}` : note.state;
+      lines.push(`- ${e(note.at)} (${e(usage)})${origin}: ${e(note.text)}`);
+    }
+  }
   lines.push(
     "",
     "## Steps",

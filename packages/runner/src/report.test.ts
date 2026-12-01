@@ -2,7 +2,7 @@ import { RunDetail } from "@flowdriven/contracts";
 import { expect, test, vi } from "vitest";
 import { demoFlow } from "./demo/demo-flow.ts";
 import type { RunView } from "./engine.ts";
-import { renderRunReport, reportLines } from "./report.ts";
+import { renderRunReport, reportLines, usedNoteLine } from "./report.ts";
 import { toRunDetail } from "./service/map-run.ts";
 import type { RunState } from "./states.ts";
 import type { CheckOutcome, StepRow, UsageEventRow } from "./storage.ts";
@@ -413,4 +413,57 @@ test("TC-SR9-14 report retains escaped attempt evidence and maps top-level and l
       outside: true,
     },
   ]);
+});
+
+test("TC-j20-64 TC-SR5-20 usedNoteLine truncates safely and renderRunReport escapes notes without text in audit", () => {
+  const rlo = String.fromCodePoint(0x202e);
+  const emoji = String.fromCodePoint(0x1f600);
+  const longWithSurrogate = `${"a".repeat(3999)}${emoji}end`;
+  const line = usedNoteLine(longWithSurrogate);
+  expect(line).toEqual({
+    key: "report.usedNote",
+    params: { text: "a".repeat(3999) },
+  });
+  expect(line.params.text.length).toBeLessThanOrEqual(4000);
+
+  const base = view({ state: "done" });
+  const md = renderRunReport({
+    ...base,
+    run: {
+      ...base.run,
+      notes: [
+        {
+          id: "n-1",
+          text: `note|pipe*${rlo}`,
+          at: "2026-11-23T00:00:00.000Z",
+          fromStep: 2,
+          state: "used",
+          usedAt: "2026-11-23T00:01:00.000Z",
+          outside: true,
+        },
+      ],
+    },
+    audit: [
+      {
+        at: "2026-11-23T00:00:00.000Z",
+        kind: "run_note_added",
+        runId: "run-1",
+        detail: { runId: "run-1", noteId: "n-1", outside: true },
+      },
+      {
+        at: "2026-11-23T00:01:00.000Z",
+        kind: "run_note_used",
+        runId: "run-1",
+        detail: { runId: "run-1", noteId: "n-1", step: 2 },
+      },
+    ],
+  });
+  expect(md).toContain("## Notes");
+  expect(md).toContain("used from step 2");
+  expect(md).toContain("[outside]: note\\|pipe\\*<U+202E>");
+  expect(md).not.toContain(rlo);
+  const auditSection = md.slice(md.indexOf("## Audit"));
+  expect(auditSection).toContain("run\\_note\\_added");
+  expect(auditSection).toContain("run\\_note\\_used");
+  expect(auditSection).not.toContain("note\\|pipe");
 });

@@ -28,6 +28,7 @@ import type {
   AuditEntry,
   FlowRow,
   ItemRow,
+  RunNote,
   RunRow,
   StepRow,
   Store,
@@ -208,6 +209,10 @@ export function createEngine(input: EngineDeps): Engine {
     if (!flow) throw new EngineError("not_found", "Flow not found.");
     return flow;
   };
+  function finishWaitingNotes(notes: RunNote[] | undefined): RunNote[] | undefined {
+    if (!notes?.some((note) => note.state === "waiting")) return undefined;
+    return notes.map((note) => (note.state === "waiting" ? { ...note, state: "not_used" as const } : note));
+  }
   function sweep(_flowId?: string) {}
   function blockError(runId: string, error: unknown): RunRow {
     if (store.getRun(runId)?.state === "stopped") return runById(runId);
@@ -278,7 +283,15 @@ export function createEngine(input: EngineDeps): Engine {
                     note: "skipped: the run ended at a choice with no options",
                   });
               }
-              store.updateRun(run.id, { state: "done", endedAt: now().toISOString() });
+              store.transaction(() => {
+                const current = store.getRun(run.id);
+                const notes = finishWaitingNotes(current?.notes);
+                store.updateRun(run.id, {
+                  state: "done",
+                  endedAt: now().toISOString(),
+                  ...(notes ? { notes } : {}),
+                });
+              });
             }
             return runById(run.id);
           }
@@ -294,7 +307,15 @@ export function createEngine(input: EngineDeps): Engine {
         if (outcome === "halt" || outcome === "failed") return runById(run.id);
       }
       if (runById(run.id).state !== "stopped")
-        store.updateRun(run.id, { state: "done", endedAt: now().toISOString() });
+        store.transaction(() => {
+          const current = store.getRun(run.id);
+          const notes = finishWaitingNotes(current?.notes);
+          store.updateRun(run.id, {
+            state: "done",
+            endedAt: now().toISOString(),
+            ...(notes ? { notes } : {}),
+          });
+        });
       return runById(run.id);
     } catch (error) {
       return blockError(run.id, error);
@@ -1028,7 +1049,15 @@ export function createEngine(input: EngineDeps): Engine {
       const cause =
         by === "permission_off" ? ({ code: "permission_off" } as const) : ({ code: "stopped" } as const);
       store.transaction(() => {
-        store.updateRun(runId, { state: "stopped", stoppedBy: by, cause, endedAt: at });
+        const current = store.getRun(runId);
+        const notes = finishWaitingNotes(current?.notes);
+        store.updateRun(runId, {
+          state: "stopped",
+          stoppedBy: by,
+          cause,
+          endedAt: at,
+          ...(notes ? { notes } : {}),
+        });
         for (const step of store.listSteps(runId)) {
           if (step.state === "running" || step.state === "retrying" || step.state === "waiting_approval")
             store.upsertStep({ ...step, state: "stopped" });

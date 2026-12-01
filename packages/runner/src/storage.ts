@@ -81,6 +81,15 @@ export type FlowRow = {
   savedBy?: { kind: "save_flow" | "save_change" | "import" | "market" | "demo"; draftId?: string };
   parentHash?: string;
 };
+export type RunNote = {
+  id: string;
+  text: string;
+  at: string;
+  fromStep?: number;
+  state: "waiting" | "used" | "not_used";
+  usedAt?: string;
+  outside: boolean;
+};
 export type RunRow = {
   id: string;
   flowId: string;
@@ -114,6 +123,7 @@ export type RunRow = {
   cause?: Cause;
   needsLoginSince?: string;
   decisionLines?: Line[];
+  notes?: RunNote[];
   result?: { kind: "chat" | "report"; chatId?: string; messageId?: string };
   stoppedBy?: "person" | "permission_off" | "flow_deleted" | "phone";
 };

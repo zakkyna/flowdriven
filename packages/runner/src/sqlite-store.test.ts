@@ -61,6 +61,7 @@ const runDefaults = {
   flowName: "f",
   start: { source: "flows" },
   decisionLines: [],
+  notes: [],
 };
 const step: StepRow = {
   runId: "r1",

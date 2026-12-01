@@ -25,7 +25,7 @@ import {
   turnFailedCardMessage,
 } from "../assistant/cards.ts";
 import { buildContext, renderPrompt } from "../assistant/context.ts";
-import { INTENT_JSON_SCHEMA, type ParsedIntent } from "../assistant/intents.ts";
+import { INTENT_JSON_SCHEMA, isNoteEligibleState, type ParsedIntent } from "../assistant/intents.ts";
 import {
   agentNeedForState,
   type Brain,
@@ -1228,6 +1228,15 @@ export function createChatHandlers({
             activeRunIds: allRuns
               .filter((run) => [...STOPPABLE_STATES, "paused"].includes(run.state))
               .map((run) => run.id),
+            chatRuns: allRuns
+              .filter((run) => run.start?.chatId === chatId && isNoteEligibleState(run.state))
+              .map((run) => ({
+                runId: run.id,
+                flowId: run.flowId,
+                flowName: run.flowName ?? flowNameOf(run.flowId),
+                state: run.state,
+                startedAt: run.startedAt,
+              })),
             openQuestions: openQuestions.map((q) => ({ id: q.id, flowId: q.flowId, state: q.state })),
             openCards,
           },
@@ -1288,6 +1297,7 @@ export function createChatHandlers({
         const message = store.listMessages(chatId).find((item) => item.id === messageId);
         if (!current || !message) return;
         const endedAt = now().toISOString();
+        let noteAdded = false;
         store.transaction(() => {
           if (outcome.language) {
             store.putChat({ ...current, language: outcome.language, languageSource: "typed" });
@@ -1303,6 +1313,31 @@ export function createChatHandlers({
               endedAt,
             },
           });
+          if (outcome.noteRun) {
+            const liveRun = store.getRun(outcome.noteRun.runId);
+            if (liveRun && isNoteEligibleState(liveRun.state)) {
+              const noteId = newId("note");
+              store.updateRun(liveRun.id, {
+                notes: [
+                  ...(liveRun.notes ?? []),
+                  {
+                    id: noteId,
+                    text: outcome.noteRun.text,
+                    at: endedAt,
+                    state: "waiting",
+                    outside: outcome.noteRun.outside,
+                  },
+                ],
+              });
+              store.appendAudit({
+                at: endedAt,
+                kind: "run_note_added",
+                runId: liveRun.id,
+                detail: { runId: liveRun.id, noteId, outside: outcome.noteRun.outside },
+              });
+              noteAdded = true;
+            }
+          }
           if (outcome.cancelQuestion) {
             const question = store.listQuestions().find((q) => q.chatId === chatId && q.state === "open");
             if (question) {
@@ -1328,8 +1363,12 @@ export function createChatHandlers({
                 outcome.directStart,
               )
             : [];
+          const posted =
+            outcome.noteRun && !noteAdded
+              ? outcome.posted.filter((post) => post.line?.key !== "chat.noteAdded")
+              : outcome.posted;
           let seq = store.listMessages(chatId).at(-1)?.seq ?? 0;
-          for (const post of [...outcome.posted, ...inputPosts]) {
+          for (const post of [...posted, ...inputPosts]) {
             if (post.line?.params) {
               post.line.params = Object.fromEntries(
                 Object.entries(post.line.params).map(([key, value]) => {
@@ -1364,6 +1403,7 @@ export function createChatHandlers({
           }
         });
         markChanged?.("chats");
+        if (noteAdded) markChanged?.("runs");
       },
     });
   };
