@@ -926,6 +926,9 @@ A case moves only when its code, its file or the screen it checks belongs to ano
 | j25-35 | B-07 | B-22 | it resumes a run on Codex, so it needs the Codex adapter (B-22) |
 | j25-40 | B-17 | B-19 | the run page is built in B-19 |
 | j27-21 | B-06 | B-08 | its file is `assistant/turn.test.ts`, which B-08 creates |
+| j27-21 (run, input question and renderer clauses) | B-08.T8 | B-10.T2, B-09.T6, B-17 | The run, inputs and renderer are built later; T8 pins the chat language on an existing FlowDriven Line. |
+| j30-11 (form and run-answer clauses) | B-08.T8 | B-09.T6, B-11.T3 | Form submission and run answers are built later; T8 checks typed, und, pasted and suggestion messages. |
+| SR2-07, AST-29 (save and run action clauses) | B-08.T8 | B-13.T3, B-10.T2 | The actions and their effects are built later; T8 checks caller, action and card-state guards. |
 | j27-23 | B-08 | B-09 | needs the typed input fill of B-09 |
 | j27-27 | B-08 | B-09 | needs the form submit of B-09 |
 | j28-39 | B-23 | B-20 | it checks the window API keys and `window.json`, which B-20.T3 builds |
@@ -1026,6 +1029,7 @@ The register of decision 15 and `test-plan.md` section 1: an existing test whose
 
 | Existing file | What it pins today | The approved change | Task |
 |---|---|---|---|
+| `packages/runner/src/service/handlers.test.ts` (TC-SR2-02) | `runner.info` allows a tool caller | Refuse the tool caller and retain the window success assertion (TC-AGT-31, caller columns) | B-08.T8 |
 | `packages/runner/src/assistant/context.test.ts` (TC-j30-08, TC-SR5-01) | `chats.send` tests did not seed `agentPermission: "on"` and `claude-code` `ready` | Seed `agentPermission: "on"` and `claude-code` `ready` before `chats.send` while keeping every prompt-language and outside-mark assertion equally strict (B-08.T5 pre-call permission/readiness guard) | B-08.T5 |
 | `packages/runner/src/assistant/turn.test.ts` (TC-j20-42), `packages/runner/src/assistant/context.test.ts` (TC-j30-08, TC-SR5-01), `packages/runner/src/service/chats-handlers.test.ts` (TC-AST-13) | Fake brain fixtures return plain strings instead of JSON intent objects | Fake brain fixtures return valid `answer` JSON intent objects while keeping every queue, language, outside-mark and composer assertion equally strict (TC-AST-02, TC-SR2-05, AD-10) | B-08.T4 |
 | `apps/desktop/src/screens/welcome/Welcome.test.tsx` (TC-j01-22) | Install failure detail is interpolated into FlowDriven's sentence | FlowDriven keeps its own sentence and draws the install detail under it with `SafeText` (`outside`) (B-21.T7) | B-21.T7 |

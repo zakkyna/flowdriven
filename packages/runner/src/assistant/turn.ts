@@ -90,6 +90,7 @@ export type PreparedTurn = {
   messageId: string;
   personText: string;
   fromChip: boolean;
+  outside: boolean;
   outsideInContext: boolean;
   chatLanguage: string;
   registeredLanguages: readonly string[];
@@ -480,7 +481,10 @@ async function runSingleTurn(
 
   const intent = validated.intent;
   const language =
-    !prep.fromChip && intent.language !== "und" && prep.registeredLanguages.includes(intent.language)
+    !prep.fromChip &&
+    !prep.outside &&
+    intent.language !== "und" &&
+    prep.registeredLanguages.includes(intent.language)
       ? intent.language
       : undefined;
   const effectiveLanguage = language ?? prep.chatLanguage;

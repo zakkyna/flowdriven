@@ -341,7 +341,12 @@ test("TC-SR2-02 refuses person-only calls before parsing and audits each caller"
       .map((r) => r.detail),
   ).toEqual(["tool", "phone"].flatMap((caller) => rows.map(([operation]) => ({ operation, caller }))));
   expect(notify).not.toHaveBeenCalled();
-  await expect(call("runner.info", {}, "tool")).resolves.toHaveProperty("contractVersion");
+  // TC-AGT-31: callers cannot use operations whose caller column is "no".
+  await expect(call("runner.info", {}, "tool")).rejects.toMatchObject({
+    code: "not_allowed",
+    reason: "caller_not_allowed",
+  });
+  await expect(call("runner.info", {}, "window")).resolves.toHaveProperty("contractVersion");
 });
 
 test("TC-SR7-10 audits handler failures and rolls back handler transactions", async () => {

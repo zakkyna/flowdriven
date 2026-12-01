@@ -1,7 +1,9 @@
 import {
   CardView,
+  ChatAct,
   ChatSummary,
   ChatView,
+  ChipView,
   type OperationInput,
   RunnerError,
   type RunnerTopic,
@@ -438,6 +440,7 @@ export function createChatHandlers({
           messageId,
           personText: text,
           fromChip: message.fromChip === true,
+          outside: message.outside,
           outsideInContext: context.hasOutside,
           chatLanguage: currentChat.language,
           registeredLanguages: languages,
@@ -812,7 +815,82 @@ export function createChatHandlers({
       const chat = store.getChat(input.chatId);
       if (!chat) throw new RunnerError("not_found", "Chat not found.");
       const cardMsg = store.listMessages(chat.id).find((item) => item.id === input.messageId);
-      if (!cardMsg?.card) throw new RunnerError("not_found", "Card not found.");
+      if (!cardMsg || (!cardMsg.card && (input.action !== "suggestion" || !cardMsg.chips?.length)))
+        throw new RunnerError("not_found", "Card not found.");
+      if (
+        input.action !== "suggestion" &&
+        (input.action !== "retry_turn" || cardMsg.card?.type !== "turn_failed")
+      ) {
+        throw new RunnerError("invalid_input", "Unknown action.", { reason: "unknown_action" });
+      }
+      if (cardMsg.card && cardMsg.card.state !== "open") {
+        const state: string = cardMsg.card.state;
+        if (state === "flow_deleted")
+          throw new RunnerError("not_found", "Flow deleted.", { reason: "flow_deleted" });
+        const reason =
+          state === "replaced" ? "card_replaced" : state === "stale" ? "card_stale" : "card_answered";
+        throw new RunnerError("conflict", "Card already answered.", { reason });
+      }
+      if (input.action === "suggestion") {
+        const act = ChatAct.parse({ action: input.action, values: input.values });
+        if (act.action !== "suggestion")
+          throw new RunnerError("invalid_input", "Unknown action.", { reason: "unknown_action" });
+        const chip = cardMsg.chips
+          ?.map((item) => ChipView.safeParse(item))
+          .flatMap((item) => (item.success ? [item.data] : []))
+          .find((item) => item.kind === "suggestion" && item.index === act.values.chip);
+        if (!chip || chip.kind !== "suggestion")
+          throw new RunnerError("invalid_input", "Unknown action.", { reason: "unknown_action" });
+        if (store.getSetting("agentPermission") !== "on")
+          throw new RunnerError("not_allowed", "Permission is off.", { reason: "permission_off" });
+        const current = reconcileModel(chat);
+        const row = store.getHarnessState(current.agent);
+        const need = agentNeedForState(row?.state, row?.problem?.code);
+        const at = now().toISOString();
+        const id = newId("msg");
+        store.transaction(() => {
+          let seq = (store.listMessages(chat.id).at(-1)?.seq ?? 0) + 1;
+          store.putMessage({
+            id,
+            chatId: chat.id,
+            seq,
+            at,
+            role: "person",
+            outside: false,
+            fromChip: true,
+            ...("text" in chip.label
+              ? { kind: "text" as const, text: chip.label.text }
+              : { kind: "line" as const, line: chip.label, language: appLanguage(store, languages) }),
+            ...(need
+              ? {}
+              : {
+                  turn: resetTurnForRetry(undefined, {
+                    agent: current.agent,
+                    model: current.model,
+                    queuedAt: at,
+                  }),
+                }),
+          });
+          if (need)
+            store.putMessage({
+              id: newId("msg"),
+              chatId: chat.id,
+              seq: ++seq,
+              at,
+              ...agentNeededCardMessage({
+                need,
+                agentId: current.agent,
+                agentName: agentDisplayName(current.agent),
+                language: current.language,
+              }),
+            });
+          store.putChat({ ...current, updatedAt: at, composerText: "" });
+        });
+        if (!need) enqueueMessageTurn(chat.id, id);
+        markChanged?.("chats");
+        return { ...(cardMsg.card ? { card: CardView.parse(cardMsg.card) } : {}), posted: [id] };
+      }
+      if (!cardMsg.card) throw new RunnerError("not_found", "Card not found.");
       if (input.action !== "retry_turn" || cardMsg.card.type !== "turn_failed") {
         throw new RunnerError("invalid_input", "Unknown action.", { reason: "unknown_action" });
       }
@@ -833,6 +911,25 @@ export function createChatHandlers({
 
       const currentChat = reconcileModel(chat);
       const at = now().toISOString();
+      const agentRow = store.getHarnessState(currentChat.agent);
+      const need = agentNeedForState(agentRow?.state, agentRow?.problem?.code);
+      if (need) {
+        const id = newId("msg");
+        store.putMessage({
+          id,
+          chatId: chat.id,
+          seq: (store.listMessages(chat.id).at(-1)?.seq ?? 0) + 1,
+          at,
+          ...agentNeededCardMessage({
+            need,
+            agentId: currentChat.agent,
+            agentName: agentDisplayName(currentChat.agent),
+            language: currentChat.language,
+          }),
+        });
+        markChanged?.("chats");
+        return { card: CardView.parse(cardMsg.card), posted: [id] };
+      }
       const answeredCard = store.transaction(() => {
         const freshCardMsg = store.getMessage(cardMsg.id);
         const freshTarget = store.getMessage(forMessageId);

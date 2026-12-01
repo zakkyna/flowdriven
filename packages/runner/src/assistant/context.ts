@@ -5,8 +5,9 @@ export type ContextInput = {
     text?: string;
     outside: boolean;
     pasted?: boolean;
+    fromChip?: boolean;
     sensitive?: boolean;
-    line?: { key: string };
+    line?: { key: string; params?: Record<string, string | number> };
     result?: unknown;
   }[];
   flows: { id: string; manifest: unknown }[];
@@ -66,7 +67,10 @@ export function buildContext(input: ContextInput): {
     const lines = Array.isArray(result?.lines)
       ? result.lines.filter((line): line is string => typeof line === "string").join("\n")
       : undefined;
-    const text = message.text ?? message.line?.key ?? lines;
+    const text =
+      message.text ??
+      (message.fromChip && message.line?.params ? JSON.stringify(message.line) : message.line?.key) ??
+      lines;
     if (text === undefined) continue;
     if (recent.length === 12 || size + text.length > 24000) break;
     recent.push({ text, outside: message.outside || message.pasted === true });
