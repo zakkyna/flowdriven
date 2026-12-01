@@ -71,3 +71,26 @@ test("B-01.T23 remembered answers line key", () => {
     params: { values: "Example" },
   });
 });
+
+test("TC-j27-10 TC-j27-13 input problem and question line keys", () => {
+  for (const key of [
+    "inputs.dateProblem",
+    "inputs.durationUnreadable",
+    "inputs.durationZero",
+    "inputs.durationEmpty",
+    "inputs.numberMin",
+    "inputs.numberMax",
+    "inputs.durationLong",
+    "inputs.numberRange",
+    "inputs.tooLong",
+    "inputs.hidden",
+    "inputs.ownAsk",
+    "chat.chooseLabel",
+    "chat.fillInLabel",
+    "chat.needsTheseDetails",
+    "chat.questionCancelled",
+    "chat.chooseFileDetails",
+    "chat.useForm",
+  ])
+    expect(LINE_KEYS).toContain(key);
+});

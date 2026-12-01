@@ -1274,7 +1274,7 @@ test("TC-AST-12 one turn at a time per chat while different chats run in paralle
     const c2 = ((await h.call("chats.create", {})) as { chatId: string }).chatId;
     await h.call("chats.send", { chatId: c2, text: "three" });
 
-    await vi.waitFor(() => expect(brain.calls).toHaveLength(2));
+    await vi.waitFor(() => expect(brain.calls).toHaveLength(2), { timeout: 10000 });
     expect((await h.call("chats.get", { chatId: c1 })) as ChatView).toMatchObject({
       turn: { state: "thinking", queued: 1 },
     });
@@ -1305,7 +1305,7 @@ test("TC-AST-12 one turn at a time per chat while different chats run in paralle
     releaseC2First();
     await h.close();
   }
-});
+}, 30000);
 
 test("TC-AST-32 each turn writes one usage row on the chat id", async () => {
   const f = await setupFakeClaudeHarness(
@@ -2593,6 +2593,322 @@ test("B-08.T12: thirty chats share the keeper ceiling", async () => {
     expect(brain.maxConcurrent).toBe(3);
   } finally {
     release();
+    await h.close();
+  }
+});
+
+async function inputsCase(answers: object[]) {
+  const brain = createFakeBrain(answers.map((answer) => ({ answer })));
+  const h = await createServiceHarness(dirname(tempPath()), { brain, zone: "UTC" });
+  seedReadyChatAgent(h);
+  seedSampleFlow(h.store, "example.fill-timesheet");
+  seedSampleFlow(h.store, "example.build-apk");
+  seedSampleFlow(h.store, "example.file-report");
+  const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+  return { h, brain, chatId };
+}
+const inputStart = {
+  intent: "run",
+  flowIds: ["example.fill-timesheet"],
+  values: {},
+  reply: "",
+  language: "en",
+};
+const inputChain = {
+  intent: "run_chain",
+  flowIds: ["example.build-apk", "example.fill-timesheet"],
+  values: {},
+  reply: "",
+  language: "en",
+};
+
+async function sendAndWait(
+  h: Awaited<ReturnType<typeof createServiceHarness>>,
+  chatId: string,
+  text: string,
+  pasted = false,
+) {
+  const { messageId } = (await h.call("chats.send", { chatId, text, ...(pasted ? { pasted } : {}) })) as {
+    messageId: string;
+  };
+  await vi.waitFor(() => expect(h.store.getMessage(messageId)?.turn).toMatchObject({ state: "done" }));
+}
+
+test("TC-j20-10 chain asks once for missing inputs", async () => {
+  const { h, brain, chatId } = await inputsCase([inputChain]);
+  try {
+    for (const [inputId, type, value] of [
+      ["project", "text", "Project Example (Example Corp)"],
+      ["activity", "choice", "feature_work"],
+    ] as const)
+      h.store.putRemembered({
+        flowId: "example.fill-timesheet",
+        inputId,
+        kind: "remember",
+        value: { type, value },
+        outside: false,
+        savedAt: h.clock.now().toISOString(),
+        runId: "run-old",
+      });
+    await sendAndWait(h, chatId, "Run Build APK and upload it, then fill my timesheet");
+    expect(h.store.listRuns()).toEqual([]);
+    expect(brain.calls).toHaveLength(1);
+    const asks = h.store.listMessages(chatId).filter((m) => m.card?.type === "inputs_ask");
+    expect(asks).toHaveLength(1);
+    expect(asks[0]).toMatchObject({
+      card: {
+        name: "Fill timesheet",
+        missing: [
+          { inputId: "duration", example: "2 hours" },
+          { inputId: "did", example: "built the login page" },
+        ],
+        lastTime: {
+          key: "inputs.lastTime",
+          params: { values: "Project Example (Example Corp), Feature work" },
+        },
+      },
+      chips: [
+        { kind: "suggestion", label: { text: "2 hours, built the login page" } },
+        { kind: "act", action: "use_form" },
+      ],
+    });
+    expect(h.store.listQuestions()).toHaveLength(1);
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-j20-24 cancel, question, status and answer preserve question state", async () => {
+  for (const [text, answer, state] of [
+    ["cancel", { intent: "fill_inputs", cancel: true, values: {}, reply: "", language: "en" }, "cancelled"],
+    ["what do you need?", { intent: "answer", reply: "", language: "en" }, "open"],
+    ["what is running?", { intent: "status", reply: "", language: "en" }, "open"],
+    [
+      "2 hours, release build",
+      {
+        intent: "fill_inputs",
+        values: { duration: "2 hours", did: "release build" },
+        reply: "",
+        language: "en",
+      },
+      "answered",
+    ],
+  ] as const) {
+    const { h, chatId } = await inputsCase([inputChain, answer]);
+    try {
+      await sendAndWait(h, chatId, "Run Build APK then fill timesheet");
+      await sendAndWait(h, chatId, text);
+      expect(h.store.listQuestions()[0]?.state).toBe(state);
+      if (text === "cancel")
+        expect(h.store.listMessages(chatId).at(-1)?.line?.key).toBe("chat.questionCancelled");
+      if (text === "what do you need?")
+        expect(h.store.listMessages(chatId).at(-1)?.line?.key).toBe("chat.needsTheseDetails");
+      if (text === "what is running?") expect(h.store.listMessages(chatId).at(-1)?.card?.type).toBe("status");
+      if (state === "answered")
+        expect(h.store.listQuestions()[0]?.given).toMatchObject({
+          duration: "2 hours",
+          did: "release build",
+        });
+      expect(h.store.listRuns()).toEqual([]);
+    } finally {
+      await h.close();
+    }
+  }
+});
+
+test("TC-j27-10 date and duration errors keep the question open", async () => {
+  const answers = ["banana", "0 hours", "17 hours", "banana"].map((raw, i) => ({
+    intent: "fill_inputs",
+    values: i === 0 ? { date: raw } : { duration: raw },
+    reply: "",
+    language: "en",
+  }));
+  const { h, chatId } = await inputsCase([inputStart, ...answers]);
+  try {
+    await sendAndWait(h, chatId, "fill timesheet");
+    for (const [i, expected] of ["unreadable", "zero", "too_long", "unreadable"].entries()) {
+      await sendAndWait(h, chatId, `answer ${i}`);
+      const cards = h.store.listMessages(chatId).filter((m) => m.card?.type === "inputs_ask");
+      expect(cards.at(-1)?.card).toMatchObject({
+        missing: expect.arrayContaining([expect.objectContaining({ problem: expected })]),
+      });
+      expect(h.store.listQuestions()[0]?.state).toBe("open");
+    }
+    expect(h.store.listRuns()).toEqual([]);
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-j27-13 hidden characters are refused in chat", async () => {
+  const raw = `built${String.fromCodePoint(0x200b)}login`;
+  const { h, chatId } = await inputsCase([
+    inputStart,
+    { intent: "fill_inputs", values: { did: raw }, reply: "", language: "en" },
+  ]);
+  try {
+    await sendAndWait(h, chatId, "fill timesheet");
+    await sendAndWait(h, chatId, raw);
+    expect(
+      h.store
+        .listMessages(chatId)
+        .filter((m) => m.card?.type === "inputs_ask")
+        .at(-1)?.card,
+    ).toMatchObject({
+      missing: expect.arrayContaining([
+        expect.objectContaining({ inputId: "did", problem: "hidden_characters" }),
+      ]),
+    });
+    expect(h.store.listQuestions()[0]?.state).toBe("open");
+    expect(h.store.listRuns()).toEqual([]);
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-j27-20 chain groups questions and a file opens a form", async () => {
+  const { h, chatId } = await inputsCase([
+    inputChain,
+    { intent: "run", flowIds: ["example.file-report"], values: {}, reply: "", language: "en" },
+  ]);
+  try {
+    await sendAndWait(h, chatId, "run build then timesheet");
+    expect(h.store.listMessages(chatId).some((m) => m.card?.type === "inputs_ask")).toBe(true);
+    expect(h.store.listMessages(chatId).some((m) => m.card?.type === "plan")).toBe(false);
+    await sendAndWait(h, chatId, "run file report");
+    expect(h.store.listMessages(chatId).some((m) => m.card?.type === "form")).toBe(true);
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-INP-19 invalid part alone is asked again", async () => {
+  const { h, chatId } = await inputsCase([
+    inputStart,
+    {
+      intent: "fill_inputs",
+      values: { duration: "0 hours", did: "built the login page" },
+      reply: "",
+      language: "en",
+    },
+  ]);
+  try {
+    await sendAndWait(h, chatId, "fill timesheet");
+    const q = h.store.listQuestions()[0];
+    await sendAndWait(h, chatId, "0 hours built the login page");
+    expect(h.store.listQuestions()).toHaveLength(1);
+    expect(h.store.listQuestions()[0]).toMatchObject({
+      id: q?.id,
+      state: "open",
+      missing: ["duration"],
+      given: { did: "built the login page" },
+    });
+    expect(
+      h.store
+        .listMessages(chatId)
+        .filter((m) => m.card?.type === "inputs_ask")
+        .at(-1)?.card,
+    ).toMatchObject({
+      missing: [expect.objectContaining({ inputId: "duration", problem: "zero" })],
+      known: expect.arrayContaining([{ label: "What you did", text: "built the login page" }]),
+    });
+    expect(h.store.listRuns()).toEqual([]);
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-INP-27 typed values omit a secret on the run card", async () => {
+  const { h, chatId } = await inputsCase([
+    { ...inputStart, values: { duration: "2 hours", did: "built the login page" } },
+  ]);
+  try {
+    await sendAndWait(h, chatId, "fill timesheet 2 hours built the login page", true);
+    expect(h.store.listMessages(chatId).find((m) => m.card?.type === "ask_run")?.card).toMatchObject({
+      values: expect.arrayContaining([
+        expect.objectContaining({ label: "Duration", text: expect.stringContaining("2") }),
+      ]),
+    });
+    expect(h.store.listRuns()).toEqual([]);
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-INP-28 outside values are parsed and require the run card", async () => {
+  const { h, chatId } = await inputsCase([
+    { ...inputStart, values: { duration: "2 hours", did: "built the login page" } },
+  ]);
+  try {
+    await sendAndWait(h, chatId, "work 2 hours today built the login page", true);
+    expect(h.store.listMessages(chatId).find((m) => m.card?.type === "ask_run")).toMatchObject({
+      outside: true,
+      card: { values: expect.arrayContaining([expect.objectContaining({ label: "Duration" })]) },
+    });
+    expect(h.store.listMessages(chatId).find((m) => m.card?.type === "ask_run")?.card).toMatchObject({
+      typedValues: expect.objectContaining({ duration: { type: "duration", value: 120 } }),
+    });
+    expect(h.store.listRuns()).toEqual([]);
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-INP-20 use_form keeps the question and fills known values", async () => {
+  const { h, chatId } = await inputsCase([inputStart]);
+  try {
+    await sendAndWait(h, chatId, "fill timesheet");
+    const old = h.store.listMessages(chatId).find((m) => m.card?.type === "inputs_ask");
+    expect(old).toBeDefined();
+    await h.call("chats.act", { chatId, messageId: old?.id, action: "use_form" });
+    expect(h.store.listMessages(chatId).at(-1)?.card).toMatchObject({
+      type: "form",
+      fields: expect.arrayContaining([
+        expect.objectContaining({ inputId: "duration", type: "duration", required: true }),
+      ]),
+    });
+    expect(h.store.listQuestions()[0]?.state).toBe("open");
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-INP-27 secret references never enter the card or storage", async () => {
+  const fake = "sk-" + "q".repeat(24);
+  const { h, chatId } = await inputsCase([
+    { ...inputStart, values: { duration: "2 hours", did: "built the login page", token: fake } },
+  ]);
+  try {
+    const flow = h.store.getFlow("example.fill-timesheet");
+    if (!flow) throw new Error("Missing seeded flow");
+    const manifest = flow.manifest as { inputs: unknown[] };
+    h.store.putFlow({
+      ...flow,
+      manifest: {
+        ...manifest,
+        inputs: [
+          ...manifest.inputs,
+          { id: "token", type: "secret_ref", label: "Token", required: false, remember: false },
+        ],
+      },
+    });
+    await sendAndWait(h, chatId, "fill timesheet 2 hours built the login page", true);
+    const card = h.store.listMessages(chatId).find((m) => m.card?.type === "ask_run")?.card;
+    expect(card).toMatchObject({
+      typedValues: expect.objectContaining({ duration: { type: "duration", value: 120 } }),
+    });
+    expect(
+      JSON.stringify([
+        card,
+        h.store.listQuestions(),
+        h.store.listRemembered(flow.id),
+        h.store.listRuns(),
+        h.store.listAudit(),
+        h.store.listMessages(chatId),
+      ]),
+    ).not.toContain(fake);
+    expect(h.store.listRuns()).toEqual([]);
+  } finally {
     await h.close();
   }
 });

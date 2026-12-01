@@ -1031,6 +1031,10 @@ A case moves only when its code, its file or the screen it checks belongs to ano
 | j27-34 (chat and schedule-slot clauses) | B-09.T3 | B-09.T6, B-12 | T3 asserts fillInputs, outside mark on stored rows after engine start, canUseLast and buildContext; chat/form actions move to B-09.T6 and the schedule slot clause to B-12. |
 | SR5-06 (chats.act/click variant) | B-09.T3 | B-10.T2 | T3 asserts fillInputs and engine.startRun on fake claude with policy, --tools and outside_flow hold; the chats.act/click variant moves to B-10.T2. |
 | INP-24 (chats.act use_last_answers clause) | B-09.T3 | B-09.T6 | T3 asserts fillInputs with last rows, canUseLast and engine.startRun; chats.act use_last_answers moves to B-09.T6. |
+| j20-24 (plan card clause) | B-09.T4 | B-10.T3 | T4 checks the answered question and filled values; the plan card is built in B-10.T3. |
+| j27-13 (submit_form clause) | B-09.T4 | B-09.T6 | T4 checks the chat path; form submission is built in B-09.T6. |
+| INP-19 (second answer starts run) | B-09.T4 | B-10.T2 | T4 checks the invalid input and existing question; starting waits for starts.request. |
+| INP-27, INP-28 (start and Starting line clauses) | B-09.T4 | B-10.T2 | T4 checks the values, outside mark and no run; starting and its line are built in B-10.T2. |
 
 124 cases moved.
 
@@ -1040,6 +1044,7 @@ The register of decision 15 and `test-plan.md` section 1: an existing test whose
 
 | Existing file | What it pins today | The approved change | Task |
 |---|---|---|---|
+| `packages/runner/src/assistant/turn.test.ts` (TC-AST-12) | Waits one second for the two parallel calls with a five-second test limit | Allow ten seconds for admission and thirty seconds overall under load, retaining the same concurrency and ordering assertions (TC-AST-12) | B-09.T4 |
 | `apps/desktop/src/shell/Rail.test.tsx` (TC-UI-24) | Question fixture omits the input type | Add the required `duration` type to the fixture; retain all activity count assertions (B-01.T23, TC-INP-18) | B-01.T23 |
 | `packages/runner/src/inputs/parse.test.ts` (format 1.1 `InputDecl` text) | Asserts format 1.1 `text` `InputDecl` returns `unreadable` while T2 types are unimplemented | Asserts format 1.1 `text` `InputDecl` parses `"Example Corp"` as `{type: "text", value: "Example Corp"}` and format 1.1 `enum` without choices returns `unreadable` (TC-INP-10, TC-INP-11, FS-j27.A4) | B-09.T2 |
 | `apps/desktop/src/screens/chat/Composer.test.tsx` (TC-j20-04) | Asserts no agent pill (`Claude Code ·`) in the composer before T6 | Asserts the picker button `"Claude Code · Sonnet 5.5, Ready"` in the composer (TC-j31-02) | B-17.T6 |

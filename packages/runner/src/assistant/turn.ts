@@ -14,6 +14,7 @@ import {
   INTENT_JSON_SCHEMA,
   type IntentName,
   type IntentState,
+  type ParsedIntent,
   parseIntent,
   validateIntent,
 } from "./intents.ts";
@@ -117,6 +118,8 @@ export type TurnOutcome = {
   until?: string;
   language?: string;
   posted: PostedMessage[];
+  inputIntent?: Extract<ParsedIntent, { intent: "run" | "run_chain" | "run_together" | "fill_inputs" }>;
+  cancelQuestion?: boolean;
 };
 
 export type Turn = {
@@ -464,6 +467,14 @@ async function runSingleTurn(
     onAttemptDone?: (usage: AttemptUsage) => void;
   },
 ): Promise<TurnOutcome | undefined> {
+  // Cancel words are accepted only as the whole typed English or Indonesian message.
+  if (
+    !prep.outside &&
+    prep.intentState.openQuestions?.some((q) => q.state === "open") &&
+    /^(?:cancel|batal)$/i.test(prep.personText.trim())
+  ) {
+    return { state: "done", attempts: 0, posted: [], cancelQuestion: true };
+  }
   if (
     isCardAnswerText(prep.personText) &&
     prep.intentState.openCards?.some((card) => card.state === "open" && BLOCKING_CARDS.has(card.type))
@@ -564,6 +575,39 @@ async function runSingleTurn(
             language: effectiveLanguage,
             line: { key: "chat.lastResult", params: { flow: result.flowName, text: result.text } },
           })) ?? []),
+      ],
+    };
+  }
+
+  if (
+    intent.intent === "fill_inputs" ||
+    intent.intent === "run_chain" ||
+    intent.intent === "run_together" ||
+    (intent.intent === "run" && intent.flows.length === 1)
+  ) {
+    return {
+      state: "done",
+      attempts,
+      intent: intent.intent,
+      ...(language ? { language } : {}),
+      posted: [],
+      inputIntent: intent,
+    };
+  }
+  if (intent.intent === "answer" && prep.intentState.openQuestions?.some((q) => q.state === "open")) {
+    return {
+      state: "done",
+      attempts,
+      intent: intent.intent,
+      ...(language ? { language } : {}),
+      posted: [
+        {
+          role: "flowdriven",
+          kind: "line",
+          outside: false,
+          language: effectiveLanguage,
+          line: { key: "chat.needsTheseDetails" },
+        },
       ],
     };
   }
