@@ -266,6 +266,7 @@ type Approval = {
   id: DecisionId; kind: ApprovalKind; state: ApprovalState;
   flowId?: FlowId; flowName?: string; runId?: RunId; stepId?: StepId; stepTitle?: string; itemKey?: string;
   summary: string;                               // the title, at most 200
+  summaryLine?: Line;                            // decision.timesheetSummary: date, start, duration (minutes), project, customer, activity, text
   payload: Payload;                              // unchanged union: email, post, diff, amount, text, choice
   editable: boolean;                             // email and text payloads only
   outside?: boolean;

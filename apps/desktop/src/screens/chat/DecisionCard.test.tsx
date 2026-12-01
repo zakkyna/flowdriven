@@ -3,7 +3,55 @@ import type { FixtureRunnerClient } from "@flowdriven/fixtures";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { t } from "../../i18n/t";
-import { renderAppBoth } from "../../test/render";
+import { renderApp, renderAppBoth } from "../../test/render";
+
+test.each([
+  ["en", 'Fri 20 Nov, 13:00-15:00 (2h): Project Example (Example Corp), Feature work. "Release build."'],
+  ["id", 'Jum 20 Nov, 13:00-15:00 (2 jam): Project Example (Example Corp), Feature work. "Release build."'],
+])("B-01.T24 TC-j20-27 shows the summary line in %s", async (language, expected) => {
+  renderApp("#/chat/c1", {
+    scenario: "story-v2",
+    permission: "on",
+    language,
+    setup(client) {
+      const decision = client.state.decisions.find((item) => item.id === "decision-1");
+      if (!decision) throw new Error("Missing decision");
+      decision.summaryLine = {
+        key: "decision.timesheetSummary",
+        params: {
+          date: "2026-11-20",
+          start: "13:00",
+          duration: 120,
+          project: "Project Example",
+          customer: "Example Corp",
+          activity: "Feature work",
+          text: "Release build.",
+        },
+      };
+      const card = client.state.chats
+        .flatMap((chat) => chat.messages)
+        .find(
+          (message) =>
+            message.kind === "card" &&
+            message.card?.type === "decision" &&
+            message.card.decision.id === decision.id,
+        );
+      if (card?.kind !== "card" || card.card?.type !== "decision") throw new Error("Missing card");
+      card.card.decision.summaryLine = decision.summaryLine;
+    },
+  });
+  const title = await screen.findByText("Create the timesheet entry");
+  const card = title.closest("article");
+  if (!card) throw new Error("Missing decision card");
+  const summary = within(card).getByText(expected);
+  expect(title.nextElementSibling).toBe(summary);
+});
+
+test("B-01.T24 shows no extra summary when the line is absent", async () => {
+  renderApp("#/chat/c1", { scenario: "story-v2", permission: "on" });
+  const title = await screen.findByText("Create the timesheet entry");
+  expect(title.nextElementSibling?.textContent).toMatch(/Asked/);
+});
 
 function addDecisionCard(
   client: FixtureRunnerClient,

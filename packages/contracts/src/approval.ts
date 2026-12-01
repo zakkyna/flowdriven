@@ -87,6 +87,7 @@ const ApprovalFields = z.strictObject({
   stepTitle: z.string().optional(),
   itemKey: z.string().optional(),
   summary: z.string().max(200),
+  summaryLine: Line.optional(),
   payload: Payload,
   editable: z.boolean(),
   similarGroup: z.string().optional(),

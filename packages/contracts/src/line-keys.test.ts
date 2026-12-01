@@ -2,6 +2,10 @@ import { expect, test } from "vitest";
 import { Line } from "./common.ts";
 import { LINE_KEYS } from "./line-keys.ts";
 
+test("B-01.T24 registers the decision summary line key", () => {
+  expect(LINE_KEYS).toContain("decision.timesheetSummary");
+});
+
 test("TC-CON-45 decision and note line keys carry their named parameters", () => {
   const lines = [
     { key: "report.approvedOnce", params: { title: "title" } },

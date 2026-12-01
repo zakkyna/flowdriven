@@ -17,6 +17,16 @@ const base = {
   state: "pending",
 };
 
+test("B-01.T24 approval preserves its optional summary line", () => {
+  const summaryLine = { key: "decision.timesheetSummary", params: { duration: 120 } };
+  expect(Approval.parse({ ...base, summaryLine }).summaryLine).toEqual(summaryLine);
+});
+
+test("B-01.T24 approval accepts no summary line and rejects a malformed line", () => {
+  expect(Approval.safeParse(base).success).toBe(true);
+  expect(Approval.safeParse({ ...base, summaryLine: { key: 42 } }).success).toBe(false);
+});
+
 test("risky actions are send, post, pay, delete and merge", () => {
   expect(RISKY_ACTIONS).toEqual(["send", "post", "pay", "delete", "merge"]);
 });

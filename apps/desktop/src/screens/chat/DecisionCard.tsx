@@ -12,6 +12,7 @@ import { useToast } from "../../ui/Toast";
 import { AnotherWayBox, canUseAnotherWay, useAnotherWay } from "./AnotherWayBox";
 import styles from "./DecisionCard.module.css";
 import { HeldPayload } from "./HeldPayload";
+import { drawDecisionSummary } from "./summary";
 
 function localDayIndex(ms: number, zone: string): number {
   const parts = new Intl.DateTimeFormat("en-US", {
@@ -126,6 +127,9 @@ export function DecisionCard({
   return (
     <article className={isPending ? `${styles.card} ${styles.pending}` : styles.card}>
       <SafeText text={decision.summary} links="text" className={styles.title} />
+      {decision.summaryLine && (
+        <SafeText text={drawDecisionSummary(decision.summaryLine, language)} links="text" />
+      )}
       {decision.state === "pending" && (
         <p className={styles.asked}>{formatAskedWhen(decision.createdAt, language, now(), zone)}</p>
       )}

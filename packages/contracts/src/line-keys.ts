@@ -3,6 +3,7 @@ export const LINE_KEYS = [
   "report.approvedOnce",
   "report.anotherWay",
   "decision.newTry",
+  "decision.timesheetSummary",
   "report.didAnotherWay",
   "chat.noteAdded",
   "report.usedNote",
