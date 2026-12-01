@@ -303,19 +303,51 @@ export function createStartRule(deps: StartRuleDeps) {
         const state = flowState(store, flowId);
 
         const given: Record<string, string> = {};
+        const fromRunGivenIds = new Set<string>();
+        const contextGivenIds = new Set<string>();
         if (fromRun) {
           for (const [inputId, val] of Object.entries(fromRun.inputs)) {
             const decl = decls.find((d) => d.id === inputId);
             const str = toGivenString(decl, val);
-            if (str !== undefined) given[inputId] = str;
+            if (str !== undefined) {
+              given[inputId] = str;
+              fromRunGivenIds.add(inputId);
+            }
           }
         }
         if (context.inputs) {
           for (const [inputId, val] of Object.entries(context.inputs)) {
             const decl = decls.find((d) => d.id === inputId);
             const str = toGivenString(decl, val);
-            if (str !== undefined) given[inputId] = str;
+            if (str !== undefined) {
+              given[inputId] = str;
+              contextGivenIds.add(inputId);
+            }
           }
+        }
+        const sourceQuestion =
+          context.questionId !== undefined
+            ? store.listQuestions().find((q) => q.id === context.questionId)
+            : undefined;
+        const questionOutside = [
+          ...(Array.isArray(sourceQuestion?.outsideInputs) ? sourceQuestion.outsideInputs : []),
+          ...(Array.isArray(sourceQuestion?.pendingStart.request.outsideInputs)
+            ? sourceQuestion.pendingStart.request.outsideInputs.filter(
+                (id): id is string => typeof id === "string",
+              )
+            : []),
+        ];
+        const effectiveOutsideSet = new Set<string>();
+        for (const id of fromRun?.outsideInputs ?? []) {
+          if (fromRunGivenIds.has(id) && !contextGivenIds.has(id)) {
+            effectiveOutsideSet.add(id);
+          }
+        }
+        for (const id of context.outsideInputs ?? []) {
+          effectiveOutsideSet.add(id);
+        }
+        for (const id of questionOutside) {
+          effectiveOutsideSet.add(id);
         }
 
         const remembered = store.listRemembered(flowId);
@@ -331,6 +363,14 @@ export function createStartRule(deps: StartRuleDeps) {
         };
 
         const baseFill = fillInputs(decls, { given, remembered, ctx });
+        const typedGiven: Record<string, TypedValue> = {};
+        for (const [id, val] of Object.entries(baseFill.values)) {
+          if (val.type === "secret_ref") continue;
+          if (fromRunGivenIds.has(id) || contextGivenIds.has(id)) {
+            typedGiven[id] = val;
+          }
+        }
+        const questionOutsideInputs = [...effectiveOutsideSet].filter((id) => Object.hasOwn(typedGiven, id));
         const missingInputs = [...baseFill.missing, ...baseFill.invalid.map((e) => e.inputId)];
         const lastRows = remembered.filter((r) => r.kind === "last");
         const lastFill = fillInputs(decls, { given, remembered, last: lastRows, ctx });
@@ -455,7 +495,7 @@ export function createStartRule(deps: StartRuleDeps) {
             at,
             role: "flowdriven",
             kind: "card",
-            outside: false,
+            outside: questionOutsideInputs.length > 0,
             language: chat.language,
             card: {
               type: "confirm",
@@ -507,9 +547,17 @@ export function createStartRule(deps: StartRuleDeps) {
             source,
             proactive,
             flowHash: liveFlow.hash,
-            given,
+            given: typedGiven,
+            ...(questionOutsideInputs.length ? { outsideInputs: questionOutsideInputs } : {}),
             missing: [],
-            pendingStart: { startId, source, request: requestMeta },
+            pendingStart: {
+              startId,
+              source,
+              request: {
+                ...requestMeta,
+                ...(questionOutsideInputs.length ? { outsideInputs: questionOutsideInputs } : {}),
+              },
+            },
           });
 
           const row: StartRow = {
@@ -612,7 +660,7 @@ export function createStartRule(deps: StartRuleDeps) {
             questionId,
             canUseLast: canUseLast(decls, remembered),
             remembered,
-            given,
+            given: typedGiven,
           });
           const card =
             built.type === "inputs_ask" && source !== "chat"
@@ -626,7 +674,7 @@ export function createStartRule(deps: StartRuleDeps) {
             at,
             role: "flowdriven",
             kind: "card",
-            outside: false,
+            outside: questionOutsideInputs.length > 0,
             language: chat.language,
             card,
             ...(card.type === "form"
@@ -656,9 +704,17 @@ export function createStartRule(deps: StartRuleDeps) {
             source,
             proactive,
             flowHash: liveFlow.hash,
-            given,
+            given: typedGiven,
+            ...(questionOutsideInputs.length ? { outsideInputs: questionOutsideInputs } : {}),
             missing: missingInputs,
-            pendingStart: { startId, source, request: requestMeta },
+            pendingStart: {
+              startId,
+              source,
+              request: {
+                ...requestMeta,
+                ...(questionOutsideInputs.length ? { outsideInputs: questionOutsideInputs } : {}),
+              },
+            },
           });
 
           const row: StartRow = {
@@ -705,6 +761,7 @@ export function createStartRule(deps: StartRuleDeps) {
 
         const filled = decision.useRemembered ? lastFill : baseFill;
         const runInputs = toRunInputs(filled.values);
+        const startOutsideInputs = [...effectiveOutsideSet].filter((id) => Object.hasOwn(filled.values, id));
         const chatForAgent = source === "chat" && context.chatId ? store.getChat(context.chatId) : undefined;
         const resolvedAgent: StartAgent =
           context.agent ??
@@ -716,7 +773,7 @@ export function createStartRule(deps: StartRuleDeps) {
         const begun = engine.beginStart(flowId, {
           project: projectDir,
           inputs: runInputs,
-          outsideInputs: context.outsideInputs,
+          outsideInputs: startOutsideInputs,
           flowName,
           agent: resolvedAgent,
           language: (chatId ? store.getChat(chatId)?.language : undefined) ?? appLanguageOf(store, languages),

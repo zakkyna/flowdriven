@@ -1052,6 +1052,7 @@ The register of decision 15 and `test-plan.md` section 1: an existing test whose
 
 | Existing file | What it pins today | The approved change | Task |
 |---|---|---|---|
+| `packages/runner/src/assistant/turn.test.ts` (TC-j20-24, TC-INP-19, TC-j27-05, TC-j27-18, TC-j27-30) | Asserts raw strings in `question.given` and that a later typed answer does not replace an earlier value | Assert `TypedValue` objects in `question.given` (`data-model.md` 3.12, B-10.T8(b)), absence of `date`/`start` keys on `given`, and that a later typed answer replaces the earlier value (B-10.T8(f)) | B-10.T8 |
 | `packages/runner/src/engine-stop.test.ts` (TC-j24-33, TC-SR8-03, TC-ENG-08) | Asserts `decisionLines: []` on `runs.report` after `runs.stop` expires two pending decisions | Assert `decisionLines` holds two `{ key: "report.stoppedBeforeAnswer", params: { title: decision.summary } }` entries (TC-SR7-09, TC-RES-07) | B-11.T2 |
 | `packages/runner/src/rules/decisions.test.ts` (TC-j24-39) | Asserts `decisionLines: []` on `runs.report` after `runs.stop` expires `a3` | Assert `decisionLines` holds `[{ key: "report.stoppedBeforeAnswer", params: { title: a3.summary } }]` (TC-SR7-09, TC-RES-07, FS-j24.A21) | B-11.T2 |
 | `packages/runner/src/sqlite-store-v7.test.ts` (TC-SRCH-09) | Replaces `duration` placeholder `{duration}` in `result` message `search_text` | Replace `text` and `choice` placeholders only and leave `{duration}` intact, retaining all other `search_text` and title checks (TC-RES-04, B-11.T1 Chair decision) | B-11.T1 |

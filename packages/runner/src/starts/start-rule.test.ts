@@ -1186,3 +1186,116 @@ test.each([
     await h.close();
   }
 });
+
+test("B-10.T8(d) again takes over old run outsideInputs for values it takes over", async () => {
+  const h = await createServiceHarness(dirname(tempPath()), { zone: "UTC" });
+  try {
+    h.store.putSetting("agentPermission", "on");
+    h.store.putSetting("mainAgent", { agent: "claude-code", model: "claude-sonnet-5-5" });
+    h.store.putHarnessState({
+      id: "claude-code",
+      state: "ready",
+      stateAt: h.clock.now().toISOString(),
+      billing: "plan",
+    });
+    seedSampleFlow(h.store, "example.fill-timesheet");
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    const r1 = h.service.starts.request("example.fill-timesheet", "chat", {
+      chatId,
+      inputs: {
+        customer: { type: "text", value: "Evil Corp" },
+        duration: { type: "duration", value: 120 },
+        did: { type: "longtext", value: "Work" },
+      },
+      outsideInputs: ["customer"],
+    });
+    if (r1.outcome !== "started") throw new Error("Expected r1 started");
+
+    const r2 = (await h.call("flows.start", {
+      flowId: "example.fill-timesheet",
+      source: "again",
+      fromRunId: r1.runId,
+    })) as StartOutcome;
+    if (r2.outcome !== "started") throw new Error(`Expected r2 started, got ${r2.outcome}`);
+    const run2 = h.store.getRun(r2.runId);
+    expect(run2?.inputs).toMatchObject({ customer: "Evil Corp", duration: 120, did: "Work" });
+    expect(run2?.outsideInputs).toEqual(["customer"]);
+    const rem2 = h.store.listRemembered("example.fill-timesheet");
+    expect(rem2.find((r) => r.kind === "last" && r.inputId === "customer")).toMatchObject({
+      outside: true,
+      runId: r2.runId,
+    });
+    expect(rem2.find((r) => r.kind === "last" && r.inputId === "duration")?.outside).toBe(false);
+    expect(rem2.find((r) => r.kind === "last" && r.inputId === "did")?.outside).toBe(false);
+
+    const row = h.store.getFlow("example.fill-timesheet");
+    const head = h.store.getFlowHead("example.fill-timesheet");
+    if (!row || !head) throw new Error("Missing flow");
+    const changedHash = `sha256:${"e".repeat(64)}`;
+    h.store.putFlow({ ...row, hash: changedHash });
+    h.store.putFlowHead({ ...head, headHash: changedHash });
+
+    const r3 = (await h.call("flows.start", {
+      flowId: "example.fill-timesheet",
+      source: "again",
+      fromRunId: r1.runId,
+    })) as StartOutcome;
+    expect(r3.outcome).toBe("needs_confirmation");
+    if (r3.outcome !== "needs_confirmation") throw new Error("Expected needs_confirmation");
+    const q = h.store.listQuestions().find((item) => item.id === r3.questionId);
+    expect(q).toMatchObject({
+      kind: "confirm",
+      outsideInputs: ["customer"],
+      given: expect.objectContaining({
+        customer: { type: "text", value: "Evil Corp" },
+      }),
+    });
+    const cardMsg = h.store.getMessage(q!.messageId);
+    expect(cardMsg?.outside).toBe(true);
+  } finally {
+    await h.close();
+  }
+});
+
+test("B-10.T8(e) starts.request takes union of given outsideInputs and question outsideInputs", async () => {
+  const h = await createServiceHarness(dirname(tempPath()), { zone: "UTC" });
+  try {
+    h.store.putSetting("agentPermission", "on");
+    h.store.putSetting("mainAgent", { agent: "claude-code", model: "claude-sonnet-5-5" });
+    h.store.putHarnessState({
+      id: "claude-code",
+      state: "ready",
+      stateAt: h.clock.now().toISOString(),
+      billing: "plan",
+    });
+    seedSampleFlow(h.store, "example.fill-timesheet");
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    const asked = h.service.starts.request("example.fill-timesheet", "chat", {
+      chatId,
+      inputs: { customer: { type: "text", value: "Evil Corp" } },
+      outsideInputs: ["customer"],
+    });
+    if (asked.outcome !== "asked") throw new Error(`Expected asked, got ${asked.outcome}`);
+
+    const started = h.service.starts.request("example.fill-timesheet", "chat", {
+      chatId,
+      questionId: asked.questionId,
+      inputs: {
+        customer: { type: "text", value: "Evil Corp" },
+        duration: { type: "duration", value: 120 },
+        did: { type: "longtext", value: "From mail" },
+      },
+      outsideInputs: ["did"],
+    });
+    if (started.outcome !== "started") throw new Error(`Expected started, got ${started.outcome}`);
+    const run = h.store.getRun(started.runId);
+    expect(run?.outsideInputs).toEqual(expect.arrayContaining(["customer", "did"]));
+    expect(run?.outsideInputs).not.toContain("duration");
+    const rem = h.store.listRemembered("example.fill-timesheet");
+    expect(rem.find((r) => r.kind === "last" && r.inputId === "customer")?.outside).toBe(true);
+    expect(rem.find((r) => r.kind === "last" && r.inputId === "did")?.outside).toBe(true);
+    expect(rem.find((r) => r.kind === "last" && r.inputId === "duration")?.outside).toBe(false);
+  } finally {
+    await h.close();
+  }
+});

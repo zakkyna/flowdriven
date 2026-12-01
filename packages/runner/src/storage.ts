@@ -271,7 +271,8 @@ export type WaitingQuestion = {
   source: StartSource;
   proactive: boolean;
   flowHash: string;
-  given: Record<string, Value>;
+  given: Record<string, TypedValue>;
+  outsideInputs?: string[];
   missing: string[];
   pendingStart: { startId: string; source: StartSource; request: Record<string, Value> };
   answeredAt?: string;

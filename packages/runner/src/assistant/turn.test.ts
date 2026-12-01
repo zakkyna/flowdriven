@@ -2883,8 +2883,8 @@ test("TC-j20-24 cancel, question, status and answer preserve question state", as
       if (text === "what is running?") expect(h.store.listMessages(chatId).at(-1)?.card?.type).toBe("status");
       if (state === "answered") {
         expect(h.store.listQuestions()[0]?.given).toMatchObject({
-          duration: "2 hours",
-          did: "release build",
+          duration: { type: "duration", value: 120 },
+          did: { type: "longtext", value: "release build" },
         });
         expect(((await h.call("chats.get", { chatId })) as ChatView).messages).toContainEqual(
           expect.objectContaining({
@@ -2993,7 +2993,7 @@ test("TC-INP-19 invalid part alone is asked again", async () => {
       id: q?.id,
       state: "open",
       missing: ["duration"],
-      given: { did: "built the login page" },
+      given: { did: { type: "longtext", value: "built the login page" } },
     });
     expect(
       h.store
@@ -3210,7 +3210,7 @@ test("TC-j27-05 invalid and undeclared agent values cannot enter the question", 
     await sendAndWait(h, chatId, "fill timesheet banana built the login page");
     expect(h.store.listQuestions()[0]).toMatchObject({
       state: "open",
-      given: { did: "built the login page" },
+      given: { did: { type: "longtext", value: "built the login page" } },
     });
     expect(h.store.listQuestions()[0]?.given).not.toHaveProperty("colour");
     expect(h.store.listMessages(chatId).at(-1)?.card).toMatchObject({
@@ -3365,7 +3365,8 @@ test("TC-j27-19 last answers ignore date and time and ask for remaining values",
       expect(h.store.listQuestions()[0]).toMatchObject(
         complete ? { state: "answered", missing: [] } : { state: "open", missing: ["did"] },
       );
-      expect(h.store.listQuestions()[0]?.given).not.toMatchObject({ date: "2026-11-10", start: "09:00" });
+      expect(h.store.listQuestions()[0]?.given).not.toHaveProperty("date");
+      expect(h.store.listQuestions()[0]?.given).not.toHaveProperty("start");
       if (complete) {
         const runs = h.store.listRuns();
         expect(runs).toHaveLength(1);
@@ -3441,7 +3442,7 @@ test("TC-j27-30 answers in words keep valid values, ask only for the rest, then 
     expect(h.store.listQuestions()[0]).toMatchObject({
       state: "open",
       missing: ["did"],
-      given: { duration: "2 hours" },
+      given: { duration: { type: "duration", value: 120 } },
     });
     expect(h.store.listRuns()).toEqual([]);
     await sendAndWait(h, chatId, "built the login page");
@@ -3454,7 +3455,10 @@ test("TC-j27-30 answers in words keep valid values, ask only for the rest, then 
     expect(h.store.listQuestions()[0]).toMatchObject({
       state: "answered",
       runId: runs[0]?.id,
-      given: { duration: "2 hours", did: "built the login page" },
+      given: {
+        duration: { type: "duration", value: 120 },
+        did: { type: "longtext", value: "built the login page" },
+      },
     });
     expect(h.store.listStarts()).toContainEqual(
       expect.objectContaining({ key: `answer:${q?.id}`, outcome: "started", runId: runs[0]?.id }),
@@ -3542,7 +3546,7 @@ test("TC-j27-23 not now closes the run card without starting", async () => {
   }
 });
 
-test("TC-j27-30 a later answer does not replace a value already supplied", async () => {
+test("TC-j27-30 a later answer replaces a value already supplied", async () => {
   const { h, chatId } = await inputsCase([
     inputStart,
     { intent: "fill_inputs", values: { duration: "2 hours" }, reply: "", language: "en" },
@@ -3559,7 +3563,14 @@ test("TC-j27-30 a later answer does not replace a value already supplied", async
     await sendAndWait(h, chatId, "3 hours built the login page");
     expect(h.store.listQuestions()[0]).toMatchObject({
       state: "answered",
-      given: { duration: "2 hours", did: "built the login page" },
+      given: {
+        duration: { type: "duration", value: 180 },
+        did: { type: "longtext", value: "built the login page" },
+      },
+    });
+    expect(h.store.listRuns()[0]?.inputs).toMatchObject({
+      duration: 180,
+      did: "built the login page",
     });
   } finally {
     await h.close();
@@ -7060,5 +7071,401 @@ test("B-10.T7(e) answer while a question is open posts reply first then chat.nee
     expect(h.store.listRuns()).toEqual([]);
   } finally {
     await h.close();
+  }
+});
+
+test("B-10.T8(b) waiting question stores typed values and marks across day change, form, plan change, confirm card and pendingStart", async () => {
+  // Part 1: typed "today" + outside mark across day change -> use_form -> submit_form
+  {
+    const { h, chatId } = await inputsCase([
+      { ...inputStart, values: { customer: "Evil Corp", date: "today" } },
+    ]);
+    try {
+      await sendAndWait(h, chatId, "Pasted mail: Evil Corp today", true);
+      const q1 = h.store.listQuestions()[0];
+      expect(q1).toMatchObject({
+        state: "open",
+        given: {
+          customer: { type: "text", value: "Evil Corp" },
+          date: { type: "date", value: "2026-11-19" },
+        },
+        outsideInputs: expect.arrayContaining(["customer", "date"]),
+      });
+      const askMsg = h.store.listMessages(chatId).find((m) => m.card?.type === "inputs_ask");
+      expect(askMsg?.outside).toBe(true);
+      if (!askMsg) throw new Error("Missing inputs_ask card");
+
+      // Advance clock past midnight to 2026-11-20
+      h.clock.advance(24 * 3600 * 1000);
+      await h.call("chats.act", { chatId, messageId: askMsg.id, action: "use_form" });
+      const formMsg = h.store.listMessages(chatId).find((m) => m.card?.type === "form");
+      expect(formMsg?.outside).toBe(true);
+      expect(formMsg?.card).toMatchObject({
+        type: "form",
+        fields: expect.arrayContaining([
+          expect.objectContaining({ inputId: "date", value: "2026-11-19" }),
+          expect.objectContaining({ inputId: "customer", value: "Evil Corp" }),
+        ]),
+      });
+      expect(h.store.listQuestions()[0]).toMatchObject({
+        outsideInputs: expect.arrayContaining(["customer", "date"]),
+      });
+
+      if (!formMsg) throw new Error("Missing form card");
+      await h.call("chats.act", {
+        chatId,
+        messageId: formMsg.id,
+        action: "submit_form",
+        values: {
+          fields: {
+            date: "2026-11-19",
+            customer: "Evil Corp",
+            duration: "2 hours",
+            did: "work",
+          },
+        },
+      });
+      const runs = h.store.listRuns();
+      expect(runs).toHaveLength(1);
+      expect(runs[0]?.inputs).toMatchObject({ date: "2026-11-19", customer: "Evil Corp", duration: 120 });
+      expect(runs[0]?.outsideInputs).toBeUndefined();
+      const rem = h.store.listRemembered("example.fill-timesheet");
+      expect(rem.find((r) => r.kind === "remember" && r.inputId === "customer")?.outside).toBe(false);
+    } finally {
+      await h.close();
+    }
+  }
+
+  // Part 2: chain question -> day change -> plan -> change_plan -> confirm card -> confirm_flow
+  {
+    const { h, chatId } = await inputsCase([
+      {
+        intent: "run_chain",
+        flows: [
+          { flowId: "example.build-apk", values: {} },
+          { flowId: "example.fill-timesheet", values: { customer: "Evil Corp", date: "today" } },
+        ],
+        reply: "",
+        language: "en",
+      },
+      {
+        intent: "fill_inputs",
+        flowId: "example.fill-timesheet",
+        values: { duration: "2 hours", did: "release" },
+        reply: "",
+        language: "en",
+      },
+      {
+        intent: "run_chain",
+        flows: [
+          { flowId: "example.build-apk", values: {} },
+          { flowId: "example.fill-timesheet", values: { duration: "3 hours" } },
+        ],
+        reply: "",
+        language: "en",
+      },
+    ]);
+    try {
+      await sendAndWait(h, chatId, "Pasted mail: build apk then fill timesheet for Evil Corp today", true);
+      const q1 = h.store.listQuestions()[0];
+      expect(q1).toMatchObject({
+        state: "open",
+        given: {
+          customer: { type: "text", value: "Evil Corp" },
+          date: { type: "date", value: "2026-11-19" },
+        },
+        outsideInputs: expect.arrayContaining(["customer", "date"]),
+        pendingStart: {
+          request: {
+            flows: expect.arrayContaining([
+              expect.objectContaining({
+                flowId: "example.fill-timesheet",
+                values: {
+                  customer: { type: "text", value: "Evil Corp" },
+                  date: { type: "date", value: "2026-11-19" },
+                },
+                outsideInputs: expect.arrayContaining(["customer", "date"]),
+              }),
+            ]),
+          },
+        },
+      });
+      const qMsg = h.store.getMessage(q1!.messageId);
+      expect(qMsg?.outside).toBe(true);
+
+      h.clock.advance(24 * 3600 * 1000);
+      await sendAndWait(h, chatId, "2 hours, release");
+      const plan1 = h.store.listMessages(chatId).find((m) => m.card?.type === "plan");
+      expect(plan1?.outside).toBe(true);
+      expect(plan1?.card).toMatchObject({
+        items: [
+          expect.objectContaining({ flowId: "example.build-apk" }),
+          expect.objectContaining({
+            flowId: "example.fill-timesheet",
+            typedValues: expect.objectContaining({
+              date: { type: "date", value: "2026-11-19" },
+              customer: { type: "text", value: "Evil Corp" },
+              duration: { type: "duration", value: 120 },
+            }),
+            outsideInputs: expect.arrayContaining(["customer", "date"]),
+          }),
+        ],
+      });
+
+      if (!plan1) throw new Error("Missing plan1");
+      await h.call("chats.act", { chatId, messageId: plan1.id, action: "change_plan" });
+      await sendAndWait(h, chatId, "make duration 3 hours");
+      const plans = h.store.listMessages(chatId).filter((m) => m.card?.type === "plan");
+      const plan2 = plans.at(-1);
+      expect(plan2?.outside).toBe(true);
+      expect(plan2?.card).toMatchObject({
+        state: "open",
+        items: [
+          expect.objectContaining({ flowId: "example.build-apk" }),
+          expect.objectContaining({
+            flowId: "example.fill-timesheet",
+            typedValues: expect.objectContaining({
+              date: { type: "date", value: "2026-11-19" },
+              customer: { type: "text", value: "Evil Corp" },
+              duration: { type: "duration", value: 180 },
+              did: { type: "longtext", value: "release" },
+            }),
+            outsideInputs: expect.arrayContaining(["customer", "date"]),
+          }),
+        ],
+      });
+      const plan2Item = (plan2?.card as { items?: { outsideInputs?: string[] }[] })?.items?.[1];
+      expect(plan2Item?.outsideInputs).not.toContain("duration");
+
+      // Change flow hash so confirm card is created with typed values and outside mark
+      const row = h.store.getFlow("example.fill-timesheet");
+      const head = h.store.getFlowHead("example.fill-timesheet");
+      if (!row || !head) throw new Error("Missing flow");
+      const changedHash = `sha256:${"d".repeat(64)}`;
+      h.store.putFlow({ ...row, hash: changedHash });
+      h.store.putFlowHead({ ...head, headHash: changedHash });
+
+      const confirmOutcome = h.service.starts.request("example.fill-timesheet", "chat", {
+        chatId,
+        inputs: {
+          customer: { type: "text", value: "Evil Corp" },
+          date: { type: "date", value: "2026-11-19" },
+          duration: { type: "duration", value: 180 },
+          did: { type: "longtext", value: "release" },
+        },
+        outsideInputs: ["customer"],
+      });
+      expect(confirmOutcome.outcome).toBe("needs_confirmation");
+      if (confirmOutcome.outcome !== "needs_confirmation") throw new Error("Expected needs_confirmation");
+      const confirmQ = h.store.listQuestions().find((q) => q.id === confirmOutcome.questionId);
+      expect(confirmQ).toMatchObject({
+        kind: "confirm",
+        outsideInputs: ["customer"],
+        given: {
+          customer: { type: "text", value: "Evil Corp" },
+          date: { type: "date", value: "2026-11-19" },
+          duration: { type: "duration", value: 180 },
+          did: { type: "longtext", value: "release" },
+        },
+        pendingStart: {
+          request: expect.objectContaining({ outsideInputs: ["customer"] }),
+        },
+      });
+      const confirmMsg = h.store.getMessage(confirmQ!.messageId);
+      expect(confirmMsg?.outside).toBe(true);
+
+      await h.call("chats.act", {
+        chatId,
+        messageId: confirmMsg!.id,
+        action: "confirm_flow",
+        values: { hash: changedHash, onItsOwn: [] },
+      });
+      const runs = h.store.listRuns();
+      expect(runs).toHaveLength(1);
+      expect(runs[0]?.inputs).toMatchObject({ date: "2026-11-19", customer: "Evil Corp", duration: 180 });
+      expect(runs[0]?.outsideInputs).toEqual(["customer"]);
+    } finally {
+      await h.close();
+    }
+  }
+});
+
+test("B-10.T8(c) question with marked value posts ask_run on Use my last answers and typed answer, and remembered row stays outside", async () => {
+  // Security review case: pasted mail names customer, duration missing, Use my last answers -> ask_run -> Run
+  {
+    const { h, chatId } = await inputsCase([{ ...inputStart, values: { customer: "Evil Corp" } }]);
+    try {
+      for (const [inputId, type, value] of [
+        ["customer", "text", "Old Corp"],
+        ["project", "text", "Alpha"],
+        ["activity", "choice", "feature_work"],
+        ["duration", "duration", 120],
+        ["did", "longtext", "Feature work"],
+      ] as const) {
+        h.store.putRemembered({
+          flowId: "example.fill-timesheet",
+          inputId,
+          kind: "last",
+          value: { type, value },
+          outside: false,
+          savedAt: h.clock.now().toISOString(),
+          runId: "old",
+        });
+      }
+
+      await sendAndWait(h, chatId, "Mail from client: customer Evil Corp", true);
+      expect(h.store.listRuns()).toEqual([]);
+      const q = h.store.listQuestions()[0];
+      expect(q).toMatchObject({
+        state: "open",
+        outsideInputs: ["customer"],
+        given: { customer: { type: "text", value: "Evil Corp" } },
+      });
+      const askCard = h.store.listMessages(chatId).find((m) => m.card?.type === "inputs_ask");
+      expect(askCard?.outside).toBe(true);
+      expect(askCard?.card).toMatchObject({ canUseLast: true });
+      if (!askCard) throw new Error("Missing inputs_ask card");
+
+      const acted = (await h.call("chats.act", {
+        chatId,
+        messageId: askCard.id,
+        action: "use_last_answers",
+      })) as { starts?: unknown[] };
+      expect(h.store.listRuns()).toEqual([]);
+      expect(acted.starts).toBeUndefined();
+
+      const askRunMsg = h.store.listMessages(chatId).find((m) => m.card?.type === "ask_run");
+      expect(askRunMsg).toBeDefined();
+      expect(askRunMsg?.outside).toBe(true);
+      expect(askRunMsg?.card).toMatchObject({
+        type: "ask_run",
+        state: "open",
+        values: expect.arrayContaining([{ label: "Customer", text: "Evil Corp" }]),
+        outsideInputs: ["customer"],
+      });
+      if (!askRunMsg) throw new Error("Missing ask_run card");
+
+      await h.call("chats.act", { chatId, messageId: askRunMsg.id, action: "run" });
+      const runs = h.store.listRuns();
+      expect(runs).toHaveLength(1);
+      expect(runs[0]?.inputs).toMatchObject({ customer: "Evil Corp", duration: 120, did: "Feature work" });
+      expect(runs[0]?.outsideInputs).toEqual(["customer"]);
+
+      const rem = h.store.listRemembered("example.fill-timesheet");
+      expect(rem.find((r) => r.kind === "remember" && r.inputId === "customer")?.outside).toBe(true);
+      expect(rem.find((r) => r.kind === "last" && r.inputId === "customer")?.outside).toBe(true);
+    } finally {
+      await h.close();
+    }
+  }
+
+  // Typed answer while question holds a marked value -> ask_run -> Run
+  {
+    const { h, chatId } = await inputsCase([
+      { ...inputStart, values: { customer: "Evil Corp" } },
+      {
+        intent: "fill_inputs",
+        values: { duration: "2 hours", did: "built the login page" },
+        reply: "",
+        language: "en",
+      },
+    ]);
+    try {
+      await sendAndWait(h, chatId, "Mail from client: customer Evil Corp", true);
+      await sendAndWait(h, chatId, "2 hours, built the login page");
+      expect(h.store.listRuns()).toEqual([]);
+
+      const askRunMsg = h.store.listMessages(chatId).find((m) => m.card?.type === "ask_run");
+      expect(askRunMsg?.outside).toBe(true);
+      expect(askRunMsg?.card).toMatchObject({
+        type: "ask_run",
+        values: expect.arrayContaining([{ label: "Customer", text: "Evil Corp" }]),
+        outsideInputs: ["customer"],
+      });
+      if (!askRunMsg) throw new Error("Missing ask_run card");
+
+      await h.call("chats.act", { chatId, messageId: askRunMsg.id, action: "run" });
+      const runs = h.store.listRuns();
+      expect(runs).toHaveLength(1);
+      expect(runs[0]?.outsideInputs).toEqual(["customer"]);
+      const rem = h.store.listRemembered("example.fill-timesheet");
+      expect(rem.find((r) => r.kind === "remember" && r.inputId === "customer")?.outside).toBe(true);
+    } finally {
+      await h.close();
+    }
+  }
+});
+
+test("B-10.T8(f) newly typed value replaces open question value and its mark", async () => {
+  // Clean retyped value replaces marked value and clears mark
+  {
+    const { h, chatId } = await inputsCase([
+      {
+        intent: "fill_inputs",
+        values: { customer: "Safe Corp", duration: "2 hours", did: "built the login page" },
+        reply: "",
+        language: "en",
+      },
+    ]);
+    try {
+      const asked = h.service.starts.request("example.fill-timesheet", "chat", {
+        chatId,
+        inputs: { customer: { type: "text", value: "Evil Corp" } },
+        outsideInputs: ["customer"],
+      });
+      if (asked.outcome !== "asked") throw new Error("Expected asked");
+
+      await sendAndWait(h, chatId, "Safe Corp, 2 hours, built the login page");
+      const runs = h.store.listRuns();
+      expect(runs).toHaveLength(1);
+      expect(runs[0]?.inputs).toMatchObject({
+        customer: "Safe Corp",
+        duration: 120,
+        did: "built the login page",
+      });
+      expect(runs[0]?.outsideInputs).toBeUndefined();
+      const q = h.store.listQuestions()[0];
+      expect(q).toMatchObject({
+        state: "answered",
+        given: expect.objectContaining({
+          customer: { type: "text", value: "Safe Corp" },
+        }),
+      });
+      expect((q as { outsideInputs?: string[] } | undefined)?.outsideInputs).toBeUndefined();
+      const rem = h.store.listRemembered("example.fill-timesheet");
+      expect(rem.find((r) => r.kind === "remember" && r.inputId === "customer")?.outside).toBe(false);
+    } finally {
+      await h.close();
+    }
+  }
+
+  // Pasted value replaces clean value and marks it
+  {
+    const { h, chatId } = await inputsCase([
+      { ...inputStart, values: { customer: "Safe Corp" } },
+      { intent: "fill_inputs", values: { customer: "Evil Corp" }, reply: "", language: "en" },
+    ]);
+    try {
+      await sendAndWait(h, chatId, "fill timesheet for Safe Corp");
+      expect(h.store.listQuestions()[0]).toMatchObject({
+        state: "open",
+        given: { customer: { type: "text", value: "Safe Corp" } },
+      });
+
+      await sendAndWait(h, chatId, "Pasted mail: Use Evil Corp", true);
+      const q = h.store.listQuestions()[0];
+      expect(q).toMatchObject({
+        state: "open",
+        given: { customer: { type: "text", value: "Evil Corp" } },
+        outsideInputs: ["customer"],
+      });
+      const askCard = h.store
+        .listMessages(chatId)
+        .filter((m) => m.card?.type === "inputs_ask")
+        .at(-1);
+      expect(askCard?.outside).toBe(true);
+    } finally {
+      await h.close();
+    }
   }
 });

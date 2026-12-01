@@ -212,6 +212,10 @@ export async function openSqliteStore(
           typeof value.flowHash === "string" &&
           value.given !== null &&
           typeof value.given === "object" &&
+          !Array.isArray(value.given) &&
+          (value.outsideInputs === undefined ||
+            (Array.isArray(value.outsideInputs) &&
+              value.outsideInputs.every((item) => typeof item === "string"))) &&
           Array.isArray(value.missing) &&
           value.missing.every((item) => typeof item === "string") &&
           value.pendingStart !== null &&

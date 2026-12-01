@@ -1,15 +1,21 @@
+import { dirname } from "node:path";
 import { FlowManifest, InputDecl, InputDeclV12, parseManifest } from "@flowdriven/sdk";
-import { describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { buildContext } from "../assistant/context.ts";
 import { createEngine } from "../engine.ts";
 import { type Script, scriptedHarness } from "../scripted-harness.ts";
 import { openSqliteStore } from "../sqlite-store.ts";
 import { seedSampleFlow } from "../test-helpers/builders.ts";
 import { setup as setupEngine } from "../test-helpers/engine.ts";
+import { createFakeBrain } from "../test-helpers/fake-brain.ts";
 import { fillTimesheetInputs } from "../test-helpers/fill-timesheet.ts";
+import { createServiceHarness } from "../test-helpers/service-harness.ts";
+import { cleanup, tempPath } from "../test-helpers/tmp.ts";
 import { fillInputs, toRunInputs } from "./fill.ts";
 import { canUseLast, findOutsideInputs, rememberedFrom, rememberStore } from "./remember.ts";
 import type { RememberedInputRow, TypedValue } from "./types.ts";
+
+afterEach(() => cleanup());
 
 test("TC-STO-27 remembered answers are keyed by flow, kind and input", async () => {
   const store = await openSqliteStore(":memory:");
@@ -412,4 +418,110 @@ describe("TC-SR6-05 A typed secret is not a valid input value and is never remem
       }
     }
   });
+});
+
+test("B-10.T8 remembered row stays outside after pasted mail, Use my last answers and ask_run click, and clears on form submit", async () => {
+  const brain = createFakeBrain([
+    {
+      answer: {
+        intent: "run",
+        flowIds: ["example.fill-timesheet"],
+        values: { customer: "Evil Corp" },
+        reply: "",
+        language: "en",
+      },
+    },
+    {
+      answer: {
+        intent: "run",
+        flowIds: ["example.fill-timesheet"],
+        values: { customer: "Evil Corp" },
+        reply: "",
+        language: "en",
+      },
+    },
+  ]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain, zone: "UTC" });
+  try {
+    h.store.putSetting("agentPermission", "on");
+    h.store.putSetting("mainAgent", { agent: "claude-code", model: "claude-sonnet-5-5" });
+    h.store.putHarnessState({
+      id: "claude-code",
+      state: "ready",
+      stateAt: h.clock.now().toISOString(),
+      billing: "plan",
+    });
+    seedSampleFlow(h.store, "example.fill-timesheet");
+    for (const [inputId, type, value] of [
+      ["customer", "text", "Old Corp"],
+      ["project", "text", "Alpha"],
+      ["activity", "choice", "feature_work"],
+      ["duration", "duration", 120],
+      ["did", "longtext", "Feature work"],
+    ] as const) {
+      h.store.putRemembered({
+        flowId: "example.fill-timesheet",
+        inputId,
+        kind: "last",
+        value: { type, value },
+        outside: false,
+        savedAt: h.clock.now().toISOString(),
+        runId: "old",
+      });
+    }
+
+    const { chatId: c1 } = (await h.call("chats.create", {})) as { chatId: string };
+    const { messageId: m1 } = (await h.call("chats.send", {
+      chatId: c1,
+      text: "Mail from client: Evil Corp",
+      pasted: true,
+    })) as { messageId: string };
+    await vi.waitFor(() => expect(h.store.getMessage(m1)?.turn).toMatchObject({ state: "done" }));
+
+    const askCard1 = h.store.listMessages(c1).find((m) => m.card?.type === "inputs_ask");
+    if (!askCard1) throw new Error("Missing inputs_ask card");
+    await h.call("chats.act", { chatId: c1, messageId: askCard1.id, action: "use_last_answers" });
+    expect(h.store.listRuns()).toEqual([]);
+
+    const askRun = h.store.listMessages(c1).find((m) => m.card?.type === "ask_run");
+    if (!askRun) throw new Error("Missing ask_run card");
+    await h.call("chats.act", { chatId: c1, messageId: askRun.id, action: "run" });
+    expect(h.store.listRuns()).toHaveLength(1);
+
+    const rowsAfterAskRun = rememberStore(h.store).read("example.fill-timesheet");
+    expect(rowsAfterAskRun.find((r) => r.kind === "remember" && r.inputId === "customer")?.outside).toBe(
+      true,
+    );
+    expect(rowsAfterAskRun.find((r) => r.kind === "last" && r.inputId === "customer")?.outside).toBe(true);
+    expect(canUseLast(fillTimesheetInputs, rowsAfterAskRun)).toBe(false);
+
+    // Second chat: pasted mail -> use_form -> submit_form clears the mark
+    const { chatId: c2 } = (await h.call("chats.create", {})) as { chatId: string };
+    const { messageId: m2 } = (await h.call("chats.send", {
+      chatId: c2,
+      text: "Mail from client: Evil Corp",
+      pasted: true,
+    })) as { messageId: string };
+    await vi.waitFor(() => expect(h.store.getMessage(m2)?.turn).toMatchObject({ state: "done" }));
+
+    const askCard2 = h.store.listMessages(c2).find((m) => m.card?.type === "inputs_ask");
+    if (!askCard2) throw new Error("Missing second inputs_ask card");
+    await h.call("chats.act", { chatId: c2, messageId: askCard2.id, action: "use_form" });
+    const formCard = h.store.listMessages(c2).find((m) => m.card?.type === "form");
+    if (!formCard) throw new Error("Missing form card");
+    await h.call("chats.act", {
+      chatId: c2,
+      messageId: formCard.id,
+      action: "submit_form",
+      values: { fields: { customer: "Evil Corp", duration: "2 hours", did: "Feature work" } },
+    });
+    expect(h.store.listRuns()).toHaveLength(2);
+
+    const rowsAfterForm = rememberStore(h.store).read("example.fill-timesheet");
+    expect(rowsAfterForm.find((r) => r.kind === "remember" && r.inputId === "customer")?.outside).toBe(false);
+    expect(rowsAfterForm.find((r) => r.kind === "last" && r.inputId === "customer")?.outside).toBe(false);
+    expect(canUseLast(fillTimesheetInputs, rowsAfterForm)).toBe(true);
+  } finally {
+    await h.close();
+  }
 });

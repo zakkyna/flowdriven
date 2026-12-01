@@ -405,6 +405,9 @@ export function createEngine(input: EngineDeps): Engine {
     for (const decl of manifest.inputs)
       if (decl.required && !Object.hasOwn(inputs, decl.id))
         throw new EngineError("invalid_input", `Missing input ${decl.id}.`);
+    const outsideInputs = options.outsideInputs?.length
+      ? [...new Set(options.outsideInputs.filter((id) => Object.hasOwn(inputs, id)))]
+      : [];
     const run: RunRow = {
       id: deps.newId("run"),
       flowId,
@@ -413,7 +416,7 @@ export function createEngine(input: EngineDeps): Engine {
       state: "queued",
       project: options.project,
       inputs,
-      ...(options.outsideInputs?.length ? { outsideInputs: [...options.outsideInputs] } : {}),
+      ...(outsideInputs.length ? { outsideInputs } : {}),
       params: Object.fromEntries(entries),
       ...(options.trigger ? { trigger: options.trigger } : {}),
       requirements: structuredClone(manifest.requirements),
@@ -436,7 +439,7 @@ export function createEngine(input: EngineDeps): Engine {
       saveRememberedAtStart(store, flowId, manifest.inputs, inputs, {
         runId: run.id,
         savedAt: run.startedAt,
-        outsideInputs: options.outsideInputs,
+        outsideInputs,
       });
       if (kind !== "manual") store.increment(key, day);
     });
