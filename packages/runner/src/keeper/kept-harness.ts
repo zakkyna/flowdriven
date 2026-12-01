@@ -145,6 +145,63 @@ export function createKeptHarness(deps: Deps): HarnessAdapter {
         throw e;
       }
     },
+    ...(inner.chat
+      ? {
+          chat: async (req) => {
+            let slot: Slot;
+            try {
+              slot = await keeper.acquire(
+                {
+                  runId: `chat:${req.chatId}:${req.messageId}`,
+                  stepId: "chat",
+                  itemKey: "",
+                  kind: "worker",
+                  harnessId: inner.id,
+                  cls: 0,
+                  underWay: false,
+                  runStartedAt: deps.at(),
+                  weightMb: deps.weight({
+                    flowId: "",
+                    stepId: "chat",
+                    kind: "worker",
+                    harnessId: inner.id,
+                    connectors: 0,
+                  }),
+                },
+                req.signal,
+                req.onWait,
+              );
+            } catch (e) {
+              if (e instanceof KeeperAbortError)
+                return { exit: "interrupted" as const, text: "", noCall: true as const };
+              throw e;
+            }
+            try {
+              req.onAdmitted?.();
+              if (req.signal.aborted || req.canCall?.() === false)
+                return { exit: "interrupted" as const, text: "", noCall: true as const };
+              const result = await inner.chat?.({
+                ...req,
+                onStart: (pid) => {
+                  slot.attach(pid);
+                  req.onStart?.(pid);
+                },
+              });
+              if (!result) throw new Error("Chat adapter unavailable");
+              if (result.call) keeper.noteLimits(inner.id, result.call.limits);
+              if (result.exit === "quota") {
+                const reset = result.call?.limits.find(
+                  (limit) => limit.status === "rejected" && limit.resetsAt !== undefined,
+                )?.resetsAt;
+                keeper.noteRefused(inner.id, reset === undefined ? undefined : reset * 1000);
+              } else if (result.exit === "ok") keeper.noteSuccess(inner.id, slot.admittedMs);
+              return result;
+            } finally {
+              slot.release();
+            }
+          },
+        }
+      : {}),
     replan: (req) => inner.replan(req),
     probe: (req) => inner.probe(req),
     stop: () => {

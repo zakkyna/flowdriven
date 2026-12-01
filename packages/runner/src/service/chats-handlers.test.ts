@@ -500,7 +500,7 @@ test("TC-AST-13 send stores the message and clears the composer immediately", as
     expect(await f.service.call("chats.send", { chatId, text: "hi" })).toMatchObject({ turn: "queued" });
     expect(f.store.listMessages(chatId)).toMatchObject([{ role: "person", kind: "text", text: "hi" }]);
     expect((await f.get(chatId)).composerText).toBe("");
-    expect(brain.calls).toHaveLength(1);
+    await vi.waitFor(() => expect(brain.calls).toHaveLength(1));
     expect((await f.get(chatId)).turn.state).toBe("thinking");
     expect(events).toContain("chats");
   } finally {

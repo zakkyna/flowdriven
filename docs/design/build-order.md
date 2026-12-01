@@ -1030,6 +1030,8 @@ The register of decision 15 and `test-plan.md` section 1: an existing test whose
 
 | Existing file | What it pins today | The approved change | Task |
 |---|---|---|---|
+| `packages/runner/src/service/chats-handlers.test.ts` (TC-AST-13) | Assumes the chat adapter starts synchronously after send | Wait for keeper admission before the same call and thinking-state assertions (B-08.T12); retain immediate storage and composer checks | B-08.T12 |
+| `packages/runner/src/assistant/turn.test.ts` (TC-j20-42, B-08.T9(c)) | Assumes the chat adapter starts synchronously after send | Wait for keeper admission before the same call, queue, deletion and billing assertions (B-08.T12) | B-08.T12 |
 | `packages/runner/src/assistant/turn.test.ts` (TC-j24-37, TC-j27-32, TC-SR2-06, TC-AST-07, TC-j20-21) | Empty decision state and direct-start helper without a target | Seed a pending decision and retain its state and grants; pass the target name to the helper (FS-j24.A20, FS-j27.S3, SR-2, FS-j20.A5) | B-08.T10 |
 | `packages/runner/src/assistant/turn.test.ts` (TC-AST-01) | Fake Claude returns a structured result without the output tool stream | Emit the `StructuredOutput` tool use and result before the structured result; retain all call and usage assertions (TC-AST-01) | B-08.T9 |
 | `packages/runner/src/service/handlers.test.ts` (TC-SR2-02) | `runner.info` allows a tool caller | Refuse the tool caller and retain the window success assertion (TC-AGT-31, caller columns) | B-08.T8 |

@@ -62,7 +62,12 @@ export type BrainCall = {
   parts: { text: string; outside: boolean }[];
 };
 
-export type BrainCallWithSignal = BrainCall & { signal?: AbortSignal };
+export type BrainCallWithSignal = BrainCall & {
+  signal?: AbortSignal;
+  onWait?: () => void;
+  onAdmitted?: () => void;
+  canCall?: () => boolean;
+};
 
 export type BrainResult = {
   exit: BrainExit;
@@ -118,6 +123,8 @@ export type Turn = {
   chatId: string;
   start: () => PreparedTurn | undefined;
   onAttempt?: (attempt: number) => void;
+  onWaiting?: () => void;
+  onAdmitted?: () => void;
   onAttemptDone?: (usage: AttemptUsage) => void;
   complete: (outcome: TurnOutcome) => void;
 };
@@ -297,6 +304,8 @@ async function invokeBrainAttempt(
     isStopped: () => boolean;
     canCall?: () => boolean;
     registerAbort: (controller: AbortController) => () => void;
+    onWaiting?: () => void;
+    onAdmitted?: () => void;
     onAttempt?: (attempt: number) => void;
     onAttemptDone?: (usage: AttemptUsage) => void;
   },
@@ -309,17 +318,32 @@ async function invokeBrainAttempt(
 
   const controller = new AbortController();
   const unregister = deps.registerAbort(controller);
-  const startedAt = deps.now().getTime();
+  let startedAt = deps.now().getTime();
+  let waiting = false;
   let timedOut = false;
   const cancelWatchdog = deps.every(1000, () => {
-    if (deps.now().getTime() - startedAt >= deps.timeoutMs) {
+    if (!waiting && deps.now().getTime() - startedAt >= deps.timeoutMs) {
       timedOut = true;
       controller.abort();
     }
   });
 
   try {
-    const callWithSignal: BrainCallWithSignal = { ...call, attempt, signal: controller.signal };
+    const callWithSignal: BrainCallWithSignal = {
+      ...call,
+      attempt,
+      signal: controller.signal,
+      onWait: () => {
+        waiting = true;
+        deps.onWaiting?.();
+      },
+      onAdmitted: () => {
+        if (waiting) startedAt = deps.now().getTime();
+        waiting = false;
+        deps.onAdmitted?.();
+      },
+      canCall: deps.canCall,
+    };
     const raw = typeof brain === "function" ? await brain(callWithSignal) : await brain.chat(callWithSignal);
     if (deps.isStopped()) return { kind: "stopped" };
     const wallMs = Math.max(0, deps.now().getTime() - startedAt);
@@ -331,6 +355,7 @@ async function invokeBrainAttempt(
       deps.onAttemptDone?.({ attempt, exit: "ok", wallMs });
       return { kind: "result", exit: "ok", text: raw };
     }
+    if (raw.noCall && deps.canCall && !deps.canCall()) return { kind: "interrupted_before_call" };
     if (raw.noCall) {
       return { kind: "no_adapter" };
     }
@@ -433,6 +458,8 @@ async function runSingleTurn(
     timeoutMs: number;
     isStopped: () => boolean;
     registerAbort: (controller: AbortController) => () => void;
+    onWaiting?: () => void;
+    onAdmitted?: () => void;
     onAttempt?: (attempt: number) => void;
     onAttemptDone?: (usage: AttemptUsage) => void;
   },
@@ -575,6 +602,7 @@ export function createTurns(
 ) {
   const queues = new Map<string, Turn[]>();
   const running = new Set<string>();
+  const waiting = new Set<string>();
   const activeAborts = new Set<AbortController>();
   const chatAborts = new Map<string, AbortController>();
   let stopped = false;
@@ -611,6 +639,14 @@ export function createTurns(
               chatAborts.delete(chatId);
             };
           },
+          onWaiting: () => {
+            waiting.add(chatId);
+            turn.onWaiting?.();
+          },
+          onAdmitted: () => {
+            waiting.delete(chatId);
+            turn.onAdmitted?.();
+          },
           onAttempt: (attempt) => {
             attempts = attempt;
             if (!stopped) turn.onAttempt?.(attempt);
@@ -639,6 +675,7 @@ export function createTurns(
       }
     } finally {
       running.delete(chatId);
+      waiting.delete(chatId);
       void next(chatId);
     }
   }
@@ -664,8 +701,14 @@ export function createTurns(
     state(chatId: string) {
       const queued = queues.get(chatId)?.length ?? 0;
       return {
-        state: running.has(chatId) ? ("thinking" as const) : queued ? ("queued" as const) : ("idle" as const),
-        queued,
+        state: waiting.has(chatId)
+          ? ("queued" as const)
+          : running.has(chatId)
+            ? ("thinking" as const)
+            : queued
+              ? ("queued" as const)
+              : ("idle" as const),
+        queued: queued + Number(waiting.has(chatId)),
       };
     },
   };

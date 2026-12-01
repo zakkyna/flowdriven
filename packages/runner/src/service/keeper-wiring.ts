@@ -30,7 +30,12 @@ export function wireKeeper(o: {
     onLimit(harnessId: string, window: QuotaWindow): void;
   };
   markChanged?: (topic: RunnerTopic) => void;
-}): { harness: HarnessAdapter; keeper: Keeper; probes: Probes } {
+}): {
+  harness: HarnessAdapter;
+  keeper: Keeper;
+  probes: Probes;
+  keep: (inner: HarnessAdapter) => HarnessAdapter;
+} {
   const { store } = o;
   const stored = store.getSetting("keeper");
   if (stored !== undefined && !KeeperSettings.safeParse(stored).success)
@@ -110,34 +115,37 @@ export function wireKeeper(o: {
     },
     saveQuota: (id, windows) => store.putSetting(`quota:${id}`, windows),
   });
-  const harness = createKeptHarness({
-    inner: o.harness,
-    keeper,
-    nowMs: () => o.now().getTime(),
-    at: () => o.now().toISOString(),
-    info: (id) => {
-      const run = store.getRun(id);
-      return run
-        ? {
-            cls: run.trigger && run.trigger.kind !== "manual" ? 2 : 1,
-            underWay: store.listSteps(id).some((step) => step.state === "passed" || step.state === "skipped"),
-            startedAt: run.startedAt,
-            flowId: run.flowId,
-          }
-        : undefined;
-    },
-    weight: (q) =>
-      weightFromPeaks(
-        store.recentPeaks({
-          flowId: q.flowId,
-          stepId: q.stepId,
-          kind: q.kind,
-          harness: q.harnessId,
-          runs: HISTORY_RUNS,
-        }),
-        defaultWeightMb({ harnessId: q.harnessId, connectors: q.connectors }),
-      ),
-    record: (row) => store.addUsage(row),
-  });
-  return { harness, keeper, probes };
+  const keep = (inner: HarnessAdapter) =>
+    createKeptHarness({
+      inner,
+      keeper,
+      nowMs: () => o.now().getTime(),
+      at: () => o.now().toISOString(),
+      info: (id) => {
+        const run = store.getRun(id);
+        return run
+          ? {
+              cls: run.trigger && run.trigger.kind !== "manual" ? 2 : 1,
+              underWay: store
+                .listSteps(id)
+                .some((step) => step.state === "passed" || step.state === "skipped"),
+              startedAt: run.startedAt,
+              flowId: run.flowId,
+            }
+          : undefined;
+      },
+      weight: (q) =>
+        weightFromPeaks(
+          store.recentPeaks({
+            flowId: q.flowId,
+            stepId: q.stepId,
+            kind: q.kind,
+            harness: q.harnessId,
+            runs: HISTORY_RUNS,
+          }),
+          defaultWeightMb({ harnessId: q.harnessId, connectors: q.connectors }),
+        ),
+      record: (row) => store.addUsage(row),
+    });
+  return { harness: keep(o.harness), keeper, probes, keep };
 }

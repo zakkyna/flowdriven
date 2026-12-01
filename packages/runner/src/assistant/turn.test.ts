@@ -108,7 +108,7 @@ test("TC-j20-42 queued messages run one at a time", async () => {
     await h.call("chats.send", { chatId, text: "hello" });
     await h.call("chats.send", { chatId, text: "what is running?" });
     expect(h.store.listMessages(chatId).map((m) => m.text)).toEqual(["hello", "what is running?"]);
-    expect(brain.calls).toHaveLength(1);
+    await vi.waitFor(() => expect(brain.calls).toHaveLength(1));
     expect(h.store.listMessages(chatId).map((m) => m.turn)).toMatchObject([
       { state: "running" },
       { state: "queued" },
@@ -2124,7 +2124,7 @@ test("B-08.T9(c) deleting a chat aborts its call and retains its starting billin
     seedReadyChatAgent(h);
     const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
     await h.call("chats.send", { chatId, text: "hello" });
-    expect(signal).toBeDefined();
+    await vi.waitFor(() => expect(signal).toBeDefined());
     h.store.putHarnessState({
       id: "claude-code",
       state: "ready",
@@ -2535,6 +2535,64 @@ test("B-08.T11(d) an answer intent does not read run result messages", async () 
     await vi.waitFor(() => expect(h.store.listMessages(chatId).some((m) => m.role === "agent")).toBe(true));
     expect(reads.mock.calls.some(([id]) => id === "result-1")).toBe(false);
   } finally {
+    await h.close();
+  }
+});
+
+test("B-08.T12: waiting chat remains queued beyond the turn timeout and deletion makes no call", async () => {
+  let release = () => {};
+  const hold = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const brain = createFakeBrain([{ answer: { intent: "answer", reply: "ok", language: "en" }, hold }]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain });
+  try {
+    seedReadyChatAgent(h);
+    h.store.putSetting("keeper", { ceiling: 1 });
+    const first = (await h.call("chats.create", {})) as { chatId: string };
+    await h.call("chats.send", { chatId: first.chatId, text: "first" });
+    await vi.waitFor(() => expect(brain.calls).toHaveLength(1));
+    const second = (await h.call("chats.create", {})) as { chatId: string };
+    const { messageId } = (await h.call("chats.send", { chatId: second.chatId, text: "second" })) as {
+      messageId: string;
+    };
+    await vi.waitFor(() => expect(h.store.getMessage(messageId)?.turn).toMatchObject({ state: "queued" }));
+    h.clock.advance(300000);
+    expect(h.store.getMessage(messageId)?.turn).toMatchObject({ state: "queued" });
+    expect(brain.calls).toHaveLength(1);
+    await h.call("chats.delete", { chatId: second.chatId });
+    release();
+    await vi.waitFor(() => expect(h.store.getMessage(messageId)).toBeUndefined());
+    expect(brain.calls).toHaveLength(1);
+  } finally {
+    release();
+    await h.close();
+  }
+});
+
+test("B-08.T12: thirty chats share the keeper ceiling", async () => {
+  let release = () => {};
+  const hold = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const brain = createFakeBrain([
+    { answer: { intent: "answer", reply: "ok", language: "en" }, hold, times: "always" },
+  ]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain });
+  try {
+    seedReadyChatAgent(h);
+    h.store.putSetting("keeper", { ceiling: 3, reserveMb: 0 });
+    for (let i = 0; i < 30; i++) {
+      const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+      await h.call("chats.send", { chatId, text: `message ${i}` });
+    }
+    await vi.waitFor(() => expect(brain.calls).toHaveLength(3));
+    expect(brain.maxConcurrent).toBe(3);
+    release();
+    await vi.waitFor(() => expect(brain.calls).toHaveLength(30), { timeout: 10000 });
+    expect(brain.maxConcurrent).toBe(3);
+  } finally {
+    release();
     await h.close();
   }
 });

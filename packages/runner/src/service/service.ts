@@ -17,7 +17,9 @@ import { demoFlow } from "../demo/demo-flow.ts";
 import { createEngine, type Engine } from "../engine.ts";
 import { resolveExtraFolder } from "../folders/extra.ts";
 import type { HarnessAdapter } from "../harness.ts";
-import type { Probes } from "../keeper/types.ts";
+import { defaultWeightMb } from "../keeper/gate.ts";
+import { KeeperAbortError } from "../keeper/keeper.ts";
+import type { Probes, Slot } from "../keeper/types.ts";
 import { routeAll } from "../router/route.ts";
 import { bundledSkill, readSkillFolder, skillSource } from "../skills/skill-folder.ts";
 import type { Store } from "../storage.ts";
@@ -160,17 +162,21 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
     markChanged: () => options.markChanged?.("agents"),
   });
   const weekly = createWeekly({ store, now, recheck: () => wired?.keeper.recheck() });
-  const wired =
-    mode === "live"
-      ? wireKeeper({ store, now, harness, ...options.keeper, weekly, markChanged: options.markChanged })
-      : undefined;
+  const wired = wireKeeper({
+    store,
+    now,
+    harness,
+    ...options.keeper,
+    weekly,
+    markChanged: options.markChanged,
+  });
   const engine = createEngine({
     store,
     now,
     newId,
     dayOf,
     clearNotice: (id) => options.clearNotice?.(id),
-    harness: wired?.harness ?? harness,
+    harness: mode === "live" ? wired.harness : harness,
     keepAwake:
       options.keepAwake ??
       createKeepAwake({
@@ -312,18 +318,24 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
     if (agentId === "claude-code") return hs?.adapter ?? chatClaudeAdapter;
     return undefined;
   };
+  const keptAdapters = new Map<HarnessAdapter, HarnessAdapter>();
   const defaultBrain: Brain = {
     async chat(call) {
       const adapter = adapterFor(call.agent);
       if (!adapter?.chat) {
         return { exit: "failed", text: "No chat adapter for this agent.", noCall: true };
       }
+      let kept = keptAdapters.get(adapter);
+      if (!kept) {
+        kept = wired?.keep(adapter) ?? adapter;
+        keptAdapters.set(adapter, kept);
+      }
       const controller = new AbortController();
       const onAbort = () => controller.abort();
       call.signal?.addEventListener("abort", onAbort, { once: true });
       if (call.signal?.aborted) controller.abort();
       try {
-        return await adapter.chat({
+        return await (kept.chat ?? adapter.chat)({
           chatId: call.chatId,
           messageId: call.messageId ?? "",
           attempt: call.attempt ?? 1,
@@ -331,16 +343,58 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
           schema: call.schema,
           prompt: call.text,
           signal: controller.signal,
+          onWait: call.onWait,
+          onAdmitted: call.onAdmitted,
+          canCall: call.canCall,
         });
       } finally {
         call.signal?.removeEventListener("abort", onAbort);
       }
     },
   };
+  const suppliedBrain = options.brain;
+  const brain: Brain = suppliedBrain
+    ? {
+        async chat(call) {
+          const signal = call.signal ?? new AbortController().signal;
+          let slot: Slot;
+          try {
+            slot = await wired.keeper.acquire(
+              {
+                runId: `chat:${call.chatId}:${call.messageId ?? ""}`,
+                stepId: "chat",
+                itemKey: "",
+                kind: "worker",
+                harnessId: call.agent,
+                cls: 0,
+                underWay: false,
+                runStartedAt: now().toISOString(),
+                weightMb: defaultWeightMb({ harnessId: call.agent, connectors: 0 }),
+              },
+              signal,
+              call.onWait,
+            );
+          } catch (error) {
+            if (error instanceof KeeperAbortError) return { exit: "interrupted", text: "", noCall: true };
+            throw error;
+          }
+          try {
+            call.onAdmitted?.();
+            if (signal.aborted || call.canCall?.() === false)
+              return { exit: "interrupted", text: "", noCall: true };
+            return await (typeof suppliedBrain === "function"
+              ? suppliedBrain(call)
+              : suppliedBrain.chat(call));
+          } finally {
+            slot.release();
+          }
+        },
+      }
+    : defaultBrain;
   const chats = createChatHandlers({
     store,
     registry,
-    brain: options.brain ?? defaultBrain,
+    brain,
     catalog: options.agents?.catalog ?? AGENT_CATALOG,
     languages: options.languages ?? ["en"],
     now,
@@ -507,6 +561,7 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
     },
     stop: () => {
       chats.stop();
+      wired.keeper.stop();
       chatClaudeAdapter?.stop?.();
       triggers.stop();
       setup.stop();

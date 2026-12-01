@@ -81,6 +81,7 @@ export function createKeeper(deps: Deps): Keeper {
         return n < 0 ? Number.MAX_SAFE_INTEGER : n;
       };
       return (
+        Number(a.ticket.cls !== 0) - Number(b.ticket.cls !== 0) ||
         rank(a.ticket.runId) - rank(b.ticket.runId) ||
         a.ticket.cls - b.ticket.cls ||
         Number(b.ticket.underWay) - Number(a.ticket.underWay) ||

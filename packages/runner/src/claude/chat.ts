@@ -76,6 +76,7 @@ export async function runClaudeChat(input: ChatRequest, deps: ChatDeps): Promise
       graceMs: deps.graceMs ?? 1000,
       killGroup: deps.killGroup,
     });
+    if (child.pid !== undefined) input.onStart?.(child.pid);
     startedAt = nowMs();
     const reader = new LineReader(deps.maxLineBytes ?? MAX_LINE_BYTES);
     const tripwire = createTripwire(new Set(), undefined, true);

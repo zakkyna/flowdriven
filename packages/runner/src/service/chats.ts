@@ -502,6 +502,17 @@ export function createChatHandlers({
           starterChips: starterChips(),
         };
       },
+      onWaiting() {
+        const message = store.listMessages(chatId).find((item) => item.id === messageId);
+        if (message) store.putMessage({ ...message, turn: { ...(message.turn as object), state: "queued" } });
+        markChanged?.("chats");
+      },
+      onAdmitted() {
+        const message = store.listMessages(chatId).find((item) => item.id === messageId);
+        if (message)
+          store.putMessage({ ...message, turn: { ...(message.turn as object), state: "running" } });
+        markChanged?.("chats");
+      },
       onAttempt(attempt) {
         const chat = store.getChat(chatId);
         callAgent = chat?.agent;

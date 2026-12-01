@@ -123,6 +123,10 @@ export type ChatRequest = {
   schema: object;
   prompt: string;
   signal: AbortSignal;
+  onStart?: (pid: number) => void;
+  onWait?: () => void;
+  onAdmitted?: () => void;
+  canCall?: () => boolean;
 };
 export type ChatResult = {
   noCall?: true;
