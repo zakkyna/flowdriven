@@ -61,9 +61,10 @@ export function createRecovery(ctx: {
     });
     return matching.length === 1 && matching.at(0)?.idempotent === true;
   }
-  function beginRecover(): { runs: RunRow[]; settled: Promise<RunRow[]> } {
+  function beginRecover(): { runs: RunRow[]; interrupted: RunRow[]; settled: Promise<RunRow[]> } {
     ctx.assertRunning();
     const resumed: Begun[] = [];
+    const leftInterrupted: RunRow[] = [];
     for (const run of store
       .listRuns()
       .filter((r) => ["queued", "checking", "running", "retrying"].includes(r.state))) {
@@ -92,11 +93,19 @@ export function createRecovery(ctx: {
           store.appendAudit({ at: now().toISOString(), kind: "run_interrupted", runId: run.id, detail: {} });
         });
         if (safe) resumed.push(beginResume(run.id));
+        else {
+          const updated = store.getRun(run.id);
+          if (updated) leftInterrupted.push(updated);
+        }
       } catch (error) {
         ctx.blockError(run.id, error);
       }
     }
-    return { runs: resumed.map((b) => b.run), settled: Promise.all(resumed.map((b) => b.settled)) };
+    return {
+      runs: resumed.map((b) => b.run),
+      interrupted: leftInterrupted,
+      settled: Promise.all(resumed.map((b) => b.settled)),
+    };
   }
   async function resumeRun(id: string): Promise<RunRow> {
     return beginResume(id).settled;

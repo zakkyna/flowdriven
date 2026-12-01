@@ -101,6 +101,8 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
   const dayOf = options.triggers?.dayOf ?? localDay;
   let triggers: TriggerService;
   let chainDriver: ReturnType<typeof createChainDriver> | undefined;
+  let stopped = false;
+  let suppressInterrupted = false;
   const notifier = createNotifier({
     store: options.store,
     languages: options.languages,
@@ -111,6 +113,7 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
     onApproval: notifier.onApproval,
     onWeekly: notifier.onWeekly,
     onRunState: (id, state) => {
+      if (stopped) return;
       let paused = false;
       if (mode === "live" && state === "blocked") {
         try {
@@ -121,7 +124,7 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
       }
       // A challenge that paused its trigger is told once, by the trigger-paused notice.
       if (!paused) notifier.onRunState(id, state);
-      chainDriver?.onRunState(id, state);
+      if (!(suppressInterrupted && state === "interrupted")) chainDriver?.onRunState(id, state);
       if (mode === "live" && (state === "done" || state === "failed" || state === "blocked")) triggers.poke();
     },
   });
@@ -599,16 +602,38 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
     start() {
       prepareDataDir(projectDir);
       chats.recoverTurns();
+      const runRecovery = () => {
+        suppressInterrupted = true;
+        let recovery: ReturnType<Engine["beginRecover"]>;
+        try {
+          recovery = engine.beginRecover();
+        } finally {
+          queueMicrotask(() => {
+            suppressInterrupted = false;
+          });
+        }
+        if (!stopped) {
+          const reported = new Set<string>();
+          for (const run of recovery.interrupted) {
+            reported.add(run.id);
+            chainDriver?.onInterrupted(run.id);
+          }
+          for (const run of store.listRuns({ state: "interrupted" })) {
+            if (!reported.has(run.id)) chainDriver?.onInterrupted(run.id);
+          }
+        }
+        return recovery;
+      };
       const settled = hs
         ? hs.start().settled.then(async () => {
             try {
-              const recovery = engine.beginRecover();
+              const recovery = runRecovery();
               triggers.start();
               await recovery.settled;
             } catch {}
           })
         : (() => {
-            const recovery = engine.beginRecover();
+            const recovery = runRecovery();
             if (mode === "live") triggers.start();
             return recovery.settled;
           })();
@@ -619,6 +644,7 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
       return { settled: Promise.all([settled, registry.list()]) };
     },
     stop: () => {
+      stopped = true;
       chats.stop();
       wired.keeper.stop();
       chatClaudeAdapter?.stop?.();

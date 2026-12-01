@@ -92,7 +92,7 @@ export interface Engine {
   ): Begun;
   beginDecideSimilar(ids: string[], group: string): void;
   beginResume(runId: string): Begun;
-  beginRecover(): { runs: RunRow[]; settled: Promise<RunRow[]> };
+  beginRecover(): { runs: RunRow[]; interrupted: RunRow[]; settled: Promise<RunRow[]> };
   sweepExpired(): Promise<void>;
   stopRun(runId: string, by: "person" | "flow_deleted" | "permission_off"): { run: RunRow; changed: boolean };
   shutdown(): void;
