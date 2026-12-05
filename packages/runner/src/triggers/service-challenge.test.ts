@@ -35,7 +35,10 @@ async function rig(options: { onPaused?: () => void; triggers?: number } = {}) {
     undefined,
     { readiness: blocked, ...(options.onPaused ? { onPaused: options.onPaused } : {}) },
   );
-  for (let i = 0; i < count; i++) r.enable(id, i);
+  for (let i = 0; i < count; i++) {
+    if (i > 0) r.clock.advance(1);
+    r.enable(id, i);
+  }
   return r;
 }
 type Rig = Awaited<ReturnType<typeof rig>>;
@@ -280,6 +283,17 @@ test("through the runner service: a run that becomes blocked with exactly the ch
   const hash = `sha256:${"1".repeat(64)}`;
   const flow = triggerFlow("local.service-challenge", [{ kind: "schedule", every: "1h" }]);
   service.engine.registerFlow(flow, hash);
+  inner.confirmFlow({
+    confirmation: {
+      flowId: flow.id,
+      hash,
+      at: new Date(time).toISOString(),
+      by: "confirm_dialog",
+      onItsOwn: [],
+      pins: { skills: {}, folders: {} },
+    },
+    rules: [],
+  });
   await service.start().settled;
   await service.call("triggers.setEnabled", { flowId: flow.id, index: 0, enabled: true, hash });
   const flush = async () => {
@@ -355,6 +369,17 @@ test("a run blocked by a challenge that pauses its trigger sends one notice, and
   await service.start().settled;
   const triggered = triggerFlow("local.notice-triggered", [{ kind: "schedule", every: "1h" }]);
   service.engine.registerFlow(triggered, hash);
+  inner.confirmFlow({
+    confirmation: {
+      flowId: triggered.id,
+      hash,
+      at: new Date(time).toISOString(),
+      by: "confirm_dialog",
+      onItsOwn: [],
+      pins: { skills: {}, folders: {} },
+    },
+    rules: [],
+  });
   await service.call("triggers.setEnabled", { flowId: triggered.id, index: 0, enabled: true, hash });
   time += 3_600_000;
   jobs.at(0)?.();

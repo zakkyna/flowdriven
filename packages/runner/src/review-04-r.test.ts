@@ -93,6 +93,17 @@ async function rig(consent = false) {
   mkdirSync(join(project, "inbox"), { recursive: true });
   const flow = triggerFlow(id, [{ kind: "schedule", every: "1m" }]);
   service.engine.registerFlow(flow, hash);
+  store.confirmFlow({
+    confirmation: {
+      flowId: flow.id,
+      hash,
+      at: new Date(time).toISOString(),
+      by: "confirm_dialog",
+      onItsOwn: [],
+      pins: { skills: {}, folders: {} },
+    },
+    rules: [],
+  });
   const begun: ReturnType<typeof service.engine.beginStart>[] = [];
   const begin = service.engine.beginStart;
   service.engine.beginStart = (flowId, options) => {

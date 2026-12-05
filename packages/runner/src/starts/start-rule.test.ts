@@ -2874,3 +2874,28 @@ test("TC-j28-11 an after start opens a chat when its upstream run has none", asy
     await h.close();
   }
 });
+
+test("TC-j21-15 after schedule asks in the upstream chat", async () => {
+  const { h, flow } = await b12Fixture();
+  try {
+    const target = seedSampleFlow(h.store, "example.fill-timesheet");
+    await h.call("flows.setSchedule", {
+      flowId: target.manifest.id,
+      hash: target.hash,
+      schedule: { type: "after", afterFlowId: flow.manifest.id, whenItsTime: "ask" },
+    });
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    const upstream = h.service.starts.request(flow.manifest.id, "chat", { chatId });
+    if (upstream.outcome !== "started") throw new Error("Expected upstream run");
+    const result = h.service.starts.request(target.manifest.id, "after", {
+      afterRunId: upstream.runId,
+      chatId,
+    });
+    expect(result).toMatchObject({ outcome: "asked", chatId });
+    expect(h.store.listQuestions().filter((question) => question.flowId === target.manifest.id)).toHaveLength(
+      1,
+    );
+  } finally {
+    await h.close();
+  }
+});

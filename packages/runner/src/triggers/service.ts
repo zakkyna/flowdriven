@@ -4,12 +4,16 @@ import {
   durationMs,
   type FlowManifest,
   parseManifest,
+  scheduleSchema,
   type Trigger,
   type Value,
   validateManifest,
 } from "@flowdriven/sdk";
-import type { Begun, StartOptions } from "../engine.ts";
+import type { StartOptions } from "../engine.ts";
 import { EngineError } from "../errors.ts";
+import { flowState } from "../flow-state.ts";
+import { nextSlot as nextPersonSlot } from "../starts/schedules.ts";
+import type { StartContext, StartOutcome, StartSource } from "../starts/start-rule.ts";
 import type { FlowRow, Store, TriggerOutcome, TriggerRow } from "../storage.ts";
 import {
   DEFAULT_DAILY_CAP,
@@ -62,10 +66,13 @@ export type TriggerDeps = {
   store: Store;
   now: () => Date;
   dayOf: (date: Date) => string;
+  zone?: () => string;
   projectDir: string;
   home?: string;
   dataDir?: string;
-  begin: (flowId: string, options: StartOptions) => Begun;
+  request: (flowId: string, source: StartSource, context: StartContext) => StartOutcome;
+  withTrigger?: (trigger: NonNullable<StartOptions["trigger"]>, run: () => StartOutcome) => StartOutcome;
+  chainStopped?: (flowId: string, afterRunId: string) => void;
   every: (ms: number, fn: () => void) => () => void;
   watch: (path: string, onSignal: () => void, onError: () => void) => (() => void) | undefined;
   summaryOf: (trigger: Trigger) => string;
@@ -148,7 +155,7 @@ export function createTriggerService(deps: TriggerDeps): TriggerService {
       ? "unavailable"
       : !row?.enabled
         ? "off"
-        : row.hash === flow.hash && row.spec === JSON.stringify(trigger)
+        : row.spec === JSON.stringify(trigger)
           ? "on"
           : "needs_ok";
     let reason: string | undefined =
@@ -294,19 +301,58 @@ export function createTriggerService(deps: TriggerDeps): TriggerService {
     overlap: "skip" | "queue",
     onClaim?: () => void,
   ): TriggerRow {
+    const slot =
+      typeof payload === "object" &&
+      payload !== null &&
+      !Array.isArray(payload) &&
+      typeof payload.slot === "string"
+        ? payload.slot
+        : undefined;
+    const afterRunId =
+      typeof payload === "object" &&
+      payload !== null &&
+      !Array.isArray(payload) &&
+      typeof payload.run === "string"
+        ? payload.run
+        : undefined;
+    const chatId = afterRunId ? store.getRun(afterRunId)?.start?.chatId : undefined;
+    const request = () =>
+      deps.request(flow.id, trigger.kind === "flow_done" ? "after" : "schedule", {
+        ...(slot ? { slotAt: slot } : {}),
+        ...(afterRunId ? { afterRunId } : {}),
+        ...(chatId ? { chatId } : {}),
+      });
+    const requestWithTrigger = () =>
+      deps.withTrigger
+        ? deps.withTrigger({ kind: trigger.kind, payload, index: row.index }, request)
+        : request();
     if (store.getSetting("agentPermission") !== "on") {
-      if (trigger.kind === "flow_done" || trigger.kind === "file_change") {
-        if (!store.claimKey(flow.id, row.index, key, deps.now().toISOString())) return row;
-      }
+      if (!store.claimKey(flow.id, row.index, key, deps.now().toISOString())) return row;
+      requestWithTrigger();
       return record(row, "refused", "permission_off");
     }
     const now = deps.now();
+    if (row.hash !== flow.hash && flowState(store, flow.id) !== "confirmed") {
+      if (!store.claimKey(flow.id, row.index, key, now.toISOString())) return row;
+      onClaim?.();
+      const outcome = requestWithTrigger();
+      if (outcome.outcome === "asked" || outcome.outcome === "needs_confirmation")
+        return record(row, "needs_ok", outcome.outcome);
+      if (outcome.outcome === "started")
+        return record(
+          { ...row, recentRuns: [...(row.recentRuns ?? []), outcome.runId].slice(-3) },
+          "started",
+          undefined,
+          outcome.runId,
+        );
+      return record(row, "refused", outcome.reason);
+    }
     const day = deps.dayOf(now);
     const cap = manifest.limits?.max_runs_per_day ?? DEFAULT_DAILY_CAP;
     const runs = store.listRuns({ flowId: flow.id });
     const result = preflight({
       enabled: row.enabled,
-      hashOk: row.hash === flow.hash && row.spec === JSON.stringify(trigger),
+      hashOk: row.spec === JSON.stringify(trigger),
       r4Errors: validateManifest(manifest, { files: new Set(Object.keys(flow.files)) })
         .filter((i) => i.severity === "error")
         .map((i) => i.message),
@@ -361,17 +407,17 @@ export function createTriggerService(deps: TriggerDeps): TriggerService {
       return record(row, "refused", inputs.reason);
     }
     try {
-      const begun = deps.begin(flow.id, {
-        project: deps.projectDir,
-        inputs: inputs.inputs,
-        trigger: { kind: trigger.kind, payload, index: row.index },
-      });
-      return record(
-        { ...row, recentRuns: [...(row.recentRuns ?? []), begun.run.id].slice(-3) },
-        "started",
-        undefined,
-        begun.run.id,
-      );
+      const outcome = requestWithTrigger();
+      if (outcome.outcome === "started")
+        return record(
+          { ...row, recentRuns: [...(row.recentRuns ?? []), outcome.runId].slice(-3) },
+          "started",
+          undefined,
+          outcome.runId,
+        );
+      if (outcome.outcome === "asked" || outcome.outcome === "needs_confirmation")
+        return record(row, "needs_ok", outcome.outcome);
+      return record(row, "refused", outcome.reason);
     } catch (e) {
       const message = e instanceof Error ? e.message : "Unknown error";
       const outcome =
@@ -444,7 +490,7 @@ export function createTriggerService(deps: TriggerDeps): TriggerService {
         return;
       }
       const trigger = manifest.triggers.at(row.index);
-      if (!trigger || row.hash !== flow.hash || row.spec !== JSON.stringify(trigger)) {
+      if (!trigger || row.spec !== JSON.stringify(trigger)) {
         close(row.flowId, row.index);
         const updated = record(row, "needs_ok");
         if (updated !== row) store.putTrigger(updated);
@@ -593,25 +639,22 @@ export function createTriggerService(deps: TriggerDeps): TriggerService {
         for (const run of runs) {
           if (handled >= FLOW_DONE_PER_TICK) break;
           let depth = 1;
-          if (run.trigger?.kind === "flow_done") {
-            const payload = run.trigger.payload;
-            if (
-              !payload ||
-              typeof payload !== "object" ||
-              Array.isArray(payload) ||
-              typeof payload.depth !== "number" ||
-              !Number.isSafeInteger(payload.depth) ||
-              payload.depth < 1
-            )
-              continue;
-            depth += payload.depth;
+          let parent = run;
+          const seen = new Set([run.id]);
+          while (parent.start?.afterRunId) {
+            const previous = store.getRun(parent.start.afterRunId);
+            if (!previous || seen.has(previous.id)) break;
+            seen.add(previous.id);
+            parent = previous;
+            depth++;
           }
-          if (depth > MAX_CHAIN_DEPTH) {
+          if (depth >= MAX_CHAIN_DEPTH) {
             if (!store.claimKey(flow.id, row.index, run.id, deps.now().toISOString())) continue;
             handled++;
             row = record(row, "depth");
             store.putTrigger(row);
             audit("trigger_depth", { flowId: flow.id, upstream: run.id, depth });
+            deps.chainStopped?.(flow.id, run.id);
             continue;
           }
           let claimed = false;
@@ -685,6 +728,56 @@ export function createTriggerService(deps: TriggerDeps): TriggerService {
           lastPurge = now;
         }
         for (const row of store.listTriggers()) if (row.enabled) section(row);
+        for (const row of store.listSchedules()) {
+          if (row.pausedAt || store.getFlowHead(row.flowId)?.deletedAt) continue;
+          if (row.type === "after" && row.afterFlowId) {
+            for (const run of store.listRuns({ flowId: row.afterFlowId })) {
+              if (run.state !== "done" || !run.endedAt || run.endedAt < row.setAt) continue;
+              if (
+                store
+                  .listStarts()
+                  .some((start) => start.flowId === row.flowId && start.key === `after:${run.id}`)
+              )
+                continue;
+              let depth = 1;
+              let parent = run;
+              const seen = new Set([run.id]);
+              while (parent.start?.afterRunId) {
+                const previous = store.getRun(parent.start.afterRunId);
+                if (!previous || seen.has(previous.id)) break;
+                seen.add(previous.id);
+                parent = previous;
+                depth++;
+              }
+              if (depth >= MAX_CHAIN_DEPTH) {
+                if (store.claimKey(row.flowId, -1, `after:${run.id}`, deps.now().toISOString())) {
+                  audit("trigger_depth", { flowId: row.flowId, upstream: run.id, depth });
+                  deps.chainStopped?.(row.flowId, run.id);
+                }
+                continue;
+              }
+              deps.request(row.flowId, "after", {
+                afterRunId: run.id,
+                ...(run.start?.chatId ? { chatId: run.start.chatId } : {}),
+              });
+            }
+            continue;
+          }
+          const parsed = scheduleSchema.safeParse(
+            row.type === "weekly"
+              ? { type: row.type, time: row.time, day: row.day }
+              : { type: row.type, time: row.time },
+          );
+          if (!parsed.success) continue;
+          const slot = nextPersonSlot(
+            parsed.data,
+            new Date(row.cursorAt ?? row.setAt),
+            deps.zone?.() ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
+          );
+          if (!slot || Date.parse(slot) > now) continue;
+          deps.request(row.flowId, "schedule", { slotAt: slot });
+          store.putSchedule({ ...row, cursorAt: slot });
+        }
       })
       .catch(() => {});
     return chain;

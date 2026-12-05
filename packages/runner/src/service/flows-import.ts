@@ -6,19 +6,24 @@ import type { Engine } from "../engine.ts";
 import type { Store } from "../storage.ts";
 import { toFlowDetail, toFlowSummary } from "./map-flow.ts";
 
-export function createFlowReadHandlers(store: Store, engine: Engine, now: () => Date) {
+export function createFlowReadHandlers(
+  store: Store,
+  engine: Engine,
+  now: () => Date,
+  zone: () => string = () => Intl.DateTimeFormat().resolvedOptions().timeZone,
+) {
   return {
     list: () =>
       store
         .listFlows()
-        .map((row) => toFlowSummary(row, store))
+        .map((row) => toFlowSummary(row, store, now(), zone()))
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
     get: ({ flowId }: { flowId: string }) => {
       const head = store.getFlowHead(flowId);
       if (head?.deletedAt) throw new RunnerError("not_found", "Flow not found.", { reason: "flow_deleted" });
       const row = store.getFlow(flowId);
       if (!row) throw new RunnerError("not_found", "Flow not found.");
-      return toFlowDetail(row, store);
+      return toFlowDetail(row, store, now(), zone());
     },
     import: ({ path }: { path: string }) => {
       if (!isAbsolute(path))
@@ -49,7 +54,7 @@ export function createFlowReadHandlers(store: Store, engine: Engine, now: () => 
             kind: "flow_imported",
             detail: { flowId: row.id, hash: row.hash },
           });
-          return { flow: toFlowSummary(row, store), issues: loaded.issues, hash: loaded.hash };
+          return { flow: toFlowSummary(row, store, now(), zone()), issues: loaded.issues, hash: loaded.hash };
         });
       } catch (error) {
         if (error instanceof FlowFileError) throw new RunnerError("invalid_input", error.message);

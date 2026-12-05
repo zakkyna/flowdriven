@@ -1,7 +1,9 @@
-import { FlowDetail, FlowSummary } from "@flowdriven/contracts";
+import { FlowDetail, FlowSummary, ScheduleSpec } from "@flowdriven/contracts";
 import { FlowManifest as SdkManifest, type Trigger } from "@flowdriven/sdk";
 import { flowState } from "../flow-state.ts";
+import { canUseLast } from "../inputs/remember.ts";
 import { placeTouches } from "../rules/standing.ts";
+import { nextSlot } from "../starts/schedules.ts";
 import type { FlowRow, Store } from "../storage.ts";
 import { toFlowManifest } from "./map-flow-v1.ts";
 import { toRunSummary } from "./map-run.ts";
@@ -30,12 +32,32 @@ export function triggerSummary(t: Trigger): string {
       return `After ${t.flow}`;
   }
 }
-export function toFlowSummary(row: FlowRow, store: Store): FlowSummary {
+export function toFlowSummary(
+  row: FlowRow,
+  store: Store,
+  now = new Date(),
+  zone = Intl.DateTimeFormat().resolvedOptions().timeZone,
+): FlowSummary {
   const manifest = SdkManifest.parse(row.manifest);
   const head = store.getFlowHead(row.id);
   const runs = store.listRuns({ flowId: row.id }).sort((a, b) => b.startedAt.localeCompare(a.startedAt));
   const last = runs[0];
   const schedule = store.getSchedule(row.id);
+  const parsedSchedule =
+    schedule &&
+    ScheduleSpec.safeParse(
+      schedule.type === "after"
+        ? { type: "after", afterFlowId: schedule.afterFlowId }
+        : schedule.type === "weekly"
+          ? { type: "weekly", day: schedule.day, time: schedule.time }
+          : { type: schedule.type, time: schedule.time },
+    );
+  const nextAt = parsedSchedule?.success ? nextSlot(parsedSchedule.data, now, zone) : undefined;
+  const needsAnswers = manifest.inputs.some(
+    (input) =>
+      input.required && input.default === undefined && input.type !== "date" && input.type !== "time",
+  );
+  const canLast = canUseLast(manifest.inputs, store.listRemembered(row.id));
   const remembered = store.listRemembered(row.id).filter((item) => item.kind === "remember");
   const hasPending =
     store.listApprovals({ state: "pending" }).some((a) => runs.some((r) => r.id === a.runId)) ||
@@ -53,8 +75,9 @@ export function toFlowSummary(row: FlowRow, store: Store): FlowSummary {
           time: schedule.time,
           day: schedule.day,
           whenItsTime: schedule.whenItsTime,
-          needsAnswers: false,
-          canUseLast: false,
+          needsAnswers,
+          canUseLast: canLast,
+          ...(nextAt ? { nextAt } : {}),
           ...(schedule.afterFlowId
             ? {
                 afterFlow: {
@@ -64,7 +87,7 @@ export function toFlowSummary(row: FlowRow, store: Store): FlowSummary {
               }
             : {}),
         }
-      : { type: "manual", whenItsTime: "ask", needsAnswers: false, canUseLast: false },
+      : { type: "manual", whenItsTime: "ask", needsAnswers, canUseLast: canLast },
     result: ("result" in manifest ? manifest.result?.kind : undefined) ?? "report",
     asksFor: manifest.inputs
       .filter(
@@ -83,7 +106,12 @@ export function toFlowSummary(row: FlowRow, store: Store): FlowSummary {
   });
 }
 
-export function toFlowDetail(row: FlowRow, store: Store): FlowDetail {
+export function toFlowDetail(
+  row: FlowRow,
+  store: Store,
+  now = new Date(),
+  zone = Intl.DateTimeFormat().resolvedOptions().timeZone,
+): FlowDetail {
   const manifest = SdkManifest.parse(row.manifest);
   const confirmation = store.getConfirmation(row.id);
   const active = store
@@ -180,7 +208,7 @@ export function toFlowDetail(row: FlowRow, store: Store): FlowDetail {
   }
   const legacyManifest = toFlowManifest({ ...manifest, format: "flowdriven-flow/1.1", inputs: [] });
   return FlowDetail.parse({
-    summary: toFlowSummary(row, store),
+    summary: toFlowSummary(row, store, now, zone),
     description: manifest.description,
     hash: row.hash,
     ...(confirmation ? { confirmed: { hash: confirmation.hash, at: confirmation.at } } : {}),

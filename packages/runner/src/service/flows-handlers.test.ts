@@ -1198,3 +1198,222 @@ test("B-01.T23 flows.get returns the input question", async () => {
     x.store.close();
   }
 });
+
+test("TC-j21-12 setSchedule requires confirmation and the current hash", async () => {
+  const x = await setup([]);
+  try {
+    const schedule = { type: "weekdays", time: "17:00" } as const;
+    await expect(
+      x.service.call("flows.setSchedule", { flowId: x.manifest.id, hash, schedule }),
+    ).rejects.toMatchObject({ code: "not_allowed", reason: "flow_not_confirmed" });
+    await x.service.call("flows.confirm", x.input);
+    await expect(
+      x.service.call("flows.setSchedule", {
+        flowId: x.manifest.id,
+        hash: `sha256:${"b".repeat(64)}`,
+        schedule,
+      }),
+    ).rejects.toMatchObject({ code: "conflict", reason: "hash_mismatch" });
+    expect(x.store.getSchedule(x.manifest.id)).toBeUndefined();
+    expect(x.store.listAudit().filter((a) => a.kind === "schedule_changed")).toEqual([]);
+    await expect(
+      x.service.call("flows.setSchedule", { flowId: x.manifest.id, hash, schedule }),
+    ).resolves.toMatchObject({ schedule: { type: "weekdays", time: "17:00" } });
+  } finally {
+    x.service.stop();
+    x.store.close();
+  }
+});
+
+test("TC-STR-13 last answers must be complete and saving a schedule preserves the hash", async () => {
+  const x = await setup([], {
+    inputs: [{ id: "duration", type: "duration", label: "Duration", required: true }],
+  });
+  try {
+    await x.service.call("flows.confirm", x.input);
+    const before = x.store.getFlow(x.manifest.id)?.hash;
+    await expect(
+      x.service.call("flows.setSchedule", {
+        flowId: x.manifest.id,
+        hash,
+        schedule: { type: "daily", time: "17:00", whenItsTime: "last" },
+      }),
+    ).rejects.toMatchObject({ code: "invalid_input", reason: "last_answers_incomplete" });
+    expect(x.store.getSchedule(x.manifest.id)).toBeUndefined();
+    const result = await x.service.call("flows.setSchedule", {
+      flowId: x.manifest.id,
+      hash,
+      schedule: { type: "weekly", day: "mon", time: "08:00" },
+    });
+    expect(result).toMatchObject({
+      schedule: { type: "weekly", day: "mon", time: "08:00", nextAt: expect.any(String) },
+    });
+    expect(x.store.getFlow(x.manifest.id)?.hash).toBe(before);
+    expect(x.store.getConfirmation(x.manifest.id)?.hash).toBe(hash);
+  } finally {
+    x.service.stop();
+    x.store.close();
+  }
+});
+
+test("TC-STR-24 tryNextRun refuses a manual flow and rejects extra input", async () => {
+  const x = await setup([]);
+  try {
+    await expect(x.service.call("flows.tryNextRun", { flowId: x.manifest.id })).rejects.toMatchObject({
+      code: "not_allowed",
+      reason: "no_schedule",
+    });
+    await expect(
+      x.service.call("flows.tryNextRun", { flowId: x.manifest.id, missedStartId: "old" }),
+    ).rejects.toMatchObject({ code: "invalid_input" });
+  } finally {
+    x.service.stop();
+    x.store.close();
+  }
+});
+
+test("TC-j21-13 TC-STR-13 TC-SR9-08 rejects invalid and cyclic schedules without writes", async () => {
+  const x = await setup([]);
+  try {
+    const other = flowWithRules(x.store, [], { id: "example.other", name: "Other" });
+    await x.service.call("flows.confirm", x.input);
+    await x.service.call("flows.confirm", { flowId: other.manifest.id, hash: other.hash, onItsOwn: [] });
+    await x.service.call("flows.setSchedule", {
+      flowId: other.manifest.id,
+      hash: other.hash,
+      schedule: { type: "after", afterFlowId: x.manifest.id },
+    });
+    const before = x.store.listSchedules();
+    const audit = x.store.listAudit().length;
+    for (const [schedule, reason] of [
+      [{ type: "after", afterFlowId: x.manifest.id }, "schedule_self"],
+      [{ type: "after", afterFlowId: "example.missing" }, "schedule_target_missing"],
+      [{ type: "after", afterFlowId: other.manifest.id }, "schedule_loop"],
+      [{ type: "daily", time: "5pm" }, "bad_time"],
+      [{ type: "daily", time: "25:00" }, "bad_time"],
+      [{ type: "weekly", time: "08:00" }, "bad_day"],
+    ] as const) {
+      await expect(
+        x.service.call("flows.setSchedule", { flowId: x.manifest.id, hash, schedule }),
+      ).rejects.toMatchObject({ code: "invalid_input", reason });
+      expect(x.store.listSchedules()).toEqual(before);
+      expect(x.store.listAudit()).toHaveLength(audit);
+    }
+  } finally {
+    x.service.stop();
+    x.store.close();
+  }
+});
+
+test("TC-j21-34 TC-SR7-05 schedule writes are audited with the window source", async () => {
+  const x = await setup([]);
+  try {
+    await x.service.call("flows.confirm", x.input);
+    await x.service.call("flows.setSchedule", {
+      flowId: x.manifest.id,
+      hash,
+      schedule: { type: "weekdays", time: "17:00" },
+    });
+    await x.service.call("flows.setSchedule", { flowId: x.manifest.id, hash, schedule: { type: "manual" } });
+    expect(
+      x.store
+        .listAudit()
+        .filter((row) => row.kind === "schedule_changed")
+        .map((row) => row.detail),
+    ).toEqual([
+      expect.objectContaining({ flowId: x.manifest.id, from: "manual", to: "weekdays 17:00", by: "window" }),
+      expect.objectContaining({ flowId: x.manifest.id, from: "weekdays 17:00", to: "manual", by: "window" }),
+    ]);
+    expect(x.store.getSchedule(x.manifest.id)).toBeUndefined();
+  } finally {
+    x.service.stop();
+    x.store.close();
+  }
+});
+
+test("TC-j21-33 imported schedules do not turn themselves on and tool callers cannot change schedules", async () => {
+  const x = await setup([], { schedule: { type: "daily", time: "09:00" } });
+  try {
+    await x.service.call("flows.confirm", x.input);
+    expect(x.store.getSchedule(x.manifest.id)).toBeUndefined();
+    await expect(
+      x.service.call(
+        "flows.setSchedule",
+        { flowId: x.manifest.id, hash, schedule: { type: "daily", time: "09:00" } },
+        "tool",
+      ),
+    ).rejects.toMatchObject({ code: "not_allowed", reason: "caller_not_allowed" });
+    expect(x.store.getSchedule(x.manifest.id)).toBeUndefined();
+  } finally {
+    x.service.stop();
+    x.store.close();
+  }
+});
+
+test("TC-STR-28 flows.start accepts only the window source through its schema", async () => {
+  const x = await setup([]);
+  try {
+    await x.service.call("flows.confirm", x.input);
+    x.store.putSetting("agentPermission", "on");
+    const result = await x.service.call("flows.start", { flowId: x.manifest.id, source: "flows" });
+    expect(result).toMatchObject({ outcome: "started" });
+    await expect(
+      x.service.call("flows.start", { flowId: x.manifest.id, source: "chat" }),
+    ).rejects.toMatchObject({ code: "invalid_input" });
+  } finally {
+    x.service.stop();
+    x.store.close();
+  }
+});
+
+test("TC-j12-13 TC-j21-24 permission off refuses chat sends and every window start", async () => {
+  const x = await setup([]);
+  try {
+    await x.service.call("flows.confirm", x.input);
+    x.store.putSetting("agentPermission", "off");
+    const { chatId } = (await x.service.call("chats.create", {})) as { chatId: string };
+    await expect(x.service.call("chats.send", { chatId, text: "Run the flow" })).rejects.toMatchObject({
+      code: "not_allowed",
+      reason: "permission_off",
+    });
+    await expect(
+      x.service.call("flows.start", { flowId: x.manifest.id, source: "flows" }),
+    ).resolves.toMatchObject({ outcome: "refused", reason: "permission_off" });
+    await x.service.call("flows.setSchedule", {
+      flowId: x.manifest.id,
+      hash,
+      schedule: { type: "daily", time: "17:00" },
+    });
+    await expect(x.service.call("flows.tryNextRun", { flowId: x.manifest.id })).resolves.toMatchObject({
+      outcome: "refused",
+      reason: "permission_off",
+    });
+    expect(x.store.listRuns({ flowId: x.manifest.id })).toEqual([]);
+    expect(x.store.listMessages(chatId)).toEqual([]);
+  } finally {
+    x.service.stop();
+    x.store.close();
+  }
+});
+
+test("TC-j21-35 tryNextRun uses the saved schedule", async () => {
+  const x = await setup([]);
+  try {
+    await x.service.call("flows.confirm", x.input);
+    x.store.putSetting("agentPermission", "on");
+    await x.service.call("flows.setSchedule", {
+      flowId: x.manifest.id,
+      hash,
+      schedule: { type: "daily", time: "17:00" },
+    });
+    const result = (await x.service.call("flows.tryNextRun", { flowId: x.manifest.id })) as {
+      outcome: string;
+      runId?: string;
+    };
+    expect(result.outcome).toBe("started");
+    expect(x.store.getRun(result.runId ?? "")?.start?.source).toBe("try_next");
+  } finally {
+    x.service.stop();
+    x.store.close();
+  }
+});

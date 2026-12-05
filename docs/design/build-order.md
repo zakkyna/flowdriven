@@ -1053,6 +1053,12 @@ The register of decision 15 and `test-plan.md` section 1: an existing test whose
 
 | Existing file | What it pins today | The approved change | Task |
 |---|---|---|---|
+| `packages/runner/src/triggers/service-done.test.ts` (TC-j21-16) | Three downstream starts follow the root | The root counts toward the three-flow limit, including cycles (FS-j21.E5) | B-12.T5 |
+| `packages/runner/src/triggers/service-files.test.ts` (TC-START-13) | A changed hash closes the watcher | An unchanged trigger still watches and routes a fire to confirmation (FS-j28.A3) | B-12.T5 |
+| `packages/runner/src/triggers/service.test.ts` (overlap) | Two triggers have the same slot | Distinct slots fall in one tick so each keeps its per-flow slot key (FS-j28.A2) | B-12.T5 |
+| `packages/runner/src/triggers/service.test.ts` (changed hash) | A changed hash marks the trigger needs_ok without firing | An unchanged trigger stays on and asks for confirmation when it fires (TC-START-13) | B-12.T5 |
+| `packages/runner/src/migrate.test.ts` (migration trigger) | The permission-off trigger never calls the engine | Assert it calls the start rule, refuses and creates no run (TC-j12-13) | B-12.T5 |
+| `packages/runner/src/triggers/service-challenge.test.ts` (two triggers) | Simultaneous triggers start separate runs | Distinct slots in one tick retain per-slot deduplication and separate pause tracking (TC-START-13) | B-12.T5 |
 | `packages/runner/src/starts/start-rule.test.ts` (TC-j21-06) | The missing-details Line takes `name` | Assert the Line takes `flow` (TC-STR-02) | B-12.T4 |
 | `packages/runner/src/starts/start-rule.test.ts` (TC-SR3-10) | Chain confirmation starts the flow | Assert outside starts offer a run after confirmation (TC-START-01, FS-j28.A11) | B-12.T3 |
 | `packages/runner/src/starts/start-rule.test.ts` (B-10.T8(d)) | Again overwrites last answers with the new run | Assert outside provenance stays and all remembered and last rows remain unchanged (TC-INP-25) | B-12.T2 |

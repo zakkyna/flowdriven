@@ -49,7 +49,8 @@ test("the daily cap: 30 fires of a flow capped at 3 start 3 runs, drop 27, notif
   expect(r.store.counter("dropped:local.capped", "2026-11-11")).toBe(27);
   expect(r.floods).toEqual([{ flowId: "local.capped", flowName: "Test", day: "2026-11-11", cap: 3 }]);
   expect(r.store.listAudit().filter((a) => a.kind === "trigger_capped")).toHaveLength(2);
-  r.setDay(() => "2026-11-12");
+  const boundary = r.clock.now().getTime();
+  r.setDay((date) => (date.getTime() <= boundary ? "2026-11-11" : "2026-11-12"));
   r.clock.advance(60_000);
   await r.svc.tick();
   await r.idle();
@@ -98,7 +99,7 @@ test("a tick that sees an old slot: catch_up none records missed and starts noth
   expect(r.runsOf("local.once")).toHaveLength(1);
   expect(r.runsOf("local.once").at(0)?.trigger?.payload).toMatchObject({ missed: 5 });
 });
-test("after the flow's hash changes the trigger does not fire, the view says needs_ok, and re-registering the old hash resumes it", async () => {
+test("TC-START-13 a changed hash requests confirmation while an unchanged trigger stays on", async () => {
   const flow = triggerFlow("local.hash", [{ kind: "schedule", every: "1h" }]);
   const r = await triggerRig([{ manifest: flow }]);
   r.enable(flow.id, 0);
@@ -106,7 +107,14 @@ test("after the flow's hash changes the trigger does not fire, the view says nee
   r.clock.advance(H);
   await r.svc.tick();
   expect(r.runsOf(flow.id)).toHaveLength(0);
-  expect(r.svc.list(flow.id).at(0)?.state).toBe("needs_ok");
+  expect(r.svc.list(flow.id).at(0)?.state).toBe("on");
+  expect(r.store.getTrigger(flow.id, 0)?.lastFire).toMatchObject({
+    outcome: "needs_ok",
+    detail: "needs_confirmation",
+  });
+  expect(
+    r.store.listQuestions().filter((question) => question.flowId === flow.id && question.kind === "confirm"),
+  ).toHaveLength(1);
   r.engine.registerFlow(flow, r.hashOf(flow.id));
   r.clock.advance(H);
   await r.svc.tick();
@@ -128,6 +136,7 @@ test("overlap skip drops the fire while a run is open and consumes the slot; ove
     { hold },
   );
   r.enable("local.overlap", 0);
+  r.clock.advance(1);
   r.enable("local.overlap", 1);
   r.clock.advance(60_000);
   await r.svc.tick();
@@ -224,9 +233,10 @@ test("a missing flow, an unreadable row and an error from begin, onFlood, watch 
     onFlood: () => {
       throw new Error("flood");
     },
-    begin: (id, o) => {
+    withTrigger: r.starts.withTrigger,
+    request: (id, source, context) => {
       if (id === "local.bad") throw new Error("begin");
-      return r.engine.beginStart(id, o);
+      return r.starts.request(id, source, context);
     },
   });
   svc.start();
@@ -289,7 +299,7 @@ test("a recorded detail is cut to 200 code points", async () => {
     summaryOf: (t) => t.kind,
     watch: () => undefined,
     every: () => () => {},
-    begin: () => {
+    request: () => {
       throw new Error(String.fromCodePoint(0x1f600).repeat(250));
     },
   });
@@ -359,4 +369,55 @@ test("TC-STO-34 deletion prevents schedule and after-flow triggers", async () =>
   await r.idle();
   expect(r.runsOf(flow.id)).toEqual([]);
   expect(r.store.listTriggers(flow.id).map((row) => row.enabled)).toEqual([false, false]);
+});
+
+test("TC-j28-02 TC-START-13 scheduled manifest fires use the start rule once per slot", async () => {
+  const flow = triggerFlow("local.start-rule-schedule", [{ kind: "schedule", every: "1h" }]);
+  const r = await triggerRig([{ manifest: flow }]);
+  r.enable(flow.id, 0);
+  r.clock.advance(H);
+  await r.svc.tick();
+  await r.idle();
+  await r.svc.tick();
+  expect(
+    r.store.listStarts().filter((row) => row.flowId === flow.id && row.source === "schedule"),
+  ).toHaveLength(1);
+  expect(r.runsOf(flow.id)).toHaveLength(1);
+});
+
+test("TC-j28-02 a weekday slot calls the request seam once across ticks and restart", async () => {
+  const flow = triggerFlow("local.weekday-slot", [
+    { kind: "schedule", at: "17:00", days: ["mon", "tue", "wed", "thu", "fri"] },
+  ]);
+  const r = await triggerRig([{ manifest: flow }]);
+  r.clock.advance(24 * H);
+  r.enable(flow.id, 0);
+  const request = vi.fn(() => ({
+    outcome: "needs_confirmation" as const,
+    startId: "start-1",
+    chatId: "chat-1",
+    questionId: "q-1",
+    reused: false,
+  }));
+  const make = () =>
+    createTriggerService({
+      store: r.store,
+      now: r.clock.now,
+      dayOf: localDay,
+      projectDir: r.project,
+      request,
+      every: () => () => {},
+      watch: () => undefined,
+      summaryOf: (t) => t.kind,
+    });
+  const service = make();
+  r.clock.advance(8 * H + 10_000);
+  await service.tick();
+  r.clock.advance(30_000);
+  await service.tick();
+  r.clock.advance(20_000);
+  await make().tick();
+  expect(request).toHaveBeenCalledTimes(1);
+  expect(request).toHaveBeenCalledWith(flow.id, "schedule", { slotAt: "2026-11-12T17:00:00.000Z" });
+  expect(r.store.claimKey(flow.id, 0, "at:2026-11-12", r.clock.now().toISOString())).toBe(false);
 });

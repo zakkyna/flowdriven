@@ -27,6 +27,8 @@ import { needsAllow } from "../router/route.ts";
 import { canAlwaysAllow } from "../rules/always-allow.ts";
 import { restrictedApprovals } from "../rules/decisions.ts";
 import { searchQuery } from "../search/query.ts";
+import { setSchedule } from "../starts/schedules.ts";
+import type { createStartRule } from "../starts/start-rule.ts";
 import type { ApprovalRow, FlowRow, RunRow, Store } from "../storage.ts";
 import type { TriggerService } from "../triggers/service.ts";
 import { createActivityHandler } from "./activity.ts";
@@ -36,6 +38,7 @@ import { ALLOW_FIRST } from "./claude-harness.ts";
 import { readKeeperSettings } from "./keeper-wiring.ts";
 import { toApproval } from "./map-approval.ts";
 import { toDecision } from "./map-decision.ts";
+import { toFlowSummary } from "./map-flow.ts";
 import { type LocalChecks, toReadinessReport } from "./map-flow-v1.ts";
 import { toQueueView } from "./map-queue.ts";
 import { runTrigger, toRunSummary } from "./map-run-v1.ts";
@@ -143,6 +146,15 @@ export function createDispatcher({
           reason: "hidden_characters",
         });
     }
+    if (!parsed.success && name === "flows.setSchedule") {
+      const issue = parsed.error.issues.find(
+        (item) => item.path.at(-1) === "time" || item.path.at(-1) === "day",
+      );
+      if (issue)
+        throw new RunnerError("invalid_input", issue.message, {
+          reason: issue.path.at(-1) === "time" ? "bad_time" : "bad_day",
+        });
+    }
     if (!parsed.success)
       throw new RunnerError("invalid_input", parsed.error.issues.at(0)?.message ?? "Invalid input.");
     try {
@@ -166,6 +178,28 @@ export function createDispatcher({
       } catch {}
       throw new RunnerError("unavailable", "Internal error", { reason: "internal_error" });
     }
+  };
+}
+export function createScheduleHandlers(
+  store: Store,
+  now: () => Date,
+  zone: () => string,
+  starts: ReturnType<typeof createStartRule>,
+) {
+  return {
+    set: (input: V2Input<"flows.setSchedule">) => {
+      setSchedule({ store, now }, { ...input, by: "window" });
+      const flow = store.getFlow(input.flowId);
+      if (!flow) throw new RunnerError("not_found", "Flow not found.");
+      return { schedule: toFlowSummary(flow, store, now(), zone()).schedule };
+    },
+    tryNext: (input: V2Input<"flows.tryNextRun">) => {
+      if (!store.getFlow(input.flowId) || store.getFlowHead(input.flowId)?.deletedAt)
+        throw new RunnerError("not_found", "Flow not found.");
+      if (!store.getSchedule(input.flowId))
+        throw new RunnerError("not_allowed", "This flow has no schedule.", { reason: "no_schedule" });
+      return starts.request(input.flowId, "try_next", { slotAt: now().toISOString() });
+    },
   };
 }
 export function createHandlers({

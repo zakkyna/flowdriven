@@ -1,4 +1,6 @@
 import { afterEach, expect, test } from "vitest";
+import { setSchedule } from "../starts/schedules.ts";
+import { seedSampleFlow } from "../test-helpers/builders.ts";
 import { cleanup } from "../test-helpers/tmp.ts";
 import { r4Flow, triggerFlow, triggerRig } from "../test-helpers/trigger-rig.ts";
 import { localDay } from "./schedule.ts";
@@ -25,13 +27,93 @@ async function finish(r: Awaited<ReturnType<typeof rig>>, id = up) {
   await begun.settled;
   return begun.run.id;
 }
+test("TC-j21-15 a finished upstream flow asks once in a new FlowDriven chat", async () => {
+  const r = await rig();
+  const target = seedSampleFlow(r.store, "example.fill-timesheet");
+  setSchedule(
+    { store: r.store, now: r.clock.now },
+    {
+      flowId: target.manifest.id,
+      hash: target.hash,
+      schedule: { type: "after", afterFlowId: up },
+      by: "window",
+    },
+  );
+  const runId = await finish(r);
+  await r.svc.tick();
+  await r.svc.tick();
+  const starts = r.store.listStarts().filter((row) => row.flowId === target.manifest.id);
+  expect(starts).toHaveLength(1);
+  expect(starts[0]).toMatchObject({ source: "after", outcome: "asked", key: `after:${runId}` });
+  const chat = r.store.listChats().find((row) => row.title === "Fill timesheet");
+  expect(chat?.from).toBe("flowdriven");
+  expect(r.store.listMessages(chat?.id ?? "")[0]?.line).toEqual({
+    key: "chat.afterNext",
+    params: { first: "Test", flow: "Fill timesheet" },
+  });
+  expect(r.runsOf(target.manifest.id)).toHaveLength(0);
+});
+test("TC-j21-16 TC-SR9-08 person schedules stop the fourth flow and do not replay", async () => {
+  const ids = ["local.one", "local.two", "local.three", "local.four"];
+  const r = await triggerRig(ids.map((id) => ({ manifest: triggerFlow(id, [{ kind: "manual" }]) })));
+  for (let i = 1; i < ids.length; i++) {
+    const flowId = ids[i];
+    const afterFlowId = ids[i - 1];
+    if (!flowId || !afterFlowId) throw new Error("Missing flow");
+    setSchedule(
+      { store: r.store, now: r.clock.now },
+      { flowId, hash: r.hashOf(flowId), schedule: { type: "after", afterFlowId }, by: "window" },
+    );
+  }
+  const root = await finish(r, "local.one");
+  const at = r.clock.now().toISOString();
+  r.store.putChat({
+    id: "chain-chat",
+    title: "Chain",
+    titleSource: "flowdriven",
+    createdAt: at,
+    updatedAt: at,
+    from: "flowdriven",
+    language: "en",
+    languageSource: "app",
+    agent: "claude-code",
+    model: "test",
+    agentSource: "main_default",
+    subject: { kind: "flow", flowId: "local.one" },
+  });
+  r.store.updateRun(root, { start: { source: "chat", chatId: "chain-chat" } });
+  for (let i = 0; i < 6; i++) {
+    await r.svc.tick();
+    await r.idle();
+  }
+  expect(r.runsOf("local.one")).toHaveLength(1);
+  expect(r.runsOf("local.two")).toHaveLength(1);
+  expect(r.runsOf("local.three")).toHaveLength(1);
+  expect(r.runsOf("local.four")).toHaveLength(0);
+  expect(r.store.listMessages("chain-chat")).toContainEqual(
+    expect.objectContaining({ line: { key: "chat.chainStopped", params: { names: "Test" } } }),
+  );
+  expect(
+    r.store
+      .listAudit()
+      .filter(
+        (row) =>
+          row.kind === "trigger_depth" &&
+          row.detail &&
+          typeof row.detail === "object" &&
+          !Array.isArray(row.detail) &&
+          row.detail.flowId === "local.four",
+      ),
+  ).toHaveLength(1);
+});
 function service(r: Awaited<ReturnType<typeof rig>>) {
   return createTriggerService({
     store: r.store,
     now: r.clock.now,
     dayOf: localDay,
     projectDir: r.project,
-    begin: r.engine.beginStart,
+    request: r.starts.request,
+    withTrigger: r.starts.withTrigger,
     every: () => () => {},
     watch: () => undefined,
     summaryOf: (t) => t.kind,
@@ -109,7 +191,8 @@ test("poke() runs one tick without re-entering the store call that caused it", a
     now: r.clock.now,
     dayOf: localDay,
     projectDir: r.project,
-    begin: r.engine.beginStart,
+    request: r.starts.request,
+    withTrigger: r.starts.withTrigger,
     every: () => () => {},
     watch: () => undefined,
     summaryOf: (t) => t.kind,
@@ -126,7 +209,7 @@ test("poke() runs one tick without re-entering the store call that caused it", a
   expect(reentered).toBe(false);
   expect(r.runsOf(down)).toHaveLength(1);
 });
-test("a chain of flows each started by the one before stops at depth 3, records depth and an audit line; a cycle of two flows stops too", async () => {
+test("TC-j21-16 FS-j21.E5 a chain stops at three flows and a cycle stops too", async () => {
   const ids = ["local.a", "local.b", "local.c", "local.d", "local.e"];
   const r = await triggerRig(
     ids.map((id, i) => ({
@@ -142,9 +225,10 @@ test("a chain of flows each started by the one before stops at depth 3, records 
     await r.svc.tick();
     await r.idle();
   }
-  expect(r.runsOf("local.d").at(0)?.trigger?.payload).toMatchObject({ depth: 3 });
+  expect(r.runsOf("local.c")).toHaveLength(1);
+  expect(r.runsOf("local.d")).toHaveLength(0);
   expect(r.runsOf("local.e")).toHaveLength(0);
-  expect(r.store.getTrigger("local.e", 0)?.lastFire?.outcome).toBe("depth");
+  expect(r.store.getTrigger("local.d", 0)?.lastFire?.outcome).toBe("depth");
   expect(r.store.listAudit().some((a) => a.kind === "trigger_depth")).toBe(true);
   const c = await triggerRig([
     { manifest: triggerFlow("local.x", [{ kind: "manual" }, { kind: "flow_done", flow: "local.y" }]) },
@@ -158,6 +242,9 @@ test("a chain of flows each started by the one before stops at depth 3, records 
     await c.idle();
   }
   expect(c.store.listAudit().some((a) => a.kind === "trigger_depth")).toBe(true);
+  expect(c.runsOf("local.x")).toHaveLength(2);
+  expect(c.runsOf("local.y")).toHaveLength(1);
+  await finish(c, "local.y");
   expect(c.runsOf("local.x")).toHaveLength(2);
   expect(c.runsOf("local.y")).toHaveLength(2);
 });

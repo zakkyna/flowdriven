@@ -97,7 +97,8 @@ test("with no signal at all the scan still runs at start and every 5 minutes, so
       now: r.clock.now,
       dayOf: localDay,
       projectDir: r.project,
-      begin: r.engine.beginStart,
+      request: r.starts.request,
+      withTrigger: r.starts.withTrigger,
       every: () => () => {},
       watch: () => undefined,
       summaryOf: (t) => t.kind,
@@ -205,7 +206,7 @@ test("a watcher that cannot start falls back to the 5 minute scan and the view s
   await r.idle();
   expect(r.runsOf(id)).toHaveLength(1);
 });
-test("switching off, a hash change and stop() close the watcher", async () => {
+test("TC-START-13 switching off and stop() close the watcher; a changed flow retains it for confirmation", async () => {
   const r = await rig();
   r.enable(id, 0);
   await r.svc.tick();
@@ -218,7 +219,7 @@ test("switching off, a hash change and stop() close the watcher", async () => {
   const flow = triggerFlow(id, [{ kind: "file_change", path: "inbox" }]);
   r.engine.registerFlow({ ...flow, name: "Changed" }, `sha256:${"f".repeat(64)}`);
   await r.svc.tick();
-  expect(r.watchers.size).toBe(0);
+  expect(r.watchers.size).toBe(1);
   r.engine.registerFlow(flow, r.hashOf(id));
   await r.svc.tick();
   expect(r.watchers.size).toBe(1);

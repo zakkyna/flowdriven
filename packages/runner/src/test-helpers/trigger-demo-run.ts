@@ -105,6 +105,17 @@ export async function runTriggerDemo(): Promise<string[]> {
         ],
       });
       service.engine.registerFlow(flow, DEMO_HASH, {});
+      store.confirmFlow({
+        confirmation: {
+          flowId: flow.id,
+          hash: DEMO_HASH,
+          at: new Date(time).toISOString(),
+          by: "confirm_dialog",
+          onItsOwn: [],
+          pins: { skills: {}, folders: {} },
+        },
+        rules: [],
+      });
     }
     await service.start().settled;
     await service.call("settings.update", { patch: { agentPermission: "on" } });

@@ -2,8 +2,21 @@ import { RunDetail, type StartOutcome } from "@flowdriven/contracts";
 import { FlowManifest, InputDeclV12, type Touch } from "@flowdriven/sdk";
 import { callGrant, digestCall } from "../connectors/grants.ts";
 import { demoFlow } from "../demo/demo-flow.ts";
+import { setSchedule } from "../starts/schedules.ts";
 import type { ApprovalRow, RuleInput, RuleRow, Store } from "../storage.ts";
 import { fillTimesheetInputs } from "./fill-timesheet.ts";
+
+export function scheduleSet(store: Store, hash: string, at: string) {
+  setSchedule(
+    { store, now: () => new Date(at) },
+    {
+      flowId: "example.fill-timesheet",
+      hash,
+      schedule: { type: "weekdays", time: "17:00" },
+      by: "chat_card",
+    },
+  );
+}
 
 export function pendingDecision(
   store: Store,

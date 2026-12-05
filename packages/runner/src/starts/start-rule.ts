@@ -1,6 +1,6 @@
-import type { FlowManifest } from "@flowdriven/sdk";
+import { type FlowManifest, parseManifest } from "@flowdriven/sdk";
 import { runsCardMessage, startingLineMessage } from "../assistant/cards.ts";
-import type { Engine } from "../engine.ts";
+import type { Engine, StartOptions } from "../engine.ts";
 import { EngineError } from "../errors.ts";
 import { flowState } from "../flow-state.ts";
 import { buildAsk } from "../inputs/ask.ts";
@@ -216,9 +216,15 @@ function resolveMainAgent(store: Store): { agent: string; model: string } {
   return { agent: "claude-code", model: "claude-sonnet-5-5" };
 }
 
+function upstreamName(store: Store, id: string): string {
+  const parsed = parseManifest(store.getFlow(id)?.manifest);
+  return parsed.ok ? parsed.manifest.name : id;
+}
+
 export function createStartRule(deps: StartRuleDeps) {
   const { store, engine, projectDir, now, newId } = deps;
   const languages = deps.languages ?? ["en"];
+  let manifestTrigger: StartOptions["trigger"];
 
   function resolveChat(
     source: StartSource,
@@ -275,7 +281,37 @@ export function createStartRule(deps: StartRuleDeps) {
   }
 
   return {
+    chainStopped(flowId: string, afterRunId: string): void {
+      const at = now().toISOString();
+      const flowName = upstreamName(store, flowId);
+      const chatId = store.getRun(afterRunId)?.start?.chatId;
+      const chat = resolveChat("after", { afterRunId, ...(chatId ? { chatId } : {}) }, flowId, flowName, at);
+      store.putMessage({
+        id: newId("msg"),
+        chatId: chat.id,
+        seq: (store.listMessages(chat.id).at(-1)?.seq ?? 0) + 1,
+        at,
+        role: "flowdriven",
+        kind: "line",
+        outside: false,
+        language: chat.language,
+        line: { key: "chat.chainStopped", params: { names: flowName } },
+      });
+      store.putChat({ ...chat, updatedAt: at });
+      deps.markChanged?.("chats");
+    },
+    withTrigger<T>(trigger: NonNullable<StartOptions["trigger"]>, run: () => T): T {
+      const previous = manifestTrigger;
+      manifestTrigger = trigger;
+      try {
+        return run();
+      } finally {
+        manifestTrigger = previous;
+      }
+    },
     request(flowId: string, source: StartSource, context: StartContext = {}): StartOutcome {
+      const trigger = manifestTrigger;
+      manifestTrigger = undefined;
       const at = now().toISOString();
       const key =
         context.questionId && flowState(store, flowId) !== "confirmed"
@@ -562,6 +598,26 @@ export function createStartRule(deps: StartRuleDeps) {
           const questionId = answeredQuestion?.id ?? newId("question");
           const cardId = newId("msg");
           let seq = store.listMessages(chat.id).at(-1)?.seq ?? 0;
+          const upstream = context.afterRunId ? store.getRun(context.afterRunId) : undefined;
+          if (source === "after" && upstream && !context.chatId && !upstream.start?.chatId) {
+            store.putMessage({
+              id: newId("msg"),
+              chatId: chat.id,
+              seq: ++seq,
+              at,
+              role: "flowdriven",
+              kind: "line",
+              outside: false,
+              language: chat.language,
+              line: {
+                key: "chat.afterNext",
+                params: {
+                  first: upstream.flowName ?? upstreamName(store, upstream.flowId),
+                  flow: flowName,
+                },
+              },
+            });
+          }
 
           seq += 1;
           store.putMessage({
@@ -764,6 +820,26 @@ export function createStartRule(deps: StartRuleDeps) {
               ? { ...built, lead: { key: "chat.needsDetails", params: { flow: flowName } } }
               : built;
           let seq = store.listMessages(chat.id).at(-1)?.seq ?? 0;
+          const upstream = context.afterRunId ? store.getRun(context.afterRunId) : undefined;
+          if (source === "after" && upstream && !context.chatId && !upstream.start?.chatId) {
+            store.putMessage({
+              id: newId("msg"),
+              chatId: chat.id,
+              seq: ++seq,
+              at,
+              role: "flowdriven",
+              kind: "line",
+              outside: false,
+              language: chat.language,
+              line: {
+                key: "chat.afterNext",
+                params: {
+                  first: upstream.flowName ?? upstreamName(store, upstream.flowId),
+                  flow: flowName,
+                },
+              },
+            });
+          }
           if ((source === "schedule" || source === "try_next") && context.slotAt) {
             const slot = slotInfo(context.slotAt, zone);
             store.putMessage({
@@ -894,6 +970,7 @@ export function createStartRule(deps: StartRuleDeps) {
         const chatId = context.chatId ?? startChat?.id;
         const begun = engine.beginStart(flowId, {
           project: projectDir,
+          ...(trigger ? { trigger } : {}),
           inputs: runInputs,
           outsideInputs: startOutsideInputs,
           flowName,

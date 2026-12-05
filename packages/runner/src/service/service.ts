@@ -42,6 +42,7 @@ import {
   createDispatcher,
   createHandlers,
   createRuleHandlers,
+  createScheduleHandlers,
   createSearchHandler,
   createSettingsHandlers,
 } from "./handlers.ts";
@@ -244,14 +245,28 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
         ? () => ({ ready: true })
         : () => ({ ready: false, reason: "No harness is connected yet." }),
   });
+  const starts = createStartRule({
+    store,
+    engine,
+    projectDir,
+    now,
+    dayOf,
+    newId,
+    languages: options.languages ?? ["en"],
+    zone: options.zone,
+    onQuestion: notifier.onQuestion,
+    markChanged: options.markChanged,
+  });
   triggers = wireTriggers({
     store,
     engine,
+    starts,
     now,
     projectDir,
     home: homedir(),
     dataDir: options.dataDir,
     dayOf,
+    zone: () => options.zone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
     every: options.triggers?.every,
     watch: options.triggers?.watch,
     onFlood: notifier.onFlood,
@@ -344,7 +359,8 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
   const runs = createRunHandlers(store, engine, (name) =>
     name === "Scripted harness" ? "scripted" : name.toLowerCase().replaceAll(/[^a-z0-9]+/g, "-"),
   );
-  const flowReads = createFlowReadHandlers(store, engine, now);
+  const zone = () => options.zone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const flowReads = createFlowReadHandlers(store, engine, now, zone);
   const chatClaudeAdapter =
     !hs && options.harness?.id !== "claude-code"
       ? createClaudeAdapter({
@@ -439,18 +455,6 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
         },
       }
     : defaultBrain;
-  const starts = createStartRule({
-    store,
-    engine,
-    projectDir,
-    now,
-    dayOf,
-    newId,
-    languages: options.languages ?? ["en"],
-    zone: options.zone,
-    onQuestion: notifier.onQuestion,
-    markChanged: options.markChanged,
-  });
   chainDriver = createChainDriver({
     store,
     starts,
@@ -567,6 +571,12 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
         "flows.list": flowReads.list,
         "flows.get": flowReads.get,
         "flows.import": flowReads.import,
+        "flows.setSchedule": (input) => {
+          const result = createScheduleHandlers(store, now, zone, starts).set(input);
+          options.markChanged?.("flows");
+          return result;
+        },
+        "flows.tryNextRun": (input) => createScheduleHandlers(store, now, zone, starts).tryNext(input),
         "flows.start": (input, { caller }) => {
           const source = caller === "tool" ? "tool" : caller === "phone" ? "phone" : input.source;
           const context =

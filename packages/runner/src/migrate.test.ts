@@ -409,22 +409,24 @@ test("TC-SR2-12 and TC-STO-11 consent does not grant agent permission or create 
   expect(db.prepare("SELECT * FROM standing_rules").all()).toHaveLength(0);
   expect(dataRows(db, "confirmations")).toHaveLength(2);
   const { createTriggerService } = await import("./triggers/service.ts");
-  const begin = vi.fn(() => {
-    throw new Error("Unexpected start");
-  });
+  const request = vi.fn(() => ({
+    outcome: "refused" as const,
+    startId: "start-refused",
+    reason: "permission_off" as const,
+  }));
   const triggers = createTriggerService({
     store,
     now: () => new Date("2026-11-21T04:00:00Z"),
     dayOf: () => "2026-11-21",
     projectDir: dir,
-    begin,
+    request,
     every: () => () => {},
     watch: () => undefined,
     summaryOf: () => "schedule",
   });
   triggers.start();
   await triggers.tick();
-  expect(begin).not.toHaveBeenCalled();
+  expect(request).toHaveBeenCalledTimes(1);
   expect(store.getTrigger("example.fill-timesheet", 0)?.lastFire).toMatchObject({
     outcome: "refused",
     detail: "permission_off",

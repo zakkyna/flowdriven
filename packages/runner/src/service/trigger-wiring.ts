@@ -1,5 +1,6 @@
 import { watch as fsWatch } from "node:fs";
 import type { Engine } from "../engine.ts";
+import type { createStartRule } from "../starts/start-rule.ts";
 import type { Store } from "../storage.ts";
 import { localDay } from "../triggers/schedule.ts";
 import {
@@ -15,6 +16,7 @@ import { triggerSummary } from "./map-flow.ts";
 export function wireTriggers(o: {
   store: Store;
   engine: Engine;
+  starts: ReturnType<typeof createStartRule>;
   now: () => Date;
   projectDir: string;
   home?: string;
@@ -22,6 +24,7 @@ export function wireTriggers(o: {
   every?: Every;
   watch?: TriggerDeps["watch"];
   dayOf?: (date: Date) => string;
+  zone?: () => string;
   onFlood?: (event: FloodEvent) => void;
   onPaused?: (event: PausedEvent) => void;
 }): TriggerService {
@@ -53,7 +56,10 @@ export function wireTriggers(o: {
     home: o.home,
     dataDir: o.dataDir,
     dayOf: o.dayOf ?? localDay,
-    begin: (id, options) => o.engine.beginStart(id, options),
+    zone: o.zone,
+    request: o.starts.request,
+    withTrigger: o.starts.withTrigger,
+    chainStopped: o.starts.chainStopped,
     every,
     watch,
     summaryOf: triggerSummary,
