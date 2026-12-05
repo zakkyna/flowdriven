@@ -28,6 +28,7 @@ export const LINE_KEYS = [
   "chat.itsTime",
   "chat.dueAt",
   "chat.needsDetails",
+  "chat.confirmedRunNow",
   "chat.alreadyWaiting",
   "chat.started",
   "chat.tellMeWhatToChange",

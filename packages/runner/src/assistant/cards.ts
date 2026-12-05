@@ -362,3 +362,12 @@ export function tellMeWhatToChangeMessage(language: string): PostedMessage {
     line: { key: "chat.tellMeWhatToChange" },
   };
 }
+
+export function runOfferCard<Schedule, Suggested>(input: {
+  flowId: string;
+  name: string;
+  schedule: Schedule;
+  suggested?: Suggested;
+}) {
+  return { type: "run_offer" as const, state: "open" as const, ...input };
+}

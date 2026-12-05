@@ -7,7 +7,7 @@ import { fillInputs, toRunInputs } from "../inputs/fill.ts";
 import { normalizeDecl } from "../inputs/parse.ts";
 import { canUseLast } from "../inputs/remember.ts";
 import type { ParseInputDecl, TypedValue } from "../inputs/types.ts";
-import type { ChatRow, MessageRow, StartRow, Store } from "../storage.ts";
+import type { ChatRow, MessageRow, StartRow, Store, WaitingQuestion } from "../storage.ts";
 
 export type StartSource =
   | "chat"
@@ -75,6 +75,7 @@ export type StartRuleDeps = {
   newId: (prefix: string) => string;
   languages?: readonly string[];
   markChanged?: (topic: "activity" | "runs" | "chats") => void;
+  onQuestion?: (question: WaitingQuestion) => void;
 };
 
 export function decideStart(input: StartDecisionInput): StartDecision {
@@ -183,7 +184,7 @@ export function createStartRule(deps: StartRuleDeps) {
     flowName: string,
     at: string,
   ): ChatRow {
-    if (source === "chat" && context.chatId) {
+    if ((source === "chat" || context.questionId !== undefined) && context.chatId) {
       const chat = store.getChat(context.chatId);
       if (chat) return chat;
     }
@@ -233,7 +234,10 @@ export function createStartRule(deps: StartRuleDeps) {
   return {
     request(flowId: string, source: StartSource, context: StartContext = {}): StartOutcome {
       const at = now().toISOString();
-      const key = deriveStartKey(source, context);
+      const key =
+        context.questionId && flowState(store, flowId) !== "confirmed"
+          ? undefined
+          : deriveStartKey(source, context);
       const requestMeta = buildRequest(context);
 
       const result = store.transaction((): { outcome: StartOutcome; created: boolean } => {
@@ -431,7 +435,7 @@ export function createStartRule(deps: StartRuleDeps) {
         if (decision.kind === "confirm") {
           const proactive = source !== "chat";
           const thenMode: "start" | "offer" =
-            source === "chat" || (source === "after" && context.chainId !== undefined) ? "start" : "offer";
+            source === "chat" || context.questionId !== undefined ? "start" : "offer";
           const open = store.listQuestions().find((q) => q.flowId === flowId && q.state === "open");
           if (open && open.kind === "confirm" && open.flowHash === liveFlow.hash) {
             const existingChat = store.getChat(open.chatId);
@@ -481,9 +485,18 @@ export function createStartRule(deps: StartRuleDeps) {
             };
           }
 
-          closeStaleOpenQuestion(flowId, at);
-          const chat = resolveChat(source, context, flowId, flowName, at);
-          const questionId = newId("question");
+          const answeredQuestion = open?.id === context.questionId ? open : undefined;
+          if (!answeredQuestion) closeStaleOpenQuestion(flowId, at);
+          else {
+            const old = store.getMessage(answeredQuestion.messageId);
+            if (old?.card?.state === "open")
+              store.putMessage({ ...old, card: { ...old.card, state: "replaced" } });
+          }
+          const chat = answeredQuestion
+            ? store.getChat(answeredQuestion.chatId)
+            : resolveChat(source, context, flowId, flowName, at);
+          if (!chat) throw new EngineError("not_found", "Chat not found.");
+          const questionId = answeredQuestion?.id ?? newId("question");
           const cardId = newId("msg");
           let seq = store.listMessages(chat.id).at(-1)?.seq ?? 0;
 
@@ -542,7 +555,7 @@ export function createStartRule(deps: StartRuleDeps) {
             messageId: cardId,
             kind: "confirm",
             state: "open",
-            createdAt: at,
+            createdAt: answeredQuestion?.createdAt ?? at,
             updatedAt: at,
             source,
             proactive,
@@ -836,6 +849,11 @@ export function createStartRule(deps: StartRuleDeps) {
         if (result.outcome.outcome === "started") deps.markChanged?.("runs");
         if (result.outcome.outcome === "asked" || result.outcome.outcome === "needs_confirmation") {
           deps.markChanged?.("chats");
+          if (!result.outcome.reused && source !== "after") {
+            const questionId = result.outcome.questionId;
+            const question = store.listQuestions().find((q) => q.id === questionId);
+            if (question?.proactive) deps.onQuestion?.(question);
+          }
         }
       }
 

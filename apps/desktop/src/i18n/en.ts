@@ -341,6 +341,7 @@ const en = {
       },
     },
     chat: {
+      confirmedRunNow: "Confirmed. Run it now?",
       tellMe: "Tell me what it should do, in your own words.",
       whatToChange: "What should change in {flow}?",
       exampleMake: "Every Friday, collect the invoices from my email into a spreadsheet",

@@ -18,7 +18,7 @@ import { fillTimesheetInputs } from "../test-helpers/fill-timesheet.ts";
 import { gate } from "../test-helpers/flows.ts";
 import { createServiceHarness } from "../test-helpers/service-harness.ts";
 import { cleanup, tempPath } from "../test-helpers/tmp.ts";
-import { decideStart, type StartOutcome, type StartSource } from "./start-rule.ts";
+import { createStartRule, decideStart, type StartOutcome, type StartSource } from "./start-rule.ts";
 
 afterEach(() => cleanup());
 
@@ -484,7 +484,7 @@ test("TC-SR3-10 A chain stops at a flow that changed while an earlier flow ran",
           name: "Fill timesheet",
           hash: newHash,
           // biome-ignore lint/suspicious/noThenProperty: The contract names this field then.
-          then: "start",
+          then: "offer",
         }),
       }),
     );
@@ -629,7 +629,7 @@ test("TC-SR3-10 A chain stops at a flow that changed while an earlier flow ran",
           flowId: ts.manifest.id,
           hash: newTsHash,
           // biome-ignore lint/suspicious/noThenProperty: The contract names this field then.
-          then: "start",
+          then: "offer",
         }),
       }),
     );
@@ -2332,6 +2332,290 @@ test("TC-j31-11 again uses the current main agent instead of the earlier run's a
       agent: "codex",
       model: "gpt-6.1-terra",
     });
+  } finally {
+    await h.close();
+  }
+});
+
+test.each(["TC-j27-25", "TC-j28-33"])(
+  "%s keeps the answered question when the flow changes",
+  async (caseId) => {
+    const h = await createServiceHarness(dirname(tempPath()), { zone: "UTC" });
+    try {
+      h.store.putSetting("agentPermission", "on");
+      const { manifest } = seedSampleFlow(h.store, "example.fill-timesheet");
+      const source = caseId === "TC-j28-33" ? "proactive" : "schedule";
+      const asked = h.service.starts.request(manifest.id, source, {});
+      if (asked.outcome !== "asked") throw new Error(`Expected asked, got ${asked.outcome}`);
+      const row = h.store.getFlow(manifest.id);
+      const head = h.store.getFlowHead(manifest.id);
+      if (!row || !head) throw new Error("Missing flow");
+      const hash = `sha256:${"d".repeat(64)}`;
+      h.store.putFlow({ ...row, hash });
+      h.store.putFlowHead({ ...head, headHash: hash });
+      const result = h.service.starts.request(manifest.id, source, {
+        chatId: asked.chatId,
+        questionId: asked.questionId,
+        inputs: {
+          duration: { type: "duration", value: 120 },
+          did: { type: "longtext", value: "built the login page" },
+        },
+      });
+      expect(result).toMatchObject({ outcome: "needs_confirmation", questionId: asked.questionId });
+      const question = h.store.listQuestions().find((q) => q.id === asked.questionId);
+      expect(question).toMatchObject({
+        kind: "confirm",
+        state: "open",
+        flowHash: hash,
+        given: {
+          duration: { type: "duration", value: 120 },
+          did: { type: "longtext", value: "built the login page" },
+        },
+      });
+      expect(h.store.getMessage(question?.messageId ?? "")?.card).toMatchObject({
+        type: "confirm",
+        // biome-ignore lint/suspicious/noThenProperty: The contract names this field then.
+        then: "start",
+      });
+      expect(h.store.listRuns()).toHaveLength(0);
+      if (!question) throw new Error("Missing question");
+      await h.call("chats.act", {
+        chatId: question.chatId,
+        messageId: question.messageId,
+        action: "confirm_flow",
+        values: { hash, onItsOwn: [] },
+      });
+      expect(h.store.listRuns()).toHaveLength(1);
+      expect(h.store.listRuns()[0]?.inputs).toMatchObject({ duration: 120, did: "built the login page" });
+      expect(h.store.listRuns()[0]?.start?.source).toBe(source);
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each(["TC-j28-19", "TC-START-04", "TC-STR-04"])(
+  "%s confirms an outside start and offers a run",
+  async () => {
+    const h = await createServiceHarness(dirname(tempPath()));
+    try {
+      h.store.putSetting("agentPermission", "on");
+      const flow = flowWithRules(h.store, [], {
+        id: "example.confirm-offer",
+        name: "Confirm offer",
+        inputs: fillTimesheetInputs,
+      });
+      const result = h.service.starts.request(flow.manifest.id, "schedule", {});
+      if (result.outcome !== "needs_confirmation") throw new Error("Expected confirmation");
+      const question = h.store.listQuestions().find((q) => q.id === result.questionId);
+      if (!question) throw new Error("Missing question");
+      await h.call("chats.act", {
+        chatId: result.chatId,
+        messageId: question.messageId,
+        action: "confirm_flow",
+        values: { hash: flow.hash, onItsOwn: [] },
+      });
+      expect(h.store.listRuns()).toHaveLength(0);
+      expect(h.store.listMessages(result.chatId)).toContainEqual(
+        expect.objectContaining({
+          line: { key: "chat.confirmedRunNow" },
+          card: expect.objectContaining({ type: "run_offer", flowId: flow.manifest.id }),
+        }),
+      );
+      const offer = h.store.listMessages(result.chatId).find((m) => m.card?.type === "run_offer");
+      if (!offer) throw new Error("Missing run offer");
+      await h.call("chats.act", { chatId: result.chatId, messageId: offer.id, action: "run_now" });
+      expect(h.store.listStarts().at(-1)).toMatchObject({
+        source: "chat",
+        outcome: "asked",
+        chatId: result.chatId,
+      });
+      expect(h.store.listRuns()).toHaveLength(0);
+      const pending = h.store.listQuestions().find((item) => item.state === "open");
+      if (!pending) throw new Error("Missing inputs question");
+      await h.call("chats.act", { chatId: result.chatId, messageId: pending.messageId, action: "use_form" });
+      const form = h.store
+        .listMessages(result.chatId)
+        .find((item) => item.card?.type === "form" && item.card.state === "open");
+      if (!form) throw new Error("Missing form");
+      await h.call("chats.act", {
+        chatId: result.chatId,
+        messageId: form.id,
+        action: "submit_form",
+        values: { fields: { duration: "2 hours", did: "work" } },
+      });
+      expect(h.store.listRuns()).toHaveLength(1);
+      expect(h.store.listRuns()[0]?.inputs).toMatchObject({ duration: 120, did: "work" });
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each(["TC-j23-16", "TC-j28-18", "TC-SR3-03", "TC-START-01", "TC-STR-01"])(
+  "%s blocks unconfirmed starts and records them",
+  async () => {
+    const h = await createServiceHarness(dirname(tempPath()));
+    try {
+      h.store.putSetting("agentPermission", "on");
+      const flow = flowWithRules(h.store, [], { id: "example.confirm-required", name: "Confirm required" });
+      const changed = seedSampleFlow(h.store, "example.build-apk");
+      const row = h.store.getFlow(changed.manifest.id);
+      const head = h.store.getFlowHead(changed.manifest.id);
+      if (!row || !head) throw new Error("Missing flow");
+      const changedHash = `sha256:${"e".repeat(64)}`;
+      h.store.putFlow({ ...row, hash: changedHash });
+      h.store.putFlowHead({ ...head, headHash: changedHash });
+      for (const [flowId, hash] of [
+        [flow.manifest.id, flow.hash],
+        [changed.manifest.id, changedHash],
+      ] as const) {
+        for (const source of [
+          "flows",
+          "again",
+          "schedule",
+          "after",
+          "try_next",
+          "proactive",
+          "phone",
+          "tool",
+        ] as const) {
+          const result = h.service.starts.request(flowId, source, {});
+          expect(result.outcome).toBe("needs_confirmation");
+          if (result.outcome !== "needs_confirmation") throw new Error("Expected confirmation");
+          const q = h.store.listQuestions().find((item) => item.id === result.questionId);
+          expect(q).toMatchObject({ kind: "confirm", state: "open", proactive: true, flowHash: hash });
+          expect(h.store.getMessage(q?.messageId ?? "")?.card).toMatchObject({
+            type: "confirm",
+            // biome-ignore lint/suspicious/noThenProperty: The contract names this field then.
+            then: "offer",
+          });
+        }
+      }
+      expect(h.store.listRuns()).toHaveLength(0);
+      expect(h.store.listStarts()).toHaveLength(16);
+      expect(h.store.listAudit().filter((a) => a.kind === "start_requested")).toHaveLength(16);
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test("TC-j28-18 calls the question seam only for a new proactive confirmation", async () => {
+  const h = await createServiceHarness(dirname(tempPath()));
+  try {
+    h.store.putSetting("agentPermission", "on");
+    const flow = flowWithRules(h.store, [], { id: "example.question-seam", name: "Question seam" });
+    const onQuestion = vi.fn();
+    const starts = createStartRule({
+      store: h.store,
+      engine: h.service.engine,
+      projectDir: h.dataDir,
+      now: h.clock.now,
+      dayOf: () => "2026-11-19",
+      newId: h.newId,
+      onQuestion,
+    });
+    const first = starts.request(flow.manifest.id, "schedule", {});
+    starts.request(flow.manifest.id, "phone", {});
+    expect(first.outcome).toBe("needs_confirmation");
+    expect(onQuestion).toHaveBeenCalledTimes(1);
+    expect(onQuestion).toHaveBeenCalledWith(
+      expect.objectContaining({ flowId: flow.manifest.id, kind: "confirm", proactive: true }),
+    );
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-j27-25 removes old answers and asks once for a new required input in the same chat", async () => {
+  const h = await createServiceHarness(dirname(tempPath()), { zone: "UTC" });
+  try {
+    h.store.putSetting("agentPermission", "on");
+    const { manifest } = seedSampleFlow(h.store, "example.fill-timesheet");
+    const asked = h.service.starts.request(manifest.id, "schedule", {});
+    if (asked.outcome !== "asked") throw new Error("Expected question");
+    const row = h.store.getFlow(manifest.id);
+    const head = h.store.getFlowHead(manifest.id);
+    if (!row || !head) throw new Error("Missing flow");
+    const hash = `sha256:${"f".repeat(64)}`;
+    h.store.putFlow({
+      ...row,
+      hash,
+      manifest: {
+        ...manifest,
+        inputs: [
+          ...fillTimesheetInputs.filter((item) => item.id !== "did"),
+          { id: "ticket", type: "text", label: "Ticket", required: true, remember: false },
+        ],
+      },
+    });
+    h.store.putFlowHead({ ...head, headHash: hash });
+    const confirmation = h.service.starts.request(manifest.id, "schedule", {
+      chatId: asked.chatId,
+      questionId: asked.questionId,
+      inputs: { duration: { type: "duration", value: 120 }, did: { type: "longtext", value: "work" } },
+    });
+    if (confirmation.outcome !== "needs_confirmation") throw new Error("Expected confirmation");
+    const q = h.store.listQuestions().find((item) => item.id === confirmation.questionId);
+    if (!q) throw new Error("Missing confirmation");
+    expect(q.given).not.toHaveProperty("did");
+    await h.call("chats.act", {
+      chatId: q.chatId,
+      messageId: q.messageId,
+      action: "confirm_flow",
+      values: { hash, onItsOwn: [] },
+    });
+    const open = h.store.listQuestions().filter((item) => item.state === "open");
+    expect(open).toHaveLength(1);
+    expect(open[0]).toMatchObject({
+      kind: "inputs",
+      chatId: asked.chatId,
+      missing: ["ticket"],
+      given: { duration: { type: "duration", value: 120 } },
+    });
+    expect(h.store.listRuns()).toHaveLength(0);
+    const pending = open[0];
+    if (!pending) throw new Error("Missing new question");
+    await h.call("chats.act", { chatId: asked.chatId, messageId: pending.messageId, action: "use_form" });
+    const form = h.store
+      .listMessages(asked.chatId)
+      .find((message) => message.card?.type === "form" && message.card.state === "open");
+    if (!form) throw new Error("Missing form");
+    await h.call("chats.act", {
+      chatId: asked.chatId,
+      messageId: form.id,
+      action: "submit_form",
+      values: { fields: { ticket: "ABC-123" } },
+    });
+    expect(h.store.listRuns()).toHaveLength(1);
+    expect(h.store.listRuns()[0]?.inputs).toMatchObject({ duration: 120, ticket: "ABC-123" });
+    expect(h.store.listRuns()[0]?.inputs).not.toHaveProperty("did");
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-j23-16 TC-j28-18 TC-STR-01 changed flow is held until the new hash is confirmed", async () => {
+  const h = await createServiceHarness(dirname(tempPath()));
+  try {
+    h.store.putSetting("agentPermission", "on");
+    const flow = seedSampleFlow(h.store, "example.build-apk");
+    const row = h.store.getFlow(flow.manifest.id);
+    const head = h.store.getFlowHead(flow.manifest.id);
+    if (!row || !head) throw new Error("Missing flow");
+    const hash = `sha256:${"c".repeat(64)}`;
+    h.store.putFlow({ ...row, hash });
+    h.store.putFlowHead({ ...head, headHash: hash });
+    const result = h.service.starts.request(flow.manifest.id, "schedule", {
+      slotAt: "2026-11-19T10:00:00.000Z",
+    });
+    expect(result).toMatchObject({ outcome: "needs_confirmation", reused: false });
+    expect(h.store.listRuns()).toHaveLength(0);
+    await h.call("flows.confirm", { flowId: flow.manifest.id, hash, onItsOwn: [] });
+    expect(
+      h.service.starts.request(flow.manifest.id, "schedule", { slotAt: "2026-11-20T10:00:00.000Z" }).outcome,
+    ).toBe("started");
   } finally {
     await h.close();
   }

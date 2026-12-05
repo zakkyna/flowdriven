@@ -869,6 +869,7 @@ A case moves only when its code, its file or the screen it checks belongs to ano
 
 | Case | First stated step | Now | Reason |
 |---|---|---|---|
+| j28-18, START-01, STR-01 (notice clauses) | B-12.T3 | B-12.T10 | T3 checks the question and notifier seam; T10 checks delivery and reuse, with runner notices wired in T4. |
 | j20-05 (agent pill clause) | B-17.T2 | B-17.T6 | The agent picker is built in T6; T2 supplies a trailing slot. |
 | j27-28 (form clause) | B-17.T2 | B-17.T5 | The form is built in T5; T2 checks the send clause. |
 | SR5-03 (real skill acquisition clause) | B-08.T10 | B-15.T2 | T10 checks outside skill context and the stored turn through a seam; skill acquisition is built in B-15.T2. |
@@ -1052,6 +1053,7 @@ The register of decision 15 and `test-plan.md` section 1: an existing test whose
 
 | Existing file | What it pins today | The approved change | Task |
 |---|---|---|---|
+| `packages/runner/src/starts/start-rule.test.ts` (TC-SR3-10) | Chain confirmation starts the flow | Assert outside starts offer a run after confirmation (TC-START-01, FS-j28.A11) | B-12.T3 |
 | `packages/runner/src/starts/start-rule.test.ts` (B-10.T8(d)) | Again overwrites last answers with the new run | Assert outside provenance stays and all remembered and last rows remain unchanged (TC-INP-25) | B-12.T2 |
 | `packages/runner/src/service/handlers.test.ts` (live mode blocks a run) | Claude Code missing gives the legacy scan message | Assert the setup reason and `agent_not_set_up` cause (TC-j21-25) | B-12.T1 |
 | `packages/runner/src/service/chats-handlers.test.ts` (TC-INP-27) | Starting values reflect the run | Also assert a choice key is displayed as its label (FS-j27.A3) | B-17.T12 |

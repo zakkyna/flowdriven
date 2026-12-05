@@ -341,6 +341,7 @@ export default {
       },
     },
     chat: {
+      confirmedRunNow: "Sudah dikonfirmasi. Jalankan sekarang?",
       tellMe: "Ceritakan apa yang harus dilakukan, dengan kata-kata Anda sendiri.",
       whatToChange: "Apa yang ingin Anda ubah dari {flow}?",
       exampleMake: "Setiap Jumat, kumpulkan faktur dari email saya ke spreadsheet",

@@ -17,6 +17,7 @@ import {
   agentNeededCardMessage,
   nothingRunningMessage,
   planCardMessage,
+  runOfferCard,
   runsCardMessage,
   type StatusSnapshot,
   startedLineMessage,
@@ -54,7 +55,7 @@ import { reportLines } from "../report.ts";
 import type { StoredPlanCard, StoredPlanItem } from "../starts/chain.ts";
 import type { ChatRow, MessageRow, Store, StoredAgentRow } from "../storage.ts";
 import { toDecision } from "./map-decision.ts";
-import { toFlowDetail } from "./map-flow.ts";
+import { toFlowDetail, toFlowSummary } from "./map-flow.ts";
 import { currentStep, runLinkage, toRunSummary } from "./map-run.ts";
 import { appLanguage, readSettings } from "./settings.ts";
 
@@ -2326,6 +2327,7 @@ export function createChatHandlers({
         });
         const raw = cardMsg.card as typeof cardMsg.card & {
           flowId?: string;
+          name?: string;
           hash?: string;
           then?: string;
           purpose?: string;
@@ -2350,7 +2352,7 @@ export function createChatHandlers({
             ? store.listQuestions().find((q) => q.messageId === cardMsg.id && q.state === "open")
             : undefined;
         if (action.action === "confirm_flow") {
-          if (!question || raw.then !== "start") {
+          if (!question || (raw.then !== "start" && raw.then !== "offer")) {
             throw new RunnerError("conflict", "Question already answered.", {
               reason: "question_answered",
             });
@@ -2386,6 +2388,32 @@ export function createChatHandlers({
           }
           if (action.action === "confirm_flow") {
             confirmFlow({ flowId: targetFlowId, ...action.values });
+            if (raw.then === "offer") {
+              const flow = store.getFlow(targetFlowId);
+              if (!flow) throw new RunnerError("not_found", "Flow not found.");
+              const at = now().toISOString();
+              store.putMessage({
+                ...cardMsg,
+                card: { ...raw, state: "answered", answer: { action: "confirm_flow", at } },
+              });
+              store.putMessage({
+                id: newId("msg"),
+                chatId: chat.id,
+                seq: (store.listMessages(chat.id).at(-1)?.seq ?? 0) + 1,
+                at,
+                role: "flowdriven",
+                kind: "card",
+                outside: false,
+                language: chat.language,
+                line: { key: "chat.confirmedRunNow" },
+                card: runOfferCard({
+                  flowId: targetFlowId,
+                  name: raw.name ?? targetFlowId,
+                  schedule: toFlowSummary(flow, store).schedule,
+                }),
+              });
+              return undefined;
+            }
           }
           const linkedQuestion =
             question ??

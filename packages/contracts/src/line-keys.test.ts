@@ -118,3 +118,7 @@ test("B-10.T4 nothingRunning line key", () => {
   expect(LINE_KEYS).toContain("chat.nothingRunning");
   expect(Line.parse({ key: "chat.nothingRunning" })).toEqual({ key: "chat.nothingRunning" });
 });
+
+test("TC-j28-19 confirmed run offer uses a fixed line key", () => {
+  expect(Line.parse({ key: "chat.confirmedRunNow" })).toEqual({ key: "chat.confirmedRunNow" });
+});
