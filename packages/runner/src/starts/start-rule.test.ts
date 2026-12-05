@@ -1299,3 +1299,169 @@ test("B-10.T8(e) starts.request takes union of given outsideInputs and question 
     await h.close();
   }
 });
+
+test("B-10.T9(a) starts.request runs exact typed values without text round-trip and fills only unlisted inputs", async () => {
+  const h = await createServiceHarness(dirname(tempPath()), { zone: "UTC" });
+  try {
+    h.store.putSetting("agentPermission", "on");
+    h.store.putSetting("mainAgent", { agent: "claude-code", model: "claude-sonnet-5-5" });
+    h.store.putHarnessState({
+      id: "claude-code",
+      state: "ready",
+      stateAt: h.clock.now().toISOString(),
+      billing: "plan",
+    });
+    const { manifest, hash } = flowWithRules(h.store, [], {
+      id: "example.typed-start",
+      name: "Typed start",
+      inputs: [
+        { id: "date", type: "date", label: "Date", required: true, default: "today", remember: false },
+        { id: "customer", type: "text", label: "Customer", required: false, remember: true },
+        { id: "project", type: "text", label: "Project", required: false, remember: true },
+        { id: "ratio", type: "number", label: "Ratio", required: true, remember: false, min: 0, max: 1 },
+        { id: "tags", type: "list<text>", label: "Tags", required: true, remember: false },
+        { id: "duration", type: "duration", label: "Duration", required: true, remember: false },
+        { id: "did", type: "longtext", label: "What you did", required: true, remember: false },
+      ],
+      steps: [{ id: "work", do: "worker", instructions: "Work.", checks: [] }],
+    });
+    h.store.confirmFlow({
+      confirmation: {
+        flowId: manifest.id,
+        hash,
+        at: h.clock.now().toISOString(),
+        by: "confirm_dialog",
+        onItsOwn: [],
+        pins: { skills: {}, folders: {} },
+      },
+      rules: [],
+    });
+    const savedAt = h.clock.now().toISOString();
+    h.store.putRemembered({
+      flowId: manifest.id,
+      inputId: "customer",
+      kind: "remember",
+      value: { type: "text", value: "Remembered Corp" },
+      outside: false,
+      savedAt,
+      runId: "old",
+    });
+    h.store.putRemembered({
+      flowId: manifest.id,
+      inputId: "project",
+      kind: "remember",
+      value: { type: "text", value: "Remembered Project" },
+      outside: false,
+      savedAt,
+      runId: "old",
+    });
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+
+    const badRange = h.service.starts.request(manifest.id, "chat", {
+      chatId,
+      inputs: {
+        ratio: { type: "number", value: 5 },
+        tags: { type: "list<text>", value: ["Acme, Inc."] },
+        duration: { type: "duration", value: 195 },
+        did: { type: "longtext", value: "work" },
+      },
+    });
+    expect(badRange.outcome).toBe("asked");
+    expect(h.store.listRuns()).toEqual([]);
+
+    const badType = h.service.starts.request(manifest.id, "chat", {
+      chatId,
+      inputs: {
+        ratio: { type: "number", value: 1e-7 },
+        tags: { type: "list<text>", value: ["Acme, Inc."] },
+        duration: { type: "text", value: "120" },
+        did: { type: "longtext", value: "work" },
+      },
+    });
+    expect(badType.outcome).toBe("asked");
+    expect(h.store.listRuns()).toEqual([]);
+
+    const ctx: Parameters<typeof h.service.starts.request>[2] & { listedInputs?: string[] } = {
+      chatId,
+      inputs: {
+        ratio: { type: "number", value: 1e-7 },
+        tags: { type: "list<text>", value: ["Acme, Inc.", "Beta"] },
+        duration: { type: "duration", value: 195 },
+        did: { type: "longtext", value: "work" },
+      },
+      listedInputs: ["customer", "ratio", "tags", "duration", "did"],
+    };
+    const started = h.service.starts.request(manifest.id, "chat", ctx);
+    expect(started.outcome).toBe("started");
+    if (started.outcome !== "started") throw new Error(`Expected started, got ${started.outcome}`);
+    const run = h.store.getRun(started.runId);
+    expect(run?.inputs).toEqual({
+      date: h.clock.now().toISOString().slice(0, 10),
+      project: "Remembered Project",
+      ratio: 1e-7,
+      tags: ["Acme, Inc.", "Beta"],
+      duration: 195,
+      did: "work",
+    });
+    expect(Object.hasOwn(run?.inputs ?? {}, "customer")).toBe(false);
+  } finally {
+    await h.close();
+  }
+});
+
+test("B-10.T9(e) again with a run of another flow is refused as not found", async () => {
+  const h = await createServiceHarness(dirname(tempPath()), { zone: "UTC" });
+  try {
+    h.store.putSetting("agentPermission", "on");
+    h.store.putSetting("mainAgent", { agent: "claude-code", model: "claude-sonnet-5-5" });
+    h.store.putHarnessState({
+      id: "claude-code",
+      state: "ready",
+      stateAt: h.clock.now().toISOString(),
+      billing: "plan",
+    });
+    const flowA = flowWithRules(h.store, [], {
+      id: "example.flow-a",
+      name: "Flow A",
+      steps: [{ id: "work", do: "worker", instructions: "Work.", checks: [] }],
+    });
+    const flowB = flowWithRules(h.store, [], {
+      id: "example.flow-b",
+      name: "Flow B",
+      steps: [{ id: "work", do: "worker", instructions: "Work.", checks: [] }],
+    });
+    for (const [flowId, hash] of [
+      [flowA.manifest.id, flowA.hash],
+      [flowB.manifest.id, flowB.hash],
+    ] as const) {
+      h.store.confirmFlow({
+        confirmation: {
+          flowId,
+          hash,
+          at: h.clock.now().toISOString(),
+          by: "confirm_dialog",
+          onItsOwn: [],
+          pins: { skills: {}, folders: {} },
+        },
+        rules: [],
+      });
+    }
+    const runA = (await h.call("flows.start", {
+      flowId: flowA.manifest.id,
+      source: "flows",
+    })) as StartOutcome;
+    if (runA.outcome !== "started") throw new Error("Expected runA started");
+
+    await expect(
+      h.call("flows.start", {
+        flowId: flowB.manifest.id,
+        source: "again",
+        fromRunId: runA.runId,
+      }),
+    ).rejects.toMatchObject({ code: "not_found" });
+    expect(h.store.listRuns({ flowId: flowB.manifest.id })).toEqual([]);
+    expect(h.store.listStarts().filter((row) => row.flowId === flowB.manifest.id)).toEqual([]);
+  } finally {
+    await h.close();
+  }
+});

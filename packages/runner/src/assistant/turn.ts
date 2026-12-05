@@ -160,6 +160,7 @@ export type TurnStartRequest = (
     afterRunId?: string;
     questionId?: string;
     inputs?: Record<string, TypedValue>;
+    listedInputs?: string[];
     outsideInputs?: string[];
     agent?: { agent: string; model: string; choice: "chat" | "main" | "busy_fallback" };
   },

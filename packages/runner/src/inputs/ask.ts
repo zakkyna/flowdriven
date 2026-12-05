@@ -10,7 +10,35 @@ type Options = {
   given?: Record<string, unknown>;
 };
 
-function display(decl: InputDeclV12, value: TypedValue): string {
+export function display(decl: InputDeclV12, value: TypedValue): string {
+  if (decl.type === "duration" && typeof value.value === "number") {
+    const hours = Math.floor(value.value / 60);
+    const minutes = value.value % 60;
+    return [hours ? `${hours}h` : "", minutes ? `${minutes}m` : ""].filter(Boolean).join(" ");
+  }
+  if (decl.type === "number" && typeof value.value === "number") {
+    const text = String(value.value);
+    if (/e/i.test(text)) {
+      const [mantissa = "0", exponent = "0"] = text.split(/e/i);
+      const digits = mantissa.replace("-", "").replace(".", "");
+      const decimal =
+        (mantissa.replace("-", "").indexOf(".") < 0
+          ? mantissa.replace("-", "").length
+          : mantissa.replace("-", "").indexOf(".")) + Number(exponent);
+      const unsigned =
+        decimal <= 0
+          ? `0.${"0".repeat(-decimal)}${digits}`
+          : decimal >= digits.length
+            ? `${digits}${"0".repeat(decimal - digits.length)}`
+            : `${digits.slice(0, decimal)}.${digits.slice(decimal)}`;
+      return `${value.value < 0 ? "-" : ""}${unsigned}`;
+    }
+    return text;
+  }
+  if (Array.isArray(value.value))
+    return value.value
+      .map((item) => (/[,"]/.test(item) ? `"${item.replaceAll('"', '""')}"` : item))
+      .join(", ");
   if (decl.type === "choice")
     return decl.choices?.find((choice) => choice.key === value.value)?.label ?? String(value.value);
   return Array.isArray(value.value) ? value.value.join(", ") : String(value.value);

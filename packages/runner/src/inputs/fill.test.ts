@@ -275,7 +275,7 @@ describe("TC-INP-14 Remembered answers are never used for dates or times", () =>
 });
 
 describe("TC-INP-15 Only missing or invalid required inputs are asked", () => {
-  test("lists missing required inputs in declaration order and drops invalid optional inputs", () => {
+  test("B-10.T9(b): lists missing and invalid inputs in declaration order", () => {
     const remembered: RememberedInputRow[] = [
       {
         inputId: "customer",
@@ -309,8 +309,11 @@ describe("TC-INP-15 Only missing or invalid required inputs are asked", () => {
       ctx: defaultCtx,
     });
     expect(second.missing).toEqual([]);
-    expect(second.invalid).toEqual([{ inputId: "duration", problem: "zero" }]);
-    expect(second.dropped).toEqual([{ inputId: "start", problem: "unreadable" }]);
+    expect(second.invalid).toEqual([
+      { inputId: "start", problem: "unreadable" },
+      { inputId: "duration", problem: "zero" },
+    ]);
+    expect(second.dropped).toEqual([]);
     expect(second.values.did).toEqual({ type: "longtext", value: "built the login page" });
     expect(second.values.duration).toBeUndefined();
     expect(second.values.start).toBeUndefined();
@@ -381,7 +384,8 @@ describe("TC-INP-17 Every agent value passes through the parsers", () => {
       given: { activity: "Coding" },
       ctx: defaultCtx,
     });
-    expect(optionalActivity.dropped).toEqual([{ inputId: "activity", problem: "not_a_choice" }]);
+    expect(optionalActivity.invalid).toEqual([{ inputId: "activity", problem: "not_a_choice" }]);
+    expect(optionalActivity.dropped).toEqual([]);
     expect(optionalActivity.values.activity).toBeUndefined();
 
     const requiredActivityDecls = fillTimesheetInputs.map((decl) =>
@@ -506,7 +510,8 @@ describe("TC-SR5-06 Outside text can fill typed inputs but adds no tool, place o
       given: { duration: "8 hours", activity: "x".repeat(LONGTEXT_MAX + 1), did: "x" },
       ctx: defaultCtx,
     });
-    expect(overLimit.dropped).toEqual([{ inputId: "activity", problem: "too_long_text" }]);
+    expect(overLimit.invalid).toEqual([{ inputId: "activity", problem: "too_long_text" }]);
+    expect(overLimit.dropped).toEqual([]);
 
     const cleanFill = fillInputs(manifest.inputs, {
       given: { duration: "8 hours", activity: "Feature work", did: "logged work" },
@@ -630,5 +635,57 @@ describe("TC-SR5-06 Outside text can fill typed inputs but adds no tool, place o
         state: "pending",
       }),
     ]);
+  });
+});
+
+describe("B-10.T9(b) empty optional input stays empty and unreadable optional input is invalid", () => {
+  test("empty optional field does not fall back to remembered or default and unreadable optional is invalid", () => {
+    const decls: InputDeclV12[] = [
+      ...fillTimesheetInputs,
+      InputDeclV12.parse({
+        id: "tag",
+        type: "text",
+        label: "Tag",
+        required: false,
+        remember: false,
+        default: "general",
+      }),
+    ];
+    const remembered: RememberedInputRow[] = [
+      {
+        inputId: "customer",
+        kind: "remember",
+        value: { type: "text", value: "Example Corp" },
+        outside: false,
+      },
+      {
+        inputId: "activity",
+        kind: "remember",
+        value: { type: "choice", value: "feature_work" },
+        outside: false,
+      },
+    ];
+
+    const cleared = fillInputs(decls, {
+      given: { duration: "2 hours", did: "work", customer: "", tag: "" },
+      remembered,
+      ctx: defaultCtx,
+    });
+    expect(cleared.values.customer).toBeUndefined();
+    expect(cleared.values.tag).toBeUndefined();
+    expect(cleared.invalid).toEqual([]);
+    expect(cleared.dropped).toEqual([]);
+
+    const unreadable = fillInputs(decls, {
+      given: { duration: "2 hours", did: "work", start: "soon", activity: "Coding" },
+      remembered,
+      ctx: defaultCtx,
+    });
+    expect(unreadable.invalid).toEqual([
+      { inputId: "start", problem: "unreadable" },
+      { inputId: "activity", problem: "not_a_choice" },
+    ]);
+    expect(unreadable.dropped).toEqual([]);
+    expect(unreadable.values.activity).toBeUndefined();
   });
 });

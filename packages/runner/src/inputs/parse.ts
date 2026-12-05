@@ -512,10 +512,23 @@ function parseBoolValue(trimmed: string): ParseResult {
 
 function parseListTextValue(trimmed: string): ParseResult {
   if (trimmed.includes("\n")) return { ok: false, problem: "unreadable" };
-  const items = trimmed
-    .split(",")
-    .map((item) => item.trim())
-    .filter((item) => item.length > 0);
+  const items: string[] = [];
+  let item = "";
+  let quoted = false;
+  for (let i = 0; i < trimmed.length; i += 1) {
+    const ch = trimmed[i];
+    if (ch === '"') {
+      if (quoted && trimmed[i + 1] === '"') {
+        item += '"';
+        i += 1;
+      } else quoted = !quoted;
+    } else if (ch === "," && !quoted) {
+      if (item.trim()) items.push(item.trim());
+      item = "";
+    } else item += ch;
+  }
+  if (quoted) return { ok: false, problem: "unreadable" };
+  if (item.trim()) items.push(item.trim());
   if (items.length === 0) return { ok: false, problem: "empty" };
   if (items.some((item) => item.length > LONGTEXT_MAX)) {
     return { ok: false, problem: "too_long_text" };

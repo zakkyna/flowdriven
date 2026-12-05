@@ -24,7 +24,7 @@ function acceptStoredValue(decl: InputDeclV12, value: TypedValue, ctx: ParseCont
         : undefined;
     case "duration":
       return typeof value.value === "number" &&
-        Number.isFinite(value.value) &&
+        Number.isSafeInteger(value.value) &&
         value.value > 0 &&
         value.value <= MAX_DURATION_MINUTES
         ? { type: "duration", value: value.value }
@@ -46,6 +46,7 @@ function acceptStoredValue(decl: InputDeclV12, value: TypedValue, ctx: ParseCont
             typeof item === "string" &&
             !hasHiddenText(item) &&
             item.trim().length > 0 &&
+            item === item.trim() &&
             item.length <= LONGTEXT_MAX,
         )
         ? { type: "list<text>", value: [...value.value] }
@@ -57,7 +58,7 @@ function acceptStoredValue(decl: InputDeclV12, value: TypedValue, ctx: ParseCont
     case "folder": {
       if (typeof value.value !== "string") return undefined;
       const parsed = parseValue(decl, value.value, ctx);
-      return parsed.ok ? parsed.value : undefined;
+      return parsed.ok && parsed.value.value === value.value ? value : undefined;
     }
   }
 }
@@ -107,28 +108,39 @@ export function fillInputs(decls: readonly ParseInputDecl[], options: FillOption
     const decl = normalizeDecl(rawDecl);
 
     if (Object.hasOwn(given, decl.id) && given[decl.id] !== undefined) {
-      const parsed = parseValue(decl, given[decl.id], options.ctx);
+      const raw = given[decl.id];
+      const typed =
+        typeof raw === "object" && raw !== null && "type" in raw && "value" in raw
+          ? (raw as TypedValue)
+          : undefined;
+      const validTyped =
+        typed && typed.type === decl.type
+          ? decl.type === "date" || decl.type === "time" || decl.type === "secret_ref"
+            ? typeof typed.value === "string" &&
+              (() => {
+                const parsed = parseValue(decl, typed.value, options.ctx);
+                return parsed.ok && parsed.value.value === typed.value;
+              })()
+              ? typed
+              : undefined
+            : acceptStoredValue(decl, typed, options.ctx)
+          : undefined;
+      const parsed = typed
+        ? validTyped
+          ? { ok: true as const, value: validTyped }
+          : { ok: false as const, problem: "unreadable" as const }
+        : parseValue(decl, raw, options.ctx);
       if (parsed.ok) {
         values[decl.id] = parsed.value;
         continue;
       }
-      if (!decl.required && parsed.problem === "empty") {
-        // Treat empty optional input as absent and fall through to remembered/default.
-      } else if (decl.required) {
-        invalid.push({
-          inputId: decl.id,
-          problem: parsed.problem,
-          ...(parsed.params ? { params: parsed.params } : {}),
-        });
-        continue;
-      } else {
-        dropped.push({
-          inputId: decl.id,
-          problem: parsed.problem,
-          ...(parsed.params ? { params: parsed.params } : {}),
-        });
-        continue;
-      }
+      if (!decl.required && parsed.problem === "empty") continue;
+      invalid.push({
+        inputId: decl.id,
+        problem: parsed.problem,
+        ...("params" in parsed && parsed.params ? { params: parsed.params } : {}),
+      });
+      continue;
     }
 
     if (decl.type !== "date" && decl.type !== "time" && decl.type !== "secret_ref") {

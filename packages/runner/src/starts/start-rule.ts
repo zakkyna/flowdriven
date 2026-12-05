@@ -1,4 +1,4 @@
-import type { FlowManifest, Value } from "@flowdriven/sdk";
+import type { FlowManifest } from "@flowdriven/sdk";
 import type { Engine } from "../engine.ts";
 import { EngineError } from "../errors.ts";
 import { flowState } from "../flow-state.ts";
@@ -46,6 +46,7 @@ export type StartContext = {
   questionId?: string;
   slotAt?: string;
   inputs?: Record<string, TypedValue>;
+  listedInputs?: string[];
   outsideInputs?: string[];
   agent?: StartAgent;
 };
@@ -138,30 +139,6 @@ function toOutcomeFromRow(row: StartRow): StartOutcome {
         reason: (row.reason ?? "permission_off") as Extract<StartOutcome, { outcome: "refused" }>["reason"],
       };
   }
-}
-
-function isTypedValue(raw: unknown): raw is TypedValue {
-  return (
-    typeof raw === "object" &&
-    raw !== null &&
-    !Array.isArray(raw) &&
-    "type" in raw &&
-    "value" in raw &&
-    typeof (raw as { type: unknown }).type === "string"
-  );
-}
-
-function toGivenString(decl: ParseInputDecl | undefined, raw: TypedValue | Value): string | undefined {
-  if (raw === undefined || raw === null) return undefined;
-  const normalized = decl ? normalizeDecl(decl) : undefined;
-  if (normalized?.type === "secret_ref") return undefined;
-  if (isTypedValue(raw)) {
-    if (raw.type === "secret_ref") return undefined;
-    if (raw.type === "duration") return `${raw.value} minutes`;
-    return Array.isArray(raw.value) ? raw.value.join(", ") : String(raw.value);
-  }
-  if (normalized?.type === "duration" && typeof raw === "number") return `${raw} minutes`;
-  return Array.isArray(raw) ? raw.join(", ") : String(raw);
 }
 
 function appLanguageOf(store: Store, languages: readonly string[]): string {
@@ -257,7 +234,11 @@ export function createStartRule(deps: StartRuleDeps) {
 
         const fromRun =
           source === "again" && context.fromRunId !== undefined ? store.getRun(context.fromRunId) : undefined;
-        if (source === "again" && context.fromRunId !== undefined && !fromRun) {
+        if (
+          source === "again" &&
+          context.fromRunId !== undefined &&
+          (!fromRun || fromRun.flowId !== flowId)
+        ) {
           throw new EngineError("not_found", "Run not found.");
         }
 
@@ -302,28 +283,22 @@ export function createStartRule(deps: StartRuleDeps) {
         const permission = store.getSetting("agentPermission") === "on" ? "on" : "off";
         const state = flowState(store, flowId);
 
-        const given: Record<string, string> = {};
+        const given: Record<string, unknown> = {};
         const fromRunGivenIds = new Set<string>();
         const contextGivenIds = new Set<string>();
         if (fromRun) {
           for (const [inputId, val] of Object.entries(fromRun.inputs)) {
             const decl = decls.find((d) => d.id === inputId);
-            const str = toGivenString(decl, val);
-            if (str !== undefined) {
-              given[inputId] = str;
+            if (decl && decl.type !== "secret_ref" && val !== null) {
+              given[inputId] = { type: normalizeDecl(decl).type, value: val };
               fromRunGivenIds.add(inputId);
             }
           }
         }
-        if (context.inputs) {
-          for (const [inputId, val] of Object.entries(context.inputs)) {
-            const decl = decls.find((d) => d.id === inputId);
-            const str = toGivenString(decl, val);
-            if (str !== undefined) {
-              given[inputId] = str;
-              contextGivenIds.add(inputId);
-            }
-          }
+        for (const id of context.listedInputs ?? []) given[id] = "";
+        for (const [id, val] of Object.entries(context.inputs ?? {})) {
+          given[id] = val;
+          contextGivenIds.add(id);
         }
         const sourceQuestion =
           context.questionId !== undefined

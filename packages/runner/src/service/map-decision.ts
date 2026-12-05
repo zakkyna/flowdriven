@@ -77,7 +77,18 @@ export function toDecision(row: ApprovalRow, run: RunRow, store: Store): Approva
     const structured = Payload.safeParse(row.payload);
     payload = structured.success ? structured.data : Payload.parse({ kind: "text", text: row.payload });
   }
-  const summaryLine = row.kind === "risky_action" ? buildTimesheetSummaryLine(manifest, run) : undefined;
+  const candidate = row.kind === "risky_action" ? buildTimesheetSummaryLine(manifest, run) : undefined;
+  const args = row.call?.input;
+  const summaryLine =
+    candidate &&
+    args &&
+    typeof args === "object" &&
+    !Array.isArray(args) &&
+    args.date === candidate.params.date &&
+    args.start === candidate.params.start &&
+    args.duration === candidate.params.duration
+      ? candidate
+      : undefined;
   return Approval.parse({
     id: row.id,
     kind: row.kind,

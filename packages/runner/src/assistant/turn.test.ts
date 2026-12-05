@@ -3096,9 +3096,11 @@ test("TC-INP-27 secret references never enter the card or storage", async () => 
       },
     });
     await sendAndWait(h, chatId, "fill timesheet 2 hours built the login page", true);
-    const card = h.store.listMessages(chatId).find((m) => m.card?.type === "ask_run")?.card;
+    // B-10.T9(b): unreadable optional inputs are asked again while secrets remain absent.
+    const card = h.store.listMessages(chatId).find((m) => m.card?.type === "inputs_ask")?.card;
     expect(card).toMatchObject({
-      typedValues: expect.objectContaining({ duration: { type: "duration", value: 120 } }),
+      missing: expect.arrayContaining([expect.objectContaining({ inputId: "token", problem: "unreadable" })]),
+      known: expect.arrayContaining([{ label: "Duration", text: "2h" }]),
     });
     expect(
       JSON.stringify([
@@ -3241,9 +3243,7 @@ test("TC-j27-18 last answers from an earlier run fill the next question", async 
     await sendAndWait(h, chatId, "use my last answers");
     expect(h.store.listQuestions()[0]).toMatchObject({ state: "open", missing: ["did"] });
     expect(h.store.listMessages(chatId).at(-1)?.card).toMatchObject({
-      known: expect.arrayContaining([
-        expect.objectContaining({ label: "Duration", text: expect.stringContaining("120") }),
-      ]),
+      known: expect.arrayContaining([expect.objectContaining({ label: "Duration", text: "2h" })]),
     });
     expect(h.store.listRuns()).toEqual([]);
   } finally {
@@ -3773,11 +3773,16 @@ test("TC-j27-27 needs_login agent posts agent_needed on send and form submit end
     await f.h.call("chats.act", { chatId, messageId: askId, action: "use_form" });
     const form = f.h.store.listMessages(chatId).find((m) => m.card?.type === "form");
     if (!form) throw new Error("Missing form card");
+    const fields = Object.fromEntries(
+      ((form.card as { fields?: { inputId: string; value?: string }[] } | undefined)?.fields ?? []).map(
+        (field) => [field.inputId, field.value ?? ""],
+      ),
+    );
     await f.h.call("chats.act", {
       chatId,
       messageId: form.id,
       action: "submit_form",
-      values: { fields: { duration: "2 hours", did: "work" } },
+      values: { fields: { ...fields, duration: "2 hours", did: "work" } },
     });
     const run = f.h.store.listRuns()[0];
     if (!run) throw new Error("Missing run");
@@ -4396,7 +4401,12 @@ test("TC-j20-26 a chat decision summarizes the typed timesheet inputs, shows in 
         hold: {
           requirementId: "timesheet",
           tool: "timesheet.log_entry",
-          input: { date: "1999-01-01", start: "00:00", duration: 999, did: "wrong tool arg" },
+          input: {
+            date: "2026-11-19",
+            start: "13:00",
+            duration: 120,
+            did: "Release build for Project Example.",
+          },
           digest: "digest",
           effect: "change",
           touchId: "log-hours",
@@ -4545,14 +4555,25 @@ test("TC-INP-27 and TC-INP-28 the starting line carries typed outside values and
       },
     });
     await sendAndWait(h, chatId, "work 2 hours today", true);
-    const card = h.store.listMessages(chatId).find((m) => m.card?.type === "ask_run");
-    if (!card) throw new Error("Missing ask_run card");
-    await h.call("chats.act", { chatId, messageId: card.id, action: "run" });
+    const card = h.store.listMessages(chatId).find((m) => m.card?.type === "inputs_ask");
+    if (!card) throw new Error("Missing input question");
+    expect(card.card).toMatchObject({
+      missing: expect.arrayContaining([expect.objectContaining({ inputId: "token", problem: "unreadable" })]),
+    });
+    await h.call("chats.act", { chatId, messageId: card.id, action: "use_form" });
+    const form = h.store.listMessages(chatId).find((m) => m.card?.type === "form");
+    if (!form) throw new Error("Missing form");
+    const fields = Object.fromEntries(
+      ((form.card as { fields?: { inputId: string; value?: string }[] } | undefined)?.fields ?? []).map(
+        (f) => [f.inputId, f.value ?? ""],
+      ),
+    );
+    await h.call("chats.act", { chatId, messageId: form.id, action: "submit_form", values: { fields } });
     expect(h.store.listRuns()[0]?.inputs.duration).toBe(120);
     const view = (await h.call("chats.get", { chatId })) as ChatView;
     const starting = view.messages.find((m) => m.line?.key === "chat.starting");
     expect(starting).toMatchObject({
-      outside: true,
+      outside: false,
       line: { key: "chat.starting", params: { flow: "Fill timesheet" } },
       values: expect.arrayContaining([
         { inputId: "date", label: "Date", value: { type: "date", value: "2026-11-19" } },
@@ -4714,7 +4735,7 @@ test("TC-j20-11 the answer fills the inputs and shows a plan card, starting noth
           name: "Fill timesheet",
           flowState: "confirmed",
           values: expect.arrayContaining([
-            { label: "Duration", text: "120" },
+            { label: "Duration", text: "2h" },
             { label: "What you did", text: "release build" },
           ]),
         },
@@ -5261,7 +5282,7 @@ test("TC-j20-57 Change on a plan: the next message revises the plan", async () =
                 flowId: "example.fill-timesheet",
                 name: "Fill timesheet",
                 values: expect.arrayContaining([
-                  { label: "Duration", text: "120" },
+                  { label: "Duration", text: "2h" },
                   { label: "What you did", text: "release build" },
                 ]),
               })
@@ -5410,7 +5431,7 @@ test("TC-AST-21 run_chain and run_together build a plan and start nothing", asyn
           name: "Fill timesheet",
           flowState: "confirmed",
           values: expect.arrayContaining([
-            { label: "Duration", text: "120" },
+            { label: "Duration", text: "2h" },
             { label: "What you did", text: "built the login page" },
           ]),
         },
@@ -5429,7 +5450,7 @@ test("TC-AST-21 run_chain and run_together build a plan and start nothing", asyn
           name: "Fill timesheet",
           flowState: "confirmed",
           values: expect.arrayContaining([
-            { label: "Duration", text: "120" },
+            { label: "Duration", text: "2h" },
             { label: "What you did", text: "built the login page" },
           ]),
         },
@@ -7468,4 +7489,361 @@ test("B-10.T8(f) newly typed value replaces open question value and its mark", a
       await h.close();
     }
   }
+});
+
+test("B-10.T9(b) form empty optional stays empty in run and unreadable optional asks again", async () => {
+  // Part 1: empty optional fields in submitted form stay absent in the run (not refilled from remembered/default)
+  {
+    const { h, chatId } = await inputsCase([inputStart]);
+    try {
+      const flow = h.store.getFlow("example.fill-timesheet");
+      if (!flow) throw new Error("Missing flow");
+      const manifest = flow.manifest as { inputs: unknown[] };
+      h.store.putFlow({
+        ...flow,
+        manifest: {
+          ...manifest,
+          inputs: [
+            ...manifest.inputs,
+            {
+              id: "note",
+              type: "text",
+              label: "Note",
+              required: false,
+              remember: false,
+              default: "Default note",
+            },
+          ],
+        },
+      });
+      h.store.putRemembered({
+        flowId: "example.fill-timesheet",
+        inputId: "customer",
+        kind: "remember",
+        value: { type: "text", value: "Example Corp" },
+        outside: false,
+        savedAt: h.clock.now().toISOString(),
+        runId: "old",
+      });
+      const form = await openInputsForm(h, chatId);
+      const fields = Object.fromEntries(
+        ((form.card as { fields?: { inputId: string; value?: string }[] } | undefined)?.fields ?? []).map(
+          (f) => [f.inputId, f.value ?? ""],
+        ),
+      );
+      await h.call("chats.act", {
+        chatId,
+        messageId: form.id,
+        action: "submit_form",
+        values: {
+          fields: {
+            ...fields,
+            customer: "",
+            note: "",
+            duration: "2 hours",
+            did: "work",
+          },
+        },
+      });
+      const run = h.store.listRuns()[0];
+      expect(run).toBeDefined();
+      expect(run?.inputs.customer).toBeUndefined();
+      expect(run?.inputs.note).toBeUndefined();
+    } finally {
+      await h.close();
+    }
+  }
+
+  // Part 2: unreadable optional value in chat asks again instead of dropping and refilling from remembered
+  {
+    const { h, chatId } = await inputsCase([
+      { ...inputStart, values: { duration: "2 hours", did: "work", activity: "Coding" } },
+    ]);
+    try {
+      h.store.putRemembered({
+        flowId: "example.fill-timesheet",
+        inputId: "activity",
+        kind: "remember",
+        value: { type: "choice", value: "feature_work" },
+        outside: false,
+        savedAt: h.clock.now().toISOString(),
+        runId: "old",
+      });
+      await sendAndWait(h, chatId, "fill timesheet 2 hours work Coding");
+      expect(h.store.listRuns()).toEqual([]);
+      const ask = h.store.listMessages(chatId).find((m) => m.card?.type === "inputs_ask");
+      expect(ask?.card).toMatchObject({
+        type: "inputs_ask",
+        state: "open",
+        missing: [expect.objectContaining({ inputId: "activity", problem: "not_a_choice" })],
+      });
+    } finally {
+      await h.close();
+    }
+  }
+});
+
+test("B-10.T9(c) prefilled form submitted unchanged starts run and form, question, plan, ask_run share display", async () => {
+  const decls = [
+    { id: "date", type: "date", label: "Date", required: true, remember: false },
+    { id: "start", type: "time", label: "Start", required: false, remember: false },
+    { id: "duration", type: "duration", label: "Duration", required: true, remember: false },
+    { id: "tiny", type: "number", label: "Tiny", required: true, remember: false },
+    { id: "frac", type: "number", label: "Frac", required: true, remember: false },
+    { id: "tags", type: "list<text>", label: "Tags", required: true, remember: false },
+    { id: "ok", type: "bool", label: "OK", required: true, remember: false },
+    {
+      id: "activity",
+      type: "choice",
+      label: "Activity",
+      required: true,
+      remember: false,
+      choices: [{ key: "feature_work", label: "Feature work" }],
+    },
+    { id: "link", type: "url", label: "Link", required: true, remember: false },
+    { id: "file", type: "file", label: "File", required: true, remember: false },
+    { id: "folder", type: "folder", label: "Folder", required: true, remember: false },
+    { id: "did", type: "longtext", label: "What you did", required: true, remember: false },
+  ];
+  const fullValues = {
+    date: "2026-11-19",
+    start: "09:30",
+    duration: "3h 15m",
+    tiny: "0.0000001",
+    frac: "1.5",
+    tags: '"Acme, Inc.", Beta',
+    ok: "true",
+    activity: "Feature work",
+    link: "https://example.com/a?x=1",
+    file: "/home/example/report.pdf",
+    folder: "/home/example/docs",
+  };
+  const brain = createFakeBrain([
+    {
+      answer: {
+        intent: "run",
+        flowIds: ["example.all-types"],
+        values: fullValues,
+        reply: "",
+        language: "en",
+      },
+    },
+    {
+      answer: {
+        intent: "run_chain",
+        flowIds: ["example.build-apk", "example.all-types"],
+        values: { "example.all-types": { ...fullValues, did: "all good" } },
+        reply: "",
+        language: "en",
+      },
+    },
+    {
+      answer: {
+        intent: "run",
+        flowIds: ["example.all-types"],
+        values: { ...fullValues, did: "all good" },
+        reply: "",
+        language: "en",
+      },
+    },
+  ]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain, zone: "UTC" });
+  try {
+    seedReadyChatAgent(h);
+    seedSampleFlow(h.store, "example.build-apk");
+    const { manifest, hash } = flowWithRules(h.store, [], {
+      id: "example.all-types",
+      name: "All types",
+      inputs: decls,
+      steps: [{ id: "work", do: "worker", instructions: "Work.", checks: [] }],
+    });
+    h.store.confirmFlow({
+      confirmation: {
+        flowId: manifest.id,
+        hash,
+        at: h.clock.now().toISOString(),
+        by: "confirm_dialog",
+        onItsOwn: [],
+        pins: { skills: {}, folders: {} },
+      },
+      rules: [],
+    });
+
+    // 1. Question -> Form -> Submit with prefilled fields unchanged
+    const { chatId: c1 } = (await h.call("chats.create", {})) as { chatId: string };
+    await sendAndWait(h, c1, "run All types");
+    const askMsg = h.store.listMessages(c1).find((m) => m.card?.type === "inputs_ask");
+    expect(askMsg?.card).toMatchObject({
+      known: expect.arrayContaining([
+        { label: "Duration", text: "3h 15m" },
+        { label: "Tiny", text: "0.0000001" },
+        { label: "Frac", text: "1.5" },
+        { label: "Tags", text: '"Acme, Inc.", Beta' },
+        { label: "Activity", text: "Feature work" },
+      ]),
+    });
+    await h.call("chats.act", { chatId: c1, messageId: askMsg!.id, action: "use_form" });
+    const formMsg = h.store.listMessages(c1).find((m) => m.card?.type === "form");
+    const formFields =
+      (formMsg?.card as { fields?: { inputId: string; label: string; value?: string }[] } | undefined)
+        ?.fields ?? [];
+    expect(formFields.find((f) => f.inputId === "duration")?.value).toBe("3h 15m");
+    expect(formFields.find((f) => f.inputId === "tiny")?.value).toBe("0.0000001");
+    expect(formFields.find((f) => f.inputId === "tags")?.value).toBe('"Acme, Inc.", Beta');
+    const submittedFields = Object.fromEntries(formFields.map((f) => [f.inputId, f.value ?? ""]));
+    submittedFields.did = "submitted unchanged";
+    await h.call("chats.act", {
+      chatId: c1,
+      messageId: formMsg!.id,
+      action: "submit_form",
+      values: { fields: submittedFields },
+    });
+    const run = h.store.listRuns()[0];
+    expect(run?.inputs).toEqual({
+      date: "2026-11-19",
+      start: "09:30",
+      duration: 195,
+      tiny: 1e-7,
+      frac: 1.5,
+      tags: ["Acme, Inc.", "Beta"],
+      ok: true,
+      activity: "feature_work",
+      link: "https://example.com/a?x=1",
+      file: "/home/example/report.pdf",
+      folder: "/home/example/docs",
+      did: "submitted unchanged",
+    });
+
+    // 2. Plan card uses the exact same display
+    const { chatId: c2 } = (await h.call("chats.create", {})) as { chatId: string };
+    await sendAndWait(h, c2, "run build apk then all types");
+    const planMsg = h.store.listMessages(c2).find((m) => m.card?.type === "plan");
+    expect(planMsg?.card).toMatchObject({
+      items: [
+        { flowId: "example.build-apk" },
+        {
+          flowId: "example.all-types",
+          values: expect.arrayContaining([
+            { label: "Duration", text: "3h 15m" },
+            { label: "Tiny", text: "0.0000001" },
+            { label: "Tags", text: '"Acme, Inc.", Beta' },
+          ]),
+        },
+      ],
+    });
+
+    // 3. ask_run card uses the exact same display
+    const { chatId: c3 } = (await h.call("chats.create", {})) as { chatId: string };
+    await sendAndWait(h, c3, "run all types", true);
+    const askRunMsg = h.store.listMessages(c3).find((m) => m.card?.type === "ask_run");
+    expect(askRunMsg?.card).toMatchObject({
+      values: expect.arrayContaining([
+        { label: "Duration", text: "3h 15m" },
+        { label: "Tiny", text: "0.0000001" },
+        { label: "Tags", text: '"Acme, Inc.", Beta' },
+      ]),
+    });
+  } finally {
+    await h.close();
+  }
+});
+
+test("B-10.T9(f) decision summaryLine is omitted when held call arguments do not match date, time and duration", async () => {
+  const runWithHold = async (holdInput: Record<string, string | number>) => {
+    const brain = createFakeBrain([
+      {
+        answer: {
+          intent: "run",
+          flowId: "example.fill-timesheet",
+          values: {
+            date: "2026-11-19",
+            start: "13:00",
+            duration: "2 hours",
+            customer: "Example Corp",
+            project: "Project Example",
+            activity: "Feature work",
+            did: "Release build",
+          },
+          reply: "",
+          language: "en",
+        },
+      },
+    ]);
+    const base = scriptedHarness({
+      steps: {
+        work: {
+          hold: {
+            requirementId: "timesheet",
+            tool: "timesheet.log_entry",
+            input: holdInput,
+            digest: "digest",
+            effect: "change",
+            touchId: "log-hours",
+            fixedPlace: true,
+            place: { kind: "account", value: "timesheet", label: "Timesheet" },
+          },
+        },
+      },
+    });
+    const h = await createServiceHarness(dirname(tempPath()), {
+      brain,
+      harness: { ...base, id: "claude-code" },
+    });
+    try {
+      seedReadyChatAgent(h);
+      const { manifest, hash } = flowWithRules(h.store, [], {
+        id: "example.fill-timesheet",
+        name: "Fill timesheet",
+        inputs: fillTimesheetInputs,
+        steps: [{ id: "work", do: "worker", instructions: "Work.", checks: [] }],
+      });
+      h.store.confirmFlow({
+        confirmation: {
+          flowId: manifest.id,
+          hash,
+          at: h.clock.now().toISOString(),
+          by: "confirm_dialog",
+          onItsOwn: [],
+          pins: { skills: {}, folders: {} },
+        },
+        rules: [],
+      });
+      const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+      await sendAndWait(h, chatId, "run Fill timesheet for 2 hours");
+      await vi.waitFor(() => expect(h.store.listApprovals({ state: "pending" })).toHaveLength(1));
+      const approvals = (await h.call("approvals.list", {})) as {
+        summaryLine?: { key: string; params?: Record<string, string | number> };
+      }[];
+      const view = (await h.call("chats.get", { chatId })) as ChatView;
+      const decisionCard = view.messages.find((m) => m.card?.type === "decision")?.card as
+        | { decision?: { summaryLine?: unknown } }
+        | undefined;
+      return { approvalSummary: approvals[0]?.summaryLine, cardSummary: decisionCard?.decision?.summaryLine };
+    } finally {
+      await h.close();
+    }
+  };
+
+  const mismatch = await runWithHold({ date: "1999-01-01", start: "00:00", duration: 999, did: "wrong" });
+  expect(mismatch.approvalSummary).toBeUndefined();
+  expect(mismatch.cardSummary).toBeUndefined();
+
+  const missingDuration = await runWithHold({ date: "2026-11-19", start: "13:00" });
+  expect(missingDuration.approvalSummary).toBeUndefined();
+  expect(missingDuration.cardSummary).toBeUndefined();
+
+  const matching = await runWithHold({ date: "2026-11-19", start: "13:00", duration: 120 });
+  expect(matching.approvalSummary).toEqual({
+    key: "decision.timesheetSummary",
+    params: {
+      date: "2026-11-19",
+      start: "13:00",
+      duration: 120,
+      project: "Project Example",
+      customer: "Example Corp",
+      activity: "Feature work",
+      what_you_did: "Release build",
+    },
+  });
+  expect(matching.cardSummary).toEqual(matching.approvalSummary);
 });

@@ -939,3 +939,156 @@ test("B-17.T11 a 201-character example stores no suggestion chip and keeps use_f
     f.close();
   }
 });
+
+test("B-10.T9(d) Starting line and run card show the values stored on the run", async () => {
+  const f = await fixture();
+  try {
+    const { fillTimesheetInputs } = await import("../test-helpers/fill-timesheet.ts");
+    const { manifest, hash } = flowWithRules(f.store, [], {
+      id: "example.fill-timesheet",
+      name: "Fill timesheet",
+      inputs: [
+        ...fillTimesheetInputs,
+        { id: "token", type: "secret_ref", label: "Token", required: false, remember: false },
+      ],
+      steps: [{ id: "work", do: "worker", instructions: "Work.", checks: [] }],
+    });
+    f.store.confirmFlow({
+      confirmation: {
+        flowId: manifest.id,
+        hash,
+        at: "2026-11-23T00:00:00.000Z",
+        by: "confirm_dialog",
+        onItsOwn: [],
+        pins: { skills: {}, folders: {} },
+      },
+      rules: [],
+    });
+
+    // 1. Reused start: Starting line and runs card come from the stored run, not the card's stale values
+    const { chatId: c1 } = await f.create();
+    const qId = "question-000000000001";
+    const runId = "run-000000000001";
+    const at = "2026-11-23T00:00:05.000Z";
+    f.store.createRun({
+      id: runId,
+      flowId: manifest.id,
+      flowHash: hash,
+      flowVersion: manifest.version,
+      state: "running",
+      project: f.home,
+      inputs: {
+        date: "2026-11-18",
+        duration: 90,
+        customer: "Stored Corp",
+        did: "stored work",
+        token: "example-api-key",
+      },
+      outsideInputs: [],
+      params: {},
+      requirements: [],
+      startedAt: at,
+      agent: { agent: "codex", model: "gpt-6.1-sol", choice: "chat" },
+      flowName: "Fill timesheet",
+      start: { source: "chat", chatId: c1, questionId: qId },
+    });
+    f.store.claimStart({
+      id: "start-000000000001",
+      flowId: manifest.id,
+      at,
+      source: "chat",
+      outcome: "started",
+      key: `answer:${qId}`,
+      runId,
+      chatId: c1,
+      request: { chatId: c1 },
+      flowHash: hash,
+    });
+    const askCardId = "msg-000000000001";
+    f.store.putMessage({
+      id: askCardId,
+      chatId: c1,
+      seq: 1,
+      at,
+      role: "flowdriven",
+      kind: "card",
+      outside: true,
+      language: "en",
+      card: {
+        type: "ask_run",
+        state: "open",
+        flowId: manifest.id,
+        name: "Fill timesheet",
+        questionId: qId,
+        values: [
+          { label: "Duration", text: "2h" },
+          { label: "What you did", text: "card work" },
+        ],
+        typedValues: {
+          duration: { type: "duration", value: 120 },
+          did: { type: "longtext", value: "card work" },
+        },
+        outsideInputs: ["did"],
+      } as NonNullable<ReturnType<typeof f.store.getMessage>>["card"],
+    });
+    await f.service.call("chats.act", { chatId: c1, messageId: askCardId, action: "run" });
+    const view1 = await f.get(c1);
+    const starting1 = view1.messages.find((m) => m.line?.key === "chat.starting");
+    expect(starting1).toMatchObject({
+      outside: false,
+      values: [
+        { inputId: "date", label: "Date", value: { type: "date", value: "2026-11-18" } },
+        { inputId: "duration", label: "Duration", value: { type: "duration", value: 90 } },
+        { inputId: "customer", label: "Customer", value: { type: "text", value: "Stored Corp" } },
+        { inputId: "did", label: "What you did", value: { type: "longtext", value: "stored work" } },
+      ],
+    });
+    expect(starting1?.values?.some((v) => v.inputId === "token")).toBe(false);
+    const runs1 = view1.messages.find((m) => m.card?.type === "runs")?.card;
+    expect(runs1).toMatchObject({
+      type: "runs",
+      runs: [{ id: runId, agent: "codex", model: "gpt-6.1-sol" }],
+    });
+
+    // 2. Fresh start where card omits unlisted default `date`: Starting line still includes run's filled `date`
+    const { chatId: c2 } = await f.create();
+    const askCardId2 = "msg-000000000002";
+    f.store.putMessage({
+      id: askCardId2,
+      chatId: c2,
+      seq: 1,
+      at,
+      role: "flowdriven",
+      kind: "card",
+      outside: false,
+      language: "en",
+      card: {
+        type: "ask_run",
+        state: "open",
+        flowId: manifest.id,
+        name: "Fill timesheet",
+        values: [
+          { label: "Duration", text: "2h" },
+          { label: "What you did", text: "fresh work" },
+        ],
+        typedValues: {
+          duration: { type: "duration", value: 120 },
+          did: { type: "longtext", value: "fresh work" },
+        },
+        outsideInputs: [],
+      } as NonNullable<ReturnType<typeof f.store.getMessage>>["card"],
+    });
+    await f.service.call("chats.act", { chatId: c2, messageId: askCardId2, action: "run" });
+    const view2 = await f.get(c2);
+    const starting2 = view2.messages.find((m) => m.line?.key === "chat.starting");
+    expect(starting2?.values).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ inputId: "date", value: { type: "date", value: "2026-11-23" } }),
+        { inputId: "duration", label: "Duration", value: { type: "duration", value: 120 } },
+        { inputId: "did", label: "What you did", value: { type: "longtext", value: "fresh work" } },
+      ]),
+    );
+  } finally {
+    f.close();
+  }
+});

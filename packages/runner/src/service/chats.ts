@@ -39,7 +39,7 @@ import {
 } from "../assistant/turn.ts";
 import type { RunView } from "../engine.ts";
 import { flowState } from "../flow-state.ts";
-import { buildAsk, buildForm } from "../inputs/ask.ts";
+import { buildAsk, buildForm, display } from "../inputs/ask.ts";
 import { fillInputs } from "../inputs/fill.ts";
 import { normalizeDecl } from "../inputs/parse.ts";
 import { canUseLast, isValueOutside } from "../inputs/remember.ts";
@@ -532,8 +532,10 @@ export function createChatHandlers({
     const messageValues = (manifest?.inputs ?? [])
       .flatMap((decl) => {
         if (decl.type === "secret_ref") return [];
-        const value = values[decl.id];
-        return value && value.type !== "secret_ref" ? [{ inputId: decl.id, label: decl.label, value }] : [];
+        const raw = run.inputs[decl.id];
+        if (raw === undefined || raw === null || (typeof raw === "object" && !Array.isArray(raw))) return [];
+        const value = { type: normalizeDecl(decl).type, value: raw } as TypedValue;
+        return [{ inputId: decl.id, label: decl.label, value }];
       })
       .slice(0, 50);
     store.putMessage({
@@ -544,7 +546,7 @@ export function createChatHandlers({
       ...startingLineMessage({
         flowName: name,
         values: messageValues,
-        outside: (run.outsideInputs?.length ?? 0) > 0 || outsideInputs.length > 0,
+        outside: (run.outsideInputs?.length ?? 0) > 0,
         language,
       }),
     });
@@ -586,13 +588,7 @@ export function createChatHandlers({
       return [
         {
           label: decl.label,
-          text:
-            value.type === "choice"
-              ? (normalizeDecl(decl).choices?.find((choice) => choice.key === value.value)?.label ??
-                String(value.value))
-              : Array.isArray(value.value)
-                ? value.value.join(", ")
-                : String(value.value),
+          text: display(normalizeDecl(decl), value),
         },
       ];
     });
@@ -619,8 +615,7 @@ export function createChatHandlers({
   const typedValueToGivenString = (decl: ParseInputDecl | undefined, val: TypedValue): string | undefined => {
     if (val.type === "secret_ref") return undefined;
     if (decl && normalizeDecl(decl).type === "secret_ref") return undefined;
-    if (val.type === "duration") return `${val.value} minutes`;
-    return Array.isArray(val.value) ? val.value.join(", ") : String(val.value);
+    return decl ? display(normalizeDecl(decl), val) : undefined;
   };
 
   const questionGivenToStrings = (
@@ -2267,8 +2262,24 @@ export function createChatHandlers({
           const flow = store.getFlow(question.flowId);
           if (!flow) throw new RunnerError("not_found", "Flow not found.");
           const inputs = (flow.manifest as { inputs?: ParseInputDecl[] }).inputs ?? [];
+          const shownIds = new Set(
+            cardMsg.card && "fields" in cardMsg.card && Array.isArray(cardMsg.card.fields)
+              ? (cardMsg.card.fields as { inputId?: unknown }[])
+                  .map((field) => field.inputId)
+                  .filter((id): id is string => typeof id === "string")
+              : [],
+          );
           const result = fillInputs(inputs, {
-            given: { ...questionGivenToStrings(inputs, question.given), ...action.values.fields },
+            given: {
+              ...questionGivenToStrings(inputs, question.given),
+              ...Object.fromEntries(
+                (cardMsg.card && "fields" in cardMsg.card && Array.isArray(cardMsg.card.fields)
+                  ? (cardMsg.card.fields as { inputId: string; value?: string }[])
+                  : []
+                ).map((field) => [field.inputId, field.value ?? ""]),
+              ),
+              ...action.values.fields,
+            },
             remembered: store.listRemembered(flow.id),
             ctx: { now: now(), zone: Intl.DateTimeFormat().resolvedOptions().timeZone },
           });
@@ -2290,13 +2301,6 @@ export function createChatHandlers({
               nextGiven[decl.id] = value;
             }
           }
-          const shownIds = new Set(
-            cardMsg.card && "fields" in cardMsg.card && Array.isArray(cardMsg.card.fields)
-              ? (cardMsg.card.fields as { inputId?: unknown }[])
-                  .map((field) => field.inputId)
-                  .filter((id): id is string => typeof id === "string")
-              : [],
-          );
           const nextOutsideInputs = (question.outsideInputs ?? []).filter((id) => !shownIds.has(id));
           const { outsideInputs: _oldQOutside, ...questionBase } = question;
           const { outsideInputs: _oldReqOutside, ...reqBase } = question.pendingStart.request;
@@ -2398,6 +2402,7 @@ export function createChatHandlers({
                 messageId: cardMsg.id,
                 questionId: question.id,
                 inputs: result.values,
+                listedInputs: [...shownIds],
                 outsideInputs: nextOutsideInputs,
                 agent: { agent: chat.agent, model: chat.model, choice: "chat" },
               });
