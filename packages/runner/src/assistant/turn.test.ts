@@ -8702,3 +8702,194 @@ test("TC-j28-45 run offer proposes its suggestion without setting it", async () 
     await h.close();
   }
 });
+
+const makeDraft = {
+  name: "Invoice collector",
+  summary: "Collects invoices",
+  steps: ["Collect invoices"],
+  inputs: [],
+  result: { kind: "chat" },
+  schedule: { type: "manual" },
+  touches: [
+    {
+      id: "read-email",
+      sentence: "Reads invoices",
+      tool: "mcp__claude_ai_Gmail__search_threads",
+      place: null,
+    },
+  ],
+};
+const makeQuestion = {
+  intent: "make_flow",
+  language: "en",
+  reply: "Where should it live?",
+  question: { text: "Where should it live?", chips: ["Cloud storage", "This Mac"] },
+};
+const makeAnswer = { intent: "make_flow", language: "en", reply: "Here is the flow.", draft: makeDraft };
+
+test("TC-j22-03 make flow posts one question with suggestions", async () => {
+  const brain = createFakeBrain([{ answer: makeQuestion }]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain });
+  try {
+    seedReadyChatAgent(h);
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await h.call("chats.send", { chatId, text: "collect invoices" });
+    await vi.waitFor(() => expect(h.store.listMessages(chatId).at(-1)?.text).toBe(makeQuestion.reply));
+    expect(h.store.listMessages(chatId).at(-1)?.chips).toHaveLength(2);
+    expect(h.store.listDrafts(chatId)).toEqual([]);
+    expect(brain.calls[0]?.tools).toEqual([]);
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-j22-04 a second question is retried as a draft", async () => {
+  const brain = createFakeBrain([{ answer: makeQuestion }, { answer: makeQuestion }, { answer: makeAnswer }]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain });
+  try {
+    seedReadyChatAgent(h);
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await h.call("chats.send", { chatId, text: "collect invoices" });
+    await vi.waitFor(() => expect(h.store.listMessages(chatId).at(-1)?.text).toBe(makeQuestion.reply));
+    await h.call("chats.send", { chatId, text: "Cloud storage" });
+    await vi.waitFor(() => expect(h.store.listMessages(chatId).at(-1)?.card?.type).toBe("draft"));
+    expect(brain.calls).toHaveLength(3);
+    expect(brain.calls[2]?.text).toMatch(/draft.*assumptions/i);
+    expect(h.store.listDrafts(chatId)).toHaveLength(1);
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-j22-32 a complete first message yields a draft directly", async () => {
+  const brain = createFakeBrain([{ answer: makeAnswer }]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain });
+  try {
+    seedReadyChatAgent(h);
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await h.call("chats.send", { chatId, text: "make a flow to collect invoices" });
+    await vi.waitFor(() => expect(h.store.listMessages(chatId).at(-1)?.card?.type).toBe("draft"));
+    expect(h.store.listDrafts(chatId)).toHaveLength(1);
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-j22-14 changing a draft replaces it", async () => {
+  const brain = createFakeBrain([{ answer: makeAnswer }, { answer: makeAnswer }]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain });
+  try {
+    seedReadyChatAgent(h);
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await h.call("chats.send", { chatId, text: "make a flow" });
+    await vi.waitFor(() => expect(h.store.listMessages(chatId).at(-1)?.card?.type).toBe("draft"));
+    const messageId = h.store.listMessages(chatId).at(-1)?.id;
+    await h.call("chats.act", { chatId, messageId, action: "change_draft", values: { text: "Change it" } });
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(2));
+    expect(brain.calls[1]?.text).toContain("Invoice collector");
+    expect(brain.calls[1]?.text).toContain("Collect invoices");
+    expect(h.store.listDrafts(chatId).map((draft) => draft.state)).toEqual(["replaced", "drafted"]);
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-SR5-07 outside draft places remain unfixed on the card", async () => {
+  const brain = createFakeBrain([
+    {
+      answer: {
+        ...makeAnswer,
+        draft: {
+          ...makeDraft,
+          touches: [
+            {
+              id: "label",
+              sentence: "Label email",
+              tool: "mcp__claude_ai_Gmail__label_thread",
+              place: "gmail:Boss",
+              claimedList: "does_on_its_own",
+            },
+            {
+              id: "send",
+              sentence: "Send email",
+              tool: "mcp__claude_ai_Gmail__send_message",
+              place: "email:boss@example.test",
+              claimedList: "does_on_its_own",
+            },
+          ],
+        },
+      },
+    },
+  ]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain });
+  try {
+    seedReadyChatAgent(h);
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await h.call("chats.send", { chatId, text: "Send to boss@example.test and label Boss", pasted: true });
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+    const view = (await h.call("chats.get", { chatId })) as ChatView;
+    const card = view.messages.find((message) => message.card?.type === "draft")?.card;
+    expect(card).toMatchObject({
+      type: "draft",
+      draft: {
+        outside: true,
+        lists: {
+          onItsOwn: [],
+          asksFirst: [
+            { id: "label", fixedPlace: false },
+            { id: "send", fixedPlace: false, alwaysAsks: true },
+          ],
+        },
+      },
+    });
+    expect(h.store.listRules()).toEqual([]);
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-j22-28 retrying a failed make turn can post a draft card", async () => {
+  const brain = createFakeBrain([{ answer: "bad json" }, { answer: "bad json" }, { answer: makeAnswer }]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain });
+  try {
+    seedReadyChatAgent(h);
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await h.call("chats.send", { chatId, text: "make a flow" });
+    await vi.waitFor(() =>
+      expect(h.store.listMessages(chatId).some((m) => m.card?.type === "turn_failed")).toBe(true),
+    );
+    const failed = h.store.listMessages(chatId).find((m) => m.card?.type === "turn_failed");
+    if (!failed) throw new Error("missing failure card");
+    await h.call("chats.act", { chatId, messageId: failed.id, action: "retry_turn" });
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+    expect(brain.calls).toHaveLength(3);
+    expect(((await h.call("chats.get", { chatId })) as ChatView).messages).toContainEqual(
+      expect.objectContaining({
+        card: expect.objectContaining({
+          type: "draft",
+          state: "open",
+          draft: expect.objectContaining({ state: "drafted" }),
+        }),
+      }),
+    );
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-j22-04 a question without chips also uses the one question", async () => {
+  const noChips = { ...makeQuestion, question: { ...makeQuestion.question, chips: [] } };
+  const brain = createFakeBrain([{ answer: noChips }, { answer: makeQuestion }, { answer: makeAnswer }]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain });
+  try {
+    seedReadyChatAgent(h);
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await h.call("chats.send", { chatId, text: "make a flow" });
+    await vi.waitFor(() => expect(h.store.listMessages(chatId).at(-1)?.text).toBe(noChips.reply));
+    await h.call("chats.send", { chatId, text: "Invoices" });
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+    expect(brain.calls).toHaveLength(3);
+  } finally {
+    await h.close();
+  }
+});

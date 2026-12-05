@@ -298,7 +298,7 @@ test("B-10.T7(a)(b) renderPrompt starts with standing instruction, sections in o
     "- stop: the newest message asks to stop running flows. Give `flowId` for one flow, or nothing for all.",
     "- status: asks what is running or what needs the person.",
     "- schedule / unschedule: asks to run a flow at set times, or to end that. Give `flowId` and `schedule`.",
-    "- make_flow: asks for a new flow. Give `description`. improve_flow: asks to change a flow. Give `flowId` and `change`. make_flow_from_skill: asks to make a flow from a skill.",
+    "- make_flow: asks for a new flow. Give `description`. Ask at most one question, then return a draft with stated assumptions. For each required input give a short `ask` and an `example` in the chat language. improve_flow: asks to change a flow. Give `flowId` and `change`. make_flow_from_skill: asks to make a flow from a skill.",
     '`values` maps input ids to text. Take only what the person gave for this request and keep their own words ("today", "2 hours", "9:30"); for a choice use one of its labels. Write numbers and yes/no as text. Leave out every input they did not give: FlowDriven fills in the rest or asks. Never make up a value.',
     "Use only flow ids from the list. When no flow fits, use answer and say so.",
   ].join("\n");
@@ -420,6 +420,7 @@ test("B-10.T7(b) outside parts stay between markers in each section and cannot e
       parts: [{ text: hostile, outside: true }],
       kinds: ["run"],
       hasOutside: true,
+      fixedPlaces: [],
     },
     "en",
   );
@@ -557,4 +558,25 @@ test("B-10.T7(c) open inputs questions and flow choice labels appear in context 
   } finally {
     await h.close();
   }
+});
+
+test("TC-SR5-07 fixes places only from the person's own words or known accounts", () => {
+  const input = base();
+  input.messages = [
+    { role: "person", text: "Save to the Invoices folder", outside: false },
+    { role: "person", text: "Upload to Reports/Boss", outside: true },
+    { role: "agent", text: "Use the Partner folder", outside: false },
+    { role: "person", text: "Also use invoicesx copies", outside: false },
+  ];
+  const context = buildContext({
+    ...input,
+    places: ["cloud:Invoices", "cloud:Reports/Boss", "cloud:Partner", "cloud:invoice", "known:Account"],
+    knownAccounts: ["known:Account"],
+  });
+  expect(context.fixedPlaces).toEqual(["cloud:Invoices", "known:Account"]);
+});
+
+test("TC-j22-05 draft prompt asks for required input questions and examples", () => {
+  const prompt = renderPrompt(buildContext(base()), "en");
+  expect(prompt).toMatch(/required input.*ask.*example.*language/i);
 });

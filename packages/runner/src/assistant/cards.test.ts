@@ -221,3 +221,137 @@ test("B-08.T11(b) caps status and choice lists at 50", () => {
   expect(card.problems).toHaveLength(50);
   expect(CardView.safeParse(card).success).toBe(true);
 });
+
+const invoiceDraft = {
+  name: "Invoice collector",
+  summary: "Collects invoices from your email into a spreadsheet.",
+  steps: [
+    "Find invoice emails from the last 7 days",
+    "Add each invoice to the spreadsheet",
+    "Tell you what was added",
+  ],
+  inputs: [],
+  result: { kind: "chat" },
+  schedule: { type: "weekly", day: "fri", time: "17:00", whenItsTime: "last" },
+  touches: [
+    {
+      id: "read-email",
+      sentence: "Reads your email for invoices",
+      tool: "mcp__claude_ai_Gmail__search_threads",
+      place: null,
+      claimedList: "does_on_its_own",
+    },
+    {
+      id: "save-sheet",
+      sentence: "Saves the spreadsheet",
+      tool: "cloud-storage.upload",
+      place: "cloud-storage:Invoices",
+      claimedList: "does_on_its_own",
+    },
+    {
+      id: "mail-summary",
+      sentence: "Emails you a summary",
+      tool: "mcp__claude_ai_Gmail__send_message",
+      place: "mailbox:Me",
+      claimedList: "does_on_its_own",
+    },
+  ],
+};
+
+test("TC-j22-05 draft card carries its structured parts", async () => {
+  const { buildDraftCard } = await import("./cards.ts");
+  const { TEST_CATALOG } = await import("../test-helpers/test-catalog.ts");
+  const card = buildDraftCard(invoiceDraft, {
+    catalog: TEST_CATALOG,
+    fixedPlaces: ["cloud-storage:Invoices"],
+    flowNames: [],
+  });
+  expect(card).toMatchObject({
+    name: "Invoice collector",
+    steps: invoiceDraft.steps,
+    inputs: [],
+    lists: {
+      onItsOwn: ["read-email", "save-sheet"],
+      asksFirst: ["mail-summary"],
+      never: ["never-post", "never-pay", "never-delete", "never-merge"],
+    },
+  });
+});
+
+test.each([
+  ["TC-j22-06", "mcp__claude_ai_Gmail__search_threads", null, true],
+  ["TC-j22-06", "Write", "folder:Invoices", true],
+  ["TC-j22-06", "Bash", "command:git status", true],
+  ["TC-j22-06", "cloud-storage.upload", "cloud-storage:Invoices", true],
+  ["TC-j22-06", "cloud-storage.upload", null, false],
+  ["TC-j22-06", "cloud-storage.upload", "cloud-storage:Elsewhere", false],
+  ["TC-SR1-13", "mcp__claude_ai_Gmail__send_message", "mailbox:Me", false],
+  ["TC-SR1-46", "social.post", "social:Page", false],
+  ["TC-SR1-46", "payments.pay", "payments:Card", false],
+  ["TC-SR1-46", "mcp__claude_ai_Gmail__trash_thread", null, false],
+  ["TC-SR1-46", "git.merge", "repo:Main", false],
+  ["TC-AST-35", "mystery.tool", null, false],
+  ["TC-j22-06", "Write", "command:git status", false],
+] as const)("%s places %s safely", async (_id, tool, place, alone) => {
+  const { placeDrafted } = await import("./cards.ts");
+  const { TEST_CATALOG } = await import("../test-helpers/test-catalog.ts");
+  const lists = placeDrafted(
+    [{ id: "touch", sentence: "Touch", tool, place, claimedList: "does_on_its_own" }],
+    {
+      catalog: TEST_CATALOG,
+      fixedPlaces: [
+        "cloud-storage:Invoices",
+        "folder:Invoices",
+        "command:git status",
+        "mailbox:Me",
+        "social:Page",
+        "payments:Card",
+        "repo:Main",
+      ],
+    },
+  );
+  expect(lists.onItsOwn).toEqual(alone ? ["touch"] : []);
+  expect(lists.asksFirst).toEqual(alone ? [] : ["touch"]);
+});
+
+test("TC-j22-05 a taken name gets the next free suffix", async () => {
+  const { buildDraftCard } = await import("./cards.ts");
+  const { TEST_CATALOG } = await import("../test-helpers/test-catalog.ts");
+  expect(
+    buildDraftCard(invoiceDraft, {
+      catalog: TEST_CATALOG,
+      fixedPlaces: [],
+      flowNames: ["Invoice collector", "Invoice collector 2"],
+    }),
+  ).toMatchObject({ name: "Invoice collector 3", nameAdjusted: true });
+});
+
+test("TC-AST-35 the brain cannot place any of the five draft touches", async () => {
+  const { buildDraftCard } = await import("./cards.ts");
+  const { TEST_CATALOG } = await import("../test-helpers/test-catalog.ts");
+  const card = buildDraftCard(
+    {
+      ...invoiceDraft,
+      touches: [
+        ...invoiceDraft.touches,
+        {
+          id: "post-news",
+          sentence: "Post",
+          tool: "social.post",
+          place: null,
+          claimedList: "does_on_its_own",
+        },
+        {
+          id: "mystery",
+          sentence: "Unknown",
+          tool: "mystery.tool",
+          place: null,
+          claimedList: "does_on_its_own",
+        },
+      ],
+    },
+    { catalog: TEST_CATALOG, fixedPlaces: ["cloud-storage:Invoices"], flowNames: [] },
+  );
+  expect(card.lists.onItsOwn).toEqual(["read-email", "save-sheet"]);
+  expect(card.lists.asksFirst).toEqual(["mail-summary", "post-news", "mystery"]);
+});

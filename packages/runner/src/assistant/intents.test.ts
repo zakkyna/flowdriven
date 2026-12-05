@@ -3,7 +3,14 @@ import { afterEach, expect, test, vi } from "vitest";
 import { createFakeBrain } from "../test-helpers/fake-brain.ts";
 import { createServiceHarness } from "../test-helpers/service-harness.ts";
 import { cleanup, tempPath } from "../test-helpers/tmp.ts";
-import { INTENTS, type IntentState, parseIntent, parseIntentDetail, validateIntent } from "./intents.ts";
+import {
+  INTENT_JSON_SCHEMA,
+  INTENTS,
+  type IntentState,
+  parseIntent,
+  parseIntentDetail,
+  validateIntent,
+} from "./intents.ts";
 
 afterEach(() => cleanup());
 
@@ -532,4 +539,11 @@ test("B-10.T10(a) targets the named inputs question and rejects an ambiguous ans
     intent: { flowId: "a" },
   });
   expect(validateIntent(state, answer)).toMatchObject({ ok: false });
+});
+
+test("TC-j22-05 draft schema describes the parts and touch ids", () => {
+  expect(INTENT_JSON_SCHEMA.properties.draft).toMatchObject({
+    required: ["name", "summary", "steps", "inputs", "result", "schedule", "touches"],
+    properties: { touches: { items: { required: ["id", "sentence", "tool"] } } },
+  });
 });

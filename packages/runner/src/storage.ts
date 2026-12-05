@@ -347,6 +347,9 @@ export type DraftRow = {
   name: string;
   nameAdjusted: boolean;
   lists: { onItsOwn: string[]; asksFirst: string[]; never: string[] };
+  fixedTouchIds?: string[];
+  newTouchIds?: string[];
+  changes?: { sign: "+" | "-" | "~"; stepTitle?: string; touchId?: string }[];
   schedule?: {
     type: "daily" | "weekdays" | "weekly" | "after";
     time?: string;

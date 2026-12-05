@@ -1028,6 +1028,8 @@ A case moves only when its code, its file or the screen it checks belongs to ano
 | j20-21 (ask_run, plan card and chats.act run clauses) | B-08.T4 | B-08.T7, B-10.T2, B-10.T3 | T4 builds the outside rule and asserts no run, no starts row and outsideInContext; T7 and B-10 add the cards and run start. |
 | j31-26 (run start and fake claude argv clauses) | B-08.T4 | B-10.T2 | T4 asserts unchanged agent, model and notes; B-10.T2 adds the run start and argv check. |
 | j22-28 (draft-card clause) | B-08.T5 | B-13.T1 | T5 asserts retry_turn runs once and posts a reply; B-13.T1 adds the draft-card clause. |
+| j22-05, j22-06 (rendered words, buttons and tags) | B-13.T1 | B-17.T7 | The runner asserts structured draft and list data; the renderer draws the card. |
+| SR1-46, SR5-07 (save and confirmation clauses) | B-13.T1 | B-13.T2, B-14 | T1 asserts draft card placement and fixed places; T2 adds save and confirmation, and B-14 adds the change card. |
 | j20-45 (message and form-card clauses) | B-09.T3 | B-09.T6 | T3 asserts fillInputs invalid/missing results and no-start guard; chat messages and the form card move to B-09.T6. |
 | j27-34 (chat and schedule-slot clauses) | B-09.T3 | B-09.T6, B-12 | T3 asserts fillInputs, outside mark on stored rows after engine start, canUseLast and buildContext; chat/form actions move to B-09.T6 and the schedule slot clause to B-12. |
 | SR5-06 (chats.act/click variant) | B-09.T3 | B-10.T2 | T3 asserts fillInputs and engine.startRun on fake claude with policy, --tools and outside_flow hold; the chats.act/click variant moves to B-10.T2. |
@@ -1053,6 +1055,7 @@ The register of decision 15 and `test-plan.md` section 1: an existing test whose
 
 | Existing file | What it pins today | The approved change | Task |
 |---|---|---|---|
+| `packages/runner/src/assistant/context.test.ts` | Prompt fixture omitted fixed places and draft instructions | Supply empty fixed places and assert the drafting instructions for required inputs (TC-SR5-07, TC-j22-05) | B-13.T1 |
 | `packages/runner/src/service/trigger-wiring.test.ts` (stale hash) | Stale hash returns not_allowed | Stale hash returns conflict with hash_mismatch (TC-ENG-24) | B-12.T12 |
 | `packages/runner/src/assistant/turn.test.ts` (TC-AST-37) | Scheduling returns the brain's reply | Scheduling creates a proposal card (TC-j20-40, FS-j20.P9) | B-12.T11 |
 | `packages/runner/src/starts/schedules.test.ts` (TC-j28-15 notice clause) | An after question sends one notice | An after question and its reuse send none (TC-j28-22; FS-j28.A12) | B-12.T10 |

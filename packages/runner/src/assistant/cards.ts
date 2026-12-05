@@ -390,3 +390,94 @@ export function runOfferCard<Schedule, Suggested>(input: {
 }) {
   return { type: "run_offer" as const, state: "open" as const, ...input };
 }
+
+export type DraftEffect =
+  | "read"
+  | "local_write"
+  | "run_command"
+  | "change"
+  | "send"
+  | "post"
+  | "pay"
+  | "delete"
+  | "merge";
+export type DraftCatalog = readonly { tool: string; effect: DraftEffect; place?: { kind: string } }[];
+export type DraftTouch = {
+  id: string;
+  sentence: string;
+  tool: string;
+  place?: string | null;
+  claimedList?: string;
+};
+export type Draft = {
+  name: string;
+  summary: string;
+  steps: string[];
+  inputs: unknown[];
+  result: { kind: string };
+  schedule: { type: string; [key: string]: unknown };
+  touches: DraftTouch[];
+  assumptions?: string[];
+};
+
+export function placeDrafted(
+  touches: readonly DraftTouch[],
+  options: { catalog: DraftCatalog; fixedPlaces: readonly string[] },
+) {
+  const onItsOwn: string[] = [];
+  const asksFirst: string[] = [];
+  for (const touch of touches) {
+    const entry = options.catalog.find((item) => item.tool === touch.tool);
+    const effect = entry?.effect ?? "change";
+    const place = touch.place;
+    const prefix = place?.split(":", 1)[0];
+    const kind = effect === "run_command" ? "command" : entry?.place?.kind;
+    const matches =
+      kind === "command"
+        ? prefix === "command"
+        : kind === "folder"
+          ? prefix === "folder"
+          : kind === "account"
+            ? !!prefix && prefix !== "folder" && prefix !== "command"
+            : false;
+    const alone =
+      effect === "read" ||
+      ((effect === "change" || effect === "local_write" || effect === "run_command") &&
+        !!place &&
+        options.fixedPlaces.includes(place) &&
+        matches &&
+        !!entry);
+    (alone ? onItsOwn : asksFirst).push(touch.id);
+  }
+  return { onItsOwn, asksFirst };
+}
+
+export function buildDraftCard(
+  draft: Draft,
+  options: { catalog: DraftCatalog; fixedPlaces: readonly string[]; flowNames: readonly string[] },
+) {
+  const lists = placeDrafted(draft.touches, options);
+  const effects = new Set(
+    draft.touches.map(
+      (touch) => options.catalog.find((entry) => entry.tool === touch.tool)?.effect ?? "change",
+    ),
+  );
+  let name = draft.name;
+  for (
+    let suffix = 2;
+    options.flowNames.some((existing) => existing.toLowerCase() === name.toLowerCase());
+    suffix++
+  )
+    name = `${draft.name} ${suffix}`;
+  return {
+    ...draft,
+    name,
+    nameAdjusted: name !== draft.name,
+    lists: {
+      ...lists,
+      never: (["send", "post", "pay", "delete", "merge"] as const)
+        .filter((effect) => !effects.has(effect))
+        .map((effect) => `never-${effect}`),
+    },
+  };
+}

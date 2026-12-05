@@ -1,3 +1,4 @@
+import type { Draft } from "./cards.ts";
 export const INTENTS = [
   "answer",
   "run",
@@ -86,8 +87,8 @@ export type ParsedIntent =
   | {
       intent: "make_flow";
       description?: string;
-      question?: string;
-      draft?: Record<string, unknown>;
+      question?: { text: string; chips: string[] };
+      draft?: Draft;
       reply: string;
       language: string;
     }
@@ -294,11 +295,68 @@ export const INTENT_JSON_SCHEMA = {
     },
     schedules: { type: "array", items: { type: "object" } },
     description: { type: "string", maxLength: 4000 },
-    question: { type: "string", maxLength: 4000 },
+    question: {
+      type: "object",
+      additionalProperties: false,
+      required: ["text", "chips"],
+      properties: {
+        text: { type: "string", maxLength: 4000 },
+        chips: { type: "array", items: { type: "string" } },
+      },
+    },
     change: { type: "string", maxLength: 4000 },
     skillId: { type: "string", minLength: 1, maxLength: 100 },
     skillName: { type: "string", minLength: 1, maxLength: 200 },
-    draft: { type: "object" },
+    draft: {
+      type: "object",
+      required: ["name", "summary", "steps", "inputs", "result", "schedule", "touches"],
+      properties: {
+        name: { type: "string" },
+        summary: { type: "string" },
+        steps: { type: "array", minItems: 1, items: { type: "string" } },
+        inputs: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              id: { type: "string" },
+              label: { type: "string" },
+              type: { type: "string" },
+              required: { type: "boolean" },
+              ask: { type: "string" },
+              example: { type: "string" },
+            },
+          },
+        },
+        result: { type: "object", required: ["kind"], properties: { kind: { enum: ["chat", "report"] } } },
+        schedule: {
+          type: "object",
+          required: ["type"],
+          properties: {
+            type: { enum: ["manual", "daily", "weekdays", "weekly", "after"] },
+            time: { type: "string" },
+            day: { type: "string" },
+            afterFlowId: { type: "string" },
+            whenItsTime: { enum: ["ask", "last"] },
+          },
+        },
+        touches: {
+          type: "array",
+          items: {
+            type: "object",
+            required: ["id", "sentence", "tool"],
+            properties: {
+              id: { type: "string", pattern: "^(?!never-)[a-z][a-z0-9-]*$" },
+              sentence: { type: "string" },
+              tool: { type: "string" },
+              place: { type: ["string", "null"] },
+              claimedList: { type: "string" },
+            },
+          },
+        },
+        assumptions: { type: "array", items: { type: "string" } },
+      },
+    },
   },
 } as const;
 
@@ -308,6 +366,40 @@ const SCHEDULE_TYPES = new Set(["daily", "weekdays", "weekly", "after"]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isDraft(value: unknown): value is Draft {
+  if (
+    !isRecord(value) ||
+    typeof value.name !== "string" ||
+    typeof value.summary !== "string" ||
+    !Array.isArray(value.steps) ||
+    !value.steps.length ||
+    !value.steps.every((step: unknown) => typeof step === "string") ||
+    !Array.isArray(value.inputs) ||
+    !isRecord(value.result) ||
+    !["chat", "report"].includes(String(value.result.kind)) ||
+    !isRecord(value.schedule) ||
+    typeof value.schedule.type !== "string" ||
+    !Array.isArray(value.touches)
+  )
+    return false;
+  const ids = new Set<string>();
+  return value.touches.every((touch: unknown) => {
+    if (
+      !isRecord(touch) ||
+      typeof touch.id !== "string" ||
+      !/^[a-z][a-z0-9-]{0,63}$/.test(touch.id) ||
+      touch.id.startsWith("never-") ||
+      ids.has(touch.id) ||
+      typeof touch.sentence !== "string" ||
+      typeof touch.tool !== "string" ||
+      (touch.place != null && typeof touch.place !== "string")
+    )
+      return false;
+    ids.add(touch.id);
+    return true;
+  });
 }
 
 function isNonEmptyString(value: unknown, max = 200): value is string {
@@ -477,7 +569,7 @@ export function parseIntentDetail(raw: unknown): ParseIntentDetailResult {
   if (typeof language !== "string" || !LANGUAGE_RE.test(language)) {
     return { ok: false, reason: "shape", field: "language" };
   }
-  for (const key of ["description", "question", "change"] as const) {
+  for (const key of ["description", "change"] as const) {
     if (data[key] !== undefined && (typeof data[key] !== "string" || data[key].length > 4000))
       return { ok: false, reason: "shape", field: key };
   }
@@ -608,17 +700,24 @@ export function parseIntentDetail(raw: unknown): ParseIntentDetailResult {
     if (data.description !== undefined && typeof data.description !== "string") {
       return { ok: false, reason: "shape", field: "description" };
     }
-    if (data.question !== undefined && typeof data.question !== "string") {
+    if (
+      data.question !== undefined &&
+      (!isRecord(data.question) ||
+        typeof data.question.text !== "string" ||
+        !Array.isArray(data.question.chips) ||
+        !data.question.chips.every((chip: unknown) => typeof chip === "string"))
+    )
       return { ok: false, reason: "shape", field: "question" };
-    }
-    if (data.draft !== undefined && !isRecord(data.draft))
+    if (data.draft !== undefined && !isDraft(data.draft))
       return { ok: false, reason: "shape", field: "draft" };
     return {
       ok: true,
       intent: {
         intent: "make_flow",
         ...(data.description !== undefined ? { description: data.description } : {}),
-        ...(data.question !== undefined ? { question: data.question } : {}),
+        ...(data.question !== undefined
+          ? { question: data.question as { text: string; chips: string[] } }
+          : {}),
         ...(data.draft !== undefined ? { draft: data.draft } : {}),
         reply,
         language,

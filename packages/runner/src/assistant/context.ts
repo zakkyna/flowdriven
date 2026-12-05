@@ -6,6 +6,7 @@ export type ContextPartKind =
   | "run"
   | "decision"
   | "skill"
+  | "draft"
   | "earlier_person"
   | "earlier_agent"
   | "earlier_flowdriven"
@@ -14,6 +15,8 @@ export type ContextPartKind =
 
 export type ContextInput = {
   chat: { id: string };
+  places?: readonly string[];
+  knownAccounts?: readonly string[];
   messages: {
     role: string;
     text?: string;
@@ -41,6 +44,7 @@ export type ContextInput = {
   }[];
   now: Date;
   skill?: { text: string };
+  draft?: { text: string; outside: boolean };
 };
 
 type FlowManifestShape = {
@@ -60,6 +64,7 @@ export function buildContext(input: ContextInput): {
   parts: ContextPart[];
   kinds: ContextPartKind[];
   hasOutside: boolean;
+  fixedPlaces: string[];
 } {
   const entries: ContextEntry[] = [];
   for (const flow of input.flows) {
@@ -112,6 +117,7 @@ export function buildContext(input: ContextInput): {
   if (input.skill) {
     entries.push({ kind: "skill", part: { text: input.skill.text, outside: true } });
   }
+  if (input.draft) entries.push({ kind: "draft", part: input.draft });
   const recent: { role: string; part: ContextPart }[] = [];
   let size = 0;
   for (const message of [...input.messages].reverse()) {
@@ -186,7 +192,38 @@ export function buildContext(input: ContextInput): {
     .reverse();
   const parts = kept.map((entry) => entry.part);
   const kinds = kept.map((entry) => entry.kind);
-  return { parts, kinds, hasOutside: parts.some((part) => part.outside) };
+  return {
+    parts,
+    kinds,
+    hasOutside: parts.some((part) => part.outside),
+    fixedPlaces: fixedPlaces({
+      messages: input.messages,
+      places: input.places ?? [],
+      knownAccounts: input.knownAccounts ?? [],
+    }),
+  };
+}
+
+export function fixedPlaces(input: {
+  messages: ContextInput["messages"];
+  places: readonly string[];
+  knownAccounts: readonly string[];
+}): string[] {
+  return input.places.filter((place) => {
+    if (input.knownAccounts.includes(place)) return true;
+    const label = place.includes(":") ? place.slice(place.indexOf(":") + 1) : place;
+    if (!label) return false;
+    const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const match = new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, "iu");
+    return input.messages.some(
+      (message) =>
+        message.role === "person" &&
+        !message.outside &&
+        !message.pasted &&
+        !message.sensitive &&
+        match.test(message.text ?? ""),
+    );
+  });
 }
 
 const PROMPT_SECTIONS: { heading: string; kinds: readonly ContextPartKind[] }[] = [
@@ -195,6 +232,7 @@ const PROMPT_SECTIONS: { heading: string; kinds: readonly ContextPartKind[] }[] 
   { heading: "## Running now", kinds: ["run"] },
   { heading: "## Waiting for the person's decision", kinds: ["decision"] },
   { heading: "## Skill", kinds: ["skill"] },
+  { heading: "## Current draft", kinds: ["draft"] },
   {
     heading: "## Earlier in this chat",
     kinds: ["earlier_person", "earlier_agent", "earlier_flowdriven"],
@@ -231,7 +269,7 @@ export function renderPrompt(context: ReturnType<typeof buildContext>, appLangua
     "- stop: the newest message asks to stop running flows. Give `flowId` for one flow, or nothing for all.",
     "- status: asks what is running or what needs the person.",
     "- schedule / unschedule: asks to run a flow at set times, or to end that. Give `flowId` and `schedule`.",
-    "- make_flow: asks for a new flow. Give `description`. improve_flow: asks to change a flow. Give `flowId` and `change`. make_flow_from_skill: asks to make a flow from a skill.",
+    "- make_flow: asks for a new flow. Give `description`. Ask at most one question, then return a draft with stated assumptions. For each required input give a short `ask` and an `example` in the chat language. improve_flow: asks to change a flow. Give `flowId` and `change`. make_flow_from_skill: asks to make a flow from a skill.",
     '`values` maps input ids to text. Take only what the person gave for this request and keep their own words ("today", "2 hours", "9:30"); for a choice use one of its labels. Write numbers and yes/no as text. Leave out every input they did not give: FlowDriven fills in the rest or asks. Never make up a value.',
     "Use only flow ids from the list. When no flow fits, use answer and say so.",
   ].join("\n");

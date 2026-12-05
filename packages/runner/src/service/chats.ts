@@ -11,11 +11,12 @@ import {
   ScheduleSpec,
 } from "@flowdriven/contracts";
 import { parseManifest } from "@flowdriven/sdk";
-import { parseFlowYaml } from "@flowdriven/sdk/node";
+import { contentHash, parseFlowYaml } from "@flowdriven/sdk/node";
 import { AGENT_CATALOG, type CatalogEntry } from "../agents/catalog.ts";
 import type { createAgentRegistry } from "../agents/registry.ts";
 import {
   agentNeededCardMessage,
+  buildDraftCard,
   nothingRunningMessage,
   planCardMessage,
   runOfferCard,
@@ -28,7 +29,8 @@ import {
   tellMeWhatToChangeMessage,
   turnFailedCardMessage,
 } from "../assistant/cards.ts";
-import { buildContext, renderPrompt } from "../assistant/context.ts";
+import { buildContext, fixedPlaces, renderPrompt } from "../assistant/context.ts";
+import { buildDraftFiles } from "../assistant/draft-files.ts";
 import {
   INTENT_JSON_SCHEMA,
   isNoteEligibleState,
@@ -47,6 +49,7 @@ import {
   type TurnStopRun,
 } from "../assistant/turn.ts";
 import type { RunView } from "../engine.ts";
+import { newFlowId } from "../flow-id.ts";
 import { flowState } from "../flow-state.ts";
 import { buildAsk, buildForm, display } from "../inputs/ask.ts";
 import { fillInputs } from "../inputs/fill.ts";
@@ -54,6 +57,7 @@ import { normalizeDecl } from "../inputs/parse.ts";
 import { canUseLast, isValueOutside } from "../inputs/remember.ts";
 import type { ParseInputDecl, TypedValue } from "../inputs/types.ts";
 import { reportLines } from "../report.ts";
+import { EFFECTS } from "../rules/effects.ts";
 import type { StoredPlanCard, StoredPlanItem } from "../starts/chain.ts";
 import {
   answerSource,
@@ -287,7 +291,7 @@ export function createChatHandlers({
           };
         }
       } else if (
-        row.card.type === "change" &&
+        (row.card.type === "change" || row.card.type === "draft") &&
         "draftId" in row.card &&
         typeof row.card.draftId === "string"
       ) {
@@ -312,7 +316,7 @@ export function createChatHandlers({
           const stale =
             draft.flowId !== undefined && draft.baseHash !== store.getFlowHead(draft.flowId)?.headHash;
           card = {
-            type: "change",
+            type: row.card.type,
             state: stale ? "stale" : row.card.state,
             draft: {
               id: draft.id,
@@ -347,16 +351,41 @@ export function createChatHandlers({
               lists: {
                 onItsOwn: touches
                   .filter((touch) => draft.lists.onItsOwn.includes(touch.id))
-                  .map((touch) => ({ ...touch, list: "on_its_own" })),
+                  .map((touch) => ({
+                    ...touch,
+                    fixedPlace: draft.fixedTouchIds?.includes(touch.id) ?? false,
+                    list: "on_its_own",
+                  })),
                 asksFirst: touches
                   .filter((touch) => draft.lists.asksFirst.includes(touch.id))
-                  .map((touch) => ({ ...touch, list: "asks_first" })),
-                never: touches
-                  .filter((touch) => draft.lists.never.includes(touch.id))
-                  .map((touch) => ({ ...touch, list: "never" })),
+                  .map((touch) => ({
+                    ...touch,
+                    fixedPlace: draft.fixedTouchIds?.includes(touch.id) ?? false,
+                    list: "asks_first",
+                  })),
+                never: draft.lists.never.map((id) => ({
+                  id,
+                  effect: id.slice(6),
+                  sentence: "",
+                  declared: "not_allowed",
+                  list: "never",
+                  alwaysAsks: true,
+                  fixedPlace: false,
+                })),
               },
               outside: draft.outside,
               assumptions: draft.assumptions,
+              ...(draft.changes
+                ? {
+                    changes: draft.changes.map((change) => ({
+                      sign: change.sign,
+                      text:
+                        change.stepTitle ??
+                        touches.find((touch) => touch.id === change.touchId)?.sentence ??
+                        "",
+                    })),
+                  }
+                : {}),
             },
           };
         }
@@ -1472,8 +1501,12 @@ export function createChatHandlers({
         const openQuestions = store.listQuestions().filter((q) => q.state === "open" && q.chatId === chatId);
         const pendingApprovals = store.listApprovals({ state: "pending" });
         const allRuns = store.listRuns();
+        const openDraft = store.listDrafts(chatId).find((draft) => draft.state === "drafted");
         const context = buildContext({
           chat: currentChat,
+          ...(openDraft
+            ? { draft: { text: openDraft.files["flow.yaml"] ?? "", outside: openDraft.outside } }
+            : {}),
           messages: allMessages.filter((item) => item.seq <= message.seq),
           flows: activeFlows.map((flow) => {
             const head = store.getFlowHead(flow.id);
@@ -1588,6 +1621,17 @@ export function createChatHandlers({
             })),
             openCards,
           },
+          askedMakeQuestion: allMessages.some(
+            (item, index) =>
+              item.role === "agent" &&
+              item.chips !== undefined &&
+              allMessages
+                .slice(0, index)
+                .some(
+                  (previous) => (previous.turn as { intent?: string } | undefined)?.intent === "make_flow",
+                ) &&
+              !allMessages.slice(index + 1).some((later) => later.card?.type === "draft"),
+          ),
           activeFlowCount: store.listFlowHeads().filter((head) => !head.deletedAt).length,
           flowNames,
           statusSnapshot: () => statusSnapshot(),
@@ -1774,6 +1818,78 @@ export function createChatHandlers({
                   card,
                 });
             }
+          }
+          if (outcome.makeIntent?.draft) {
+            const draft = outcome.makeIntent.draft;
+            const messages = store.listMessages(chatId);
+            const fixed = fixedPlaces({
+              messages,
+              knownAccounts: [],
+              places: draft.touches.flatMap((touch) => (touch.place ? [touch.place] : [])),
+            });
+            const card = buildDraftCard(draft, {
+              catalog: EFFECTS,
+              fixedPlaces: fixed,
+              flowNames: store
+                .listFlowHeads()
+                .filter((head) => !head.deletedAt)
+                .map((head) => head.name),
+            });
+            const files = buildDraftFiles(card, {
+              flowId: newFlowId(store, card.name),
+              catalog: EFFECTS,
+              lists: card.lists,
+            });
+            const parsed = parseManifest(parseFlowYaml(files["flow.yaml"] ?? ""));
+            if (!parsed.ok) throw new Error("Invalid draft manifest");
+            const draftId = newId("draft");
+            const cardId = newId("msg");
+            for (const old of store.listDrafts(chatId).filter((item) => item.state === "drafted")) {
+              store.putDraft({ ...old, state: "replaced", updatedAt: endedAt });
+              const previous = store.getMessage(old.messageId);
+              if (previous?.card)
+                store.putMessage({ ...previous, card: { ...previous.card, state: "replaced" } });
+            }
+            const schedule =
+              card.schedule.type !== "manual" ? ScheduleSpec.safeParse(card.schedule) : undefined;
+            store.putDraft({
+              id: draftId,
+              chatId,
+              messageId: cardId,
+              kind: "new_flow",
+              state: "drafted",
+              createdAt: endedAt,
+              updatedAt: endedAt,
+              files,
+              hash: contentHash(
+                new Map(Object.entries(files).map(([name, value]) => [name, Buffer.from(value)])),
+              ),
+              name: card.name,
+              nameAdjusted: card.nameAdjusted,
+              lists: card.lists,
+              fixedTouchIds: draft.touches
+                .filter((touch) => touch.place && fixed.includes(touch.place))
+                .map((touch) => touch.id),
+              ...(schedule?.success && schedule.data.type !== "manual"
+                ? { schedule: { ...schedule.data, whenItsTime: schedule.data.whenItsTime ?? "ask" } }
+                : {}),
+              outside: Boolean(
+                (message.turn as { outsideInContext?: boolean } | undefined)?.outsideInContext,
+              ),
+              assumptions: card.assumptions ?? [],
+            });
+            store.putMessage({
+              id: cardId,
+              chatId,
+              seq: (store.listMessages(chatId).at(-1)?.seq ?? 0) + 1,
+              at: endedAt,
+              role: "flowdriven",
+              kind: "card",
+              outside: Boolean(
+                (message.turn as { outsideInContext?: boolean } | undefined)?.outsideInContext,
+              ),
+              card: { type: "draft", state: "open", draftId } as MessageRow["card"],
+            });
           }
           let seq = store.listMessages(chatId).at(-1)?.seq ?? 0;
           for (const post of [...posted, ...inputPosts]) {
@@ -2145,6 +2261,7 @@ export function createChatHandlers({
         (input.action !== "run_now" || cardMsg.card?.type !== "run_offer") &&
         (input.action !== "start" || cardMsg.card?.type !== "plan") &&
         (input.action !== "change_plan" || cardMsg.card?.type !== "plan") &&
+        (input.action !== "change_draft" || cardMsg.card?.type !== "draft") &&
         (input.action !== "confirm_flow" || cardMsg.card?.type !== "confirm") &&
         (input.action !== "choose" || cardMsg.card?.type !== "choose") &&
         (input.action !== "submit_form" || cardMsg.card?.type !== "form") &&
@@ -3108,6 +3225,71 @@ export function createChatHandlers({
           card: CardView.parse({ ...cardMsg.card, state: "answered", answer: { action: "use_form", at } }),
           posted: [id],
         };
+      }
+      if (input.action === "change_draft" && cardMsg.card?.type === "draft") {
+        const action = ChatAct.parse({
+          action: input.action,
+          ...(input.values === undefined ? {} : { values: input.values }),
+        });
+        if (action.action !== "change_draft") throw new RunnerError("invalid_input", "Unknown action.");
+        if (!action.values?.text) {
+          const id = newId("msg");
+          store.putMessage({
+            id,
+            chatId: chat.id,
+            seq: (store.listMessages(chat.id).at(-1)?.seq ?? 0) + 1,
+            at: now().toISOString(),
+            ...tellMeWhatToChangeMessage(chat.language),
+          });
+          return { card: CardView.parse(toMessageView(cardMsg).card), posted: [id] };
+        }
+        if (store.getSetting("agentPermission") !== "on")
+          throw new RunnerError("not_allowed", "Permission is off.", { reason: "permission_off" });
+        if (turns.state(chat.id).queued >= 20) throw new RunnerError("unavailable", "Chat is busy.");
+        const current = reconcileModel(chat);
+        const agent = store.getHarnessState(current.agent);
+        const need = agentNeedForState(agent?.state, agent?.problem?.code);
+        const at = now().toISOString();
+        const id = newId("msg");
+        store.transaction(() => {
+          let seq = (store.listMessages(chat.id).at(-1)?.seq ?? 0) + 1;
+          store.putMessage({
+            id,
+            chatId: chat.id,
+            seq,
+            at,
+            role: "person",
+            kind: "text",
+            outside: false,
+            text: action.values?.text,
+            ...(need
+              ? {}
+              : {
+                  turn: resetTurnForRetry(undefined, {
+                    agent: current.agent,
+                    model: current.model,
+                    queuedAt: at,
+                  }),
+                }),
+          });
+          if (need)
+            store.putMessage({
+              id: newId("msg"),
+              chatId: chat.id,
+              seq: ++seq,
+              at,
+              ...agentNeededCardMessage({
+                need,
+                agentId: current.agent,
+                agentName: agentDisplayName(current.agent),
+                language: current.language,
+              }),
+            });
+          store.putChat({ ...current, updatedAt: at, composerText: "" });
+        });
+        if (!need) enqueueMessageTurn(chat.id, id);
+        markChanged?.("chats");
+        return { card: CardView.parse(toMessageView(cardMsg).card), posted: [id] };
       }
       if (input.action === "suggestion") {
         const act = ChatAct.parse({ action: input.action, values: input.values });

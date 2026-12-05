@@ -108,6 +108,7 @@ export type PreparedTurn = {
   chatLanguage: string;
   registeredLanguages: readonly string[];
   intentState: IntentState;
+  askedMakeQuestion?: boolean;
   activeFlowCount: number;
   flowNames: readonly string[];
   statusSnapshot: () => StatusSnapshot;
@@ -128,6 +129,7 @@ export type TurnOutcome = {
   posted: PostedMessage[];
   inputIntent?: Extract<ParsedIntent, { intent: "run" | "run_chain" | "run_together" | "fill_inputs" }>;
   scheduleIntent?: Extract<ParsedIntent, { intent: "schedule" | "unschedule" }>;
+  makeIntent?: Extract<ParsedIntent, { intent: "make_flow" }>;
   noteRun?: { runId: string; text: string; outside: boolean };
   directStart?: boolean;
   cancelQuestion?: boolean;
@@ -575,10 +577,17 @@ async function runSingleTurn(
 
   let attempts = 1;
   let parsed = parseIntentDetail(first.structured !== undefined ? first.structured : first.text);
-  if (!parsed.ok) {
+  const secondQuestion =
+    parsed.ok && parsed.intent.intent === "make_flow" && !!parsed.intent.question && prep.askedMakeQuestion;
+  if (!parsed.ok || secondQuestion) {
+    const instruction = secondQuestion
+      ? "Make a draft now with stated assumptions; do not ask another question."
+      : !parsed.ok
+        ? retryInstruction(parsed.reason, parsed.field)
+        : "";
     const retryCall: BrainCall = {
       ...prep.call,
-      text: `${prep.call.text}\n${retryInstruction(parsed.reason, parsed.field)}`,
+      text: `${prep.call.text}\n${instruction}`,
     };
     const second = await invokeBrainAttempt(brain, retryCall, 2, {
       ...deps,
@@ -589,7 +598,10 @@ async function runSingleTurn(
     }
     attempts = 2;
     parsed = parseIntentDetail(second.structured !== undefined ? second.structured : second.text);
-    if (!parsed.ok) {
+    if (
+      !parsed.ok ||
+      (parsed.intent.intent === "make_flow" && !!parsed.intent.question && prep.askedMakeQuestion)
+    ) {
       return failedOutcome(prep, { state: "failed", attempts, failure: "not_understood" });
     }
   }
@@ -674,6 +686,35 @@ async function runSingleTurn(
       ? intent.language
       : undefined;
   const effectiveLanguage = language ?? prep.chatLanguage;
+
+  if (intent.intent === "make_flow") {
+    if (intent.question)
+      return {
+        state: "done",
+        attempts,
+        intent: intent.intent,
+        ...(language ? { language } : {}),
+        posted: [
+          {
+            ...answerReplyMessage(intent.reply, prep.outsideInContext),
+            chips: intent.question.chips.map((text, index) => ({
+              kind: "suggestion" as const,
+              index,
+              label: { text },
+            })),
+          },
+        ],
+      };
+    if (intent.draft)
+      return {
+        state: "done",
+        attempts,
+        intent: intent.intent,
+        ...(language ? { language } : {}),
+        posted: [],
+        makeIntent: intent,
+      };
+  }
 
   if (intent.intent === "schedule" || intent.intent === "unschedule") {
     return {
