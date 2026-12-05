@@ -60,6 +60,7 @@ export const Line = z
       .max(100)
       .regex(/^[a-z][A-Za-z0-9]*(\.[a-z][A-Za-z0-9_]*)+$/),
     params: z.record(z.string(), z.union([z.string().max(4000), z.number()])).optional(),
+    outside: z.literal(true).optional(),
   })
   .refine((line) =>
     Object.entries(line.params ?? {}).every(

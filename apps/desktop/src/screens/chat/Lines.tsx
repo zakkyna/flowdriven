@@ -39,5 +39,5 @@ export function Lines({
   const text = line.key.startsWith("report.")
     ? drawDecisionLine(line, lineLanguage)
     : t(line.key as TranslationKey, values, lineLanguage);
-  return <SafeText text={text} outside={outside} links="clickable" />;
+  return <SafeText text={text} outside={outside || line.outside === true} links="clickable" />;
 }

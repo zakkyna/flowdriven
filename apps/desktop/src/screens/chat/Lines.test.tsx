@@ -3,6 +3,35 @@ import { expect, test } from "vitest";
 import { renderApp } from "../../test/render";
 
 test.each([
+  [true, true],
+  [undefined, false],
+])("B-01.T25 used note outside mark %s renders tag %s", async (mark, tagged) => {
+  renderApp("#/chat/c1", {
+    scenario: "story-v2",
+    setup(client) {
+      const chat = client.state.chats.find((item) => item.chat.id === "c1");
+      if (!chat) throw new Error("missing chat");
+      chat.messages.push({
+        id: "used-note",
+        seq: 2,
+        at: "2026-11-20T02:30:00.000Z",
+        role: "flowdriven",
+        kind: "line",
+        line: {
+          key: "report.usedNote",
+          params: { text: "Check the invoice" },
+          ...(mark ? { outside: true as const } : {}),
+        },
+        language: "en",
+        outside: false,
+      });
+    },
+  });
+  await screen.findByText(/Check the invoice/);
+  expect(document.querySelector('[data-outside-tag="true"]') !== null).toBe(tagged);
+});
+
+test.each([
   ["id", "en", "Isi form di atas, lalu pilih Start."],
   ["en", "id", "Please fill in the form above, then choose Mulai."],
   ["en", "en", "Please fill in the form above, then choose Start."],

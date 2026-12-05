@@ -1194,7 +1194,7 @@ Shared test support: "Harness H" and the other shared fakes (clock, zone, store,
 ### TC-j20-47 A step that failed stops a chain and the chat names the flows that did not start
 - Layer: L3
 - File: packages/runner/src/assistant/turn.test.ts
-- Given: a chain of Build APK then Fill timesheet; the first run ends in turn `failed`, `blocked`, `needs_login`, `interrupted`, `stopped` (scripted harness outcomes; for `failed` a required check keeps failing through all attempts).
+- Given: a chain of Build APK then Fill timesheet; the first run ends in turn `failed`, `blocked`, `needs_login`, `interrupted`, `stopped` (for `blocked` a required check keeps failing through all attempts, through the engine, which ends the run `blocked` with "checks still failing after 3 attempts"; `failed` is a run row stored as `failed`, since no engine path ends a run `failed` in V1; the other outcomes are scripted harness outcomes).
 - When: each outcome occurs.
 - Then: no Fill timesheet run is created in any case; the chat line is respectively "Build APK and upload it failed. Fill timesheet did not start.", "Build APK and upload it is stuck. Fill timesheet did not start.", "Build APK and upload it is waiting for sign-in. Fill timesheet did not start.", "Build APK and upload it stopped unexpectedly. Fill timesheet did not start.", "Stopped. Fill timesheet did not start."
 - Traces: FS-j20.E5, FS-j20.E14, FS-j20.A12, F-04

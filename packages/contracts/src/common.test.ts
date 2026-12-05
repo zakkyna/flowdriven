@@ -1,6 +1,19 @@
 import { expect, test } from "vitest";
 import * as common from "./common.ts";
 
+test("B-01.T25 Line accepts the outside mark", () => {
+  expect(common.Line.safeParse({ key: "report.usedNote", outside: true }).success).toBe(true);
+});
+
+test("B-01.T25 Line rejects false and text outside marks", () => {
+  for (const outside of [false, "true"])
+    expect(common.Line.safeParse({ key: "report.usedNote", outside }).success).toBe(false);
+});
+
+test("B-01.T25 Line without an outside mark still parses", () => {
+  expect(common.Line.safeParse({ key: "report.usedNote" }).success).toBe(true);
+});
+
 test("TC-CON-10 shared primitives", () => {
   for (const value of ["local.fill-timesheet", "chain:abc:1", "run-000000000001", ":legacy", "a".repeat(100)])
     expect(common.Id.safeParse(value).success).toBe(true);

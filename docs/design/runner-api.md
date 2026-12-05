@@ -118,7 +118,7 @@ type TouchRule = "runs_alone" | "asks_first" | "not_allowed";
 type Effect = "read" | "local_write" | "run_command" | "change" | "send" | "post" | "pay" | "delete" | "merge";
 type RuleEffect = "local_write" | "run_command" | "change";   // the only effects a standing rule may have in V1
 type Place = { kind: "account" | "folder" | "address" | "site" | "command" | "repo"; value: string; label: string };   // a rule's place kind: change -> account or folder, local_write -> folder, run_command -> command
-type Line = { key: string; params?: Record<string, string | number> };  // key ^[a-z][A-Za-z0-9]*(\.[a-z][A-Za-z0-9_]*)+$, at most 100; values at most 400 except `report.anotherWay`, `decision.newTry`, `report.didAnotherWay` and `report.usedNote` text, at most 4000
+type Line = { key: string; params?: Record<string, string | number>; outside?: true };  // key ^[a-z][A-Za-z0-9]*(\.[a-z][A-Za-z0-9_]*)+$, at most 100; values at most 400 except `report.anotherWay`, `decision.newTry`, `report.didAnotherWay` and `report.usedNote` text, at most 4000
 type Weekday = "mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun";
 
 type ScheduleSpec =                                  // input
