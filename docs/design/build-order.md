@@ -1053,6 +1053,7 @@ The register of decision 15 and `test-plan.md` section 1: an existing test whose
 
 | Existing file | What it pins today | The approved change | Task |
 |---|---|---|---|
+| `packages/runner/src/assistant/turn.test.ts` (TC-AST-37) | Scheduling returns the brain's reply | Scheduling creates a proposal card (TC-j20-40, FS-j20.P9) | B-12.T11 |
 | `packages/runner/src/starts/schedules.test.ts` (TC-j28-15 notice clause) | An after question sends one notice | An after question and its reuse send none (TC-j28-22; FS-j28.A12) | B-12.T10 |
 | `packages/runner/src/service/notify-wiring.test.ts` (run state) | Failed runs send no notice | Failed runs send a fixed problem notice, while progress and success send none (TC-j25-34) | B-12.T10 |
 | `packages/runner/src/notify/review-04-long-id-notice.test.ts` | Blocked event has no state | Supply the blocked state without changing the long-id assertion (TC-j25-34) | B-12.T10 |

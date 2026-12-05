@@ -1,4 +1,7 @@
+import type { RunView } from "../engine.ts";
 import type { TypedValue } from "../inputs/types.ts";
+import { reportLines } from "../report.ts";
+import { toFlowSummary } from "../service/map-flow.ts";
 import { runLinkage, toRunSummary } from "../service/map-run.ts";
 import type { RunState } from "../states.ts";
 import type { MessageRow, Store } from "../storage.ts";
@@ -22,6 +25,7 @@ export type StoredPlanCard = NonNullable<MessageRow["card"]> & {
   startedAgent?: StartAgent;
   changing?: boolean;
   stoppedRunId?: string;
+  finished?: boolean;
 };
 
 export type ChainDriverDeps = {
@@ -30,6 +34,7 @@ export type ChainDriverDeps = {
   now: () => Date;
   newId: (prefix: string) => string;
   waitingOf?: (runId: string) => { run?: import("../keeper/types.ts").Waiting };
+  getRunView?: (runId: string) => RunView;
   markChanged?: (topic: "chats") => void;
 };
 
@@ -52,7 +57,7 @@ function isStoredPlanCard(card: MessageRow["card"] | undefined): card is StoredP
 }
 
 export function createChainDriver(deps: ChainDriverDeps) {
-  const { store, starts, now, newId, waitingOf, markChanged } = deps;
+  const { store, starts, now, newId, waitingOf, markChanged, getRunView } = deps;
 
   function handleEndState(runId: string, state: RunState): void {
     if (!CHAIN_END_STATES.has(state)) return;
@@ -70,7 +75,65 @@ export function createChainDriver(deps: ChainDriverDeps) {
 
     const items = planMsg.card.items;
     const remaining = items.slice(chainIndex + 1);
-    if (remaining.length === 0) return;
+    if (remaining.length === 0) {
+      if (state !== "done" || items.length !== 2 || planMsg.card.finished) return;
+      const first = items[0];
+      const second = items[1];
+      if (!first || !second) return;
+      const runs = store.listRuns().filter((r) => r.start?.chainId === chainId);
+      if (
+        runs.length !== 2 ||
+        runs.some(
+          (r) =>
+            r.state !== "done" || store.listApprovals({ runId: r.id }).some((a) => a.state === "rejected"),
+        )
+      )
+        return;
+      const schedule = store.getSchedule(second.flowId);
+      if (schedule?.type === "after" && schedule.afterFlowId === first.flowId) return;
+      const flow = store.getFlow(second.flowId);
+      const hash = store.getConfirmation(second.flowId)?.hash;
+      if (!flow || !hash) return;
+      const at = now().toISOString();
+      store.transaction(() => {
+        const plan = store.getMessage(chainId);
+        if (!plan || !isStoredPlanCard(plan.card) || plan.card.finished) return;
+        store.putMessage({ ...plan, card: { ...plan.card, finished: true } as StoredPlanCard });
+        let seq = store.listMessages(chatId).at(-1)?.seq ?? 0;
+        const post = (message: Omit<MessageRow, "id" | "chatId" | "seq" | "at" | "language">) =>
+          store.putMessage({ id: newId("msg"), chatId, seq: ++seq, at, language: chat.language, ...message });
+        post({ role: "flowdriven", kind: "line", outside: false, line: { key: "chat.chainFinished" } });
+        for (const item of items) {
+          const finished = runs.find((r) => r.start?.chainIndex === items.indexOf(item));
+          if (finished && getRunView) {
+            const view = getRunView(finished.id);
+            if (!("result" in view.manifest) || view.manifest.result?.kind !== "chat") {
+              const text = reportLines(view)[0];
+              post({ role: "flowdriven", kind: "result", outside: false, text });
+            }
+          }
+        }
+        const replaces = toFlowSummary(flow, store, now()).schedule;
+        post({
+          role: "flowdriven",
+          kind: "card",
+          outside: false,
+          card: {
+            type: "repeat_offer",
+            state: "open",
+            flowId: second.flowId,
+            name: second.name,
+            afterFlowId: first.flowId,
+            afterName: first.name,
+            confirmedHash: hash,
+            ...(replaces.type === "manual" ? {} : { replaces }),
+          } as MessageRow["card"],
+        });
+        store.putChat({ ...chat, updatedAt: at });
+      });
+      markChanged?.("chats");
+      return;
+    }
 
     const at = now().toISOString();
     const postStopped = () => {

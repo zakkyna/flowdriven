@@ -71,6 +71,7 @@ export type ParsedIntent =
       flowIds: string[];
       flowName?: string;
       schedule?: ScheduleDraft;
+      multipleSchedules?: boolean;
       reply: string;
       language: string;
     }
@@ -291,6 +292,7 @@ export const INTENT_JSON_SCHEMA = {
         whenItsTime: { type: "string", enum: ["ask", "last"] },
       },
     },
+    schedules: { type: "array", items: { type: "object" } },
     description: { type: "string", maxLength: 4000 },
     question: { type: "string", maxLength: 4000 },
     change: { type: "string", maxLength: 4000 },
@@ -576,6 +578,7 @@ export function parseIntentDetail(raw: unknown): ParseIntentDetailResult {
         flowIds: parsedFlows.targets.map((t) => t.flowId),
         ...(data.flowName !== undefined ? { flowName: data.flowName } : {}),
         ...(schedule !== undefined ? { schedule } : {}),
+        ...(Array.isArray(data.schedules) && data.schedules.length > 1 ? { multipleSchedules: true } : {}),
         reply,
         language,
       },

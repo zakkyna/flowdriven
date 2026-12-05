@@ -464,6 +464,7 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
     now,
     newId,
     waitingOf: engine.waitingOf,
+    getRunView: engine.getRun,
     markChanged: options.markChanged,
   });
   const stopRun = (runId: string) => {

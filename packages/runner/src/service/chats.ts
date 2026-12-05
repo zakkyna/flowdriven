@@ -8,6 +8,7 @@ import {
   type OperationInput,
   RunnerError,
   type RunnerTopic,
+  ScheduleSpec,
 } from "@flowdriven/contracts";
 import { parseManifest } from "@flowdriven/sdk";
 import { parseFlowYaml } from "@flowdriven/sdk/node";
@@ -20,6 +21,7 @@ import {
   runOfferCard,
   runsCardMessage,
   type StatusSnapshot,
+  scheduleCard,
   startedLineMessage,
   startingLineMessage,
   statusMessage,
@@ -61,6 +63,7 @@ import {
   questionParseContext,
   touchQuestionChat,
 } from "../starts/proactive.ts";
+import { setSchedule } from "../starts/schedules.ts";
 import type { ChatRow, MessageRow, Store, StoredAgentRow } from "../storage.ts";
 import { toDecision } from "./map-decision.ts";
 import { toFlowDetail, toFlowSummary } from "./map-flow.ts";
@@ -140,6 +143,26 @@ export function createChatHandlers({
   getRunView,
 }: ChatHandlerDeps) {
   const turns = createTurns({ brain, now, every, startRequest, stopRun });
+  const scheduleView = (spec: ScheduleSpec, flowId: string) => {
+    const flow = store.getFlow(flowId);
+    const current = flow ? toFlowSummary(flow, store, now(), zone()).schedule : undefined;
+    return {
+      type: spec.type,
+      ...("time" in spec ? { time: spec.time } : {}),
+      ...("day" in spec ? { day: spec.day } : {}),
+      ...("afterFlowId" in spec
+        ? {
+            afterFlow: {
+              id: spec.afterFlowId,
+              name: store.getFlowHead(spec.afterFlowId)?.name ?? spec.afterFlowId,
+            },
+          }
+        : {}),
+      whenItsTime: spec.type === "manual" ? ("ask" as const) : (spec.whenItsTime ?? ("ask" as const)),
+      needsAnswers: current?.needsAnswers ?? false,
+      canUseLast: current?.canUseLast ?? false,
+    };
+  };
   const starters = () => [
     { index: 0, label: { key: "common.makeNewFlow" }, code: "make_flow" as const },
     { index: 1, label: { key: "chat.needsMe" }, code: "status" as const },
@@ -438,6 +461,15 @@ export function createChatHandlers({
           }
         }
         const parsed = CardView.safeParse({ ...visibleRunsCard, runs: refreshed, notStarted });
+        if (parsed.success) card = parsed.data;
+      } else if (
+        (row.card.type === "schedule" ||
+          row.card.type === "unschedule" ||
+          row.card.type === "repeat_offer") &&
+        "confirmedHash" in row.card
+      ) {
+        const { confirmedHash: _confirmedHash, ...visible } = row.card;
+        const parsed = CardView.safeParse(visible);
         if (parsed.success) card = parsed.data;
       } else if (row.card.type === "choose") {
         const { pendingValues: _pendingValues, ...visible } = row.card as typeof row.card & {
@@ -1702,6 +1734,47 @@ export function createChatHandlers({
                   nothingRunningMessage(outcome.language ?? current.language),
                 ]
               : outcome.posted;
+          if (outcome.scheduleIntent) {
+            const intent = outcome.scheduleIntent;
+            const target =
+              intent.flowIds[0] ??
+              store.listFlowHeads().find((head) => head.name.toLowerCase() === intent.flowName?.toLowerCase())
+                ?.id;
+            const flow = target ? store.getFlow(target) : undefined;
+            const hash = target ? store.getConfirmation(target)?.hash : undefined;
+            const spec = intent.intent === "schedule" ? ScheduleSpec.safeParse(intent.schedule) : undefined;
+            if (target && flow && hash && (intent.intent === "unschedule" || spec?.success)) {
+              const name = store.getFlowHead(target)?.name ?? target;
+              const currentSchedule = toFlowSummary(flow, store, now(), zone()).schedule;
+              const card =
+                intent.intent === "unschedule"
+                  ? {
+                      type: "unschedule" as const,
+                      state: "open" as const,
+                      flowId: target,
+                      name,
+                      schedule: currentSchedule,
+                      confirmedHash: hash,
+                    }
+                  : spec?.success
+                    ? scheduleCard({
+                        flowId: target,
+                        name,
+                        confirmedHash: hash,
+                        schedule: scheduleView(spec.data, target),
+                        ...(currentSchedule.type !== "manual" ? { replaces: currentSchedule } : {}),
+                      })
+                    : undefined;
+              if (card)
+                posted.push({
+                  role: "flowdriven",
+                  kind: "card",
+                  outside: false,
+                  language: outcome.language ?? current.language,
+                  card,
+                });
+            }
+          }
           let seq = store.listMessages(chatId).at(-1)?.seq ?? 0;
           for (const post of [...posted, ...inputPosts]) {
             if (post.line?.params) {
@@ -2078,7 +2151,16 @@ export function createChatHandlers({
         (input.action !== "cancel_question" ||
           (cardMsg.card?.type !== "form" && cardMsg.card?.type !== "inputs_ask")) &&
         (input.action !== "stop_runs" || cardMsg.card?.type !== "stop") &&
-        (input.action !== "keep_running" || cardMsg.card?.type !== "stop")
+        (input.action !== "keep_running" || cardMsg.card?.type !== "stop") &&
+        (input.action !== "set_schedule" || cardMsg.card?.type !== "schedule") &&
+        (input.action !== "skip_schedule" || cardMsg.card?.type !== "schedule") &&
+        (input.action !== "turn_off_schedule" || cardMsg.card?.type !== "unschedule") &&
+        (input.action !== "keep_schedule" || cardMsg.card?.type !== "unschedule") &&
+        (input.action !== "every_time" || cardMsg.card?.type !== "repeat_offer") &&
+        (input.action !== "only_this_time" || cardMsg.card?.type !== "repeat_offer") &&
+        (input.action !== "propose_schedule" ||
+          cardMsg.card?.type !== "run_offer" ||
+          !("suggested" in cardMsg.card))
       ) {
         throw new RunnerError("invalid_input", "Unknown action.", { reason: "unknown_action" });
       }
@@ -2099,6 +2181,106 @@ export function createChatHandlers({
           reason === "question_answered" ? "Question already answered." : "Card already answered.",
           { reason },
         );
+      }
+      if (cardMsg.card && ["schedule", "unschedule", "repeat_offer"].includes(cardMsg.card.type)) {
+        const storedCard = cardMsg.card;
+        const { confirmedHash, ...visible } = cardMsg.card as typeof cardMsg.card & {
+          confirmedHash?: string;
+        };
+        const card = CardView.parse(visible);
+        if (card.type !== "schedule" && card.type !== "unschedule" && card.type !== "repeat_offer")
+          throw new RunnerError("invalid_input", "Unknown action.", { reason: "unknown_action" });
+        const writes =
+          input.action === "set_schedule" ||
+          input.action === "turn_off_schedule" ||
+          input.action === "every_time";
+        const posted: string[] = [];
+        let answered: unknown;
+        store.transaction(() => {
+          if (writes) {
+            if (
+              !confirmedHash ||
+              store.getConfirmation(card.flowId)?.hash !== confirmedHash ||
+              store.getFlowHead(card.flowId)?.headHash !== confirmedHash
+            )
+              throw new RunnerError("conflict", "Flow changed.", { reason: "hash_mismatch" });
+            const spec =
+              card.type === "schedule"
+                ? {
+                    type: card.schedule.type,
+                    ...(card.schedule.time ? { time: card.schedule.time } : {}),
+                    ...(card.schedule.day ? { day: card.schedule.day } : {}),
+                    ...(card.schedule.afterFlow ? { afterFlowId: card.schedule.afterFlow.id } : {}),
+                    whenItsTime: card.schedule.whenItsTime,
+                  }
+                : card.type === "repeat_offer"
+                  ? { type: "after", afterFlowId: card.afterFlowId }
+                  : { type: "manual" };
+            setSchedule(
+              { store, now },
+              {
+                flowId: card.flowId,
+                hash: confirmedHash,
+                schedule: ScheduleSpec.parse(spec),
+                by: "chat_card",
+              },
+            );
+          }
+          const at = now().toISOString();
+          answered = { ...card, state: "answered" as const, answer: { action: input.action, at } };
+          store.putMessage({
+            ...cardMsg,
+            card: { ...storedCard, state: "answered", answer: { action: input.action, at } },
+          });
+          if (input.action === "every_time" && card.type === "repeat_offer") {
+            const id = newId("msg");
+            store.putMessage({
+              id,
+              chatId: chat.id,
+              seq: (store.listMessages(chat.id).at(-1)?.seq ?? 0) + 1,
+              at,
+              role: "flowdriven",
+              kind: "line",
+              outside: false,
+              language: chat.language,
+              line: { key: "chat.repeatSet", params: { first: card.afterName, flow: card.name } },
+            });
+            posted.push(id);
+          }
+        });
+        markChanged?.("chats");
+        if (writes) markChanged?.("flows");
+        return { card: CardView.parse(answered), posted };
+      }
+      if (input.action === "propose_schedule" && cardMsg.card?.type === "run_offer") {
+        const offer = CardView.parse(cardMsg.card);
+        if (offer.type !== "run_offer" || !offer.suggested)
+          throw new RunnerError("invalid_input", "Unknown action.", { reason: "unknown_action" });
+        const hash = store.getConfirmation(offer.flowId)?.hash;
+        if (!hash)
+          throw new RunnerError("not_allowed", "Confirm this flow first.", { reason: "flow_not_confirmed" });
+        const at = now().toISOString();
+        const id = newId("msg");
+        const card = scheduleCard({
+          flowId: offer.flowId,
+          name: offer.name,
+          confirmedHash: hash,
+          schedule: scheduleView(offer.suggested, offer.flowId),
+          ...(offer.schedule.type === "manual" ? {} : { replaces: offer.schedule }),
+        });
+        store.putMessage({
+          id,
+          chatId: chat.id,
+          seq: (store.listMessages(chat.id).at(-1)?.seq ?? 0) + 1,
+          at,
+          role: "flowdriven",
+          kind: "card",
+          outside: false,
+          language: chat.language,
+          card,
+        });
+        markChanged?.("chats");
+        return { card: offer, posted: [id] };
       }
       if (input.action === "keep_running" && cardMsg.card?.type === "stop") {
         ChatAct.parse({ action: input.action });

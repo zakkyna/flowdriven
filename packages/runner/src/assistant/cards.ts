@@ -22,6 +22,15 @@ export type AgentNeed = "permission" | "set_up" | "sign_in";
 
 export type AssistantCard =
   | {
+      type: "schedule" | "unschedule";
+      state: "open";
+      flowId: string;
+      name: string;
+      schedule: { type: string };
+      confirmedHash: string;
+      replaces?: { type: string };
+    }
+  | {
       type: "ask_run";
       state: "open";
       flowId: string;
@@ -361,6 +370,16 @@ export function tellMeWhatToChangeMessage(language: string): PostedMessage {
     language,
     line: { key: "chat.tellMeWhatToChange" },
   };
+}
+
+export function scheduleCard<Schedule>(input: {
+  flowId: string;
+  name: string;
+  schedule: Schedule;
+  confirmedHash: string;
+  replaces?: Schedule;
+}) {
+  return { type: "schedule" as const, state: "open" as const, ...input };
 }
 
 export function runOfferCard<Schedule, Suggested>(input: {

@@ -127,6 +127,7 @@ export type TurnOutcome = {
   language?: string;
   posted: PostedMessage[];
   inputIntent?: Extract<ParsedIntent, { intent: "run" | "run_chain" | "run_together" | "fill_inputs" }>;
+  scheduleIntent?: Extract<ParsedIntent, { intent: "schedule" | "unschedule" }>;
   noteRun?: { runId: string; text: string; outside: boolean };
   directStart?: boolean;
   cancelQuestion?: boolean;
@@ -595,6 +596,25 @@ async function runSingleTurn(
 
   // Unknown input names are inert data, not a reason to discard valid answers.
   const candidate = parsed.intent;
+  if (
+    (candidate.intent === "schedule" || candidate.intent === "unschedule") &&
+    (candidate.flowIds.length > 1 || (candidate.intent === "schedule" && candidate.multipleSchedules))
+  ) {
+    return {
+      state: "done",
+      attempts,
+      intent: candidate.intent,
+      posted: [
+        {
+          role: "flowdriven",
+          kind: "line",
+          outside: false,
+          language: prep.chatLanguage,
+          line: { key: "chat.oneScheduleAtATime" },
+        },
+      ],
+    };
+  }
   if (candidate.intent === "run" || candidate.intent === "run_chain" || candidate.intent === "run_together") {
     for (const target of candidate.flows) {
       const known = new Set(prep.intentState.flows.find((flow) => flow.id === target.flowId)?.inputs ?? []);
@@ -654,6 +674,17 @@ async function runSingleTurn(
       ? intent.language
       : undefined;
   const effectiveLanguage = language ?? prep.chatLanguage;
+
+  if (intent.intent === "schedule" || intent.intent === "unschedule") {
+    return {
+      state: "done",
+      attempts,
+      intent: intent.intent,
+      ...(language ? { language } : {}),
+      scheduleIntent: intent,
+      posted: [],
+    };
+  }
 
   if (intent.intent === "status") {
     const snapshot = prep.statusSnapshot();

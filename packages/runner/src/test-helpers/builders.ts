@@ -6,6 +6,29 @@ import { setSchedule } from "../starts/schedules.ts";
 import type { ApprovalRow, RuleInput, RuleRow, Store } from "../storage.ts";
 import { fillTimesheetInputs } from "./fill-timesheet.ts";
 
+export function scheduleCard(store: Store, chatId: string, id: string, hash: string, at: string) {
+  const card = {
+    type: "schedule",
+    state: "open" as const,
+    flowId: "example.fill-timesheet",
+    name: "Fill timesheet",
+    confirmedHash: hash,
+    schedule: { type: "weekdays", time: "17:00", whenItsTime: "ask", needsAnswers: false, canUseLast: false },
+  };
+  store.putMessage({
+    id,
+    chatId,
+    seq: (store.listMessages(chatId).at(-1)?.seq ?? 0) + 1,
+    at,
+    role: "flowdriven",
+    kind: "card",
+    outside: false,
+    language: "en",
+    card,
+  });
+  return card;
+}
+
 export function scheduleSet(store: Store, hash: string, at: string) {
   setSchedule(
     { store, now: () => new Date(at) },

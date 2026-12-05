@@ -114,6 +114,17 @@ test("B-10.T3 plan, chain and after-start line keys", () => {
   }
 });
 
+test("B-12.T11 schedule and repeat line keys", () => {
+  for (const line of [
+    { key: "chat.chainFinished" },
+    { key: "chat.repeatSet", params: { first: "Build APK", flow: "Fill timesheet" } },
+    { key: "chat.oneScheduleAtATime" },
+  ]) {
+    expect(LINE_KEYS).toContain(line.key);
+    expect(Line.parse(line)).toEqual(line);
+  }
+});
+
 test("B-10.T4 nothingRunning line key", () => {
   expect(LINE_KEYS).toContain("chat.nothingRunning");
   expect(Line.parse({ key: "chat.nothingRunning" })).toEqual({ key: "chat.nothingRunning" });

@@ -26,7 +26,7 @@ import { scriptedHarness } from "../scripted-harness.ts";
 import { createRunnerService } from "../service/service.ts";
 import { openSqliteStore } from "../sqlite-store.ts";
 import { AGENT_PROFILES } from "../test-helpers/agent-profiles.ts";
-import { flowWithRules, pendingDecision, seedSampleFlow } from "../test-helpers/builders.ts";
+import { flowWithRules, pendingDecision, scheduleSet, seedSampleFlow } from "../test-helpers/builders.ts";
 import { createClock, createIdGenerator } from "../test-helpers/clock.ts";
 import { createFakeBrain } from "../test-helpers/fake-brain.ts";
 import {
@@ -6161,7 +6161,8 @@ test("TC-AST-37 Note routing preserves other intents", async () => {
     expect(chatMessages.some((m) => m.card?.type === "status")).toBe(true);
     expect(chatMessages.some((m) => m.text === "Drafting.")).toBe(true);
     expect(chatMessages.some((m) => m.text === "Changing.")).toBe(true);
-    expect(chatMessages.some((m) => m.text === "Scheduling.")).toBe(true);
+    // TC-j20-40: scheduling proposes a card rather than accepting the brain's reply.
+    expect(chatMessages.some((m) => m.card?.type === "schedule")).toBe(true);
     await vi.waitFor(() =>
       expect(
         h.store
@@ -8230,6 +8231,436 @@ test("B-10.T10(b) a thrown start leaves the question open and posts a line", asy
     await vi.waitFor(() => expect(h.store.getMessage(messageId)?.turn).toMatchObject({ state: "done" }));
     expect(h.store.listQuestions().find((q) => q.id === asked.questionId)?.state).toBe("open");
     expect(h.store.listMessages(chatId).at(-1)?.line).toMatchObject({ key: "chat.useTheButtons" });
+    expect(h.store.listRuns()).toHaveLength(0);
+  } finally {
+    await h.close();
+  }
+});
+
+test.each([
+  ["TC-j20-39", "unschedule"],
+  ["TC-j20-40", "schedule"],
+  ["TC-j28-45", "schedule"],
+] as const)("%s proposes a schedule change before any click", async (_caseId, intent) => {
+  const brain = createFakeBrain([
+    {
+      answer: {
+        intent,
+        flowIds: ["example.fill-timesheet"],
+        ...(intent === "schedule" ? { schedule: { type: "weekdays", time: "17:00" } } : {}),
+        reply: "",
+        language: "en",
+      },
+    },
+  ]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain });
+  try {
+    seedReadyChatAgent(h);
+    seedConfirmedFlow(h, "example.fill-timesheet", "Fill timesheet");
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await sendAndWait(h, chatId, "Change the schedule");
+    const messages = ((await h.call("chats.get", { chatId })) as ChatView).messages;
+    expect(messages.map((message) => message.card)).toContainEqual(expect.objectContaining({ type: intent }));
+    expect(h.store.getSchedule("example.fill-timesheet")).toBeUndefined();
+    expect(h.store.listRuns()).toHaveLength(0);
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-j20-49 a completed chain offers to repeat", async () => {
+  const brain = createFakeBrain([
+    {
+      answer: {
+        intent: "run_chain",
+        flows: [{ flowId: "example.build-apk" }, { flowId: "example.fill-timesheet" }],
+        reply: "",
+        language: "en",
+      },
+    },
+  ]);
+  const h = await createServiceHarness(dirname(tempPath()), {
+    brain,
+    harness: scriptedHarness({ steps: { work: { text: "ok", outputs: {} } } }),
+  });
+  try {
+    seedReadyChatAgent(h);
+    seedConfirmedFlow(h, "example.build-apk", "Build APK");
+    const { hash } = seedConfirmedFlow(h, "example.fill-timesheet", "Fill timesheet");
+    scheduleSet(h.store, hash, h.clock.now().toISOString());
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await sendAndWait(h, chatId, "Run Build APK then Fill timesheet");
+    const plan = h.store.listMessages(chatId).find((message) => message.card?.type === "plan");
+    if (!plan) throw new Error("Missing plan");
+    await h.call("chats.act", { chatId, messageId: plan.id, action: "start" });
+    await vi.waitFor(() => expect(h.store.listRuns().filter((run) => run.state === "done")).toHaveLength(2));
+    await vi.waitFor(() =>
+      expect(h.store.listMessages(chatId).some((message) => message.card?.type === "repeat_offer")).toBe(
+        true,
+      ),
+    );
+    const view = (await h.call("chats.get", { chatId })) as ChatView;
+    expect(view.messages).toContainEqual(expect.objectContaining({ line: { key: "chat.chainFinished" } }));
+    expect(view.messages).toContainEqual(
+      expect.objectContaining({
+        card: expect.objectContaining({
+          type: "repeat_offer",
+          replaces: expect.objectContaining({ type: "weekdays", time: "17:00" }),
+        }),
+      }),
+    );
+    expect(view.messages.filter((message) => message.kind === "result")).toHaveLength(2);
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-j20-50 the repeat offer changes the schedule only on every_time", async () => {
+  const h = await createServiceHarness(dirname(tempPath()));
+  try {
+    seedReadyChatAgent(h);
+    seedConfirmedFlow(h, "example.build-apk", "Build APK");
+    const { hash } = seedConfirmedFlow(h, "example.fill-timesheet", "Fill timesheet");
+    scheduleSet(h.store, hash, h.clock.now().toISOString());
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    for (const [index, action] of ["only_this_time", "every_time"].entries()) {
+      const id = `repeat-${index}`;
+      h.store.putMessage({
+        id,
+        chatId,
+        seq: index + 1,
+        at: h.clock.now().toISOString(),
+        role: "flowdriven",
+        kind: "card",
+        outside: false,
+        language: "en",
+        card: {
+          type: "repeat_offer",
+          state: "open",
+          flowId: "example.fill-timesheet",
+          name: "Fill timesheet",
+          afterFlowId: "example.build-apk",
+          afterName: "Build APK",
+          confirmedHash: h.store.getConfirmation("example.fill-timesheet")?.hash,
+        } as NonNullable<Parameters<typeof h.store.putMessage>[0]["card"]>,
+      });
+      await h.call("chats.act", { chatId, messageId: id, action });
+      expect(h.store.getSchedule("example.fill-timesheet")?.type).toBe(index === 0 ? "weekdays" : "after");
+    }
+    expect(
+      h.store
+        .listAudit()
+        .some(
+          (row) =>
+            row.kind === "schedule_changed" &&
+            typeof row.detail === "object" &&
+            row.detail !== null &&
+            !Array.isArray(row.detail) &&
+            row.detail.by === "chat_card",
+        ),
+    ).toBe(true);
+    expect(((await h.call("chats.get", { chatId })) as ChatView).messages).toContainEqual(
+      expect.objectContaining({
+        line: { key: "chat.repeatSet", params: { first: "Build APK", flow: "Fill timesheet" } },
+      }),
+    );
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-j20-15 a changed next flow stops the chain for confirmation", async () => {
+  const hold = gate();
+  const base = scriptedHarness({ steps: { work: { text: "ok", outputs: {} } } });
+  const harness = {
+    ...base,
+    async runStep(req: Parameters<typeof base.runStep>[0]) {
+      await hold.wait();
+      return base.runStep(req);
+    },
+  };
+  const brain = createFakeBrain([
+    {
+      answer: {
+        intent: "run_chain",
+        flows: [{ flowId: "example.build-apk" }, { flowId: "example.fill-timesheet" }],
+        reply: "",
+        language: "en",
+      },
+    },
+  ]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain, harness });
+  try {
+    seedReadyChatAgent(h);
+    seedConfirmedFlow(h, "example.build-apk", "Build APK");
+    const { hash } = seedConfirmedFlow(h, "example.fill-timesheet", "Fill timesheet");
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await sendAndWait(h, chatId, "Run Build APK then Fill timesheet");
+    const plan = h.store.listMessages(chatId).find((message) => message.card?.type === "plan");
+    if (!plan) throw new Error("Missing plan");
+    await h.call("chats.act", { chatId, messageId: plan.id, action: "start" });
+    const flow = h.store.getFlow("example.fill-timesheet", hash);
+    const head = h.store.getFlowHead("example.fill-timesheet");
+    if (!flow || !head) throw new Error("Missing flow");
+    const changed = `sha256:${"c".repeat(64)}`;
+    h.store.putFlow({ ...flow, hash: changed });
+    h.store.putFlowHead({ ...head, headHash: changed });
+    hold.release();
+    await vi.waitFor(() =>
+      expect(
+        h.store
+          .listQuestions()
+          .some((question) => question.flowId === flow.id && question.kind === "confirm"),
+      ).toBe(true),
+    );
+    expect(h.store.listRuns().some((run) => run.flowId === flow.id)).toBe(false);
+    expect(((await h.call("chats.get", { chatId })) as ChatView).messages).toContainEqual(
+      expect.objectContaining({ card: expect.objectContaining({ type: "confirm", flowId: flow.id }) }),
+    );
+    expect(await h.call("activity.summary", {})).toMatchObject({
+      needsYou: [expect.objectContaining({ kind: "question", questionKind: "confirm", flowId: flow.id })],
+    });
+    expect(await h.call("flows.list", {})).toContainEqual(
+      expect.objectContaining({ id: flow.id, state: "changed" }),
+    );
+    expect(h.store.listAudit()).toContainEqual(
+      expect.objectContaining({
+        kind: "start_requested",
+        detail: expect.objectContaining({ flowId: flow.id, source: "after", outcome: "needs_confirmation" }),
+      }),
+    );
+    expect(
+      h.store
+        .listStarts()
+        .some(
+          (start) =>
+            start.flowId === flow.id && start.source === "after" && start.outcome === "needs_confirmation",
+        ),
+    ).toBe(true);
+  } finally {
+    hold.release();
+    await h.close();
+  }
+});
+
+test("TC-j20-39 TC-j20-40 TC-j28-45 schedule clicks and typed answers", async () => {
+  const brain = createFakeBrain([
+    {
+      answer: { intent: "unschedule", flowIds: ["example.fill-timesheet"], reply: "", language: "en" },
+      times: 2,
+    },
+    {
+      answer: {
+        intent: "schedule",
+        flowIds: ["example.fill-timesheet"],
+        schedule: { type: "weekdays", time: "17:00" },
+        reply: "",
+        language: "en",
+      },
+      times: 2,
+    },
+    {
+      answer: {
+        intent: "schedule",
+        flowIds: ["example.fill-timesheet", "example.other"],
+        schedule: { type: "daily", time: "09:00" },
+        reply: "",
+        language: "en",
+      },
+    },
+  ]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain });
+  try {
+    seedReadyChatAgent(h);
+    const { hash } = seedConfirmedFlow(h, "example.fill-timesheet", "Fill timesheet");
+    seedConfirmedFlow(h, "example.other", "Other");
+    scheduleSet(h.store, hash, h.clock.now().toISOString());
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    for (const [message, action] of [
+      ["off", "keep_schedule"],
+      ["off again", "turn_off_schedule"],
+      ["set", "skip_schedule"],
+      ["set again", "set_schedule"],
+    ] as const) {
+      await sendAndWait(h, chatId, message);
+      const cardMessage = h.store
+        .listMessages(chatId)
+        .filter((m) => m.card?.type === (message.startsWith("off") ? "unschedule" : "schedule"))
+        .at(-1);
+      if (!cardMessage) throw new Error("Missing schedule card");
+      if (message === "set again") {
+        await sendAndWait(h, chatId, "yes");
+        const view = (await h.call("chats.get", { chatId })) as ChatView;
+        expect(view.messages.some((m) => m.line?.key === "chat.useTheButtons")).toBe(true);
+        expect(h.store.getSchedule("example.fill-timesheet")).toBeUndefined();
+      }
+      await h.call("chats.act", { chatId, messageId: cardMessage.id, action });
+      expect(h.store.getSchedule("example.fill-timesheet")?.type).toBe(
+        action === "keep_schedule" || action === "set_schedule" ? "weekdays" : undefined,
+      );
+    }
+    const count = h.store.listAudit().filter((row) => row.kind === "schedule_changed").length;
+    await sendAndWait(h, chatId, "two schedules");
+    const view = (await h.call("chats.get", { chatId })) as ChatView;
+    expect(view.messages.some((m) => m.line?.key === "chat.oneScheduleAtATime")).toBe(true);
+    expect(h.store.listAudit().filter((row) => row.kind === "schedule_changed")).toHaveLength(count);
+    expect(h.store.listRuns()).toHaveLength(0);
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-j20-40 a changed confirmation cannot accept a schedule card", async () => {
+  const brain = createFakeBrain([
+    {
+      answer: {
+        intent: "schedule",
+        flowIds: ["example.fill-timesheet"],
+        schedule: { type: "weekdays", time: "17:00" },
+        reply: "",
+        language: "en",
+      },
+    },
+  ]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain });
+  try {
+    seedReadyChatAgent(h);
+    const { hash } = seedConfirmedFlow(h, "example.fill-timesheet", "Fill timesheet");
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await sendAndWait(h, chatId, "schedule");
+    const card = h.store.listMessages(chatId).find((m) => m.card?.type === "schedule");
+    if (!card) throw new Error("Missing schedule card");
+    const flow = h.store.getFlow("example.fill-timesheet", hash);
+    const head = h.store.getFlowHead("example.fill-timesheet");
+    if (!flow || !head) throw new Error("Missing flow");
+    const changed = `sha256:${"d".repeat(64)}`;
+    h.store.putFlow({ ...flow, hash: changed });
+    h.store.putFlowHead({ ...head, headHash: changed });
+    await expect(
+      h.call("chats.act", { chatId, messageId: card.id, action: "set_schedule" }),
+    ).rejects.toMatchObject({ code: "conflict", reason: "hash_mismatch" });
+    expect(h.store.getSchedule(flow.id)).toBeUndefined();
+  } finally {
+    await h.close();
+  }
+});
+
+test.each(["rejected", "already_after", "failed"] as const)(
+  "TC-j20-49 no repeat offer when %s",
+  async (reason) => {
+    const h = await createServiceHarness(dirname(tempPath()));
+    try {
+      seedReadyChatAgent(h);
+      const first = seedConfirmedFlow(h, "example.build-apk", "Build APK");
+      const second = seedConfirmedFlow(h, "example.fill-timesheet", "Fill timesheet");
+      const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+      const at = h.clock.now().toISOString();
+      const items = ["example.build-apk", "example.fill-timesheet"].map((flowId) => ({
+        flowId,
+        name: flowId,
+        flowState: "confirmed" as const,
+        values: [],
+      }));
+      const card = {
+        type: "plan",
+        state: "answered" as const,
+        mode: "chain",
+        items,
+        agent: "claude-code",
+        model: "default",
+      };
+      h.store.putMessage({
+        id: "chain",
+        chatId,
+        seq: 1,
+        at,
+        role: "flowdriven",
+        kind: "card",
+        outside: false,
+        card,
+      });
+      for (const [index, flow] of [first, second].entries()) {
+        h.store.createRun({
+          id: `chain-run-${index}`,
+          flowId: items[index]?.flowId ?? "",
+          flowHash: flow.hash,
+          flowVersion: "1",
+          state: index === 1 && reason === "failed" ? "failed" : "done",
+          project: ".",
+          inputs: {},
+          params: {},
+          requirements: [],
+          startedAt: at,
+          start: { source: index === 0 ? "chat" : "after", chatId, chainId: "chain", chainIndex: index },
+        });
+      }
+      if (reason === "rejected") {
+        const approval = pendingDecision(h.store, { id: "reject-chain", createdAt: at });
+        h.store.createApproval({
+          ...approval,
+          id: "rejected-chain",
+          runId: "chain-run-0",
+          state: "rejected",
+        });
+      }
+      if (reason === "already_after") {
+        await h.call("flows.setSchedule", {
+          flowId: "example.fill-timesheet",
+          hash: second.hash,
+          schedule: { type: "after", afterFlowId: "example.build-apk" },
+        });
+      }
+      h.service.chains.onRunState("chain-run-1", reason === "failed" ? "failed" : "done");
+      expect(h.store.listMessages(chatId).some((m) => m.card?.type === "repeat_offer")).toBe(false);
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test("TC-j28-45 run offer proposes its suggestion without setting it", async () => {
+  const h = await createServiceHarness(dirname(tempPath()));
+  try {
+    seedReadyChatAgent(h);
+    seedConfirmedFlow(h, "example.fill-timesheet", "Fill timesheet");
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    const base = {
+      type: "run_offer",
+      state: "open" as const,
+      flowId: "example.fill-timesheet",
+      name: "Fill timesheet",
+      schedule: { type: "manual", whenItsTime: "ask", needsAnswers: false, canUseLast: false },
+    };
+    for (const [index, suggested] of [undefined, { type: "weekdays", time: "17:00" }].entries()) {
+      const id = `offer-${index}`;
+      const card = { ...base, ...(suggested ? { suggested } : {}) };
+      h.store.putMessage({
+        id,
+        chatId,
+        seq: index + 1,
+        at: h.clock.now().toISOString(),
+        role: "flowdriven",
+        kind: "card",
+        outside: false,
+        card,
+      });
+      if (!suggested) {
+        await expect(
+          h.call("chats.act", { chatId, messageId: id, action: "propose_schedule" }),
+        ).rejects.toMatchObject({ code: "invalid_input", reason: "unknown_action" });
+      } else {
+        await h.call("chats.act", { chatId, messageId: id, action: "propose_schedule" });
+        expect(((await h.call("chats.get", { chatId })) as ChatView).messages).toContainEqual(
+          expect.objectContaining({
+            card: expect.objectContaining({
+              type: "schedule",
+              schedule: expect.objectContaining({ type: "weekdays", time: "17:00" }),
+            }),
+          }),
+        );
+      }
+    }
+    expect(h.store.getSchedule("example.fill-timesheet")).toBeUndefined();
     expect(h.store.listRuns()).toHaveLength(0);
   } finally {
     await h.close();

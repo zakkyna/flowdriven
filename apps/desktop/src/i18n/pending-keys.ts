@@ -1,5 +1,6 @@
 export const pendingKeys = [
   // inputs.lastTime and chat.confirmedRunNow are registered Line keys, so they are not pending.
+  // chat.chainFinished, chat.repeatSet and chat.oneScheduleAtATime are registered Line keys.
   "common.goToFlows",
   "common.whatItNeeds",
   "common.subscriptionNotice",
