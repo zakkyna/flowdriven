@@ -214,6 +214,7 @@ export type StartRow = {
   chatId?: string;
   messageId?: string;
   questionId?: string;
+  questionAskedAt?: string;
   slotAt?: string;
   request: {
     chatId?: string;

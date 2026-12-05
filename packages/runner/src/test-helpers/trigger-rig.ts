@@ -117,6 +117,7 @@ export async function triggerRig(
     now: clock.now,
     dayOf: (date) => dayOf(date),
     newId: (prefix) => `start-rig-${prefix}-${++nextId}`,
+    onFlood: (event) => floods.push(event),
   });
   const proxy = new Proxy(store, {
     get(target, key, receiver) {

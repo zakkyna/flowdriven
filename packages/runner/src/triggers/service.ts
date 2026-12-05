@@ -16,6 +16,7 @@ import { nextSlot as nextPersonSlot } from "../starts/schedules.ts";
 import type { StartContext, StartOutcome, StartSource } from "../starts/start-rule.ts";
 import type { FlowRow, Store, TriggerOutcome, TriggerRow } from "../storage.ts";
 import {
+  CATCH_UP_GRACE_MS,
   DEFAULT_DAILY_CAP,
   DEFAULT_MAX_ITEMS,
   FLOW_DONE_PER_TICK,
@@ -769,14 +770,25 @@ export function createTriggerService(deps: TriggerDeps): TriggerService {
               : { type: row.type, time: row.time },
           );
           if (!parsed.success) continue;
-          const slot = nextPersonSlot(
-            parsed.data,
-            new Date(row.cursorAt ?? row.setAt),
-            deps.zone?.() ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
-          );
-          if (!slot || Date.parse(slot) > now) continue;
-          deps.request(row.flowId, "schedule", { slotAt: slot });
-          store.putSchedule({ ...row, cursorAt: slot });
+          const cursor = row.cursorAt ?? row.setAt;
+          if (Date.parse(cursor) > now) {
+            deps.request(row.flowId, "schedule", { missedReason: "clock_changed", clockCursorAt: cursor });
+            continue;
+          }
+          const zone = deps.zone?.() ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+          let slot = nextPersonSlot(parsed.data, new Date(cursor), zone);
+          while (slot && Date.parse(slot) <= now) {
+            const next = nextPersonSlot(parsed.data, new Date(slot), zone);
+            const old =
+              now - Date.parse(slot) > CATCH_UP_GRACE_MS || (next !== undefined && Date.parse(next) <= now);
+            deps.request(row.flowId, "schedule", {
+              slotAt: slot,
+              ...(old ? { missedReason: "too_old" as const } : {}),
+            });
+            store.putSchedule({ ...row, cursorAt: slot });
+            slot = next;
+          }
+          store.putSchedule({ ...row, cursorAt: new Date(now).toISOString() });
         }
       })
       .catch(() => {});

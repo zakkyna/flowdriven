@@ -1,5 +1,6 @@
 export const TICK_MS = 30_000;
 export const GRACE_MS = 120_000;
+export const CATCH_UP_GRACE_MS = 7_200_000;
 export const MIN_EVERY_MS = 60_000;
 export const MAX_WINDOW_MS = 8 * 86_400_000;
 export const MAX_SCAN_ENTRIES = 5_000;

@@ -8,8 +8,9 @@ import { fillInputs, toRunInputs } from "../inputs/fill.ts";
 import { normalizeDecl } from "../inputs/parse.ts";
 import { canUseLast } from "../inputs/remember.ts";
 import type { ParseInputDecl, TypedValue } from "../inputs/types.ts";
-import { toRunSummary } from "../service/map-run.ts";
+import { runLinkage, toRunSummary } from "../service/map-run.ts";
 import type { ChatRow, MessageRow, StartRow, Store, WaitingQuestion } from "../storage.ts";
+import { GRACE_MS } from "../triggers/constants.ts";
 
 export type StartSource =
   | "chat"
@@ -47,6 +48,8 @@ export type StartContext = {
   fromRunId?: string;
   questionId?: string;
   slotAt?: string;
+  missedReason?: "too_old" | "clock_changed";
+  clockCursorAt?: string;
   inputs?: Record<string, TypedValue>;
   listedInputs?: string[];
   outsideInputs?: string[];
@@ -79,6 +82,7 @@ export type StartRuleDeps = {
   zone?: string;
   markChanged?: (topic: "activity" | "runs" | "chats") => void;
   onQuestion?: (question: WaitingQuestion) => void;
+  onFlood?: (event: { flowId: string; flowName: string; day: string; cap: number }) => void;
 };
 
 export function decideStart(input: StartDecisionInput): StartDecision {
@@ -92,6 +96,7 @@ export function decideStart(input: StartDecisionInput): StartDecision {
 }
 
 function deriveStartKey(source: StartSource, context: StartContext): string | undefined {
+  if (source === "schedule" && context.clockCursorAt) return `clock_changed:${context.clockCursorAt}`;
   if (context.questionId) return `answer:${context.questionId}`;
   if (context.chainId !== undefined && context.chainIndex !== undefined) {
     return `chain:${context.chainId}:${context.chainIndex}`;
@@ -310,6 +315,7 @@ export function createStartRule(deps: StartRuleDeps) {
       }
     },
     request(flowId: string, source: StartSource, context: StartContext = {}): StartOutcome {
+      let flood: { flowId: string; flowName: string; day: string; cap: number } | undefined;
       const trigger = manifestTrigger;
       manifestTrigger = undefined;
       const at = now().toISOString();
@@ -325,6 +331,31 @@ export function createStartRule(deps: StartRuleDeps) {
           if (existing) {
             return { outcome: toOutcomeFromRow(existing), created: false };
           }
+        }
+
+        if (source === "schedule" && context.missedReason) {
+          const reason =
+            context.missedReason === "too_old" && store.getSetting("agentPermission") !== "on"
+              ? "permission_off"
+              : context.missedReason;
+          const row: StartRow = {
+            id: newId("start"),
+            flowId,
+            at,
+            source,
+            outcome: "missed",
+            reason,
+            ...(key ? { key } : {}),
+            ...(context.slotAt ? { slotAt: context.slotAt } : {}),
+            request: requestMeta,
+          };
+          claimStart(store, row);
+          store.appendAudit({
+            at,
+            kind: "start_requested",
+            detail: { flowId, source, outcome: "missed", reason, startId: row.id },
+          });
+          return { outcome: toOutcomeFromRow(row), created: true };
         }
 
         const fromRun =
@@ -482,6 +513,11 @@ export function createStartRule(deps: StartRuleDeps) {
               ? "daily_limit"
               : undefined;
         if (reason) {
+          if (source === "schedule" && !trigger && schedule && reason === "daily_limit") {
+            const day = deps.dayOf(new Date(at));
+            if (store.increment(`schedule-cap:${flowId}`, day) === 1)
+              flood = { flowId, flowName, day, cap: dailyLimit(manifest) };
+          }
           const recordedOutcome = source === "schedule" ? "missed" : "refused";
           const row: StartRow = {
             id: startId,
@@ -513,6 +549,50 @@ export function createStartRule(deps: StartRuleDeps) {
             outcome: { outcome: "refused", startId, reason },
             created: true,
           };
+        }
+
+        if (source === "schedule" && context.slotAt && !trigger && schedule && schedule.type !== "after") {
+          const active = store
+            .listRuns({ flowId })
+            .find((run) =>
+              ["queued", "checking", "running", "retrying", "waiting_approval"].includes(run.state),
+            );
+          const question = store
+            .listQuestions()
+            .find((item) => item.flowId === flowId && item.state === "open");
+          if (active || question) {
+            const reason = active ? "still_running" : "question_open";
+            const row: StartRow = {
+              id: startId,
+              flowId,
+              at,
+              source,
+              outcome: "skipped",
+              reason,
+              ...(key ? { key } : {}),
+              slotAt: context.slotAt,
+              request: requestMeta,
+              ...(active ? { runId: active.id } : {}),
+              ...(question && !active
+                ? { questionId: question.id, questionAskedAt: question.createdAt }
+                : {}),
+              flowHash: liveFlow.hash,
+            };
+            claimStart(store, row);
+            store.appendAudit({
+              at,
+              kind: "start_requested",
+              detail: {
+                flowId,
+                source,
+                outcome: "skipped",
+                reason,
+                startId,
+                ...(active ? { runId: active.id } : {}),
+              },
+            });
+            return { outcome: toOutcomeFromRow(row), created: true };
+          }
         }
 
         if (decision.kind === "confirm") {
@@ -821,7 +901,7 @@ export function createStartRule(deps: StartRuleDeps) {
               : built;
           let seq = store.listMessages(chat.id).at(-1)?.seq ?? 0;
           const upstream = context.afterRunId ? store.getRun(context.afterRunId) : undefined;
-          if (source === "after" && upstream && !context.chatId && !upstream.start?.chatId) {
+          if (source === "after" && upstream && !context.chainId) {
             store.putMessage({
               id: newId("msg"),
               chatId: chat.id,
@@ -851,7 +931,13 @@ export function createStartRule(deps: StartRuleDeps) {
               kind: "line",
               outside: false,
               language: chat.language,
-              line: { key: "chat.itsTime", params: { time: slot.time, flow: flowName } },
+              line: {
+                key:
+                  source === "schedule" && Date.parse(at) - Date.parse(context.slotAt) > GRACE_MS
+                    ? "chat.dueAt"
+                    : "chat.itsTime",
+                params: { time: slot.time, flow: flowName },
+              },
             });
           }
           store.putMessage({
@@ -966,7 +1052,16 @@ export function createStartRule(deps: StartRuleDeps) {
           ) &&
           "result" in manifest &&
           manifest.result?.kind === "chat";
-        const startChat = needsChat ? resolveChat(source, context, flowId, flowName, at) : undefined;
+        const afterChatId =
+          source === "after" && !context.chainId
+            ? (context.chatId ??
+              (context.afterRunId ? store.getRun(context.afterRunId)?.start?.chatId : undefined))
+            : undefined;
+        const startChat = afterChatId
+          ? store.getChat(afterChatId)
+          : needsChat
+            ? resolveChat(source, context, flowId, flowName, at)
+            : undefined;
         const chatId = context.chatId ?? startChat?.id;
         const begun = engine.beginStart(flowId, {
           project: projectDir,
@@ -988,17 +1083,18 @@ export function createStartRule(deps: StartRuleDeps) {
 
         if (startChat) {
           let seq = store.listMessages(startChat.id).at(-1)?.seq ?? 0;
-          store.putMessage({
-            id: newId("msg"),
-            chatId: startChat.id,
-            seq: ++seq,
-            at,
-            ...startingLineMessage({
-              flowName,
-              outside: startOutsideInputs.length > 0,
-              language: startChat.language,
-            }),
-          });
+          if (!afterChatId)
+            store.putMessage({
+              id: newId("msg"),
+              chatId: startChat.id,
+              seq: ++seq,
+              at,
+              ...startingLineMessage({
+                flowName,
+                outside: startOutsideInputs.length > 0,
+                language: startChat.language,
+              }),
+            });
           store.putMessage({
             id: newId("msg"),
             chatId: startChat.id,
@@ -1006,7 +1102,18 @@ export function createStartRule(deps: StartRuleDeps) {
             at,
             ...runsCardMessage({
               mode: "single",
-              runs: [toRunSummary(begun.run, flowName)],
+              runs: [
+                toRunSummary(
+                  begun.run,
+                  flowName,
+                  undefined,
+                  undefined,
+                  undefined,
+                  undefined,
+                  undefined,
+                  runLinkage(begun.run, store),
+                ),
+              ],
               language: startChat.language,
             }),
           });
@@ -1056,11 +1163,18 @@ export function createStartRule(deps: StartRuleDeps) {
       });
 
       if (result.created) {
+        if (flood) {
+          try {
+            deps.onFlood?.(flood);
+          } catch {
+            /* Notification is optional. */
+          }
+        }
         deps.markChanged?.("activity");
         if (result.outcome.outcome === "started") deps.markChanged?.("runs");
         if (result.outcome.outcome === "asked" || result.outcome.outcome === "needs_confirmation") {
           deps.markChanged?.("chats");
-          if (!result.outcome.reused && source !== "after") {
+          if (!result.outcome.reused && !(source === "after" && context.chainId)) {
             const questionId = result.outcome.questionId;
             const question = store.listQuestions().find((q) => q.id === questionId);
             if (question?.proactive) deps.onQuestion?.(question);

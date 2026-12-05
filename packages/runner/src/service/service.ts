@@ -255,6 +255,7 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
     languages: options.languages ?? ["en"],
     zone: options.zone,
     onQuestion: notifier.onQuestion,
+    onFlood: notifier.onFlood,
     markChanged: options.markChanged,
   });
   triggers = wireTriggers({

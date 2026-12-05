@@ -87,6 +87,16 @@ export function createRunHandlers(store: Store, engine: Engine, harnessIdOf: (na
         head ? !head.deletedAt : !!store.getFlow(row.flowId),
         headHash(row),
         runLinkage(view.run, store, view.waiting?.run),
+        store
+          .listStarts()
+          .flatMap((start) =>
+            start.outcome === "skipped" &&
+            start.reason === "still_running" &&
+            start.runId === runId &&
+            start.slotAt
+              ? [{ at: start.slotAt, runId }]
+              : [],
+          ),
       );
     },
     report: ({ runId }: OperationInput<"runs.report">) => {

@@ -201,6 +201,7 @@ export function toRunDetail(
   flowExists = true,
   currentHash?: string,
   extra?: RunSummaryExtra,
+  skippedStarts: RunDetail["skippedStarts"] = [],
 ): RunDetail {
   const { run, manifest } = view;
   const lines = reportLines(view);
@@ -360,7 +361,7 @@ export function toRunDetail(
       ...(note.usedAt === undefined ? {} : { usedAt: note.usedAt }),
       outside: note.outside,
     })),
-    skippedStarts: [],
+    skippedStarts,
     attemptLog,
     approvalIds: view.approvals.map((a) => a.id),
     outputs,
