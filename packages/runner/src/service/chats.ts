@@ -53,7 +53,14 @@ import { canUseLast, isValueOutside } from "../inputs/remember.ts";
 import type { ParseInputDecl, TypedValue } from "../inputs/types.ts";
 import { reportLines } from "../report.ts";
 import type { StoredPlanCard, StoredPlanItem } from "../starts/chain.ts";
-import { answerSource, questionNoticeId, questionParseContext } from "../starts/proactive.ts";
+import {
+  answerSource,
+  findOpenQuestion,
+  postAlreadyWaiting,
+  questionNoticeId,
+  questionParseContext,
+  touchQuestionChat,
+} from "../starts/proactive.ts";
 import type { ChatRow, MessageRow, Store, StoredAgentRow } from "../storage.ts";
 import { toDecision } from "./map-decision.ts";
 import { toFlowDetail, toFlowSummary } from "./map-flow.ts";
@@ -534,6 +541,13 @@ export function createChatHandlers({
     language = chat.language,
   ) => {
     if (outcome.outcome !== "started") {
+      if (
+        (outcome.outcome === "asked" || outcome.outcome === "needs_confirmation") &&
+        outcome.reused &&
+        outcome.chatId !== chat.id
+      ) {
+        return;
+      }
       store.putMessage({
         id: newId("msg"),
         chatId: chat.id,
@@ -1129,7 +1143,9 @@ export function createChatHandlers({
         intent.intent === "run" &&
         directStart &&
         startRequest &&
-        (flowState(store, flow.id) !== "confirmed" || (!result.missing.length && !result.invalid.length))
+        (flowState(store, flow.id) !== "confirmed" ||
+          findOpenQuestion(store, flow.id) !== undefined ||
+          (!result.missing.length && !result.invalid.length))
       ) {
         const chat = store.getChat(chatId);
         if (!chat) continue;
@@ -1146,6 +1162,21 @@ export function createChatHandlers({
         continue;
       }
       if (result.missing.length || result.invalid.length) {
+        if (!question) {
+          const existingOpen = findOpenQuestion(store, flow.id);
+          if (existingOpen && existingOpen.chatId !== chatId) {
+            const at = now().toISOString();
+            postAlreadyWaiting(store, {
+              chatId,
+              openChatId: existingOpen.chatId,
+              flowName: manifest.name,
+              at,
+              newId,
+            });
+            touchQuestionChat(store, existingOpen.chatId, at);
+            continue;
+          }
+        }
         const questionId = question?.id ?? newId("question");
         const cardId = newId("msg");
         if (question) {
@@ -1710,11 +1741,49 @@ export function createChatHandlers({
         markChanged?.("chats");
         if (noteAdded) markChanged?.("runs");
       },
+      onAbortQueued() {
+        const current = store.getChat(chatId);
+        const message = store.listMessages(chatId).find((item) => item.id === messageId);
+        if (!current || !message || !isRecoverableTurn(message.turn)) return;
+        const endedAt = now().toISOString();
+        store.transaction(() => {
+          store.putMessage({
+            ...message,
+            turn: interruptTurnRecord(message.turn, endedAt),
+          });
+          store.putMessage({
+            id: newId("msg"),
+            chatId,
+            seq: (store.listMessages(chatId).at(-1)?.seq ?? 0) + 1,
+            at: endedAt,
+            ...turnFailedCardMessage({
+              forMessageId: messageId,
+              failure: "interrupted",
+              language: current.language,
+              agentName: agentDisplayName(current.agent),
+              chips: starterChips(),
+            }),
+          });
+          store.appendAudit({
+            at: endedAt,
+            kind: "chat_turn_failed",
+            detail: {
+              chatId,
+              messageId,
+              agent: current.agent,
+              model: current.model,
+              failure: "interrupted",
+            },
+          });
+        });
+        markChanged?.("chats");
+      },
     });
   };
 
   return {
     stop: turns.stop,
+    abortTurns: turns.abortAll,
     recoverTurns() {
       const at = now().toISOString();
       const chips = starterChips();
@@ -2444,10 +2513,7 @@ export function createChatHandlers({
             ...new Set([...(raw.outsideInputs ?? []), ...(linkedQuestion?.outsideInputs ?? [])]),
           ];
           const startQuestionId = question?.id ?? (action.action === "run" ? raw.questionId : undefined);
-          const startSource =
-            action.action === "run" && linkedQuestion
-              ? answerSource(linkedQuestion)
-              : (linkedQuestion?.source ?? "chat");
+          const startSource = action.action === "run" ? "chat" : (linkedQuestion?.source ?? "chat");
           const startOutcome = attemptStart(chat, targetFlowId, startSource, {
             ...linkedQuestion?.pendingStart.request,
             chatId: chat.id,

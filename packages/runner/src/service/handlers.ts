@@ -373,6 +373,7 @@ export function createSettingsHandlers(
   clearNotice: (id: string) => void,
   languages: readonly string[] = ["en"],
   engine?: Engine,
+  abortTurns?: () => void,
 ) {
   const get = () => readSettings(store, now(), languages);
   return {
@@ -460,13 +461,16 @@ export function createSettingsHandlers(
         }
       });
       for (const approval of expired) clearNotice(`approval:${approval.id}`);
-      if (patch.agentPermission === "off" && engine) {
-        const runs = store.listRuns();
-        const first = runs.filter((run) => run.state === "queued" || run.state === "checking");
-        const rest = runs.filter((run) =>
-          ["running", "retrying", "waiting_approval", "needs_login"].includes(run.state),
-        );
-        for (const run of [...first, ...rest]) engine.stopRun(run.id, "permission_off");
+      if (patch.agentPermission === "off") {
+        abortTurns?.();
+        if (engine) {
+          const runs = store.listRuns();
+          const first = runs.filter((run) => run.state === "queued" || run.state === "checking");
+          const rest = runs.filter((run) =>
+            ["running", "retrying", "waiting_approval", "needs_login"].includes(run.state),
+          );
+          for (const run of [...first, ...rest]) engine.stopRun(run.id, "permission_off");
+        }
       }
       return get();
     },

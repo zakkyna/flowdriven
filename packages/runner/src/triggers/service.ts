@@ -781,11 +781,15 @@ export function createTriggerService(deps: TriggerDeps): TriggerService {
             const next = nextPersonSlot(parsed.data, new Date(slot), zone);
             const old =
               now - Date.parse(slot) > CATCH_UP_GRACE_MS || (next !== undefined && Date.parse(next) <= now);
-            deps.request(row.flowId, "schedule", {
-              slotAt: slot,
-              ...(old ? { missedReason: "too_old" as const } : {}),
+            const slotIso = slot;
+            store.transaction(() => {
+              if (!store.claimKey(row.flowId, -1, `slot:${slotIso}`, new Date(now).toISOString())) return;
+              store.putSchedule({ ...row, cursorAt: slotIso });
+              deps.request(row.flowId, "schedule", {
+                slotAt: slotIso,
+                ...(old ? { missedReason: "too_old" as const } : {}),
+              });
             });
-            store.putSchedule({ ...row, cursorAt: slot });
             slot = next;
           }
           store.putSchedule({ ...row, cursorAt: new Date(now).toISOString() });

@@ -349,12 +349,14 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
       name === "Scripted harness" ? "scripted" : name.toLowerCase().replaceAll(/[^a-z0-9]+/g, "-"),
   });
   const decisions = createDecisionHandlers(store, engine, weekly, (id) => options.clearNotice?.(id));
+  let chatHandlers: ReturnType<typeof createChatHandlers> | undefined;
   const settings = createSettingsHandlers(
     store,
     now,
     (id) => options.clearNotice?.(id),
     options.languages,
     engine,
+    () => chatHandlers?.abortTurns(),
   );
   const rules = createRuleHandlers(store, now);
   const runs = createRunHandlers(store, engine, (name) =>
@@ -488,6 +490,7 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
     waitingOf: engine.waitingOf,
     getRunView: engine.getRun,
   });
+  chatHandlers = chats;
   const appVersion = (
     JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")) as { version: string }
   ).version;
@@ -588,7 +591,9 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
         },
         "flows.confirm": createFlowHandlers(store, now).confirm,
         "flows.delete": (input) => {
-          const result = createFlowDeleteHandler(store, engine, now)(input);
+          const result = createFlowDeleteHandler(store, engine, now, (id) => options.clearNotice?.(id))(
+            input,
+          );
           for (const topic of ["flows", "rules", "runs", "approvals", "chats", "activity", "skills"] as const)
             options.markChanged?.(topic);
           return result;

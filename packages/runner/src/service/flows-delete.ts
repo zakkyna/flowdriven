@@ -1,9 +1,15 @@
 import { type OperationInput, RunnerError } from "@flowdriven/contracts";
 import { FlowManifest } from "@flowdriven/sdk";
 import type { Engine } from "../engine.ts";
+import { closeQuestionsForDeletedFlow } from "../starts/proactive.ts";
 import type { Store } from "../storage.ts";
 
-export function createFlowDeleteHandler(store: Store, engine: Engine, now: () => Date) {
+export function createFlowDeleteHandler(
+  store: Store,
+  engine: Engine,
+  now: () => Date,
+  clearNotice?: (id: string) => void,
+) {
   return ({ flowId }: OperationInput<"flows.delete">) => {
     const row = store.getFlow(flowId);
     const head = store.getFlowHead(flowId);
@@ -15,7 +21,8 @@ export function createFlowDeleteHandler(store: Store, engine: Engine, now: () =>
     if (runs.some((run) => ["checking", "running", "retrying", "waiting_approval"].includes(run.state)))
       throw new RunnerError("conflict", "This flow is running. Stop it first.", { reason: "flow_running" });
     const at = now().toISOString();
-    return store.transaction(() => {
+    const clearedNotices: string[] = [];
+    const result = store.transaction(() => {
       const manifest = FlowManifest.parse(row.manifest);
       store.putFlowHead({
         ...(head ?? {
@@ -61,10 +68,7 @@ export function createFlowDeleteHandler(store: Store, engine: Engine, now: () =>
           detail: { flowId: schedule.flowId, from: `after ${flowId}`, to: "manual", by: "target_deleted" },
         });
       }
-      for (const question of store
-        .listQuestions()
-        .filter((item) => item.flowId === flowId && item.state === "open"))
-        store.putQuestion({ ...question, state: "closed", closedReason: "flow_deleted", updatedAt: at });
+      clearedNotices.push(...closeQuestionsForDeletedFlow(store, flowId, at));
       for (const run of runs.filter((item) =>
         ["queued", "needs_login", "blocked", "interrupted"].includes(item.state),
       ))
@@ -72,5 +76,7 @@ export function createFlowDeleteHandler(store: Store, engine: Engine, now: () =>
       store.appendAudit({ at, kind: "flow_deleted", detail: { flowId, hash: row.hash, schedulesTurnedOff } });
       return { deleted: true as const, schedulesTurnedOff };
     });
+    for (const noticeId of clearedNotices) clearNotice?.(noticeId);
+    return result;
   };
 }

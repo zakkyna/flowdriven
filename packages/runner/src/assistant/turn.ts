@@ -176,6 +176,7 @@ export type Turn = {
   onWaiting?: () => void;
   onAdmitted?: () => void;
   onAttemptDone?: (usage: AttemptUsage) => void;
+  onAbortQueued?: () => void;
   complete: (outcome: TurnOutcome) => void;
 };
 
@@ -400,6 +401,11 @@ async function invokeBrainAttempt(
       deps.onAttemptDone?.({ attempt, exit: "failed", wallMs });
       return { kind: "timeout" };
     }
+    if (controller.signal.aborted) {
+      if (typeof raw !== "string" && raw.noCall) return { kind: "interrupted_before_call" };
+      deps.onAttemptDone?.({ attempt, exit: "interrupted", wallMs });
+      return { kind: "result", exit: "interrupted", text: "" };
+    }
     if (typeof raw === "string") {
       deps.onAttemptDone?.({ attempt, exit: "ok", wallMs });
       return { kind: "result", exit: "ok", text: raw };
@@ -424,8 +430,15 @@ async function invokeBrainAttempt(
   } catch {
     if (deps.isStopped()) return { kind: "stopped" };
     const wallMs = Math.max(0, deps.now().getTime() - startedAt);
+    if (timedOut) {
+      deps.onAttemptDone?.({ attempt, exit: "failed", wallMs });
+      return { kind: "timeout" };
+    }
+    if (controller.signal.aborted) {
+      deps.onAttemptDone?.({ attempt, exit: "interrupted", wallMs });
+      return { kind: "result", exit: "interrupted", text: "" };
+    }
     deps.onAttemptDone?.({ attempt, exit: "failed", wallMs });
-    if (timedOut) return { kind: "timeout" };
     return { kind: "result", exit: "failed", text: "" };
   } finally {
     cancelWatchdog();
@@ -901,6 +914,17 @@ export function createTurns(
       queues.clear();
       for (const controller of activeAborts) controller.abort();
       activeAborts.clear();
+    },
+    abortAll() {
+      const queued: Turn[] = [];
+      for (const list of queues.values()) queued.push(...list);
+      queues.clear();
+      for (const turn of queued) {
+        try {
+          turn.onAbortQueued?.();
+        } catch {}
+      }
+      for (const controller of [...activeAborts]) controller.abort();
     },
     cancel(chatId: string) {
       queues.delete(chatId);

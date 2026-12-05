@@ -1,10 +1,24 @@
-import { dirname } from "node:path";
-import { expect, test } from "vitest";
+import { mkdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { afterEach, expect, test, vi } from "vitest";
+import { createClaudeAdapter } from "../claude/adapter.ts";
 import { setSchedule } from "../starts/schedules.ts";
 import { flowWithRules } from "../test-helpers/builders.ts";
+import { FAKE_CLAUDE_PATH, makeFakeHome, readFakeCalls } from "../test-helpers/fake-claude-script.ts";
+import { fillTimesheetInputs } from "../test-helpers/fill-timesheet.ts";
+import { oneStepFlow } from "../test-helpers/flows.ts";
+import { makeFlow } from "../test-helpers/review-flow.ts";
 import { createServiceHarness } from "../test-helpers/service-harness.ts";
-import { tempPath } from "../test-helpers/tmp.ts";
+import { cleanup, tempPath } from "../test-helpers/tmp.ts";
 import { createTriggerService } from "../triggers/service.ts";
+
+const extraDirs: string[] = [];
+
+afterEach(() => {
+  for (const dir of extraDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+  cleanup();
+});
 
 test("TC-AGT-28 TC-j25-31 turning permission off stops runs and records a due slot without replay", async () => {
   const h = await createServiceHarness(dirname(tempPath()), { instant: "2026-11-19T09:00:00Z", zone: "UTC" });
@@ -108,6 +122,248 @@ test("TC-AGT-28 TC-j25-31 turning permission off stops runs and records a due sl
     await h.call("settings.update", { patch: { agentPermission: "on" } });
     await trigger.tick();
     expect(h.store.listStarts()).toHaveLength(1);
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-SR8-04 turning permission off stops runs, chat turns, expires decisions, and blocks starts", {
+  timeout: 20_000,
+}, async () => {
+  const home = makeFakeHome({
+    plays: [{ when: "", actions: [{ do: "pause", ms: 30_000 }] }],
+  });
+  extraDirs.push(home);
+  const dataDir = dirname(tempPath());
+  mkdirSync(join(dataDir, "project"), { recursive: true });
+  let idSeq = 0;
+  let permissionOn = true;
+  const signals: Array<{ pid: number; signal: NodeJS.Signals }> = [];
+  const adapter = createClaudeAdapter({
+    claudePath: () => FAKE_CLAUDE_PATH,
+    env: () => ({ HOME: home, PATH: process.env.PATH, TMPDIR: tmpdir() }),
+    controlRoot: join(dataDir, "control"),
+    audit: () => {},
+    newId: () => `cc-${++idSeq}`,
+    newSessionId: () => `session-${++idSeq}`,
+    graceMs: 50,
+    allowed: () => (permissionOn ? undefined : "Permission is off."),
+    killGroup: (pid, signal) => {
+      signals.push({ pid, signal });
+      process.kill(-pid, signal);
+    },
+  });
+  const h = await createServiceHarness(dirname(tempPath()), {
+    dataDir,
+    harness: adapter,
+    instant: "2026-11-19T09:59:50.000Z",
+    zone: "UTC",
+  });
+  try {
+    const at = h.clock.now().toISOString();
+    h.store.putSetting("agentPermission", "on");
+    h.store.putSetting("mainAgent", { agent: "claude-code", model: "claude-sonnet-5-5" });
+    h.store.putHarnessState({
+      id: "claude-code",
+      state: "ready",
+      stateAt: at,
+      billing: "plan",
+      models: {
+        list: [{ id: "claude-sonnet-5-5", name: "Sonnet 5.5", note: "allRound", isDefault: true }],
+        at,
+        source: "catalog",
+      },
+    });
+
+    const flowA = makeFlow(
+      [{ id: "step-a", do: "worker", instructions: "Run A", checks: [{ type: "contains", pattern: "ok" }] }],
+      { id: "example.run-a" },
+    );
+    const flowB = makeFlow(
+      [{ id: "step-b", do: "worker", instructions: "Run B", checks: [{ type: "contains", pattern: "ok" }] }],
+      { id: "example.run-b" },
+    );
+    const hashA = `sha256:${"a".repeat(64)}`;
+    const hashB = `sha256:${"b".repeat(64)}`;
+    h.service.engine.registerFlow(flowA, hashA);
+    h.service.engine.registerFlow(flowB, hashB);
+
+    const schedFlow = flowWithRules(h.store, [], { id: "example.sched", name: "Scheduled flow" });
+    h.store.confirmFlow({
+      confirmation: {
+        flowId: schedFlow.manifest.id,
+        hash: schedFlow.hash,
+        at,
+        by: "confirm_dialog",
+        onItsOwn: [],
+        pins: { skills: {}, folders: {} },
+      },
+      rules: [],
+    });
+    setSchedule(
+      { store: h.store, now: h.clock.now },
+      {
+        flowId: schedFlow.manifest.id,
+        hash: schedFlow.hash,
+        schedule: { type: "daily", time: "10:00" },
+        by: "window",
+      },
+    );
+
+    const qBase = oneStepFlow("example.q-flow");
+    const qFlow = flowWithRules(h.store, [], {
+      id: "example.q-flow",
+      name: "Question flow",
+      steps: qBase.steps,
+      inputs: fillTimesheetInputs,
+    });
+    h.store.confirmFlow({
+      confirmation: {
+        flowId: qFlow.manifest.id,
+        hash: qFlow.hash,
+        at,
+        by: "confirm_dialog",
+        onItsOwn: [],
+        pins: { skills: {}, folders: {} },
+      },
+      rules: [],
+    });
+    const asked = h.service.starts.request(qFlow.manifest.id, "schedule", {
+      slotAt: "2026-11-19T09:00:00.000Z",
+    });
+    if (asked.outcome !== "asked") throw new Error("Expected open question");
+
+    const trigger = createTriggerService({
+      store: h.store,
+      now: h.clock.now,
+      zone: () => "UTC",
+      dayOf: (date) => date.toISOString().slice(0, 10),
+      projectDir: join(dataDir, "project"),
+      request: h.service.starts.request,
+      every: () => () => {},
+      watch: () => undefined,
+      summaryOf: (item) => item.kind,
+    });
+
+    const runA = h.service.engine.beginStart(flowA.id, { project: join(dataDir, "project") });
+    const runB = h.service.engine.beginStart(flowB.id, { project: join(dataDir, "project") });
+    await vi.waitFor(() =>
+      expect(readFakeCalls(home).filter((c) => c.kind === "init").length).toBeGreaterThanOrEqual(2),
+    );
+    for (const [id, runId, stepId] of [
+      ["ap-a", runA.run.id, "step-a"],
+      ["ap-b", runB.run.id, "step-b"],
+    ] as const) {
+      h.store.createApproval({
+        id,
+        runId,
+        stepId,
+        itemKey: "",
+        kind: "result_sign_off",
+        summary: "Review",
+        payload: "Review",
+        approves: [],
+        onExpiry: "end",
+        createdAt: at,
+        expiresAt: "2026-11-20T09:59:50.000Z",
+        state: "pending",
+      });
+    }
+
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    const m1 = (await h.call("chats.send", { chatId, text: "First turn" })) as { messageId: string };
+    await vi.waitFor(() =>
+      expect(readFakeCalls(home).filter((c) => c.kind === "init").length).toBeGreaterThanOrEqual(3),
+    );
+    const m2 = (await h.call("chats.send", { chatId, text: "Second turn" })) as { messageId: string };
+
+    const callsBeforeOff = readFakeCalls(home).filter((c) => c.kind === "call");
+    const initCountBeforeOff = readFakeCalls(home).filter((c) => c.kind === "init").length;
+    expect(callsBeforeOff.length).toBe(3);
+
+    permissionOn = false;
+    await h.call("settings.update", { patch: { agentPermission: "off" } });
+
+    await vi.waitFor(
+      () => {
+        for (const entry of callsBeforeOff) {
+          if (entry.kind !== "call") continue;
+          expect(() => process.kill(entry.pid, 0)).toThrow();
+          expect(() => process.kill(-entry.pid, 0)).toThrow();
+        }
+      },
+      { timeout: 2_000 },
+    );
+
+    await Promise.all([runA.settled, runB.settled]);
+    expect(h.store.getRun(runA.run.id)).toMatchObject({
+      state: "stopped",
+      cause: { code: "permission_off" },
+    });
+    expect(h.store.getRun(runB.run.id)).toMatchObject({
+      state: "stopped",
+      cause: { code: "permission_off" },
+    });
+    expect(h.store.getApproval("ap-a")).toMatchObject({ state: "expired", resolvedVia: "permission_off" });
+    expect(h.store.getApproval("ap-b")).toMatchObject({ state: "expired", resolvedVia: "permission_off" });
+
+    await vi.waitFor(() => {
+      expect(h.store.getMessage(m1.messageId)?.turn).toMatchObject({
+        state: "interrupted",
+        failure: "interrupted",
+      });
+      expect(h.store.getMessage(m2.messageId)?.turn).toMatchObject({
+        state: "interrupted",
+        failure: "interrupted",
+      });
+    });
+    const messages = h.store.listMessages(chatId);
+    const failCard1 = messages.find(
+      (m) =>
+        m.card?.type === "turn_failed" && (m.card as { forMessageId?: string }).forMessageId === m1.messageId,
+    );
+    const failCard2 = messages.find(
+      (m) =>
+        m.card?.type === "turn_failed" && (m.card as { forMessageId?: string }).forMessageId === m2.messageId,
+    );
+    expect(failCard1?.card).toMatchObject({ type: "turn_failed", failure: "interrupted" });
+    expect(failCard2?.card).toMatchObject({ type: "turn_failed", failure: "interrupted" });
+    expect(h.store.listAudit()).toContainEqual(
+      expect.objectContaining({
+        kind: "chat_turn_failed",
+        detail: expect.objectContaining({ chatId, messageId: m1.messageId, failure: "interrupted" }),
+      }),
+    );
+    expect(h.store.listAudit()).toContainEqual(
+      expect.objectContaining({
+        kind: "chat_turn_failed",
+        detail: expect.objectContaining({ chatId, messageId: m2.messageId, failure: "interrupted" }),
+      }),
+    );
+
+    if (!failCard1) throw new Error("Missing turn_failed card");
+    await expect(
+      h.call("chats.act", { chatId, messageId: failCard1.id, action: "retry_turn" }),
+    ).rejects.toMatchObject({ code: "not_allowed", reason: "permission_off" });
+
+    h.clock.advance(20_000);
+    await trigger.tick();
+    expect(h.store.listStarts()).toContainEqual(
+      expect.objectContaining({
+        flowId: schedFlow.manifest.id,
+        outcome: "missed",
+        reason: "permission_off",
+      }),
+    );
+    expect(h.store.listQuestions().find((q) => q.id === asked.questionId)?.state).toBe("open");
+
+    const countBeforeBlocked = h.store.listMessages(chatId).length;
+    await expect(h.call("chats.send", { chatId, text: "Blocked" })).rejects.toMatchObject({
+      code: "not_allowed",
+      reason: "permission_off",
+    });
+    expect(h.store.listMessages(chatId)).toHaveLength(countBeforeBlocked);
+    expect(readFakeCalls(home).filter((c) => c.kind === "init")).toHaveLength(initCountBeforeOff);
   } finally {
     await h.close();
   }

@@ -323,7 +323,7 @@ export type MessageRow = {
   values?: { inputId: string; label: string; value: TypedValue }[];
   card?: {
     type: string;
-    state: "open" | "answered" | "replaced" | "cancelled";
+    state: "open" | "answered" | "replaced" | "cancelled" | "flow_deleted";
     answer?: { action: string; at: string };
   };
   result?: Value;

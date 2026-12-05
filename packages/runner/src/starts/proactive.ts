@@ -68,3 +68,22 @@ export function questionParseContext(
 export function questionNoticeId(questionId: string): string {
   return `question:${questionId}`;
 }
+
+/** Closes open waiting questions for a deleted flow, marks their cards deleted, and returns notice ids to clear. */
+export function closeQuestionsForDeletedFlow(store: Store, flowId: string, at: string): string[] {
+  const clearedNotices: string[] = [];
+  for (const question of store
+    .listQuestions()
+    .filter((item) => item.flowId === flowId && item.state === "open")) {
+    store.putQuestion({ ...question, state: "closed", closedReason: "flow_deleted", updatedAt: at });
+    const message = store.getMessage(question.messageId);
+    if (message?.card?.state === "open") {
+      store.putMessage({
+        ...message,
+        card: { ...message.card, state: "flow_deleted" },
+      });
+    }
+    if (question.proactive) clearedNotices.push(questionNoticeId(question.id));
+  }
+  return clearedNotices;
+}
