@@ -20,6 +20,7 @@ export async function createServiceHarness(
     env?: ServiceOptions["env"];
     markChanged?: ServiceOptions["markChanged"];
     notify?: ServiceOptions["notify"];
+    clearNotice?: ServiceOptions["clearNotice"];
     turns?: ServiceOptions["turns"];
   } = {},
 ) {
@@ -57,6 +58,7 @@ export async function createServiceHarness(
         env: options.env ?? { PATH: `${bin}:/usr/bin:/bin`, HOME: dataDir },
         markChanged: options.markChanged,
         notify: options.notify,
+        clearNotice: options.clearNotice,
         turns: options.turns ?? {
           every: (_ms, fn) => {
             turnTicks.add(fn);

@@ -1053,6 +1053,7 @@ The register of decision 15 and `test-plan.md` section 1: an existing test whose
 
 | Existing file | What it pins today | The approved change | Task |
 |---|---|---|---|
+| `packages/runner/src/assistant/turn.test.ts` (B-10.T10(c)) | An answered scheduled question starts with source schedule | The answer starts with source proactive (TC-j28-06) | B-12.T8 |
 | `packages/runner/src/triggers/service-done.test.ts` (TC-j21-16) | Three downstream starts follow the root | The root counts toward the three-flow limit, including cycles (FS-j21.E5) | B-12.T5 |
 | `packages/runner/src/triggers/service-files.test.ts` (TC-START-13) | A changed hash closes the watcher | An unchanged trigger still watches and routes a fire to confirmation (FS-j28.A3) | B-12.T5 |
 | `packages/runner/src/triggers/service.test.ts` (overlap) | Two triggers have the same slot | Distinct slots fall in one tick so each keeps its per-flow slot key (FS-j28.A2) | B-12.T5 |

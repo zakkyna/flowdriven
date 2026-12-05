@@ -8130,7 +8130,7 @@ test("B-10.T10(d) a runs card with a pending decision requires its buttons", asy
   }
 });
 
-test("B-10.T10(c) a scheduled question keeps its slot when the answer says today", async () => {
+test("TC-j28-06 B-10.T10(c) a scheduled question keeps its slot when the answer says today", async () => {
   const brain = createFakeBrain([
     {
       answer: {
@@ -8157,7 +8157,7 @@ test("B-10.T10(c) a scheduled question keeps its slot when the answer says today
     await sendAndWait(h, asked.chatId, "today");
     expect(h.store.listRuns()[0]).toMatchObject({
       inputs: { date: "2026-11-18" },
-      start: { source: "schedule", slotAt: "2026-11-18T09:00:00.000Z" },
+      start: { source: "proactive", slotAt: "2026-11-18T09:00:00.000Z" },
     });
   } finally {
     await h.close();

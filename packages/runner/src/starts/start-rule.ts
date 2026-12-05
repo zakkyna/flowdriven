@@ -11,6 +11,7 @@ import type { ParseInputDecl, TypedValue } from "../inputs/types.ts";
 import { runLinkage, toRunSummary } from "../service/map-run.ts";
 import type { ChatRow, MessageRow, StartRow, Store, WaitingQuestion } from "../storage.ts";
 import { GRACE_MS } from "../triggers/constants.ts";
+import { findOpenQuestion, postAlreadyWaiting, touchQuestionChat } from "./proactive.ts";
 
 export type StartSource =
   | "chat"
@@ -316,6 +317,7 @@ export function createStartRule(deps: StartRuleDeps) {
     },
     request(flowId: string, source: StartSource, context: StartContext = {}): StartOutcome {
       let flood: { flowId: string; flowName: string; day: string; cap: number } | undefined;
+      let chatTouched = false;
       const trigger = manifestTrigger;
       manifestTrigger = undefined;
       const at = now().toISOString();
@@ -557,10 +559,11 @@ export function createStartRule(deps: StartRuleDeps) {
             .find((run) =>
               ["queued", "checking", "running", "retrying", "waiting_approval"].includes(run.state),
             );
-          const question = store
-            .listQuestions()
-            .find((item) => item.flowId === flowId && item.state === "open");
+          const question = findOpenQuestion(store, flowId);
           if (active || question) {
+            if (question && !active) {
+              if (touchQuestionChat(store, question.chatId, at)) chatTouched = true;
+            }
             const reason = active ? "still_running" : "question_open";
             const row: StartRow = {
               id: startId,
@@ -599,26 +602,27 @@ export function createStartRule(deps: StartRuleDeps) {
           const proactive = source !== "chat";
           const thenMode: "start" | "offer" =
             source === "chat" || context.questionId !== undefined ? "start" : "offer";
-          const open = store.listQuestions().find((q) => q.flowId === flowId && q.state === "open");
+          const open = findOpenQuestion(store, flowId);
           if (open && open.kind === "confirm" && open.flowHash === liveFlow.hash) {
-            const existingChat = store.getChat(open.chatId);
-            if (source === "chat" && context.chatId && context.chatId !== open.chatId) {
-              const currentChat = store.getChat(context.chatId);
-              if (currentChat)
-                store.putMessage({
-                  id: newId("msg"),
-                  chatId: currentChat.id,
-                  seq: (store.listMessages(currentChat.id).at(-1)?.seq ?? 0) + 1,
+            const requestingChatId =
+              context.chatId ??
+              (source === "after" && context.afterRunId
+                ? store.getRun(context.afterRunId)?.start?.chatId
+                : undefined);
+            if ((source === "chat" || source === "after") && requestingChatId) {
+              if (
+                postAlreadyWaiting(store, {
+                  chatId: requestingChatId,
+                  openChatId: open.chatId,
+                  flowName,
                   at,
-                  role: "flowdriven",
-                  kind: "line",
-                  outside: false,
-                  language: currentChat.language,
-                  line: { key: "chat.alreadyWaiting", params: { flow: flowName } },
-                  chips: [{ kind: "open", label: { key: "activity.answerInChat" }, chatId: open.chatId }],
-                });
+                  newId,
+                })
+              ) {
+                chatTouched = true;
+              }
             }
-            if (existingChat) store.putChat({ ...existingChat, updatedAt: at });
+            if (touchQuestionChat(store, open.chatId, at)) chatTouched = true;
             if (proactive && !open.proactive) {
               store.putQuestion({ ...open, proactive: true, updatedAt: at });
             }
@@ -818,26 +822,27 @@ export function createStartRule(deps: StartRuleDeps) {
 
         if (decision.kind === "ask") {
           const proactive = source !== "chat";
-          const open = store.listQuestions().find((q) => q.flowId === flowId && q.state === "open");
+          const open = findOpenQuestion(store, flowId);
           if (open && open.kind === "inputs") {
-            const existingChat = store.getChat(open.chatId);
-            if (source === "chat" && context.chatId && context.chatId !== open.chatId) {
-              const currentChat = store.getChat(context.chatId);
-              if (currentChat)
-                store.putMessage({
-                  id: newId("msg"),
-                  chatId: currentChat.id,
-                  seq: (store.listMessages(currentChat.id).at(-1)?.seq ?? 0) + 1,
+            const requestingChatId =
+              context.chatId ??
+              (source === "after" && context.afterRunId
+                ? store.getRun(context.afterRunId)?.start?.chatId
+                : undefined);
+            if ((source === "chat" || source === "after") && requestingChatId) {
+              if (
+                postAlreadyWaiting(store, {
+                  chatId: requestingChatId,
+                  openChatId: open.chatId,
+                  flowName,
                   at,
-                  role: "flowdriven",
-                  kind: "line",
-                  outside: false,
-                  language: currentChat.language,
-                  line: { key: "chat.alreadyWaiting", params: { flow: flowName } },
-                  chips: [{ kind: "open", label: { key: "activity.answerInChat" }, chatId: open.chatId }],
-                });
+                  newId,
+                })
+              ) {
+                chatTouched = true;
+              }
             }
-            if (existingChat) store.putChat({ ...existingChat, updatedAt: at });
+            if (touchQuestionChat(store, open.chatId, at)) chatTouched = true;
             if (proactive && !open.proactive) {
               store.putQuestion({ ...open, proactive: true, updatedAt: at });
             }
@@ -1046,6 +1051,7 @@ export function createStartRule(deps: StartRuleDeps) {
 
         const needsChat =
           ["schedule", "after", "try_next", "proactive"].includes(source) &&
+          !(source === "proactive" && context.chatId) &&
           !(
             source === "after" &&
             (context.chatId || (context.afterRunId && store.getRun(context.afterRunId)?.start?.chatId))
@@ -1171,15 +1177,19 @@ export function createStartRule(deps: StartRuleDeps) {
           }
         }
         deps.markChanged?.("activity");
-        if (result.outcome.outcome === "started") deps.markChanged?.("runs");
+        if (result.outcome.outcome === "started") {
+          deps.markChanged?.("runs");
+          if (result.outcome.chatId) chatTouched = true;
+        }
         if (result.outcome.outcome === "asked" || result.outcome.outcome === "needs_confirmation") {
-          deps.markChanged?.("chats");
+          chatTouched = true;
           if (!result.outcome.reused && !(source === "after" && context.chainId)) {
             const questionId = result.outcome.questionId;
             const question = store.listQuestions().find((q) => q.id === questionId);
             if (question?.proactive) deps.onQuestion?.(question);
           }
         }
+        if (chatTouched) deps.markChanged?.("chats");
       }
 
       return result.outcome;

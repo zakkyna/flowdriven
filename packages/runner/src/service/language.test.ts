@@ -1,6 +1,12 @@
 import { tmpdir } from "node:os";
+import { dirname } from "node:path";
+import { type ChatView, LINE_KEYS, type Notice, operations } from "@flowdriven/contracts";
 import { expect, test, vi } from "vitest";
+import { scriptedHarness } from "../scripted-harness.ts";
+import { flowWithRules, seedSampleFlow } from "../test-helpers/builders.ts";
+import { createFakeBrain } from "../test-helpers/fake-brain.ts";
 import { createServiceHarness } from "../test-helpers/service-harness.ts";
+import { tempPath } from "../test-helpers/tmp.ts";
 import { createNotifier } from "./notify-wiring.ts";
 import { createRunnerService } from "./service.ts";
 
@@ -152,6 +158,147 @@ test("TC-j30-36 language changes keep the confirmed flow and schedule", async ()
       expect(h.store.getSchedule(manifest.id)).toEqual(schedule);
     }
     expect(before).toMatchObject({ summary: { state: "confirmed" }, hash });
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-I18N-34 runner posts Line codes only and fixed-text notices without starts.next", async () => {
+  const notices: Notice[] = [];
+  const brain = createFakeBrain([
+    {
+      answer: {
+        intent: "run",
+        flows: [
+          {
+            flowId: "example.fill-timesheet",
+            values: { duration: "2 hours", did: "built the login page" },
+          },
+        ],
+        reply: "",
+        language: "en",
+      },
+    },
+  ]);
+  const harness = scriptedHarness({
+    steps: {
+      a: { exit: "ok", text: "ok", outputs: { jobs: [{ id: "one" }] } },
+    },
+  });
+  const h = await createServiceHarness(dirname(tempPath()), {
+    brain,
+    harness,
+    zone: "Asia/Bangkok",
+    instant: "2026-11-19T10:00:00.000Z",
+    notify: (n) => notices.push(n),
+  });
+  try {
+    h.store.putSetting("agentPermission", "on");
+    h.store.putSetting("mainAgent", { agent: "claude-code", model: "claude-sonnet-5-5" });
+    h.store.putHarnessState({
+      id: "claude-code",
+      state: "ready",
+      stateAt: h.clock.now().toISOString(),
+      billing: "plan",
+    });
+    seedSampleFlow(h.store, "example.fill-timesheet");
+    const askFlow = flowWithRules(h.store, [], {
+      id: "example.ask-sam",
+      name: "Ask Sam",
+      steps: [
+        {
+          id: "a",
+          do: "worker",
+          instructions: "Prepare",
+          outputs: [{ id: "jobs", type: "json" }],
+        },
+        {
+          id: "pick",
+          do: "ask",
+          ask: {
+            question: "Send reply to Sam Example?",
+            choose_from: "${steps.a.outputs.jobs}",
+            max_pick: 1,
+            approves: [],
+            on_expiry: "end",
+          },
+        },
+      ],
+    });
+    h.store.confirmFlow({
+      confirmation: {
+        flowId: "example.ask-sam",
+        hash: askFlow.hash,
+        at: h.clock.now().toISOString(),
+        by: "confirm_dialog",
+        onItsOwn: [],
+        pins: { skills: {}, folders: {} },
+      },
+      rules: [],
+    });
+
+    const { chatId: c1 } = (await h.call("chats.create", {})) as { chatId: string };
+    const sent = (await h.call("chats.send", {
+      chatId: c1,
+      text: "run Fill timesheet 2 hours built the login page",
+    })) as { messageId: string };
+    await vi.waitFor(() => expect(h.store.getMessage(sent.messageId)?.turn).toMatchObject({ state: "done" }));
+
+    const asked = h.service.starts.request("example.fill-timesheet", "schedule", {
+      slotAt: "2026-11-19T10:00:00.000Z",
+    });
+    if (asked.outcome !== "asked") throw new Error("Expected proactive question");
+
+    await h.call("flows.start", { flowId: "example.ask-sam", source: "flows" });
+    await vi.waitFor(() => expect(notices.some((notice) => notice.kind === "approval_waiting")).toBe(true));
+
+    const lineKeys = new Set<string>(LINE_KEYS);
+    for (const chatId of [c1, asked.chatId]) {
+      const storeMsgs = h.store.listMessages(chatId);
+      const view = (await h.call("chats.get", { chatId })) as ChatView;
+      for (const msg of storeMsgs) {
+        if (msg.role === "flowdriven" && msg.kind === "line") {
+          expect(msg.text).toBeUndefined();
+          expect(msg.language).toBe("en");
+          expect(lineKeys.has(msg.line?.key ?? "")).toBe(true);
+        }
+      }
+      for (const msg of view.messages) {
+        if (msg.role === "flowdriven" && msg.kind === "line") {
+          expect(msg.text).toBeUndefined();
+          expect(msg.language).toBe("en");
+          expect(lineKeys.has(msg.line?.key ?? "")).toBe(true);
+        }
+      }
+    }
+
+    expect(h.store.listMessages(c1)).toContainEqual(
+      expect.objectContaining({
+        language: "en",
+        line: { key: "chat.starting", params: { flow: "Fill timesheet" } },
+      }),
+    );
+    expect(h.store.listMessages(asked.chatId)).toContainEqual(
+      expect.objectContaining({
+        language: "en",
+        line: { key: "chat.itsTime", params: { time: "17:00", flow: "Fill timesheet" } },
+      }),
+    );
+
+    expect(notices.some((n) => n.kind === "question_waiting")).toBe(true);
+    expect(notices.some((n) => n.kind === "approval_waiting")).toBe(true);
+    for (const notice of notices) {
+      expect(notice.language).toBe("en");
+      expect(notice.title.key).toMatch(/^notice\./);
+      expect(notice.body.key).toMatch(/^notice\./);
+      expect("params" in notice.title).toBe(false);
+      expect("params" in notice.body).toBe(false);
+    }
+    expect(JSON.stringify(notices)).not.toContain("Send reply to Sam Example?");
+    expect(JSON.stringify(notices)).not.toContain("Fill timesheet");
+
+    expect(h.service.knows("starts.next")).toBe(false);
+    expect(Object.hasOwn(operations, "starts.next")).toBe(false);
   } finally {
     await h.close();
   }

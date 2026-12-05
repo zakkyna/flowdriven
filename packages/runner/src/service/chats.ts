@@ -53,6 +53,7 @@ import { canUseLast, isValueOutside } from "../inputs/remember.ts";
 import type { ParseInputDecl, TypedValue } from "../inputs/types.ts";
 import { reportLines } from "../report.ts";
 import type { StoredPlanCard, StoredPlanItem } from "../starts/chain.ts";
+import { answerSource, questionNoticeId, questionParseContext } from "../starts/proactive.ts";
 import type { ChatRow, MessageRow, Store, StoredAgentRow } from "../storage.ts";
 import { toDecision } from "./map-decision.ts";
 import { toFlowDetail, toFlowSummary } from "./map-flow.ts";
@@ -66,9 +67,11 @@ type ChatHandlerDeps = {
   catalog: CatalogEntry[];
   languages: readonly string[];
   now: () => Date;
+  zone?: () => string;
   every?: Every;
   newId: (prefix: string) => string;
   markChanged?: (topic: RunnerTopic) => void;
+  clearNotice?: (id: string) => void;
   startRequest?: TurnStartRequest;
   stopRun?: TurnStopRun;
   confirmFlow: ReturnType<typeof import("./flows.ts").createFlowHandlers>["confirm"];
@@ -118,9 +121,11 @@ export function createChatHandlers({
   catalog,
   languages,
   now,
+  zone = () => Intl.DateTimeFormat().resolvedOptions().timeZone,
   every,
   newId,
   markChanged,
+  clearNotice,
   startRequest,
   stopRun,
   confirmFlow,
@@ -701,14 +706,8 @@ export function createChatHandlers({
     return out;
   };
 
-  const inputContext = (question?: import("../storage.ts").WaitingQuestion) => {
-    const slotAt = question?.pendingStart.request.slotAt;
-    return {
-      now: now(),
-      zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-      ...(typeof slotAt === "string" ? { slot: new Date(slotAt) } : {}),
-    };
-  };
+  const inputContext = (question?: import("../storage.ts").WaitingQuestion) =>
+    questionParseContext(question, now(), zone());
 
   const normalizeGivenText = (value: string): string => value.trim().toLowerCase().replace(/\s+/g, " ");
 
@@ -750,7 +749,7 @@ export function createChatHandlers({
         given,
         remembered,
         ...(useLast ? { last: remembered } : {}),
-        ctx: { now: now(), zone: Intl.DateTimeFormat().resolvedOptions().timeZone },
+        ctx: { now: now(), zone: zone() },
       });
       for (const invalid of result.invalid) delete given[invalid.inputId];
       const msg = store.getMessage(messageId);
@@ -890,6 +889,7 @@ export function createChatHandlers({
     directStart = false,
     starts?: ReturnType<NonNullable<TurnStartRequest>>[],
     targetQuestionId?: string,
+    clearedNotices?: string[],
   ) => {
     const open =
       targetQuestionId !== undefined
@@ -902,6 +902,7 @@ export function createChatHandlers({
           );
     if (intent.intent === "fill_inputs" && intent.cancel && open) {
       store.putQuestion({ ...open, state: "cancelled", updatedAt: now().toISOString() });
+      if (open.proactive) clearedNotices?.push(questionNoticeId(open.id));
       const prior = store.getMessage(open.messageId);
       if (prior?.card) store.putMessage({ ...prior, card: { ...prior.card, state: "cancelled" } });
       return [
@@ -1251,6 +1252,7 @@ export function createChatHandlers({
               },
             },
           });
+          if (question.proactive) clearedNotices?.push(questionNoticeId(question.id));
           const old = store.getMessage(question.messageId);
           if (old?.card) store.putMessage({ ...old, card: { ...old.card, state: "answered" } });
         };
@@ -1294,6 +1296,7 @@ export function createChatHandlers({
               ) {
                 for (const q of sameStartQuestions) {
                   store.putQuestion({ ...q, state: "answered", answeredAt: at, updatedAt: at });
+                  if (q.proactive) clearedNotices?.push(questionNoticeId(q.id));
                   const prior = store.getMessage(q.messageId);
                   if (prior?.card) store.putMessage({ ...prior, card: { ...prior.card, state: "answered" } });
                 }
@@ -1334,7 +1337,7 @@ export function createChatHandlers({
                 },
               },
             });
-            const outcome = attemptStart(chat, flow.id, question.source, {
+            const outcome = attemptStart(chat, flow.id, answerSource(question), {
               ...question.pendingStart.request,
               chatId,
               messageId,
@@ -1580,6 +1583,7 @@ export function createChatHandlers({
         if (!current || !message) return;
         const endedAt = now().toISOString();
         let noteAdded = false;
+        const clearedNotices: string[] = [];
         store.transaction(() => {
           if (outcome.language) {
             store.putChat({ ...current, language: outcome.language, languageSource: "typed" });
@@ -1624,6 +1628,7 @@ export function createChatHandlers({
             const question = selectInputQuestion(store.listQuestions().filter((q) => q.chatId === chatId));
             if (question) {
               store.putQuestion({ ...question, state: "cancelled", updatedAt: endedAt });
+              if (question.proactive) clearedNotices.push(questionNoticeId(question.id));
               const old = store.getMessage(question.messageId);
               if (old?.card) store.putMessage({ ...old, card: { ...old.card, state: "cancelled" } });
               outcome.posted.push({
@@ -1654,6 +1659,9 @@ export function createChatHandlers({
               outcome.language ?? current.language,
               Boolean((message.turn as { outsideInContext?: boolean } | undefined)?.outsideInContext),
               outcome.directStart,
+              undefined,
+              undefined,
+              clearedNotices,
             ),
           );
           const posted =
@@ -1698,6 +1706,7 @@ export function createChatHandlers({
             });
           }
         });
+        for (const noticeId of clearedNotices) clearNotice?.(noticeId);
         markChanged?.("chats");
         if (noteAdded) markChanged?.("runs");
       },
@@ -2009,8 +2018,18 @@ export function createChatHandlers({
         if (state === "flow_deleted")
           throw new RunnerError("not_found", "Flow deleted.", { reason: "flow_deleted" });
         const reason =
-          state === "replaced" ? "card_replaced" : state === "stale" ? "card_stale" : "card_answered";
-        throw new RunnerError("conflict", "Card already answered.", { reason });
+          state === "replaced"
+            ? "card_replaced"
+            : state === "stale"
+              ? "card_stale"
+              : cardMsg.card.type === "inputs_ask" || cardMsg.card.type === "form"
+                ? "question_answered"
+                : "card_answered";
+        throw new RunnerError(
+          "conflict",
+          reason === "question_answered" ? "Question already answered." : "Card already answered.",
+          { reason },
+        );
       }
       if (input.action === "keep_running" && cardMsg.card?.type === "stop") {
         ChatAct.parse({ action: input.action });
@@ -2368,6 +2387,7 @@ export function createChatHandlers({
           throw new RunnerError("not_allowed", "Permission is off.", { reason: "permission_off" });
         }
         const before = new Set(store.listMessages(chat.id).map((message) => message.id));
+        const clearedNotices: string[] = [];
         const outcome = store.transaction(() => {
           let values = raw.typedValues;
           if (!values) {
@@ -2424,7 +2444,11 @@ export function createChatHandlers({
             ...new Set([...(raw.outsideInputs ?? []), ...(linkedQuestion?.outsideInputs ?? [])]),
           ];
           const startQuestionId = question?.id ?? (action.action === "run" ? raw.questionId : undefined);
-          const startOutcome = attemptStart(chat, targetFlowId, linkedQuestion?.source ?? "chat", {
+          const startSource =
+            action.action === "run" && linkedQuestion
+              ? answerSource(linkedQuestion)
+              : (linkedQuestion?.source ?? "chat");
+          const startOutcome = attemptStart(chat, targetFlowId, startSource, {
             ...linkedQuestion?.pendingStart.request,
             chatId: chat.id,
             messageId: cardMsg.id,
@@ -2446,6 +2470,7 @@ export function createChatHandlers({
                 updatedAt: at,
                 ...(startOutcome.outcome === "started" ? { runId: startOutcome.runId } : {}),
               });
+              if (question.proactive) clearedNotices.push(questionNoticeId(question.id));
             } else if (linkedQuestion && !linkedQuestion.runId && startOutcome.outcome === "started") {
               store.putQuestion({
                 ...linkedQuestion,
@@ -2454,11 +2479,13 @@ export function createChatHandlers({
                 runId: startOutcome.runId,
                 updatedAt: at,
               });
+              if (linkedQuestion.proactive) clearedNotices.push(questionNoticeId(linkedQuestion.id));
             }
           }
           postStart(chat, startOutcome, values, effectiveOutside);
           return startOutcome;
         });
+        for (const noticeId of clearedNotices) clearNotice?.(noticeId);
         markChanged?.("chats");
         const updated = toMessageView(store.getMessage(cardMsg.id) ?? cardMsg);
         return {
@@ -2499,6 +2526,7 @@ export function createChatHandlers({
               line: { key: "chat.questionCancelled" },
             });
           });
+          if (question.proactive) clearNotice?.(questionNoticeId(question.id));
           markChanged?.("chats");
           return { card: CardView.parse(card), posted: [id] };
         }
@@ -2561,6 +2589,7 @@ export function createChatHandlers({
           if (isMultiFlow) {
             const before = new Set(store.listMessages(chat.id).map((message) => message.id));
             const at = now().toISOString();
+            const clearedNotices: string[] = [];
             store.transaction(() => {
               if (cardMsg.card) {
                 store.putMessage({
@@ -2602,6 +2631,7 @@ export function createChatHandlers({
                 ) {
                   for (const q of sameStartQuestions) {
                     store.putQuestion({ ...q, state: "answered", answeredAt: at, updatedAt: at });
+                    if (q.proactive) clearedNotices.push(questionNoticeId(q.id));
                     const prior = store.getMessage(q.messageId);
                     if (prior?.card)
                       store.putMessage({ ...prior, card: { ...prior.card, state: "answered" } });
@@ -2617,6 +2647,7 @@ export function createChatHandlers({
                 }
               }
             });
+            for (const noticeId of clearedNotices) clearNotice?.(noticeId);
             markChanged?.("chats");
             const updated = toMessageView(store.getMessage(cardMsg.id) ?? cardMsg);
             return {
@@ -2633,6 +2664,7 @@ export function createChatHandlers({
             }
             const before = new Set(store.listMessages(chat.id).map((message) => message.id));
             const at = now().toISOString();
+            const clearedNotices: string[] = [];
             const outcome = store.transaction(() => {
               store.putQuestion({
                 ...questionBase,
@@ -2642,7 +2674,7 @@ export function createChatHandlers({
                 ...(nextOutsideInputs.length ? { outsideInputs: nextOutsideInputs } : {}),
                 pendingStart: nextPendingStart,
               });
-              const startOutcome = attemptStart(chat, flow.id, question.source, {
+              const startOutcome = attemptStart(chat, flow.id, answerSource(question), {
                 ...question.pendingStart.request,
                 chatId: chat.id,
                 messageId: cardMsg.id,
@@ -2672,11 +2704,13 @@ export function createChatHandlers({
                     runId: startOutcome.runId,
                     pendingStart: nextPendingStart,
                   });
+                  if (question.proactive) clearedNotices.push(questionNoticeId(question.id));
                 }
               }
               postStart(chat, startOutcome, result.values, nextOutsideInputs, chat.language);
               return startOutcome;
             });
+            for (const noticeId of clearedNotices) clearNotice?.(noticeId);
             markChanged?.("chats");
             const updated = toMessageView(store.getMessage(cardMsg.id) ?? cardMsg);
             return {
@@ -2741,6 +2775,7 @@ export function createChatHandlers({
         }
         const before = new Set(store.listMessages(chat.id).map((message) => message.id));
         const starts: ReturnType<NonNullable<TurnStartRequest>>[] = [];
+        const clearedNotices: string[] = [];
         store.transaction(() => {
           const posts = inputTurn(
             chat.id,
@@ -2751,6 +2786,7 @@ export function createChatHandlers({
             false,
             starts,
             question.id,
+            clearedNotices,
           );
           if (posts.length > 0) {
             const at = now().toISOString();
@@ -2767,6 +2803,7 @@ export function createChatHandlers({
             }
           }
         });
+        for (const noticeId of clearedNotices) clearNotice?.(noticeId);
         markChanged?.("chats");
         return {
           card: CardView.parse(store.getMessage(cardMsg.id)?.card),
