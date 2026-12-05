@@ -169,7 +169,9 @@ test("live mode blocks a run when Claude Code is not found, and resume checks ag
     const v = RunDetail.parse(await s.call("runs.status", { runId: started.id }));
     return v.state === "blocked" ? v : undefined;
   });
-  expect(blocked.blockedReason).toBe("Claude Code was not found on this Mac. Install it, then scan again.");
+  // TC-j21-25: an unavailable agent tells the person how to set it up.
+  expect(blocked.blockedReason).toBe("Set up Claude Code in Settings.");
+  expect(blocked.cause).toMatchObject({ code: "agent_not_set_up" });
   expect(RunSummary.parse(await s.call("runs.resume", { runId: started.id })).id).toBe(started.id);
   await until(async () =>
     ((await s.call("runs.status", { runId: started.id })) as { state: string }).state === "blocked"

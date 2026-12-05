@@ -52,6 +52,7 @@ export async function createServiceHarness(
         mode: options.mode ?? "demo",
         languages: options.languages ?? ["en", "id"],
         now: clock.now,
+        zone: clock.zone,
         agents: { extraDirs: [], ...options.agents },
         env: options.env ?? { PATH: `${bin}:/usr/bin:/bin`, HOME: dataDir },
         markChanged: options.markChanged,

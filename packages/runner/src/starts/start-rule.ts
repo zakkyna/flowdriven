@@ -71,6 +71,7 @@ export type StartRuleDeps = {
   engine: Engine;
   projectDir: string;
   now: () => Date;
+  dayOf: (date: Date) => string;
   newId: (prefix: string) => string;
   languages?: readonly string[];
   markChanged?: (topic: "activity" | "runs" | "chats") => void;
@@ -140,6 +141,10 @@ function toOutcomeFromRow(row: StartRow): StartOutcome {
         reason: (row.reason ?? "permission_off") as Extract<StartOutcome, { outcome: "refused" }>["reason"],
       };
   }
+}
+
+function dailyLimit(manifest: FlowManifest): number {
+  return manifest.limits?.max_runs_per_day ?? 24;
 }
 
 function appLanguageOf(store: Store, languages: readonly string[]): string {
@@ -263,6 +268,7 @@ export function createStartRule(deps: StartRuleDeps) {
             outcome: "refused",
             reason: "flow_deleted",
             ...(key !== undefined ? { key } : {}),
+            ...(context.slotAt !== undefined ? { slotAt: context.slotAt } : {}),
             request: requestMeta,
           };
           store.claimStart(row);
@@ -379,15 +385,26 @@ export function createStartRule(deps: StartRuleDeps) {
 
         const startId = newId("start");
 
-        if (decision.kind === "refuse") {
+        const reason =
+          decision.kind === "refuse"
+            ? decision.reason
+            : store
+                  .listRuns({ flowId })
+                  .filter((run) => deps.dayOf(new Date(run.startedAt)) === deps.dayOf(new Date(at))).length >=
+                dailyLimit(manifest)
+              ? "daily_limit"
+              : undefined;
+        if (reason) {
+          const recordedOutcome = source === "schedule" ? "missed" : "refused";
           const row: StartRow = {
             id: startId,
             flowId,
             at,
             source,
-            outcome: "refused",
-            reason: decision.reason,
+            outcome: recordedOutcome,
+            reason,
             ...(key !== undefined ? { key } : {}),
+            ...(context.slotAt !== undefined ? { slotAt: context.slotAt } : {}),
             request: requestMeta,
             flowHash: liveFlow.hash,
           };
@@ -398,15 +415,15 @@ export function createStartRule(deps: StartRuleDeps) {
             detail: {
               flowId,
               source,
-              outcome: "refused",
-              reason: decision.reason,
+              outcome: recordedOutcome,
+              reason,
               startId,
               hash: liveFlow.hash,
               ...(key !== undefined ? { key } : {}),
             },
           });
           return {
-            outcome: { outcome: "refused", startId, reason: decision.reason },
+            outcome: { outcome: "refused", startId, reason },
             created: true,
           };
         }
@@ -432,6 +449,7 @@ export function createStartRule(deps: StartRuleDeps) {
               chatId: open.chatId,
               messageId: open.messageId,
               questionId: open.id,
+              ...(context.slotAt !== undefined ? { slotAt: context.slotAt } : {}),
               request: requestMeta,
               flowHash: liveFlow.hash,
             };
@@ -552,6 +570,7 @@ export function createStartRule(deps: StartRuleDeps) {
             chatId: chat.id,
             messageId: cardId,
             questionId,
+            ...(context.slotAt !== undefined ? { slotAt: context.slotAt } : {}),
             request: requestMeta,
             flowHash: liveFlow.hash,
           };
@@ -602,7 +621,7 @@ export function createStartRule(deps: StartRuleDeps) {
               chatId: open.chatId,
               messageId: open.messageId,
               questionId: open.id,
-              ...(context.slotAt ? { slotAt: context.slotAt } : {}),
+              ...(context.slotAt !== undefined ? { slotAt: context.slotAt } : {}),
               request: requestMeta,
               flowHash: liveFlow.hash,
             };
@@ -709,7 +728,7 @@ export function createStartRule(deps: StartRuleDeps) {
             chatId: chat.id,
             messageId: cardId,
             questionId,
-            ...(context.slotAt ? { slotAt: context.slotAt } : {}),
+            ...(context.slotAt !== undefined ? { slotAt: context.slotAt } : {}),
             request: requestMeta,
             flowHash: liveFlow.hash,
           };
@@ -741,7 +760,7 @@ export function createStartRule(deps: StartRuleDeps) {
           };
         }
 
-        const filled = decision.useRemembered ? lastFill : baseFill;
+        const filled = decision.kind === "start" && decision.useRemembered ? lastFill : baseFill;
         const runInputs = toRunInputs(filled.values);
         const startOutsideInputs = [...effectiveOutsideSet].filter((id) => Object.hasOwn(filled.values, id));
         const chatForAgent = source === "chat" && context.chatId ? store.getChat(context.chatId) : undefined;

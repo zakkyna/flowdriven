@@ -25,13 +25,12 @@ import { bundledSkill, readSkillFolder, skillSource } from "../skills/skill-fold
 import { createChainDriver } from "../starts/chain.ts";
 import { createStartRule } from "../starts/start-rule.ts";
 import type { Store } from "../storage.ts";
-import { localDay } from "../triggers/schedule.ts";
 import type { TriggerDeps, TriggerService } from "../triggers/service.ts";
 import { mapAgents } from "./agents.ts";
 import { createAuditHandler } from "./audit.ts";
 import { createCapabilities } from "./capabilities.ts";
 import { createChatHandlers } from "./chats.ts";
-import { createHarnessService } from "./claude-harness.ts";
+import { createHarnessService, GATE } from "./claude-harness.ts";
 import { prepareDataDir } from "./data-dir.ts";
 import { createDemoHarness } from "./demo-harness.ts";
 import { createFlowHandlers } from "./flows.ts";
@@ -64,6 +63,7 @@ export type ServiceOptions = {
   dataDir: string;
   mode: "demo" | "live";
   now?: () => Date;
+  zone?: string;
   newId?: (prefix: string) => string;
   harness?: HarnessAdapter;
   env?: Record<string, string | undefined>;
@@ -98,7 +98,15 @@ export const DEMO_HASH = `sha256:${"0".repeat(63)}1`;
 export function createRunnerService(options: ServiceOptions): RunnerService {
   const { mode } = options;
   const now = options.now ?? (() => new Date());
-  const dayOf = options.triggers?.dayOf ?? localDay;
+  const dayOf =
+    options.triggers?.dayOf ??
+    ((date: Date) =>
+      new Intl.DateTimeFormat("en-CA", {
+        timeZone: options.zone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+      }).format(date));
   let triggers: TriggerService;
   let chainDriver: ReturnType<typeof createChainDriver> | undefined;
   let stopped = false;
@@ -114,6 +122,13 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
     onWeekly: notifier.onWeekly,
     onRunState: (id, state) => {
       if (stopped) return;
+      const run = options.store.getRun(id);
+      if (state === "blocked" && run?.start && run.blockedReason === GATE.notFound) {
+        options.store.updateRun(id, {
+          blockedReason: "Set up Claude Code in Settings.",
+          cause: { code: "agent_not_set_up" },
+        });
+      }
       let paused = false;
       if (mode === "live" && state === "blocked") {
         try {
@@ -429,6 +444,7 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
     engine,
     projectDir,
     now,
+    dayOf,
     newId,
     languages: options.languages ?? ["en"],
     markChanged: options.markChanged,

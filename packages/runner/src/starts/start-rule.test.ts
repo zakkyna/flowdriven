@@ -1720,3 +1720,406 @@ test("B-10.T12(c) TC-SR4-09 scheduled start reconciles a retired main model", as
     await h.close();
   }
 });
+
+async function b12Fixture(options: { zone?: string; instant?: string; limit?: number } = {}) {
+  const h = await createServiceHarness(dirname(tempPath()), {
+    zone: options.zone ?? "UTC",
+    instant: options.instant,
+  });
+  h.store.putSetting("agentPermission", "on");
+  h.store.putSetting("mainAgent", { agent: "claude-code", model: "claude-sonnet-5-5" });
+  const flow = flowWithRules(h.store, [], {
+    id: "example.weekly-supplier-report",
+    name: "Weekly supplier report",
+    inputs: [
+      { id: "days_back", type: "number", label: "Days", required: false, default: 7, remember: false },
+    ],
+    ...(options.limit !== undefined ? { limits: { max_runs_per_day: options.limit } } : {}),
+    steps: [{ id: "work", do: "worker", instructions: "Work.", checks: [] }],
+  });
+  h.store.confirmFlow({
+    confirmation: {
+      flowId: flow.manifest.id,
+      hash: flow.hash,
+      at: h.clock.now().toISOString(),
+      by: "confirm_dialog",
+      onItsOwn: [],
+      pins: { skills: {}, folders: {} },
+    },
+    rules: [],
+  });
+  return { h, flow };
+}
+
+test("TC-j21-04 TC-STR-03 TC-START-03 confirmed starts record defaults, agent, hash and audit without chat", async () => {
+  const { h, flow } = await b12Fixture();
+  try {
+    const chats = await h.call("chats.list", {});
+    for (const source of ["flows", "schedule"] as const) {
+      const result =
+        source === "flows"
+          ? ((await h.call("flows.start", { flowId: flow.manifest.id, source })) as StartOutcome)
+          : h.service.starts.request(flow.manifest.id, source, { slotAt: h.clock.now().toISOString() });
+      expect(result.outcome).toBe("started");
+      if (result.outcome !== "started") throw new Error("Expected started");
+      expect(h.store.getRun(result.runId)).toMatchObject({
+        flowHash: flow.hash,
+        inputs: { days_back: 7 },
+        start: { source },
+        agent: { agent: "claude-code", model: "claude-sonnet-5-5", choice: "main" },
+      });
+      expect(h.store.listStarts()).toContainEqual(
+        expect.objectContaining({
+          id: result.startId,
+          outcome: "started",
+          runId: result.runId,
+          flowHash: flow.hash,
+        }),
+      );
+      expect(h.store.listAudit()).toContainEqual(
+        expect.objectContaining({
+          kind: "start_requested",
+          detail: expect.objectContaining({
+            source,
+            outcome: "started",
+            startId: result.startId,
+            runId: result.runId,
+          }),
+        }),
+      );
+    }
+    expect(await h.call("chats.list", {})).toEqual(chats);
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-j21-06 missing inputs create and reuse one question", async () => {
+  const { h } = await b12Fixture();
+  try {
+    seedSampleFlow(h.store, "example.fill-timesheet");
+    const first = (await h.call("flows.start", {
+      flowId: "example.fill-timesheet",
+      source: "flows",
+    })) as StartOutcome;
+    const second = (await h.call("flows.start", {
+      flowId: "example.fill-timesheet",
+      source: "flows",
+    })) as StartOutcome;
+    expect(first).toMatchObject({ outcome: "asked", reused: false });
+    expect(second).toMatchObject({ outcome: "asked", reused: true });
+    if (first.outcome !== "asked" || second.outcome !== "asked") throw new Error("Expected questions");
+    expect(second.questionId).toBe(first.questionId);
+    expect(second.chatId).toBe(first.chatId);
+    expect(h.store.listQuestions()).toHaveLength(1);
+    expect(h.store.listRuns()).toHaveLength(0);
+    expect(h.store.listMessages(first.chatId)).toContainEqual(
+      expect.objectContaining({
+        card: expect.objectContaining({
+          type: "inputs_ask",
+          lead: { key: "chat.needsDetails", params: { name: "Fill timesheet" } },
+        }),
+      }),
+    );
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-j21-24 TC-STR-05 TC-j25-30 permission off refuses every source and records the slot missed", async () => {
+  const { h, flow } = await b12Fixture();
+  try {
+    h.store.putSetting("agentPermission", "off");
+    for (const source of ["flows", "schedule", "after", "try_next", "again", "proactive"] as const) {
+      const result = h.service.starts.request(flow.manifest.id, source, {
+        slotAt: h.clock.now().toISOString(),
+      });
+      expect(result).toMatchObject({ outcome: "refused", reason: "permission_off" });
+      expect(h.store.listStarts().find((row) => row.id === result.startId)).toMatchObject({
+        outcome: source === "schedule" ? "missed" : "refused",
+        reason: "permission_off",
+        slotAt: h.clock.now().toISOString(),
+      });
+      expect(h.store.listAudit()).toContainEqual(
+        expect.objectContaining({
+          kind: "start_requested",
+          detail: expect.objectContaining({
+            startId: result.startId,
+            source,
+            outcome: source === "schedule" ? "missed" : "refused",
+            reason: "permission_off",
+          }),
+        }),
+      );
+    }
+    expect(h.store.listRuns()).toEqual([]);
+    expect(h.store.listQuestions()).toEqual([]);
+    expect(h.store.listChats()).toEqual([]);
+    h.store.putSetting("agentPermission", "on");
+    expect(h.store.listRuns()).toEqual([]);
+    expect(h.service.starts.request(flow.manifest.id, "flows", {}).outcome).toBe("started");
+  } finally {
+    await h.close();
+  }
+});
+
+test.each([2, 24])(
+  "TC-j21-22 TC-STR-06 TC-START-09 daily limit %i counts all runs by local day",
+  async (limit) => {
+    const { h, flow } = await b12Fixture({
+      zone: "Asia/Jakarta",
+      instant: "2026-11-19T16:30:00.000Z",
+      ...(limit === 2 ? { limit } : {}),
+    });
+    try {
+      for (let i = 0; i < limit; i++)
+        h.store.createRun({
+          id: `seed-${i}`,
+          flowId: flow.manifest.id,
+          flowHash: flow.hash,
+          flowVersion: flow.manifest.version,
+          state: i % 2 ? "done" : "failed",
+          project: ".",
+          inputs: {},
+          params: {},
+          requirements: [],
+          startedAt: "2026-11-18T18:05:00.000Z",
+          start: { source: i % 2 ? "chat" : "flows" },
+        });
+      for (const source of ["flows", "schedule"] as const) {
+        const result = h.service.starts.request(flow.manifest.id, source, {
+          slotAt: h.clock.now().toISOString(),
+        });
+        expect(result).toMatchObject({ outcome: "refused", reason: "daily_limit" });
+        expect(h.store.listStarts().find((r) => r.id === result.startId)).toMatchObject({
+          outcome: source === "schedule" ? "missed" : "refused",
+          reason: "daily_limit",
+        });
+      }
+      h.clock.advance(24 * 60 * 60 * 1000);
+      expect(h.service.starts.request(flow.manifest.id, "flows", {}).outcome).toBe("started");
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test("TC-STR-07 TC-START-09 deleted flow is refused and unknown flow is not found", async () => {
+  const { h, flow } = await b12Fixture();
+  try {
+    const head = h.store.getFlowHead(flow.manifest.id);
+    if (!head) throw new Error("Missing head");
+    h.store.putFlowHead({ ...head, deletedAt: h.clock.now().toISOString() });
+    const result = h.service.starts.request(flow.manifest.id, "flows", {});
+    expect(result).toMatchObject({ outcome: "refused", reason: "flow_deleted" });
+    expect(h.store.listStarts()).toContainEqual(
+      expect.objectContaining({ id: result.startId, reason: "flow_deleted" }),
+    );
+    expect(() => h.service.starts.request("example.never-existed", "flows", {})).toThrow();
+    expect(h.store.listStarts()).toHaveLength(1);
+    expect(h.store.listRuns()).toHaveLength(0);
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-START-07 TC-STR-10 duplicate keys reuse a single effect", async () => {
+  const { h, flow } = await b12Fixture();
+  try {
+    const cases = [
+      ["schedule", { slotAt: "2026-11-19T10:00:00.000Z" }],
+      ["after", { afterRunId: "previous" }],
+      ["after", { chainId: "chain", chainIndex: 1 }],
+      ["proactive", { questionId: "question" }],
+    ] as const;
+    for (const [source, context] of cases) {
+      const first = h.service.starts.request(flow.manifest.id, source, context);
+      const again = h.service.starts.request(flow.manifest.id, source, context);
+      expect(again).toEqual(first);
+    }
+    expect(h.store.listStarts()).toHaveLength(4);
+    expect(h.store.listRuns()).toHaveLength(4);
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-j26-41 unconfirmed flow cannot start from any source", async () => {
+  const { h } = await b12Fixture();
+  try {
+    const flow = flowWithRules(h.store, [], { id: "example.new-flow", name: "New flow" });
+    for (const source of [
+      "chat",
+      "flows",
+      "again",
+      "schedule",
+      "after",
+      "try_next",
+      "proactive",
+      "phone",
+      "tool",
+    ] as const)
+      expect(h.service.starts.request(flow.manifest.id, source, {}).outcome).toBe("needs_confirmation");
+    expect(h.store.listRuns()).toEqual([]);
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-j31-11 TC-AGT-16 starts outside chat use the current main agent", async () => {
+  const { h, flow } = await b12Fixture();
+  try {
+    h.store.putSetting("mainAgent", { agent: "codex", model: "gpt-6.1-terra" });
+    for (const source of ["flows", "schedule", "after", "try_next", "proactive", "phone", "tool"] as const) {
+      const result = h.service.starts.request(flow.manifest.id, source, {});
+      if (result.outcome !== "started") throw new Error(`Expected started: ${result.outcome}`);
+      expect(h.store.getRun(result.runId)?.agent).toEqual({
+        agent: "codex",
+        model: "gpt-6.1-terra",
+        choice: "main",
+      });
+    }
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-j21-25 signed out or unavailable agent leaves a run explaining why", async () => {
+  for (const kind of ["signed_out", "not_set_up"] as const) {
+    const script = scriptedHarness({ steps: { alerts: { exit: "auth" } } });
+    const h = await createServiceHarness(dirname(tempPath()), { harness: script });
+    try {
+      h.store.putSetting("agentPermission", "on");
+      h.store.putSetting("mainAgent", {
+        agent: kind === "signed_out" ? "claude-code" : "codex",
+        model: "model",
+      });
+      const flow = seedSampleFlow(h.store, "example.build-apk");
+      for (const source of ["flows", "schedule"] as const) {
+        const result = h.service.starts.request(flow.manifest.id, source, {});
+        if (result.outcome !== "started") throw new Error("Expected started");
+        await vi.waitFor(() =>
+          expect(h.store.getRun(result.runId)).toMatchObject(
+            kind === "signed_out"
+              ? {
+                  state: "needs_login",
+                  cause: { code: "agent_signed_out" },
+                  blockedReason: expect.any(String),
+                }
+              : { state: "blocked", cause: { code: "agent_not_set_up" } },
+          ),
+        );
+      }
+    } finally {
+      await h.close();
+    }
+  }
+});
+
+test("TC-j21-27 a held action in a Flows start appears in activity and sends a notice", async () => {
+  const input = { id: "draft" };
+  const hold = {
+    requirementId: "gmail",
+    tool: "delete_draft",
+    input,
+    digest: digestCall("delete_draft", input),
+    action: "delete" as const,
+  };
+  const harness = scriptedHarness({ steps: { work: { hold } } });
+  const notices: { kind: string }[] = [];
+  const h = await createServiceHarness(dirname(tempPath()), {
+    harness,
+    notify: (notice) => notices.push(notice),
+  });
+  try {
+    h.store.putSetting("agentPermission", "on");
+    const flow = flowWithRules(h.store, [], {
+      id: "example.held-start",
+      name: "Held start",
+      requirements: [{ id: "gmail", type: "mcp_server", ref: "connector:gmail", tools: ["delete_draft"] }],
+      steps: [{ id: "work", do: "worker", instructions: "Work", uses: ["gmail"], checks: [] }],
+    });
+    h.store.confirmFlow({
+      confirmation: {
+        flowId: flow.manifest.id,
+        hash: flow.hash,
+        at: h.clock.now().toISOString(),
+        by: "confirm_dialog",
+        onItsOwn: [],
+        pins: { skills: {}, folders: {} },
+      },
+      rules: [],
+    });
+    const result = (await h.call("flows.start", {
+      flowId: flow.manifest.id,
+      source: "flows",
+    })) as StartOutcome;
+    if (result.outcome !== "started") throw new Error("Expected started");
+    await vi.waitFor(() => expect(h.store.getRun(result.runId)?.state).toBe("waiting_approval"));
+    expect(h.store.listApprovals({ state: "pending" })).toHaveLength(1);
+    const activity = (await h.call("activity.summary", {})) as ActivitySummary;
+    expect(activity.needsYou).toHaveLength(1);
+    expect(notices).toContainEqual(
+      expect.objectContaining({
+        kind: "approval_waiting",
+        title: { key: "notice.decisionTitle" },
+        body: { key: "notice.decisionBody" },
+      }),
+    );
+    expect(h.store.listChats()).toEqual([]);
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-START-07 TC-STR-10 slot key remains claimed after service restart", async () => {
+  const dataDir = tempPath();
+  mkdirSync(dataDir, { recursive: true });
+  const first = await createServiceHarness(dirname(dataDir), { dataDir });
+  let original: StartOutcome;
+  try {
+    first.store.putSetting("agentPermission", "on");
+    const flow = seedSampleFlow(first.store, "example.fill-timesheet");
+    original = first.service.starts.request(flow.manifest.id, "schedule", {
+      slotAt: "2026-11-19T10:00:00.000Z",
+    });
+    expect(original).toMatchObject({ outcome: "asked", reused: false });
+  } finally {
+    await first.close();
+  }
+  const second = await createServiceHarness(dirname(dataDir), { dataDir });
+  try {
+    const repeated = second.service.starts.request("example.fill-timesheet", "schedule", {
+      slotAt: "2026-11-19T10:00:00.000Z",
+    });
+    expect(repeated).toEqual({ ...original, reused: true });
+    expect(second.store.listStarts()).toHaveLength(1);
+    expect(second.store.listQuestions()).toHaveLength(1);
+    expect(second.store.listChats()).toHaveLength(1);
+    expect(second.store.listRuns()).toHaveLength(0);
+  } finally {
+    await second.close();
+  }
+});
+
+test("TC-j21-25 Claude Code not installed leaves the run blocked with setup reason", async () => {
+  const h = await createServiceHarness(dirname(tempPath()), { mode: "live" });
+  try {
+    h.store.putSetting("agentPermission", "on");
+    h.store.putSetting("mainAgent", { agent: "claude-code", model: "claude-sonnet-5-5" });
+    const flow = seedSampleFlow(h.store, "example.build-apk");
+    for (const source of ["flows", "schedule"] as const) {
+      const result = h.service.starts.request(flow.manifest.id, source, {});
+      if (result.outcome !== "started") throw new Error("Expected started");
+      await vi.waitFor(() =>
+        expect(h.store.getRun(result.runId)).toMatchObject({
+          state: "blocked",
+          cause: { code: "agent_not_set_up" },
+          blockedReason: "Set up Claude Code in Settings.",
+        }),
+      );
+    }
+  } finally {
+    await h.close();
+  }
+});
