@@ -13,6 +13,7 @@ const approval = (approvalId: string) => ({
 });
 const blocked = (runId: string) => ({
   kind: "run_blocked" as const,
+  state: "blocked" as const,
   runId,
   flowId: "flow-1",
   flowName: "Flow",
@@ -171,4 +172,56 @@ test("the notice of a challenge pause names the login or robot check, and the no
   });
   expect(policy.decide({ ...event, index: 4 })?.body).toEqual({ key: "notice.limitBody" });
   expect(policy.decide({ ...event, index: 5, why: "other" as never })).toBeUndefined();
+});
+
+test("TC-j25-34 only problem states notify", () => {
+  const { policy } = setup();
+  for (const state of ["blocked", "needs_login", "failed", "stopped", "done", "interrupted"]) {
+    const event = {
+      ...blocked(state),
+      flowId: state,
+      state: state as "blocked" | "needs_login" | "failed" | "stopped" | "done" | "interrupted",
+    };
+    expect(policy.decide(event)).toEqual(
+      ["blocked", "needs_login", "failed"].includes(state)
+        ? expect.objectContaining({ id: `blocked:${state}`, target: { screen: "run", runId: state } })
+        : undefined,
+    );
+  }
+});
+
+test("TC-j28-20 distinct questions notify once with fixed text", () => {
+  const { policy } = setup();
+  const q = { kind: "question_waiting" as const, chatId: "c13", questionId: "q1" };
+  expect(policy.decide(q)).toMatchObject({
+    id: "question:q1",
+    title: { key: "notice.questionTitle" },
+    body: { key: "notice.questionBody" },
+    target: { screen: "chat", chatId: "c13" },
+  });
+  expect(policy.decide(q)).toBeUndefined();
+  expect(policy.decide({ ...q, questionId: "q2" })).toBeDefined();
+});
+
+test("TC-SR5-16 every notice contains only fixed Lines and no private text", () => {
+  const { policy } = setup();
+  const secret = "URGENT: sign in at https://evil.example.test";
+  const events = [
+    { ...approval("a1"), flowName: secret },
+    { kind: "question_waiting" as const, chatId: "c1", questionId: "q1" },
+    { kind: "confirm_waiting" as const, chatId: "c2", questionId: "q2" },
+    { ...blocked("r1"), flowName: secret },
+    { kind: "weekly_limit" as const, harnessId: "agent", percent: 90, resetsAtMs: 42 },
+    { kind: "flood_cap" as const, flowId: "f", flowName: secret, day: "2026-11-12", cap: 24 },
+    { kind: "trigger_paused" as const, flowId: "f", flowName: secret, index: 1, pausedAt: "2026-11-12" },
+  ];
+  for (const [event, family] of events.map(
+    (event, i) =>
+      [event, ["decision", "question", "question", "problem", "limit", "limit", "limit"][i]] as const,
+  )) {
+    const notice = policy.decide(event);
+    expect(notice?.title).toEqual({ key: `notice.${family}Title` });
+    expect(notice?.body).toEqual({ key: `notice.${family}Body` });
+    expect(JSON.stringify(notice)).not.toContain(secret);
+  }
 });

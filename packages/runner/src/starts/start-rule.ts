@@ -1183,7 +1183,7 @@ export function createStartRule(deps: StartRuleDeps) {
         }
         if (result.outcome.outcome === "asked" || result.outcome.outcome === "needs_confirmation") {
           chatTouched = true;
-          if (!result.outcome.reused && !(source === "after" && context.chainId)) {
+          if (!result.outcome.reused && source !== "after") {
             const questionId = result.outcome.questionId;
             const question = store.listQuestions().find((q) => q.id === questionId);
             if (question?.proactive) deps.onQuestion?.(question);

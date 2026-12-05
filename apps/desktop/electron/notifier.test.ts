@@ -1,5 +1,11 @@
 import { expect, test, vi } from "vitest";
-import { createNoticeHandler, electronNoticeHandler, hashFor, parseNotice } from "./notifier";
+import {
+  createNoticeHandler,
+  electronNoticeHandler,
+  hashFor,
+  openNoticeTarget,
+  parseNotice,
+} from "./notifier";
 
 const notice = {
   id: "one",
@@ -112,7 +118,7 @@ test("electronNoticeHandler does nothing when notifications are not supported, a
   instance?.listeners.close?.();
 });
 
-test("TC-j30-26 main draws question notices in their language", () => {
+test("TC-ELE-22 TC-j28-21 TC-j30-26 main draws question notices in their language", () => {
   const show = vi.fn();
   const handle = createNoticeHandler({
     show,
@@ -233,4 +239,93 @@ test("TC-ELE-21 each notice kind has fixed keys and unknown languages fall back"
     expect(parseNotice({ ...value, body: { key: "notice.wrongBody" } })).toBeUndefined();
     expect(parseNotice({ ...value, body: { key: `notice.${family}Body`, params: {} } })).toBeUndefined();
   }
+});
+
+test("TC-ELE-23 TC-ELE-24 open notices can be cleared or clicked and shown again", () => {
+  class NotificationFake {
+    static instances: NotificationFake[] = [];
+    static isSupported() {
+      return true;
+    }
+    listeners: Record<string, () => void> = {};
+    close = vi.fn();
+    show() {}
+    constructor(_options: { title: string; body: string }) {
+      NotificationFake.instances.push(this);
+    }
+    on(event: "click" | "close", fn: () => void) {
+      this.listeners[event] = fn;
+    }
+  }
+  const handle = electronNoticeHandler({ Notification: NotificationFake, windows: () => [], open: () => {} });
+  handle(notice);
+  handle(notice);
+  expect(NotificationFake.instances).toHaveLength(1);
+  handle.clear("one");
+  handle.clear("one");
+  expect(NotificationFake.instances[0]?.close).toHaveBeenCalledOnce();
+  handle(notice);
+  expect(NotificationFake.instances).toHaveLength(2);
+  NotificationFake.instances[1]?.listeners.click?.();
+  handle(notice);
+  expect(NotificationFake.instances).toHaveLength(3);
+});
+
+test("TC-ELE-23 TC-j28-21 click routes focus the existing window or create one", () => {
+  const window = {
+    isMinimized: () => true,
+    restore: vi.fn(),
+    show: vi.fn(),
+    focus: vi.fn(),
+    loadURL: vi.fn(),
+  };
+  const createWindow = vi.fn();
+  const targets = [
+    [{ screen: "run", runId: "r1", approvalId: "a1" } as const, "/activity/r1"],
+    [{ screen: "chat", chatId: "c13" } as const, "/chat/c13"],
+    [{ screen: "flow", flowId: "example.fill-timesheet" } as const, "/flows/example.fill-timesheet"],
+    [{ screen: "activity" } as const, "/activity"],
+    [{ screen: "settings" } as const, "/settings"],
+  ] as const;
+  for (const [target, hash] of targets) {
+    openNoticeTarget(hashFor(target), { windows: () => [window], createWindow, origin: "app://flowdriven" });
+    expect(window.loadURL).toHaveBeenLastCalledWith(`app://flowdriven/index.html#${hash}`);
+  }
+  expect(window.restore).toHaveBeenCalledTimes(5);
+  expect(window.show).toHaveBeenCalledTimes(5);
+  expect(window.focus).toHaveBeenCalledTimes(5);
+  openNoticeTarget("/chat/c13", { windows: () => [], createWindow, origin: "app://flowdriven" });
+  expect(createWindow).toHaveBeenCalledExactlyOnceWith("/chat/c13");
+});
+
+test("TC-j28-21 clicking a question focuses its chat", async () => {
+  const { fakeNotifier } = await import("./test-helpers/fakes");
+  const drawn: { title: string; body: string }[] = [];
+  const Notification = fakeNotifier((words) => drawn.push(words));
+  const window = {
+    isFocused: () => false,
+    isMinimized: () => false,
+    restore: vi.fn(),
+    show: vi.fn(),
+    focus: vi.fn(),
+    loadURL: vi.fn(),
+  };
+  const handle = electronNoticeHandler({
+    Notification,
+    windows: () => [window],
+    open: (hash) =>
+      openNoticeTarget(hash, { windows: () => [window], createWindow: () => {}, origin: "app://flowdriven" }),
+  });
+  handle({
+    id: "question:q1",
+    kind: "question_waiting",
+    title: { key: "notice.questionTitle" },
+    body: { key: "notice.questionBody" },
+    language: "en",
+    target: { screen: "chat", chatId: "c13" },
+  });
+  expect(drawn).toEqual([{ title: "FlowDriven has a question for you", body: "Open the chat to answer." }]);
+  Notification.clicks[0]?.();
+  expect(window.focus).toHaveBeenCalledOnce();
+  expect(window.loadURL).toHaveBeenCalledWith("app://flowdriven/index.html#/chat/c13");
 });

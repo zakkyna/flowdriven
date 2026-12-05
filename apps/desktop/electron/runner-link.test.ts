@@ -380,3 +380,18 @@ test("B-21.T8(b) TC-IPC-17 and TC-IPC-18 treat exit 7 after runner.info as a cra
     await nextRejected;
   }
 });
+
+test("TC-IPC-14 valid clear reaches main and invalid clears are ignored", () => {
+  const child = new FakeChild();
+  const onNoticeClear = vi.fn();
+  const onEvent = vi.fn();
+  const link = make({ spawn: () => child, onNoticeClear, onEvent });
+  link.start();
+  for (const params of [{ id: "approval:a1" }, { id: "approval:a1", extra: true }, { id: "bad id" }])
+    child.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", method: "notice_clear", params })}\n`);
+  child.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", method: "event", params: { type: "changed" } })}\n`);
+  expect(onNoticeClear).toHaveBeenCalledExactlyOnceWith("approval:a1");
+  expect(onEvent).toHaveBeenCalledExactlyOnceWith({ type: "changed" });
+  expect(child.kill).not.toHaveBeenCalled();
+  child.emit("exit", 0, null);
+});

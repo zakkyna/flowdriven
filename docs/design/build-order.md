@@ -1053,6 +1053,9 @@ The register of decision 15 and `test-plan.md` section 1: an existing test whose
 
 | Existing file | What it pins today | The approved change | Task |
 |---|---|---|---|
+| `packages/runner/src/starts/schedules.test.ts` (TC-j28-15 notice clause) | An after question sends one notice | An after question and its reuse send none (TC-j28-22; FS-j28.A12) | B-12.T10 |
+| `packages/runner/src/service/notify-wiring.test.ts` (run state) | Failed runs send no notice | Failed runs send a fixed problem notice, while progress and success send none (TC-j25-34) | B-12.T10 |
+| `packages/runner/src/notify/review-04-long-id-notice.test.ts` | Blocked event has no state | Supply the blocked state without changing the long-id assertion (TC-j25-34) | B-12.T10 |
 | `packages/runner/src/test-helpers/notice-sink.test.ts` | Fake notice sink uses version 1 Notice and records sends only | Retype to root Notice and record notice clears alongside sends (B-12.T9, B-12.T10 Chair decision) | B-12.T9 |
 | `packages/runner/src/assistant/turn.test.ts` (B-10.T10(c)) | An answered scheduled question starts with source schedule | The answer starts with source proactive (TC-j28-06) | B-12.T8 |
 | `packages/runner/src/triggers/service-done.test.ts` (TC-j21-16) | Three downstream starts follow the root | The root counts toward the three-flow limit, including cycles (FS-j21.E5) | B-12.T5 |

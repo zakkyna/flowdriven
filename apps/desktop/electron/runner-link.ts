@@ -41,6 +41,7 @@ export type RunnerLinkOptions = {
   env: Record<string, string | undefined>;
   onEvent: (event: unknown) => void;
   onNotice?: (params: Record<string, unknown>) => void;
+  onNoticeClear?: (id: string) => void;
   log?: (line: string) => void;
   now?: () => number;
   stopWaitMs?: number;
@@ -183,7 +184,15 @@ export class RunnerLink {
           this.options.onEvent(value.params);
         else if (!Object.hasOwn(value, "id") && value.method === "notice" && object(value.params))
           this.options.onNotice?.(value.params);
-        else {
+        else if (!Object.hasOwn(value, "id") && value.method === "notice_clear") {
+          if (
+            object(value.params) &&
+            Object.keys(value.params).length === 1 &&
+            typeof value.params.id === "string" &&
+            /^[A-Za-z0-9:._-]{1,100}$/.test(value.params.id)
+          )
+            this.options.onNoticeClear?.(value.params.id);
+        } else {
           fail(true);
           return;
         }

@@ -713,7 +713,7 @@ test("TC-STR-32 run detail lists the skipped scheduled start", async () => {
   }
 });
 
-test("TC-j28-15 an after question in the upstream chat sends one question notice", async () => {
+test("TC-j28-15 TC-j28-22 an after question in the upstream chat sends no notice", async () => {
   const { dirname } = await import("node:path");
   const { createServiceHarness } = await import("../test-helpers/service-harness.ts");
   const { seedSampleFlow } = await import("../test-helpers/builders.ts");
@@ -745,9 +745,9 @@ test("TC-j28-15 an after question in the upstream chat sends one question notice
       chatId,
     });
     expect(result).toMatchObject({ outcome: "asked", chatId });
-    expect(notices.filter((n) => n.kind === "question_waiting")).toHaveLength(1);
+    expect(notices).toEqual([]);
     h.service.starts.request(next.manifest.id, "after", { afterRunId: "after-notice", chatId });
-    expect(notices.filter((n) => n.kind === "question_waiting")).toHaveLength(1);
+    expect(notices).toEqual([]);
   } finally {
     await h.close();
   }

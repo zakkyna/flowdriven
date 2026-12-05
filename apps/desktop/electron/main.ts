@@ -5,7 +5,7 @@ import path from "node:path";
 import { app, BrowserWindow, ipcMain, Notification, nativeTheme, shell } from "electron";
 import { type Appearance, createAppearance } from "./appearance";
 import languages from "./languages.json";
-import { electronNoticeHandler, noticeWord } from "./notifier";
+import { electronNoticeHandler, noticeWord, openNoticeTarget } from "./notifier";
 import { startRunnerBridge } from "./runner-bridge";
 import type { IpcLike } from "./runner-ipc";
 import { APP_ORIGIN } from "./security";
@@ -132,23 +132,21 @@ if (typeof process.versions.electron === "string") {
         Notification,
         words: noticeWord,
         windows: () => BrowserWindow.getAllWindows(),
-        open: (hash) => {
-          const window = BrowserWindow.getAllWindows()[0];
-          if (!window) {
-            const created = createMainWindow({ preloadPath, show: true, runner: true, hash });
-            appearance.track(created);
-            return;
-          }
-          if (window.isMinimized()) window.restore();
-          window.show();
-          window.focus();
-          void window.loadURL(`${APP_ORIGIN}/index.html#${hash}`);
-        },
+        open: (hash) =>
+          openNoticeTarget(hash, {
+            windows: () => BrowserWindow.getAllWindows(),
+            createWindow: (route) => {
+              const created = createMainWindow({ preloadPath, show: true, runner: true, hash: route });
+              appearance.track(created);
+            },
+            origin: APP_ORIGIN,
+          }),
       });
       return startRunnerBridge({
         ipc: ipcMain,
         languages,
         onNotice,
+        onNoticeClear: onNotice.clear,
         spawn: (command, args, options) => spawn(command, args, options),
         env: process.env,
         appData: app.getPath("appData"),

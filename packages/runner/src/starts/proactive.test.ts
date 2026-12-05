@@ -580,7 +580,7 @@ test("TC-j28-08 a later slot finds the question open, skips, and raises the chat
   }
 });
 
-test("TC-j28-09 tryNextRun and after reuse the waiting question and after keeps its source", async () => {
+test("TC-j28-22 TC-STR-27 TC-j28-09 tryNextRun and after reuse the waiting question and after keeps its source", async () => {
   const notices: Notice[] = [];
   const h = await createServiceHarness(dirname(tempPath()), {
     zone: "Asia/Bangkok",
@@ -648,13 +648,19 @@ test("TC-j28-09 tryNextRun and after reuse the waiting question and after keeps 
       },
     },
   ]);
-  const h2 = await createServiceHarness(dirname(tempPath()), { brain, zone: "UTC" });
+  const afterNotices: Notice[] = [];
+  const h2 = await createServiceHarness(dirname(tempPath()), {
+    brain,
+    zone: "UTC",
+    notify: (notice) => afterNotices.push(notice),
+  });
   try {
     seedReadyClaude(h2);
     seedSampleFlow(h2.store, flowId);
     const { chatId } = (await h2.call("chats.create", {})) as { chatId: string };
     const afterAsked = h2.service.starts.request(flowId, "after", { afterRunId: "r1", chatId });
     if (afterAsked.outcome !== "asked") throw new Error("Expected after question");
+    expect(afterNotices).toEqual([]);
     const { messageId } = (await h2.call("chats.send", {
       chatId,
       text: "2 hours, built the login page",
@@ -830,7 +836,7 @@ test("TC-STR-20 scheduled question creates FlowDriven chat, Needs-you row, and f
   }
 });
 
-test("TC-STR-21 answer starts run on slot day and time, clears notice, saves last, and rejects second answer", async () => {
+test("TC-j28-22 TC-STR-27 TC-STR-21 answer starts run on slot day and time, clears notice, saves last, and rejects second answer", async () => {
   const cleared: string[] = [];
   const brain = createFakeBrain([
     {
@@ -906,7 +912,7 @@ test("TC-STR-21 answer starts run on slot day and time, clears notice, saves las
   }
 });
 
-test("TC-STR-22 whenItsTime last starts at once with source schedule when covered, else asks missing", async () => {
+test("TC-j28-22 TC-STR-27 TC-STR-22 whenItsTime last starts at once with source schedule when covered, else asks missing", async () => {
   const notices: Notice[] = [];
   const h = await createServiceHarness(dirname(tempPath()), {
     zone: "Asia/Bangkok",
@@ -1460,7 +1466,7 @@ test("TC-j28-32 a crash on waiting_questions rolls back the slot claim and recov
   }
 });
 
-test("TC-j28-34 cancel closes the question, clears its notice, and the next slot asks again", async () => {
+test("TC-j28-22 TC-STR-27 TC-j28-34 cancel closes the question, clears its notice, and the next slot asks again", async () => {
   const sink = createFakeNoticeSink();
   const brain = createFakeBrain([
     {

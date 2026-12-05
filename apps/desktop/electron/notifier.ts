@@ -106,36 +106,54 @@ export function hashFor(target: ParsedNotice["target"]): string {
 }
 export function createNoticeHandler(o: {
   words?: (language: string, key: string) => string;
-  show: (notice: { title: string; body: string }, onClick: () => void) => void;
+  show: (notice: { title: string; body: string }, onClick: () => void) => void | (() => void);
   windowFocused: () => boolean;
   open: (hash: string) => void;
-}): (value: unknown) => void {
-  const sent = new Set<string>();
-  return (value) => {
+}): ((value: unknown) => void) & { clear(id: string): void } {
+  const sent = new Map<string, (() => void) | undefined>();
+  const handle = (value: unknown) => {
     const notice = parseNotice(value);
     if (!notice || o.windowFocused() || sent.has(notice.id)) return;
     try {
       const words = o.words ?? noticeWord;
       const cut = (value: string, max: number) =>
         value.length > max ? `${value.slice(0, max - 3)}...` : value;
-      o.show(
+      sent.set(notice.id, undefined);
+      const close = o.show(
         {
           title: cut(words(notice.language, notice.title.key), 80),
           body: cut(words(notice.language, notice.body.key), 240),
         },
-        () => o.open(hashFor(notice.target)),
+        () => {
+          sent.delete(notice.id);
+          o.open(hashFor(notice.target));
+        },
       );
-      sent.add(notice.id);
+      if (sent.has(notice.id)) sent.set(notice.id, close ?? undefined);
       if (sent.size > 200) {
-        const first = sent.values().next().value;
-        if (first !== undefined) sent.delete(first);
+        const first = sent.keys().next().value;
+        if (first !== undefined) {
+          const close = sent.get(first);
+          sent.delete(first);
+          close?.();
+        }
       }
-    } catch {}
+    } catch {
+      sent.delete(notice.id);
+    }
   };
+  return Object.assign(handle, {
+    clear(id: string) {
+      const close = sent.get(id);
+      sent.delete(id);
+      close?.();
+    },
+  });
 }
 type NotificationInstance = {
   on(event: "click" | "close", fn: () => void): unknown;
   show(): void;
+  close?(): void;
 };
 type NotificationCtor = {
   new (options: { title: string; body: string }): NotificationInstance;
@@ -146,13 +164,15 @@ export function electronNoticeHandler(o: {
   words?: (language: string, key: string) => string;
   windows: () => { isFocused(): boolean }[];
   open: (hash: string) => void;
-}): (value: unknown) => void {
+}): ((value: unknown) => void) & { clear(id: string): void } {
   const active = new Set<NotificationInstance>();
+  let currentId = "";
   const handle = createNoticeHandler({
     words: o.words,
     windowFocused: () => o.windows().some((window) => window.isFocused()),
     open: o.open,
     show: (notice, click) => {
+      const id = currentId;
       const notification = new o.Notification(notice);
       active.add(notification);
       try {
@@ -161,16 +181,51 @@ export function electronNoticeHandler(o: {
           click();
         });
         notification.on("close", () => {
-          active.delete(notification);
+          if (active.delete(notification)) handle.clear(id);
         });
         notification.show();
+        return () => {
+          active.delete(notification);
+          notification.close?.();
+        };
       } catch (error) {
         active.delete(notification);
         throw error;
       }
     },
   });
-  return (value) => {
-    if (o.Notification.isSupported()) handle(value);
-  };
+  return Object.assign(
+    (value: unknown) => {
+      if (o.Notification.isSupported()) {
+        currentId = parseNotice(value)?.id ?? "";
+        handle(value);
+      }
+    },
+    { clear: handle.clear },
+  );
+}
+
+export function openNoticeTarget(
+  hash: string,
+  o: {
+    windows: () => {
+      isMinimized(): boolean;
+      restore(): void;
+      show(): void;
+      focus(): void;
+      loadURL(url: string): unknown;
+    }[];
+    createWindow(hash: string): void;
+    origin: string;
+  },
+): void {
+  const window = o.windows()[0];
+  if (!window) {
+    o.createWindow(hash);
+    return;
+  }
+  if (window.isMinimized()) window.restore();
+  window.show();
+  window.focus();
+  void window.loadURL(`${o.origin}/index.html#${hash}`);
 }

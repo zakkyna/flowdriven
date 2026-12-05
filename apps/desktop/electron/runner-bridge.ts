@@ -10,6 +10,7 @@ export type RunnerBridgeOptions = {
   dirname: string;
   windows: () => WindowLike[];
   onNotice?: (value: unknown) => void;
+  onNoticeClear?: (id: string) => void;
   execPath?: string;
   log?: (line: string) => void;
   now?: () => number;
@@ -31,6 +32,7 @@ export function startRunnerBridge(options: RunnerBridgeOptions): {
     env: options.env,
     onEvent: (event) => broadcastRunnerEvent(options.windows(), event),
     onNotice: options.onNotice,
+    onNoticeClear: options.onNoticeClear,
     log: options.log,
     now: options.now,
   });

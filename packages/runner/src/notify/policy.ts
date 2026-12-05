@@ -3,7 +3,13 @@ import { createHash } from "node:crypto";
 export type NoticeEvent =
   | { kind: "question_waiting" | "confirm_waiting"; chatId: string; questionId: string }
   | { kind: "approval_waiting"; runId: string; approvalId: string; flowName: string }
-  | { kind: "run_blocked"; runId: string; flowId: string; flowName: string }
+  | {
+      kind: "run_blocked";
+      runId: string;
+      flowId: string;
+      flowName: string;
+      state: import("../states.ts").RunState;
+    }
   | { kind: "weekly_limit"; harnessId: string; percent: number; resetsAtMs: number }
   | { kind: "flood_cap"; flowId: string; flowName: string; day: string; cap: number }
   | {
@@ -77,6 +83,7 @@ export function createNoticePolicy(o: { nowMs: () => number; language?: () => st
         }
         case "run_blocked": {
           if (
+            !["blocked", "needs_login", "failed"].includes(event.state) ||
             !validId(event.runId) ||
             typeof event.flowId !== "string" ||
             typeof event.flowName !== "string" ||

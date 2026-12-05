@@ -115,7 +115,6 @@ export function createNotifier(o: {
     },
     onRunState(id, state) {
       try {
-        if (state !== "blocked" && state !== "needs_login") return;
         if (
           state === "blocked" &&
           o.store.listSteps(id).some((step) => step.noteLine?.key === "hold.tooLarge")
@@ -123,7 +122,7 @@ export function createNotifier(o: {
           return;
         const info = runInfo(id);
         if (info?.run.state === state)
-          send({ kind: "run_blocked", runId: id, flowId: info.run.flowId, flowName: info.flowName });
+          send({ kind: "run_blocked", runId: id, flowId: info.run.flowId, flowName: info.flowName, state });
       } catch {}
     },
     onFlood(event) {

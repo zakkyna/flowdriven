@@ -1,12 +1,14 @@
 export function fakeNotifier(draw: (options: { title: string; body: string }) => void) {
   return class FakeNotification {
+    static clicks: (() => void)[] = [];
     static isSupported() {
       return true;
     }
     constructor(options: { title: string; body: string }) {
       draw(options);
     }
-    on(_event: "click" | "close", _callback: () => void) {
+    on(event: "click" | "close", callback: () => void) {
+      if (event === "click") FakeNotification.clicks.push(callback);
       return this;
     }
     show() {}
