@@ -436,11 +436,13 @@ export function createEngine(input: EngineDeps): Engine {
     store.transaction(() => {
       store.purgeSeen(new Date(now().getTime() - 30 * 86400000).toISOString());
       store.createRun(run);
-      saveRememberedAtStart(store, flowId, manifest.inputs, inputs, {
-        runId: run.id,
-        savedAt: run.startedAt,
-        outsideInputs,
-      });
+      if (options.start?.source !== "again") {
+        saveRememberedAtStart(store, flowId, manifest.inputs, inputs, {
+          runId: run.id,
+          savedAt: run.startedAt,
+          outsideInputs,
+        });
+      }
       if (kind !== "manual") store.increment(key, day);
     });
     return enqueueOrDefer(run, () => checkAndWalk(run));

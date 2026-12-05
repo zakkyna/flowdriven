@@ -525,3 +525,49 @@ test("B-10.T8 remembered row stays outside after pasted mail, Use my last answer
     await h.close();
   }
 });
+
+test("TC-INP-25 Run again uses earlier inputs without reading or writing remembered answers", async () => {
+  const h = await createServiceHarness(dirname(tempPath()), { zone: "UTC", instant: "2026-11-21T00:00:00Z" });
+  try {
+    h.store.putSetting("agentPermission", "on");
+    const flow = seedSampleFlow(h.store, "example.fill-timesheet");
+    h.store.createRun({
+      id: "prior",
+      flowId: flow.manifest.id,
+      flowHash: flow.hash,
+      flowVersion: flow.manifest.version,
+      state: "done",
+      project: ".",
+      inputs: { customer: "Example Corp", date: "2026-11-19", duration: 120, did: "release build" },
+      params: {},
+      requirements: [],
+      startedAt: "2026-11-19T00:00:00Z",
+    });
+    for (const inputId of ["customer", "project"])
+      h.store.putRemembered({
+        flowId: flow.manifest.id,
+        inputId,
+        kind: "remember",
+        value: { type: "text", value: "Other Corp" },
+        outside: false,
+        savedAt: "2026-11-20T00:00:00Z",
+        runId: "other",
+      });
+    const before = h.store.listRemembered(flow.manifest.id);
+    const result = (await h.call("flows.start", {
+      flowId: flow.manifest.id,
+      source: "again",
+      fromRunId: "prior",
+    })) as { outcome: string; runId: string };
+    expect(result.outcome).toBe("started");
+    expect(h.store.getRun(result.runId)).toMatchObject({
+      flowHash: flow.hash,
+      inputs: { customer: "Example Corp", date: "2026-11-19", duration: 120, did: "release build" },
+      start: { source: "again", fromRunId: "prior" },
+    });
+    expect(h.store.getRun(result.runId)?.inputs).not.toHaveProperty("project");
+    expect(h.store.listRemembered(flow.manifest.id)).toEqual(before);
+  } finally {
+    await h.close();
+  }
+});

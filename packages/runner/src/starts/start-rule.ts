@@ -350,7 +350,7 @@ export function createStartRule(deps: StartRuleDeps) {
           ...(context.slotAt ? { slot: new Date(context.slotAt) } : {}),
         };
 
-        const baseFill = fillInputs(decls, { given, remembered, ctx });
+        const baseFill = fillInputs(decls, { given, remembered: source === "again" ? [] : remembered, ctx });
         const typedGiven: Record<string, TypedValue> = {};
         for (const [id, val] of Object.entries(baseFill.values)) {
           if (val.type === "secret_ref") continue;

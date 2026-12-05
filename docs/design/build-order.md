@@ -1052,6 +1052,7 @@ The register of decision 15 and `test-plan.md` section 1: an existing test whose
 
 | Existing file | What it pins today | The approved change | Task |
 |---|---|---|---|
+| `packages/runner/src/starts/start-rule.test.ts` (B-10.T8(d)) | Again overwrites last answers with the new run | Assert outside provenance stays and all remembered and last rows remain unchanged (TC-INP-25) | B-12.T2 |
 | `packages/runner/src/service/handlers.test.ts` (live mode blocks a run) | Claude Code missing gives the legacy scan message | Assert the setup reason and `agent_not_set_up` cause (TC-j21-25) | B-12.T1 |
 | `packages/runner/src/service/chats-handlers.test.ts` (TC-INP-27) | Starting values reflect the run | Also assert a choice key is displayed as its label (FS-j27.A3) | B-17.T12 |
 | `packages/runner/src/assistant/context.test.ts` (B-10.T7(a)(b)) | Prompt prescribes a single question answer | Assert the full prompt also permits separate values for several questions in one message (B-10.T10(a)) | B-10.T10 |

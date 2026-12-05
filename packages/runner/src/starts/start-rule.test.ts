@@ -1228,6 +1228,7 @@ test("B-10.T8(d) again takes over old run outsideInputs for values it takes over
     });
     if (r1.outcome !== "started") throw new Error("Expected r1 started");
 
+    const beforeAgain = h.store.listRemembered("example.fill-timesheet");
     const r2 = (await h.call("flows.start", {
       flowId: "example.fill-timesheet",
       source: "again",
@@ -1240,8 +1241,9 @@ test("B-10.T8(d) again takes over old run outsideInputs for values it takes over
     const rem2 = h.store.listRemembered("example.fill-timesheet");
     expect(rem2.find((r) => r.kind === "last" && r.inputId === "customer")).toMatchObject({
       outside: true,
-      runId: r2.runId,
+      runId: r1.runId,
     });
+    expect(rem2).toEqual(beforeAgain); // TC-INP-25: again never writes remembered or last rows.
     expect(rem2.find((r) => r.kind === "last" && r.inputId === "duration")?.outside).toBe(false);
     expect(rem2.find((r) => r.kind === "last" && r.inputId === "did")?.outside).toBe(false);
 
@@ -2119,6 +2121,217 @@ test("TC-j21-25 Claude Code not installed leaves the run blocked with setup reas
         }),
       );
     }
+  } finally {
+    await h.close();
+  }
+});
+
+async function againFixture(
+  inputs: Record<string, string | number> = { date: "2026-11-19", duration: 120, did: "release build" },
+) {
+  const h = await createServiceHarness(dirname(tempPath()), { zone: "UTC" });
+  h.store.putSetting("agentPermission", "on");
+  const flow = seedSampleFlow(h.store, "example.fill-timesheet");
+  h.store.createRun({
+    id: "prior",
+    flowId: flow.manifest.id,
+    flowHash: flow.hash,
+    flowVersion: flow.manifest.version,
+    state: "done",
+    project: ".",
+    inputs,
+    params: {},
+    requirements: [],
+    startedAt: "2026-11-19T00:00:00Z",
+  });
+  return { h, flow };
+}
+
+test("TC-j21-36 again reuses the run inputs and refuses a changed flow", async () => {
+  const { h, flow } = await againFixture();
+  try {
+    const result = h.service.starts.request(flow.manifest.id, "again", { fromRunId: "prior" });
+    expect(result.outcome).toBe("started");
+    if (result.outcome !== "started") throw new Error("Expected started");
+    expect(h.store.getRun(result.runId)).toMatchObject({
+      inputs: { duration: 120, did: "release build" },
+      start: { source: "again", fromRunId: "prior" },
+    });
+    const row = h.store.getFlow(flow.manifest.id);
+    const head = h.store.getFlowHead(flow.manifest.id);
+    if (!row || !head) throw new Error("Missing flow");
+    const hash = `sha256:${"e".repeat(64)}`;
+    h.store.putFlow({ ...row, hash });
+    h.store.putFlowHead({ ...head, headHash: hash });
+    const changed = h.service.starts.request(flow.manifest.id, "again", { fromRunId: "prior" });
+    expect(changed.outcome).toBe("needs_confirmation");
+    const summary = (await h.call("activity.summary", {})) as ActivitySummary;
+    expect(summary.needsYou).toContainEqual(
+      expect.objectContaining({ kind: "question", questionKind: "confirm", flowId: flow.manifest.id }),
+    );
+    expect(h.store.listRuns()).toHaveLength(2);
+  } finally {
+    await h.close();
+  }
+});
+
+test.each(["new", "changed"] as const)(
+  "TC-j25-17 again on a %s flow asks for confirmation",
+  async (state) => {
+    const { h, flow } = await againFixture();
+    try {
+      const row = h.store.getFlow(flow.manifest.id);
+      const head = h.store.getFlowHead(flow.manifest.id);
+      if (!row || !head) throw new Error("Missing flow");
+      const hash = `sha256:${"f".repeat(64)}`;
+      h.store.putFlow({ ...row, hash });
+      h.store.putFlowHead({ ...head, headHash: hash });
+      if (state === "new") h.store.deleteConfirmation(flow.manifest.id);
+      const result = (await h.call("flows.start", {
+        flowId: flow.manifest.id,
+        source: "again",
+        fromRunId: "prior",
+      })) as StartOutcome;
+      expect(result).toMatchObject({ outcome: "needs_confirmation", reused: false });
+      if (result.outcome !== "needs_confirmation") throw new Error("Expected confirmation");
+      expect(h.store.listMessages(result.chatId)).toContainEqual(
+        expect.objectContaining({
+          card: expect.objectContaining({ type: "confirm", flowId: flow.manifest.id }),
+        }),
+      );
+      expect(((await h.call("activity.summary", {})) as ActivitySummary).needsYou).toContainEqual(
+        expect.objectContaining({ questionKind: "confirm", flowId: flow.manifest.id }),
+      );
+      expect(h.store.listRuns()).toHaveLength(1);
+      expect(h.store.listAudit()).toContainEqual(
+        expect.objectContaining({
+          kind: "start_requested",
+          detail: expect.objectContaining({ source: "again", outcome: "needs_confirmation" }),
+        }),
+      );
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test("TC-j25-18 again asks for missing required inputs", async () => {
+  const { h, flow } = await againFixture({ date: "2026-11-19", did: "release build" });
+  try {
+    const result = (await h.call("flows.start", {
+      flowId: flow.manifest.id,
+      source: "again",
+      fromRunId: "prior",
+    })) as StartOutcome;
+    expect(result).toMatchObject({ outcome: "asked", reused: false });
+    if (result.outcome !== "asked") throw new Error("Expected question");
+    expect(h.store.listMessages(result.chatId)).toContainEqual(
+      expect.objectContaining({
+        card: expect.objectContaining({
+          type: "inputs_ask",
+          missing: expect.arrayContaining([
+            expect.objectContaining({ inputId: "duration", example: "2 hours" }),
+          ]),
+        }),
+        chips: expect.arrayContaining([expect.objectContaining({ action: "use_form" })]),
+      }),
+    );
+    expect(h.store.listRuns()).toHaveLength(1);
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-j25-19 again uses the current confirmed hash and earlier inputs", async () => {
+  const { h, flow } = await againFixture();
+  try {
+    const row = h.store.getFlow(flow.manifest.id);
+    const head = h.store.getFlowHead(flow.manifest.id);
+    if (!row || !head) throw new Error("Missing flow");
+    const hash = `sha256:${"d".repeat(64)}`;
+    h.store.putFlow({ ...row, hash });
+    h.store.putFlowHead({ ...head, headHash: hash });
+    h.store.confirmFlow({
+      confirmation: {
+        flowId: flow.manifest.id,
+        hash,
+        at: h.clock.now().toISOString(),
+        by: "confirm_dialog",
+        onItsOwn: [],
+        pins: { skills: {}, folders: {} },
+      },
+      rules: [],
+    });
+    const result = (await h.call("flows.start", {
+      flowId: flow.manifest.id,
+      source: "again",
+      fromRunId: "prior",
+    })) as StartOutcome;
+    expect(result.outcome).toBe("started");
+    if (result.outcome !== "started") throw new Error("Expected started");
+    expect(h.store.getRun(result.runId)).toMatchObject({
+      flowHash: hash,
+      inputs: { date: "2026-11-19", duration: 120, did: "release build" },
+      start: { source: "again" },
+    });
+    expect(await h.call("runs.status", { runId: result.runId })).toMatchObject({
+      inputs: expect.arrayContaining([
+        expect.objectContaining({ id: "date", label: "Date", value: "2026-11-19" }),
+        expect.objectContaining({ id: "duration", label: "Duration", value: "120" }),
+      ]),
+    });
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-j27-33 chat and proactive starts audit their source without input text", async () => {
+  const { h, flow } = await againFixture();
+  try {
+    const inputs = {
+      date: { type: "date", value: "2026-11-19" },
+      duration: { type: "duration", value: 120 },
+      did: { type: "longtext", value: "release build" },
+    } as const;
+    const first = h.service.starts.request(flow.manifest.id, "chat", { inputs });
+    const second = h.service.starts.request(flow.manifest.id, "proactive", {
+      questionId: "question",
+      inputs,
+    });
+    if (first.outcome !== "started" || second.outcome !== "started") throw new Error("Expected starts");
+    const audits = h.store.listAudit().filter((a) => a.kind === "start_requested");
+    for (const [source, runId] of [
+      ["chat", first.runId],
+      ["proactive", second.runId],
+    ])
+      expect(audits).toContainEqual(
+        expect.objectContaining({
+          runId,
+          detail: expect.objectContaining({ flowId: flow.manifest.id, source, runId }),
+        }),
+      );
+    expect(JSON.stringify(audits)).not.toContain("release build");
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-j31-11 again uses the current main agent instead of the earlier run's agent", async () => {
+  const { h, flow } = await againFixture();
+  try {
+    h.store.updateRun("prior", { agent: { agent: "claude-code", model: "claude-opus-5-5", choice: "chat" } });
+    h.store.putSetting("mainAgent", { agent: "codex", model: "gpt-6.1-terra" });
+    const result = h.service.starts.request(flow.manifest.id, "again", { fromRunId: "prior" });
+    if (result.outcome !== "started") throw new Error(`Expected started: ${result.outcome}`);
+    expect(h.store.getRun(result.runId)?.agent).toEqual({
+      agent: "codex",
+      model: "gpt-6.1-terra",
+      choice: "main",
+    });
+    expect(await h.call("runs.status", { runId: result.runId })).toMatchObject({
+      agent: "codex",
+      model: "gpt-6.1-terra",
+    });
   } finally {
     await h.close();
   }
