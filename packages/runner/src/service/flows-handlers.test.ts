@@ -1225,6 +1225,43 @@ test("TC-j21-12 setSchedule requires confirmation and the current hash", async (
   }
 });
 
+test("TC-j21-17 TC-j28-42 TC-STR-14 turning on schedules never starts or asks", async () => {
+  const x = await setup([], {
+    inputs: [{ id: "hours", type: "duration", label: "Hours", required: true, ask: "How long?" }],
+  });
+  try {
+    await x.service.call("flows.confirm", x.input);
+    const target = flowWithRules(x.store, [], { id: "example.schedule-target", name: "Schedule target" });
+    await x.service.call("flows.confirm", {
+      flowId: target.manifest.id,
+      hash: target.hash,
+      onItsOwn: [],
+    });
+    for (const schedule of [
+      { type: "weekdays", time: "17:00", whenItsTime: "ask" },
+      { type: "after", afterFlowId: target.manifest.id, whenItsTime: "ask" },
+    ] as const) {
+      const result = await x.service.call("flows.setSchedule", {
+        flowId: x.manifest.id,
+        hash,
+        schedule,
+      });
+      expect(result).toHaveProperty("schedule");
+      expect(result).not.toHaveProperty("firstRun");
+      expect(result).not.toHaveProperty("firstRunNote");
+      expect(x.store.getSchedule(x.manifest.id)).toMatchObject({ type: schedule.type });
+      expect(x.store.listRuns()).toEqual([]);
+      expect(x.store.listStarts()).toEqual([]);
+      expect(x.store.listQuestions()).toEqual([]);
+      expect(x.store.listChats()).toEqual([]);
+    }
+    expect(x.store.listAudit().filter((row) => row.kind === "schedule_changed")).toHaveLength(2);
+  } finally {
+    x.service.stop();
+    x.store.close();
+  }
+});
+
 test("TC-STR-13 last answers must be complete and saving a schedule preserves the hash", async () => {
   const x = await setup([], {
     inputs: [{ id: "duration", type: "duration", label: "Duration", required: true }],
