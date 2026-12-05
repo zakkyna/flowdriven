@@ -23,6 +23,7 @@ async function openService(
     newId: ReturnType<typeof createIdGenerator>;
     brain?: ServiceOptions["brain"];
     harness?: ServiceOptions["harness"];
+    waitForStart?: boolean;
   },
 ) {
   const dbPath = join(dataDir, "flowdriven.sqlite");
@@ -49,8 +50,10 @@ async function openService(
       },
     },
   });
-  await service.start().settled;
+  const startup = service.start().settled;
+  if (options.waitForStart !== false) await startup;
   return {
+    startup,
     store,
     service,
     call: (name: string, input: unknown) => service.call(name, input, "window"),
@@ -630,5 +633,128 @@ test("TC-j20-51 clean service.stop() during non-idempotent chain step is treated
   } finally {
     h2.service.stop();
     h2.store.close();
+  }
+});
+
+test("B-10.T11 (d) restart advances a done chain exactly once", async () => {
+  const dataDir = dirname(tempPath());
+  const clock = createClock("2026-11-19T10:00:00.000Z", "UTC");
+  const newId = createIdGenerator();
+  const h1 = await openService(dataDir, { clock, newId });
+  seedReadyChatAgent(h1, clock);
+  const first = seedConfirmedFlow(h1, clock, "example.restart-first", "First");
+  const next = seedConfirmedFlow(h1, clock, "example.restart-next", "Next");
+  const { chatId } = (await h1.call("chats.create", {})) as { chatId: string };
+  h1.store.putMessage({
+    id: "restart-plan",
+    chatId,
+    seq: 1,
+    at: clock.now().toISOString(),
+    role: "flowdriven",
+    kind: "card",
+    outside: false,
+    language: "en",
+    card: {
+      type: "plan",
+      state: "answered",
+      mode: "chain",
+      agent: "claude-code",
+      model: "claude-sonnet-5-5",
+      items: [first, next].map((f) => ({
+        flowId: f.manifest.id,
+        name: f.manifest.name,
+        flowState: "confirmed",
+        values: [],
+      })),
+    } as unknown as NonNullable<import("../storage.ts").MessageRow["card"]>,
+  });
+  h1.store.createRun({
+    id: "restart-first",
+    flowId: first.manifest.id,
+    flowHash: first.hash,
+    flowVersion: "1",
+    state: "done",
+    project: "/tmp",
+    inputs: {},
+    params: {},
+    requirements: [],
+    startedAt: clock.now().toISOString(),
+    start: { source: "chat", chatId, chainId: "restart-plan", chainIndex: 0 },
+  });
+  h1.service.stop();
+  h1.store.close();
+  const h2 = await openService(dataDir, {
+    clock,
+    newId,
+    harness: scriptedHarness({ steps: { work: { text: "ok" } } }),
+  });
+  try {
+    expect(h2.store.listStarts().filter((row) => row.key === "chain:restart-plan:1")).toHaveLength(1);
+    h2.service.chains.onRunState("restart-first", "done");
+    expect(h2.store.listStarts().filter((row) => row.key === "chain:restart-plan:1")).toHaveLength(1);
+  } finally {
+    h2.service.stop();
+    h2.store.close();
+  }
+});
+
+test("B-10.T11 (e) recovery keeps a later run behind a waiting decision", async () => {
+  const dataDir = dirname(tempPath());
+  const clock = createClock("2026-11-19T10:00:00.000Z", "UTC");
+  const newId = createIdGenerator();
+  const harness = scriptedHarness({ steps: { work: { text: "ok" } } });
+  const h = await openService(dataDir, { clock, newId, harness });
+  try {
+    const flow = seedConfirmedFlow(h, clock, "example.recovery-order", "Recovery order");
+    const base = {
+      flowId: flow.manifest.id,
+      flowHash: flow.hash,
+      flowVersion: "1",
+      project: "/tmp",
+      inputs: {},
+      params: {},
+      requirements: [],
+      startedAt: clock.now().toISOString(),
+    };
+    h.store.createRun({ ...base, id: "earlier-waiting", state: "waiting_approval" });
+    h.store.createApproval({
+      id: "earlier-decision",
+      kind: "result_sign_off",
+      runId: "earlier-waiting",
+      stepId: "work",
+      itemKey: "",
+      summary: "Review",
+      payload: "Review",
+      approves: [],
+      onExpiry: "end",
+      createdAt: clock.now().toISOString(),
+      expiresAt: new Date(clock.now().getTime() + 86_400_000).toISOString(),
+      state: "pending",
+    });
+    h.store.createRun({ ...base, id: "later-queued", state: "queued" });
+    h.service.stop();
+    h.store.close();
+    const restartedHarness = scriptedHarness({ steps: { work: { text: "ok" } } });
+    const restarted = await openService(dataDir, {
+      clock,
+      newId,
+      harness: restartedHarness,
+      waitForStart: false,
+    });
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(restartedHarness.calls).toHaveLength(0);
+      expect(restarted.store.getRun("later-queued")?.state).toBe("queued");
+      expect(restarted.service.engine.waitingOf("later-queued").run).toEqual({ reason: "flow_overlap" });
+      expect(restarted.store.getApproval("earlier-decision")?.state).toBe("pending");
+      restarted.service.engine.stopRun("earlier-waiting", "person");
+      await restarted.startup;
+      expect(restartedHarness.calls.map((call) => call.runId)).toEqual(["later-queued"]);
+    } finally {
+      restarted.service.stop();
+      restarted.store.close();
+    }
+  } finally {
+    h.service.stop();
   }
 });

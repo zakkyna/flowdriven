@@ -904,6 +904,23 @@ test("TC-START-08 The next flow of a chain goes through the same rule", async ()
             }),
           ),
         );
+        const messages = hd.store.listMessages(chatId);
+        expect(messages).toContainEqual(
+          expect.objectContaining({
+            card: expect.objectContaining({
+              type: scenario === "asked_after_done" ? "inputs_ask" : "confirm",
+              state: "open",
+            }),
+          }),
+        );
+        expect(messages).toContainEqual(
+          expect.objectContaining({
+            line: expect.objectContaining({
+              key: scenario === "asked_after_done" ? "chat.needsDetails" : "chat.chainStopped",
+            }),
+          }),
+        );
+        expect(hd.store.getMessage(planMsgId)?.card).not.toHaveProperty("stoppedRunId");
       }
     } finally {
       buildGate.release();
@@ -1465,3 +1482,200 @@ test("B-10.T9(e) again with a run of another flow is refused as not found", asyn
     await h.close();
   }
 });
+
+async function reviewChainFixture() {
+  const h = await createServiceHarness(dirname(tempPath()));
+  h.store.putSetting("agentPermission", "on");
+  h.store.putSetting("mainAgent", { agent: "claude-code", model: "claude-sonnet-5-5" });
+  h.store.putHarnessState({
+    id: "claude-code",
+    state: "ready",
+    stateAt: h.clock.now().toISOString(),
+    billing: "plan",
+  });
+  const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+  const flows = ["example.review-first", "example.review-next"].map((id) => {
+    const flow = flowWithRules(h.store, [], {
+      id,
+      name: id,
+      steps: [{ id: "work", do: "worker", instructions: "Work", checks: [] }],
+    });
+    h.store.confirmFlow({
+      confirmation: {
+        flowId: id,
+        hash: flow.hash,
+        at: h.clock.now().toISOString(),
+        by: "confirm_dialog",
+        onItsOwn: [],
+        pins: { skills: {}, folders: {} },
+      },
+      rules: [],
+    });
+    return flow;
+  });
+  const first = flows[0];
+  if (!first) throw new Error("Missing first flow");
+  const planId = h.newId("msg");
+  h.store.putMessage({
+    id: planId,
+    chatId,
+    seq: 1,
+    at: h.clock.now().toISOString(),
+    role: "flowdriven",
+    kind: "card",
+    outside: false,
+    language: "en",
+    card: {
+      type: "plan",
+      state: "answered",
+      mode: "chain",
+      agent: "claude-code",
+      model: "claude-sonnet-5-5",
+      items: flows.map((f) => ({
+        flowId: f.manifest.id,
+        name: f.manifest.id,
+        flowState: "confirmed",
+        values: [],
+      })),
+    } as unknown as NonNullable<import("../storage.ts").MessageRow["card"]>,
+  });
+  h.store.createRun({
+    id: "review-run",
+    flowId: first.manifest.id,
+    flowHash: first.hash,
+    flowVersion: "1.0.0",
+    state: "done",
+    project: "/tmp",
+    inputs: {},
+    params: {},
+    requirements: [],
+    startedAt: h.clock.now().toISOString(),
+    start: { source: "chat", chatId, chainId: planId, chainIndex: 0 },
+  });
+  return { h, chatId, planId, flows };
+}
+
+test("B-10.T11 (a) Stop follows a chain past the run on its card", async () => {
+  const { h, chatId, planId, flows } = await reviewChainFixture();
+  try {
+    const next = flows[1];
+    if (!next) throw new Error("Missing next flow");
+    h.store.updateRun("review-run", { state: "running" });
+    h.store.putMessage({
+      id: "review-stop",
+      chatId,
+      seq: 2,
+      at: h.clock.now().toISOString(),
+      role: "flowdriven",
+      kind: "card",
+      outside: false,
+      language: "en",
+      card: {
+        type: "stop",
+        state: "open",
+        runs: [{ runId: "review-run", flowName: "First" }],
+      } as NonNullable<import("../storage.ts").MessageRow["card"]>,
+    });
+    h.store.updateRun("review-run", { state: "done" });
+    h.store.createRun({
+      id: "review-next-run",
+      flowId: next.manifest.id,
+      flowHash: next.hash,
+      flowVersion: "1.0.0",
+      state: "queued",
+      project: "/tmp",
+      inputs: {},
+      params: {},
+      requirements: [],
+      startedAt: h.clock.now().toISOString(),
+      start: { source: "after", chatId, chainId: planId, chainIndex: 1 },
+    });
+    h.store.createRun({
+      id: "review-next-run-2",
+      flowId: next.manifest.id,
+      flowHash: next.hash,
+      flowVersion: "1.0.0",
+      state: "queued",
+      project: "/tmp",
+      inputs: {},
+      params: {},
+      requirements: [],
+      startedAt: h.clock.now().toISOString(),
+      start: { source: "after", chatId, chainId: planId, chainIndex: 1 },
+    });
+    await h.call("chats.act", { chatId, messageId: "review-stop", action: "stop_runs" });
+    expect(h.store.getRun("review-next-run")?.state).toBe("stopped");
+    expect(h.store.getRun("review-next-run-2")?.state).toBe("stopped");
+    expect(h.store.getMessage(planId)?.card).toMatchObject({ stoppedRunId: expect.any(String) });
+    h.store.putMessage({
+      id: "review-stop-empty",
+      chatId,
+      seq: (h.store.listMessages(chatId).at(-1)?.seq ?? 0) + 1,
+      at: h.clock.now().toISOString(),
+      role: "flowdriven",
+      kind: "card",
+      outside: false,
+      language: "en",
+      card: {
+        type: "stop",
+        state: "open",
+        runs: [{ runId: "review-run", flowName: "First" }],
+      } as NonNullable<import("../storage.ts").MessageRow["card"]>,
+    });
+    await h.call("chats.act", { chatId, messageId: "review-stop-empty", action: "stop_runs" });
+    expect(h.store.listMessages(chatId)).toContainEqual(
+      expect.objectContaining({ line: { key: "chat.nothingRunning" } }),
+    );
+  } finally {
+    await h.close();
+  }
+});
+
+test("B-10.T11 (b) a stopped plan cannot advance or post again", async () => {
+  const { h, chatId, planId } = await reviewChainFixture();
+  try {
+    const plan = h.store.getMessage(planId);
+    if (!plan?.card) throw new Error("Missing plan");
+    h.store.putMessage({ ...plan, card: { ...plan.card, stoppedRunId: "review-run" } as typeof plan.card });
+    const before = h.store.listMessages(chatId).length;
+    h.service.chains.onRunState("review-run", "done");
+    h.store.updateRun("review-run", { state: "failed" });
+    h.service.chains.onRunState("review-run", "failed");
+    expect(h.store.listStarts()).toHaveLength(0);
+    expect(h.store.listMessages(chatId)).toHaveLength(before);
+  } finally {
+    await h.close();
+  }
+});
+
+test.each([false, true])(
+  "B-10.T11 (c) next start failure (throws=%s) reports the remaining flows",
+  async (throws) => {
+    const { h, chatId } = await reviewChainFixture();
+    try {
+      const { createChainDriver } = await import("./chain.ts");
+      const driver = createChainDriver({
+        store: h.store,
+        now: h.clock.now,
+        newId: h.newId,
+        starts: {
+          request: () => {
+            if (throws) throw new Error("start failed");
+            return { outcome: "refused", startId: "refused-start", reason: "permission_off" };
+          },
+        },
+      });
+      driver.onRunState("review-run", "done");
+      expect(h.store.listMessages(chatId)).toContainEqual(
+        expect.objectContaining({
+          line: expect.objectContaining({
+            key: "chat.chainStopped",
+            params: { names: "example.review-next" },
+          }),
+        }),
+      );
+    } finally {
+      await h.close();
+    }
+  },
+);

@@ -23,6 +23,9 @@ export function createRecovery(ctx: {
       throw new EngineError("not_allowed", "This run cannot be resumed.");
     try {
       ctx.flowFor(run);
+      const waitingEarlier = store
+        .listRuns({ flowId: run.flowId })
+        .some((other) => other.id !== run.id && other.state === "waiting_approval");
       store.transaction(() => {
         for (const row of store.listSteps(id)) {
           if (row.state === "failed" || row.state === "interrupted")
@@ -36,7 +39,11 @@ export function createRecovery(ctx: {
           )
             store.upsertItem({ ...item, status: "pending", note: undefined });
         }
-        store.updateRun(id, { state: "checking", blockedReason: undefined, endedAt: undefined });
+        store.updateRun(id, {
+          state: waitingEarlier ? "queued" : "checking",
+          blockedReason: undefined,
+          endedAt: undefined,
+        });
       });
       const updated = store.getRun(id);
       if (!updated) throw new EngineError("not_found", "Run not found.");

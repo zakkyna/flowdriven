@@ -349,7 +349,7 @@ export function createEngine(input: EngineDeps): Engine {
   const recovery = createRecovery({
     deps,
     checkAndWalk,
-    enqueue,
+    enqueue: enqueueOrDefer,
     assertRunning,
     sweep,
     blockError,

@@ -2022,18 +2022,69 @@ export function createChatHandlers({
           "runs" in cardMsg.card && Array.isArray(cardMsg.card.runs)
             ? (cardMsg.card.runs as { runId?: unknown }[])
             : [];
+        const listedRuns = listed.flatMap((item) => {
+          const run = typeof item.runId === "string" ? store.getRun(item.runId) : undefined;
+          return run ? [run] : [];
+        });
+        const chainIds = new Set(
+          listedRuns.flatMap((run) => (run.start?.chainId ? [run.start.chainId] : [])),
+        );
+        const ids = new Set(listedRuns.map((run) => run.id));
+        const liveRuns = store
+          .listRuns()
+          .filter(
+            (run) =>
+              STOPPABLE_STATES.includes(run.state) &&
+              (ids.has(run.id) || (run.start?.chainId && chainIds.has(run.start.chainId))),
+          );
+        const posted: string[] = [];
         store.transaction(() => {
           store.putMessage({ ...cardMsg, card });
-          for (const item of listed) {
-            if (typeof item.runId !== "string") continue;
-            const live = store.getRun(item.runId);
-            if (live && STOPPABLE_STATES.includes(live.state)) {
-              stopRun?.(item.runId);
+          for (const chainId of chainIds) {
+            const runs = liveRuns.filter((run) => run.start?.chainId === chainId);
+            const latest = runs.sort((a, b) => (b.start?.chainIndex ?? 0) - (a.start?.chainIndex ?? 0))[0];
+            const plan = store.getMessage(chainId);
+            if (!latest || !plan || plan.chatId !== chat.id || plan.card?.type !== "plan") continue;
+            const planCard = plan.card as StoredPlanCard;
+            if (planCard.stoppedRunId) continue;
+            store.putMessage({ ...plan, card: { ...planCard, stoppedRunId: latest.id } as StoredPlanCard });
+            const names = planCard.items
+              .slice((latest.start?.chainIndex ?? 0) + 1)
+              .map((item) => item.name)
+              .join(", ");
+            if (names) {
+              const id = newId("msg");
+              store.putMessage({
+                id,
+                chatId: chat.id,
+                seq: (store.listMessages(chat.id).at(-1)?.seq ?? 0) + 1,
+                at,
+                role: "flowdriven",
+                kind: "line",
+                outside: false,
+                language: chat.language,
+                line: { key: "chat.chainStopped", params: { names } },
+              });
+              posted.push(id);
             }
+          }
+          for (const run of liveRuns) {
+            stopRun?.(run.id);
+          }
+          if (liveRuns.length === 0) {
+            const id = newId("msg");
+            store.putMessage({
+              id,
+              chatId: chat.id,
+              seq: (store.listMessages(chat.id).at(-1)?.seq ?? 0) + 1,
+              at,
+              ...nothingRunningMessage(chat.language),
+            });
+            posted.push(id);
           }
         });
         markChanged?.("chats");
-        return { card: CardView.parse(card), posted: [] };
+        return { card: CardView.parse(card), posted };
       }
       if (input.action === "change_plan" && cardMsg.card?.type === "plan") {
         ChatAct.parse({ action: input.action });

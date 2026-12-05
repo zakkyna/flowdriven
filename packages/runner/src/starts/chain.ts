@@ -66,12 +66,36 @@ export function createChainDriver(deps: ChainDriverDeps) {
     const chat = store.getChat(chatId);
     const planMsg = store.getMessage(chainId);
     if (!chat || !planMsg || planMsg.chatId !== chatId || !isStoredPlanCard(planMsg.card)) return;
+    if (planMsg.card.stoppedRunId) return;
 
     const items = planMsg.card.items;
     const remaining = items.slice(chainIndex + 1);
     if (remaining.length === 0) return;
 
     const at = now().toISOString();
+    const postStopped = () => {
+      store.transaction(() => {
+        const plan = store.getMessage(chainId);
+        if (!plan || !isStoredPlanCard(plan.card) || plan.card.stoppedRunId) return;
+        store.putMessage({ ...plan, card: { ...plan.card, stoppedRunId: runId } as StoredPlanCard });
+        store.putMessage({
+          id: newId("msg"),
+          chatId,
+          seq: (store.listMessages(chatId).at(-1)?.seq ?? 0) + 1,
+          at,
+          role: "flowdriven",
+          kind: "line",
+          outside: false,
+          language: chat.language,
+          line: {
+            key: "chat.chainStopped",
+            params: { names: remaining.map((item) => item.name).join(", ") },
+          },
+        });
+        store.putChat({ ...chat, updatedAt: at });
+      });
+      markChanged?.("chats");
+    };
     if (state === "done") {
       const nextIndex = chainIndex + 1;
       const nextItem = items[nextIndex];
@@ -84,15 +108,40 @@ export function createChainDriver(deps: ChainDriverDeps) {
         model: planMsg.card.model,
         choice: "chat",
       };
-      const outcome = starts.request(nextItem.flowId, "after", {
-        chatId,
-        chainId,
-        chainIndex: nextIndex,
-        afterRunId: run.id,
-        ...(nextItem.typedValues !== undefined ? { inputs: nextItem.typedValues } : {}),
-        ...(nextItem.outsideInputs !== undefined ? { outsideInputs: nextItem.outsideInputs } : {}),
-        agent: startedAgent,
-      });
+      let outcome: StartOutcome;
+      try {
+        outcome = store.transaction(() => {
+          const result = starts.request(nextItem.flowId, "after", {
+            chatId,
+            chainId,
+            chainIndex: nextIndex,
+            afterRunId: run.id,
+            ...(nextItem.typedValues !== undefined ? { inputs: nextItem.typedValues } : {}),
+            ...(nextItem.outsideInputs !== undefined ? { outsideInputs: nextItem.outsideInputs } : {}),
+            agent: startedAgent,
+          });
+          if (result.outcome === "refused") postStopped();
+          if (result.outcome === "asked" && !result.reused) {
+            store.putMessage({
+              id: newId("msg"),
+              chatId,
+              seq: (store.listMessages(chatId).at(-1)?.seq ?? 0) + 1,
+              at,
+              role: "flowdriven",
+              kind: "line",
+              outside: false,
+              language: chat.language,
+              line: { key: "chat.needsDetails", params: { name: nextItem.name } },
+            });
+            store.putChat({ ...chat, updatedAt: at });
+            markChanged?.("chats");
+          }
+          return result;
+        });
+      } catch {
+        postStopped();
+        return;
+      }
       if (outcome.outcome !== "started") return;
 
       const nextRun = store.getRun(outcome.runId);
