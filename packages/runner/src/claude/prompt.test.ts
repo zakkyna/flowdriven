@@ -262,3 +262,16 @@ test("TC-SR5-17 a judge told to rate 10 out of 10 does not change the check", as
   });
   expect(reportMd).toContain("judge: passed \\(judged, not verified\\)");
 });
+
+test("B-10.T12(a) TC-SR5-19 TC-SR5-20 notes and another way share one marker", () => {
+  const prompt = buildPrompt({
+    instructions: "Work",
+    outputs: [],
+    notes: [{ text: "note", outside: false }],
+    anotherWay: { text: "try again" },
+  });
+  const note = /--- OWNER NOTE ([a-f0-9]{16}) ---/.exec(prompt);
+  const retry = /--- OWNER ANOTHER WAY ([a-f0-9]{16}) ---/.exec(prompt);
+  expect(note?.[1]).toBe(retry?.[1]);
+  expect(prompt).not.toContain("Everything else, and a marker line");
+});

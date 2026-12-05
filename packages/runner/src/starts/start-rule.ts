@@ -156,7 +156,13 @@ function resolveMainAgent(store: Store): { agent: string; model: string } {
     typeof main.agent === "string" &&
     typeof main.model === "string"
   ) {
-    return { agent: main.agent, model: main.model };
+    const row = store.getHarnessState(main.agent);
+    const listed = row?.state === "ready" ? row.models?.list : undefined;
+    const model =
+      listed?.length && !listed.some((item) => item.id === main.model)
+        ? (listed.find((item) => item.isDefault)?.id ?? listed[0]?.id ?? main.model)
+        : main.model;
+    return { agent: main.agent, model };
   }
   return { agent: "claude-code", model: "claude-sonnet-5-5" };
 }

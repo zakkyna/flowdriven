@@ -35,10 +35,13 @@ export function sumUsage(rows: UsageEventRow[]) {
   };
 }
 
-export function usedNoteLine(text: string): { key: "report.usedNote"; params: { text: string } } {
+export function usedNoteLine(
+  text: string,
+  outside = false,
+): { key: "report.usedNote"; params: { text: string }; outside?: true } {
   let cut = text.length > 4000 ? text.slice(0, 4000) : text;
   if (/[\uD800-\uDBFF]$/.test(cut)) cut = cut.slice(0, -1);
-  return { key: "report.usedNote", params: { text: cut } };
+  return { key: "report.usedNote", params: { text: cut }, ...(outside ? { outside: true as const } : {}) };
 }
 export function escapeText(text: string, max = 200): string {
   const escaped = text

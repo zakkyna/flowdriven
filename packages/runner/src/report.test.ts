@@ -719,3 +719,12 @@ test("TC-SR7-08 an agent claiming sent does not change what the report says", {
     rmSync(home, { recursive: true, force: true });
   }
 });
+
+test("B-10.T12(b) TC-SR5-20 used note lines retain outside provenance", () => {
+  expect(usedNoteLine("outside", true)).toEqual({
+    key: "report.usedNote",
+    params: { text: "outside" },
+    outside: true,
+  });
+  expect(usedNoteLine("owner", false)).toEqual({ key: "report.usedNote", params: { text: "owner" } });
+});

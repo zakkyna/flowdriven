@@ -417,7 +417,17 @@ test("end to end in live mode: blocked for lack of consent, then given and the s
     reason: "permission_off",
   });
   expect(s.listRuns()).toEqual([]);
+  // Existing runs can be blocked by readiness and resumed after consent.
+  const blocked = await service.engine.startRun(m.id, { project: join(dataDir, "project") });
+  expect(blocked.state).toBe("blocked");
+  expect(blocked.blockedReason).toBe(
+    "Give FlowDriven consent to run Claude Code on the Harnesses screen first.",
+  );
+  expect(readFakeCalls(h).filter((call) => call.kind === "call" && call.args.includes("-p"))).toEqual([]);
   await service.call("settings.update", { patch: { agentPermission: "on" } });
+  const resumed = await service.engine.resumeRun(blocked.id);
+  expect(resumed.state).toBe("done");
+  expect(s.listSteps(blocked.id)[0]?.state).toBe("passed");
   const started = (await service.call("flows.start", { flowId: m.id, source: "flows" })) as {
     outcome: string;
     runId: string;

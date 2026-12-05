@@ -301,13 +301,13 @@ export function createClaudeAdapter(options: ClaudeAdapterOptions): ClaudeAdapte
                   } catch {}
                 }
                 let notesToken: string | undefined;
-                if (req.notes?.length) {
+                if (req.notes?.length || req.anotherWay !== undefined) {
                   const haystacks = [
                     req.instructions,
                     req.lastFailure ?? "",
                     prepared?.skill.body ?? "",
                     req.anotherWay?.text ?? "",
-                    ...req.notes.map((note) => note.text),
+                    ...(req.notes ?? []).map((note) => note.text),
                   ];
                   for (let i = 0; i < 3; i++) {
                     const candidate = (options.newToken ?? (() => randomBytes(8).toString("hex")))();
@@ -322,27 +322,10 @@ export function createClaudeAdapter(options: ClaudeAdapterOptions): ClaudeAdapte
                   if (notesToken === undefined)
                     throw new Error("FlowDriven could not mark the owner's words.");
                 }
-                let anotherWay: { text: string; token: string } | undefined;
-                if (req.anotherWay !== undefined) {
-                  const haystacks = [
-                    req.instructions,
-                    req.anotherWay.text,
-                    req.lastFailure ?? "",
-                    prepared?.skill.body ?? "",
-                  ];
-                  for (let i = 0; i < 3; i++) {
-                    const candidate = (options.newToken ?? (() => randomBytes(8).toString("hex")))();
-                    if (
-                      /^[a-f0-9]{16}$/.test(candidate) &&
-                      haystacks.every((part) => !part.includes(candidate))
-                    ) {
-                      anotherWay = { text: req.anotherWay.text, token: candidate };
-                      break;
-                    }
-                  }
-                  if (anotherWay === undefined)
-                    throw new Error("FlowDriven could not mark the owner's words.");
-                }
+                const anotherWay =
+                  req.anotherWay === undefined || notesToken === undefined
+                    ? undefined
+                    : { text: req.anotherWay.text, token: notesToken };
                 return buildPrompt({
                   approved: (req.approvedCalls ?? []).filter((call) => call.outsideFlow),
                   ...(policy.commands

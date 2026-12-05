@@ -1679,3 +1679,44 @@ test.each([false, true])(
     }
   },
 );
+
+test("B-10.T12(c) TC-SR4-09 scheduled start reconciles a retired main model", async () => {
+  const h = await createServiceHarness(dirname(tempPath()), { harness: scriptedHarness({}) });
+  try {
+    const models = AGENT_CATALOG.find((entry) => entry.id === "claude-code")?.models["2.1.318"];
+    if (!models) throw new Error("Missing models");
+    h.store.putSetting("agentPermission", "on");
+    h.store.putSetting("mainAgent", { agent: "claude-code", model: "retired-model" });
+    h.store.putHarnessState({
+      id: "claude-code",
+      state: "ready",
+      version: "2.1.318",
+      stateAt: h.clock.now().toISOString(),
+      billing: "plan",
+      models: { list: models, at: h.clock.now().toISOString(), source: "catalog" },
+    });
+    const { manifest, hash } = flowWithRules(h.store, [], {
+      id: "example.retired-model",
+      name: "Retired model",
+      steps: [{ id: "work", do: "worker", instructions: "Work.", checks: [] }],
+    });
+    h.store.confirmFlow({
+      confirmation: {
+        flowId: manifest.id,
+        hash,
+        at: h.clock.now().toISOString(),
+        by: "confirm_dialog",
+        onItsOwn: [],
+        pins: { skills: {}, folders: {} },
+      },
+      rules: [],
+    });
+    const result = h.service.starts.request(manifest.id, "schedule", {});
+    if (result.outcome !== "started") throw new Error(`Start outcome: ${result.outcome}`);
+    expect(h.store.getRun(result.runId)?.agent?.model).toBe(
+      models.find((m) => m.isDefault)?.id ?? models[0]?.id,
+    );
+  } finally {
+    await h.close();
+  }
+});

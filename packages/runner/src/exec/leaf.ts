@@ -64,7 +64,10 @@ function claimStepNotes(store: Store, runId: string, stepNum: number, at: string
       if (!newlyUsed.length) return;
       store.updateRun(runId, {
         notes: nextNotes,
-        decisionLines: [...(latest.decisionLines ?? []), ...newlyUsed.map((note) => usedNoteLine(note.text))],
+        decisionLines: [
+          ...(latest.decisionLines ?? []),
+          ...newlyUsed.map((note) => usedNoteLine(note.text, note.outside)),
+        ],
       });
       for (const note of newlyUsed) {
         store.appendAudit({

@@ -5186,6 +5186,11 @@ test("TC-j20-47 a step that failed stops a chain and the chat names the flows th
         );
       }
 
+      if (outcomeCase === "blocked") {
+        const run = h.store.listRuns().find((r) => r.flowId === "example.build-apk");
+        expect(run?.blockedReason).toContain("checks still failing after 3 attempts");
+        expect(h.store.listSteps(run?.id ?? "")[0]?.attempts).toHaveLength(3);
+      }
       const expectedLine =
         outcomeCase === "stopped"
           ? { key: "chat.chainStopped", params: { names: "Fill timesheet" } }
@@ -6435,6 +6440,11 @@ test("TC-SR5-20 Notes keep outside text outside", { timeout: 20000 }, async () =
     });
     expect(statusAfterStep2.notes[0]?.usedAt).toBeTruthy();
 
+    expect(h.store.getRun(started.runId)?.decisionLines).toContainEqual({
+      key: "report.usedNote",
+      params: { text: injectedText },
+      outside: true,
+    });
     const fakeCalls = readFakeCalls(home);
     const step2Call = fakeCalls.find(
       (c): c is Extract<(typeof fakeCalls)[number], { kind: "call" }> =>
