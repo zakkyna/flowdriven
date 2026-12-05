@@ -152,3 +152,24 @@ test("TC-SR6-10 V1 runner, contracts, sdk and electron main open no network conn
     rmSync(tempRoot, { recursive: true, force: true });
   }
 });
+
+function startCallers(root: string): string[] {
+  return readdirSync(root, { recursive: true, encoding: "utf8" })
+    .filter((name) => name.endsWith(".ts") && !name.endsWith(".test.ts"))
+    .map((name) => name.split(sep).join("/"))
+    .filter((name) => name !== "engine.ts" && !name.startsWith("test-helpers/"))
+    .filter((name) => /\.beginStart\s*\(/.test(readFileSync(join(root, name), "utf8")))
+    .sort();
+}
+
+test("TC-START-05 only the start rule calls beginStart", () => {
+  expect(startCallers(join(pkgs, "runner/src"))).toEqual(["starts/start-rule.ts"]);
+  const root = mkdtempSync(join(tmpdir(), "flowdriven-start-rule-"));
+  try {
+    mkdirSync(join(root, "triggers"));
+    writeFileSync(join(root, "triggers/bad.ts"), "engine.beginStart(flowId);\n");
+    expect(startCallers(root)).toEqual(["triggers/bad.ts"]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

@@ -3972,7 +3972,7 @@ test("TC-AST-03 and TC-j20-17 a clear request starts one flow in the chat", asyn
   }
 });
 
-test("TC-j20-17 report flow started from chat posts chat.reportInActivity when done", async () => {
+test("TC-j20-58 TC-j20-17 report flow started from chat posts chat.reportInActivity when done", async () => {
   const brain = createFakeBrain([
     {
       answer: {
@@ -4021,6 +4021,19 @@ test("TC-j20-17 report flow started from chat posts chat.reportInActivity when d
     await vi.waitFor(() => expect(h.store.listRuns()[0]?.state).toBe("done"));
     const runId = h.store.listRuns()[0]?.id;
     if (!runId) throw new Error("Missing run id");
+    const rows = h.store.listStarts();
+    expect(rows).toMatchObject([{ flowId: manifest.id, source: "chat", outcome: "started", runId }]);
+    expect(h.store.listAudit().filter((entry) => entry.kind === "start_requested")).toEqual([
+      expect.objectContaining({
+        detail: expect.objectContaining({
+          flowId: manifest.id,
+          source: "chat",
+          outcome: "started",
+          startId: rows[0]?.id,
+          runId,
+        }),
+      }),
+    ]);
     const view = (await h.call("chats.get", { chatId })) as ChatView;
     expect(view.messages).toContainEqual(
       expect.objectContaining({ line: { key: "chat.starting", params: { flow: "Weekly supplier report" } } }),
@@ -4748,7 +4761,7 @@ test("TC-j20-11 the answer fills the inputs and shows a plan card, starting noth
   }
 });
 
-test("TC-j20-13 start: first flow with source chat, second flow with source after", async () => {
+test("TC-j20-58 TC-j20-13 start: first flow with source chat, second flow with source after", async () => {
   const buildGate = gate();
   const holdTool = {
     requirementId: "timesheet",
@@ -4850,6 +4863,29 @@ test("TC-j20-13 start: first flow with source chat, second flow with source afte
       startedAfter: { runId: buildRun.id, flowName: "Build APK" },
       startWords: { key: "run.startedAfter", params: { flow: "Build APK" } },
     });
+
+    for (const [flowId, source] of [
+      ["example.build-apk", "chat"],
+      ["example.fill-timesheet", "after"],
+    ] as const) {
+      const rows = h.store.listStarts().filter((row) => row.flowId === flowId);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ source, outcome: "started" });
+      expect(
+        h.store
+          .listAudit()
+          .filter(
+            (entry) =>
+              entry.kind === "start_requested" &&
+              entry.detail &&
+              typeof entry.detail === "object" &&
+              !Array.isArray(entry.detail) &&
+              entry.detail.startId === rows[0]?.id,
+          ),
+      ).toEqual([
+        expect.objectContaining({ detail: expect.objectContaining({ flowId, source, outcome: "started" }) }),
+      ]);
+    }
 
     const view2 = (await h.call("chats.get", { chatId })) as ChatView;
     expect(view2.messages).toContainEqual(

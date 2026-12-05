@@ -109,9 +109,12 @@ test("triggers.list shows each non-manual trigger of a flow with its state, its 
   await r.enable(1);
   expect((await r.list()).at(0)).toMatchObject({ state: "on", nextAt: "2026-11-12T01:00:00.000Z" });
 });
-test("triggers.setEnabled switches on with the current hash, refuses a stale hash with not_allowed, refuses new_item as not available yet, and switches off", async () => {
+test("triggers.setEnabled switches on with the current hash, refuses a stale hash with conflict (TC-ENG-24), refuses new_item as not available yet, and switches off", async () => {
   const r = await rig();
-  await expect(r.enable(1, true, `sha256:${"2".repeat(64)}`)).rejects.toMatchObject({ code: "not_allowed" });
+  await expect(r.enable(1, true, `sha256:${"2".repeat(64)}`)).rejects.toMatchObject({
+    code: "conflict",
+    reason: "hash_mismatch",
+  });
   await expect(r.enable(3)).rejects.toMatchObject({ code: "not_allowed", message: "Not available yet." });
   expect(await r.enable(1)).toMatchObject({ state: "on" });
   expect(await r.enable(1, false)).toMatchObject({ state: "off" });
@@ -133,7 +136,7 @@ test("an unknown flow and an index that does not exist are not_found; a malforme
   await expect(r.enable(99)).rejects.toMatchObject({ code: "not_found" });
   await expect(r.enable(1, true, "abc")).rejects.toMatchObject({ code: "invalid_input" });
 });
-test("a fire appears in runs.list with its trigger in words, a run the owner starts has no trigger field, and runs.status carries the words too", async () => {
+test("TC-ENG-24 a fire appears in runs.list with its trigger in words, a run the owner starts has no trigger field, and runs.status carries the words too", async () => {
   const r = await rig();
   await r.enable(1);
   await r.advance();
@@ -142,6 +145,14 @@ test("a fire appears in runs.list with its trigger in words, a run the owner sta
     .at(0);
   expect(triggered?.trigger).toEqual({ kind: "schedule", words: "Started by its schedule" });
   if (!triggered) throw new Error("Missing triggered run");
+  expect(r.store.listStarts()).toContainEqual(
+    expect.objectContaining({
+      flowId: r.manifest.id,
+      source: "schedule",
+      outcome: "started",
+      runId: triggered.id,
+    }),
+  );
   expect(RunDetail.parse(await r.call("runs.status", { runId: triggered.id })).trigger).toEqual(
     triggered.trigger,
   );

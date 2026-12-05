@@ -1,12 +1,5 @@
-import {
-  DEFAULT_KEEPER,
-  FlowDetail,
-  FlowManifest,
-  FlowSummary,
-  isReady,
-  ReadinessReport,
-  Settings,
-} from "@flowdriven/contracts/v1";
+import { isReady, ReadinessReport } from "@flowdriven/contracts";
+import { DEFAULT_KEEPER, FlowDetail, FlowManifest, FlowSummary, Settings } from "@flowdriven/contracts/v1";
 import {
   type Check,
   type LeafStep,

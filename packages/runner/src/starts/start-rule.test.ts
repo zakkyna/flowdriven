@@ -1866,7 +1866,7 @@ test("TC-j21-24 TC-STR-05 TC-j25-30 permission off refuses every source and reco
 });
 
 test.each([2, 24])(
-  "TC-j21-22 TC-STR-06 TC-START-09 daily limit %i counts all runs by local day",
+  "TC-SR9-07 TC-j21-22 TC-STR-06 TC-START-09 daily limit %i counts all runs by local day",
   async (limit) => {
     const { h, flow } = await b12Fixture({
       zone: "Asia/Jakarta",
@@ -1888,7 +1888,7 @@ test.each([2, 24])(
           startedAt: "2026-11-18T18:05:00.000Z",
           start: { source: i % 2 ? "chat" : "flows" },
         });
-      for (const source of ["flows", "schedule"] as const) {
+      for (const source of ["chat", "flows", "schedule"] as const) {
         const result = h.service.starts.request(flow.manifest.id, source, {
           slotAt: h.clock.now().toISOString(),
         });
@@ -1897,6 +1897,18 @@ test.each([2, 24])(
           outcome: source === "schedule" ? "missed" : "refused",
           reason: "daily_limit",
         });
+        expect(h.store.listAudit()).toContainEqual(
+          expect.objectContaining({
+            kind: "start_requested",
+            detail: expect.objectContaining({
+              flowId: flow.manifest.id,
+              source,
+              outcome: source === "schedule" ? "missed" : "refused",
+              reason: "daily_limit",
+              startId: result.startId,
+            }),
+          }),
+        );
       }
       h.clock.advance(24 * 60 * 60 * 1000);
       expect(h.service.starts.request(flow.manifest.id, "flows", {}).outcome).toBe("started");
@@ -2895,6 +2907,71 @@ test("TC-j21-15 after schedule asks in the upstream chat", async () => {
     expect(h.store.listQuestions().filter((question) => question.flowId === target.manifest.id)).toHaveLength(
       1,
     );
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-SR7-06 every source and each refusal or question has exactly one audit", async () => {
+  const { h, flow } = await b12Fixture();
+  try {
+    for (const source of ["chat", "flows", "again", "schedule", "after", "try_next", "proactive"] as const) {
+      const result = h.service.starts.request(flow.manifest.id, source, {});
+      expect(result.outcome).toBe("started");
+    }
+    h.store.putSetting("agentPermission", "off");
+    expect(h.service.starts.request(flow.manifest.id, "flows", {}).outcome).toBe("refused");
+    h.store.putSetting("agentPermission", "on");
+    const fresh = flowWithRules(h.store, [], {
+      id: "example.fresh",
+      name: "Fresh",
+      steps: [{ id: "work", do: "worker", instructions: "Work.", checks: [] }],
+    });
+    expect(h.service.starts.request(fresh.manifest.id, "flows", {}).outcome).toBe("needs_confirmation");
+    const missing = flowWithRules(h.store, [], {
+      id: "example.missing",
+      name: "Missing",
+      inputs: [{ id: "answer", type: "text", label: "Answer", required: true }],
+      steps: [{ id: "work", do: "worker", instructions: "Work.", checks: [] }],
+    });
+    h.store.confirmFlow({
+      confirmation: {
+        flowId: missing.manifest.id,
+        hash: missing.hash,
+        at: h.clock.now().toISOString(),
+        by: "confirm_dialog",
+        onItsOwn: [],
+        pins: { skills: {}, folders: {} },
+      },
+      rules: [],
+    });
+    expect(h.service.starts.request(missing.manifest.id, "flows", {}).outcome).toBe("asked");
+    const rows = h.store.listStarts();
+    const audits = h.store.listAudit().filter((entry) => entry.kind === "start_requested");
+    expect(rows).toHaveLength(10);
+    expect(audits).toHaveLength(rows.length);
+    for (const row of rows) {
+      expect(
+        audits.filter(
+          (entry) =>
+            entry.detail &&
+            typeof entry.detail === "object" &&
+            !Array.isArray(entry.detail) &&
+            entry.detail.startId === row.id,
+        ),
+      ).toEqual([
+        expect.objectContaining({
+          detail: expect.objectContaining({
+            flowId: row.flowId,
+            source: row.source,
+            outcome: row.outcome,
+            startId: row.id,
+            ...(row.reason ? { reason: row.reason } : {}),
+            ...(row.runId ? { runId: row.runId } : {}),
+          }),
+        }),
+      ]);
+    }
   } finally {
     await h.close();
   }

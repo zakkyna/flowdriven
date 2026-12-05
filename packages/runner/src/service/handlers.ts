@@ -204,16 +204,11 @@ export function createScheduleHandlers(
 }
 export function createHandlers({
   engine,
-  triggers,
   store,
-  mode,
   now,
   keeper,
   weekly,
   capabilities,
-  webCheck,
-  connectors,
-  local,
 }: HandlerContext): Omit<
   Handlers,
   | "flows.list"
@@ -233,6 +228,10 @@ export function createHandlers({
   | "approvals.answer"
   | "approvals.resolve"
   | "usage.summary"
+  | "readiness.check"
+  | "readiness.install"
+  | "triggers.list"
+  | "triggers.setEnabled"
 > &
   Pick<V2Handlers, "activity.summary"> {
   function flow(id: string): FlowRow {
@@ -324,11 +323,6 @@ export function createHandlers({
         runTrigger(begun.run, flowNameOf),
       );
     },
-    "readiness.check": ({ flowId }) => {
-      const row = flow(flowId);
-      return toReadinessReport(row, now().toISOString(), webCheck?.(), connectors?.(), local?.(row));
-    },
-    "readiness.install": () => unavailable("Installing a requirement arrives with the readiness engine."),
     "approvals.list": ({ state }) =>
       [
         ...engine.listApprovals({ state }).reverse().map(approval),
@@ -342,12 +336,48 @@ export function createHandlers({
       if (!keeper?.move(runId)) throw new RunnerError("not_allowed", "This run is not waiting.");
       return queue();
     },
+  };
+}
+
+export function createKeptHandlers({
+  store,
+  triggers,
+  mode,
+  now,
+  capabilities,
+  webCheck,
+  connectors,
+  local,
+}: HandlerContext): Pick<
+  V2Handlers,
+  "readiness.check" | "readiness.install" | "triggers.list" | "triggers.setEnabled"
+> {
+  function flow(id: string): FlowRow {
+    const row = store.getFlow(id);
+    if (!row) throw new RunnerError("not_found", `There is no flow ${id}.`);
+    return row;
+  }
+  function unavailable(message: string): never {
+    throw new RunnerError("unavailable", message);
+  }
+  return {
+    "readiness.check": ({ flowId }) => {
+      const row = flow(flowId);
+      return toReadinessReport(row, now().toISOString(), webCheck?.(), connectors?.(), local?.(row));
+    },
+    "readiness.install": () => unavailable("Installing a requirement arrives with the readiness engine."),
     "triggers.list": ({ flowId }) => {
       flow(flowId);
       if (!triggers) return unavailable("Trigger service is unavailable.");
       return triggers.list(flowId).map(toTriggerStatus);
     },
     "triggers.setEnabled": ({ flowId, index, enabled, hash }) => {
+      if (enabled && flow(flowId).hash !== hash)
+        throw new RunnerError(
+          "conflict",
+          "This flow changed since you looked at it. Reload and check it again.",
+          { reason: "hash_mismatch" },
+        );
       if (enabled && mode === "demo") throw new RunnerError("not_allowed", "Triggers stay off in the demo.");
       if (!triggers) return unavailable("Trigger service is unavailable.");
       if (enabled) {

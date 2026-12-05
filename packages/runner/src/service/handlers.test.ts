@@ -10,6 +10,7 @@ import { demoFlow } from "../demo/demo-flow.ts";
 import { openSqliteStore } from "../sqlite-store.ts";
 import type { Store } from "../storage.ts";
 import { confirmAndStart } from "../test-helpers/builders.ts";
+import { triggerFlow } from "../test-helpers/trigger-rig.ts";
 import { createDispatcher, type Handlers } from "./handlers.ts";
 import { createRunnerService, DEMO_HASH, type RunnerService } from "./service.ts";
 
@@ -675,4 +676,30 @@ test("TC-j12-10 both permission changes are on the record with source window", a
     operation: "settings.update",
     caller: "tool",
   });
+});
+
+test("TC-ENG-24 kept operations enforce the current hash and person-only access", async () => {
+  const { service, store } = await setup("live");
+  const hash = `sha256:${"1".repeat(64)}`;
+  const flow = triggerFlow("local.kept", [{ kind: "schedule", every: "1h" }]);
+  flow.requirements = [Requirement.parse({ id: "account", type: "mcp_server", tools: ["read"] })];
+  service.engine.registerFlow(flow, hash);
+  expect(await service.call("readiness.check", { flowId: flow.id })).toMatchObject({
+    items: [{ requirementId: "account", guide: { steps: expect.any(Array) } }],
+  });
+  await expect(
+    service.call("readiness.install", { flowId: flow.id, requirementId: "account" }),
+  ).rejects.toMatchObject({ code: "unavailable" });
+  expect(await service.call("triggers.list", { flowId: flow.id })).toMatchObject([
+    { index: 0, kind: "schedule" },
+  ]);
+  const input = { flowId: flow.id, index: 0, enabled: true, hash };
+  await expect(service.call("triggers.setEnabled", input, "tool")).rejects.toMatchObject({
+    code: "not_allowed",
+    reason: "caller_not_allowed",
+  });
+  await expect(
+    service.call("triggers.setEnabled", { ...input, hash: `sha256:${"2".repeat(64)}` }),
+  ).rejects.toMatchObject({ code: "conflict", reason: "hash_mismatch" });
+  expect(store.listRuns()).toHaveLength(0);
 });

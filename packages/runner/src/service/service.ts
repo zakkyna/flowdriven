@@ -41,10 +41,12 @@ import {
   createDecisionHandlers,
   createDispatcher,
   createHandlers,
+  createKeptHandlers,
   createRuleHandlers,
   createScheduleHandlers,
   createSearchHandler,
   createSettingsHandlers,
+  type HandlerContext,
 } from "./handlers.ts";
 import { createKeepAwake } from "./keep-awake.ts";
 import { type Every, wireKeeper } from "./keeper-wiring.ts";
@@ -273,7 +275,7 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
     onFlood: notifier.onFlood,
     onPaused: notifier.onPaused,
   });
-  const handlers = createHandlers({
+  const handlerContext: HandlerContext = {
     engine,
     triggers,
     store,
@@ -347,7 +349,9 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
     weekly,
     harnessIdOf: (name) =>
       name === "Scripted harness" ? "scripted" : name.toLowerCase().replaceAll(/[^a-z0-9]+/g, "-"),
-  });
+  };
+  const handlers = createHandlers(handlerContext);
+  const keptHandlers = createKeptHandlers(handlerContext);
   const decisions = createDecisionHandlers(store, engine, weekly, (id) => options.clearNotice?.(id));
   let chatHandlers: ReturnType<typeof createChatHandlers> | undefined;
   const settings = createSettingsHandlers(
@@ -501,6 +505,7 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
     chains: chainDriver,
     call: createDispatcher({
       v2: {
+        ...keptHandlers,
         "chats.create": (input) => {
           const result = chats.create(input);
           options.markChanged?.("chats");
