@@ -103,11 +103,11 @@ Test layers: L1 unit, L2 UI, L3 runner integration, L4 check tool, L5 Chair walk
 | B-19 | Activity and the run page | V1 | B-05, B-11, B-16, B-17, B-18 | j24, j25 | PU-08, PU-16 to PU-18, PU-20 to PU-24 | Required (approvals) for the decision card and the Approve all similar dialog, which show a held payload; Recommended for the rest | 6 | 64 |
 | B-20 | Settings | V1 | B-06, B-07, B-16 | j12, j30, j31 | PU-07, PU-29 | Required (approvals) | 8 | 52 |
 | B-21 | First launch | V1 | B-07, B-16, B-20; T4 none | j01 | PU-01 to PU-03 | Required (runs and programs) | 5 | 17 |
-| B-22 | Codex | V1 | B-07; T4 also B-10 and B-19.T2; T6 also B-21.T5; T7 also B-13, B-14, B-15; T1 none | j01, j12, j20, j22, j23, j29, j31 | PU-26 | Required (sandbox limits) | 7 | 43 |
+| B-22 | Codex | V1 | B-07; T4 also B-10 and B-19.T2; T6 also B-21.T5; T7 also B-13, B-14, B-15; T1 none | j01, j12, j20, j22, j23, j29, j31 | PU-26 | Required (sandbox limits) | 8 | 43 |
 | B-23 | Keeping the app alive | V1 | B-07, B-12 (T4: B-12.T7), B-20 | j12, j28 | - | Required (runs and programs) | 3 | 8 |
 | B-24 | Spending limit, usage limits and busy fallback | V1 | B-07, B-12, B-20 | j12, j25, j28, j31 | PU-08 | Required (runs and programs) | 5 | 33 |
 | B-32 | Decisions that ask first and take another way, notes, and the stuck guard | V1 | B-05; T5 also B-08 and B-10 | j24, j20, j25 | - | Required (approvals) | 6 | 24 |
-| B-31 | Contributor guides | V1 | B-06 | - | - | No (documents) | 4 | 18 |
+| B-31 | Contributor guides | V1 | B-06 | - | - | No (documents) | 5 | 18 |
 | B-25 | Memory | V2 | B-08, B-17 | j26 | - | Recommended | 4 | 26 |
 | B-26 | Phone & bots and other AI tools | V2 | B-25, B-20 | j26 | - | Required (approvals) | 7 | 38 |
 | B-27 | Skill updates with roll back | V2 | B-15, B-25 | j26 | - | Required (flow hashing) | 2 | 11 |
@@ -115,7 +115,7 @@ Test layers: L1 unit, L2 UI, L3 runner integration, L4 check tool, L5 Chair walk
 | B-29 | FlowDriven gateway for account tools | V3 | B-22, B-26 | - | - | Required (approvals) | 3 | 3 |
 | B-30 | Packaging and release path | Before any public download | All V1 steps | - | - | Required (signatures and release); owner steps | 4 | 0 |
 
-V1 (B-00 to B-24, B-31 and B-32): 188 tasks and 1187 test cases. V2 (B-25 to B-27): 13 tasks and 75 cases. V3 (B-28, B-29): 10 tasks and 39 cases. B-30: 4 tasks and no cases yet. Everything: 215 tasks and 1301 test cases (every case of `test-cases/journeys.md` (586), `safety.md` (182) and `platform.md` (533) once). "Security review" follows `threat-model.md` section 8: Required is one of its Required classes (named in brackets), Recommended is its Recommended class, No is Not required. The renderer tasks that show a held payload are Required (approvals) and marked "Safety-core change: one independent security review before its pull request leaves draft." The Prototype gate column lists journeys; the PU items column lists the behaviours of the register in `prd.md` section 9.1 that the owner approves in the clickable prototype before the step starts. The order the steps are built in is the table of section 3.
+V1 (B-00 to B-24, B-31 and B-32): 190 tasks and 1187 test cases. V2 (B-25 to B-27): 13 tasks and 75 cases. V3 (B-28, B-29): 10 tasks and 39 cases. B-30: 4 tasks and no cases yet. Everything: 217 tasks and 1301 test cases (every case of `test-cases/journeys.md` (586), `safety.md` (182) and `platform.md` (533) once). "Security review" follows `threat-model.md` section 8: Required is one of its Required classes (named in brackets), Recommended is its Recommended class, No is Not required. The renderer tasks that show a held payload are Required (approvals) and marked "Safety-core change: one independent security review before its pull request leaves draft." The Prototype gate column lists journeys; the PU items column lists the behaviours of the register in `prd.md` section 9.1 that the owner approves in the clickable prototype before the step starts. The order the steps are built in is the table of section 3.
 
 Ask-first index: none in V1 (decisions 1 to 41). V2 and V3 steps and B-30 name theirs in their own sections.
 
@@ -162,7 +162,7 @@ The build order is the table below. A step or task is built at its Order; a task
 | 35 | B-18 | The Flows screen and flow page need the start rule, Make a flow, skills and the chat screen. |
 | 36 | B-19 | Activity and the run page need decisions, results, the shell and the chat screen; the last retired operation leaves here. |
 | 37 | B-22.T1 | The Codex research, including memory-off settings, is a Chair step; it comes before the Codex tasks. |
-| 38 | B-22.T2 to B-22.T7 | The Codex adapter needs the agents port and the research; its last task needs the make, improve and skill drafts and the start rule. |
+| 38 | B-22.T2 to B-22.T8 | The Codex adapter needs the agents port and the research; its last task needs the make, improve and skill drafts and the start rule. |
 | 39 | B-23 | Keeping the app alive and the wake check need schedules (B-12.T7) and Settings. |
 | 40 | B-24 | The spending limit, usage limits and busy fallback need agents, the start rule and Settings. |
 | 41 | B-31 | The contributor guides are written last, when V1 behavior is known. |
@@ -655,6 +655,7 @@ The owner can open the new window at Order 18, use Settings at 19 and try first 
   - **B-22.T5 Conformance suite.** Files: packages/runner/src/agents/: `conformance.ts` (new: no bypass flag, the model flag only, start proof required, Stop kills the process group, sign-in and quota states, the same step result), run against the Claude Code adapter and the Codex adapter. Tests: `conformance.test.ts` (new). Tests first: TC-j31-20, TC-SR4-15, TC-AGT-34, TC-AGT-35, TC-AGT-36, TC-AGT-37, TC-AGT-38, TC-AGT-39. Safety-core change: one independent security review before its pull request leaves draft. Gate: pnpm format, then pnpm check.
   - **B-22.T6 Codex set up and sign-in.** Files: packages/runner/src/agents/: `setup.ts`, `catalog.ts` (Codex entry with the values of B-21.T5; sign-in through the agent's own status command). Tests: `setup.test.ts`. Tests first: TC-j01-20, TC-j12-06. Safety-core change: one independent security review before its pull request leaves draft. Gate: pnpm format, then pnpm check.
   - **B-22.T7 Capability tier and the cannot-run line.** Depends on: B-13, B-14, B-15. Files: packages/runner/src/: `agents/capability.ts` (new: what Codex may run), `starts/start-rule.ts` (step 4, the capability check: a start for an agent that cannot be limited is refused with `agent_cannot_be_limited`), `assistant/turn.ts`, `assistant/cards.ts` (when the chat's agent cannot be limited for a flow, the line `chat.agentCannotRunFlow` with the parameter `agent` says "Codex cannot run this flow safely yet. Choose Claude Code in the picker to run it." and nothing starts; there is no `use_other_agent` action). Tests: `codex/adapter.test.ts`, `starts/start-rule.test.ts`, `turn.test.ts`. Tests first: TC-j20-55, TC-j22-31, TC-j23-27, TC-j29-26, TC-j31-07, TC-j31-27, TC-SR1-38, TC-SR5-12, TC-START-15, TC-STR-31. Safety-core change: one independent security review before its pull request leaves draft. Gate: pnpm format, then pnpm check.
+  - **B-22.T8 Wrapper commands never run unasked.** Depends on: B-22.T4. Files: packages/runner/src/: `test-helpers/decision-rows.ts` (extended: the wrapper rows), `claude/decide-wrappers.test.ts` (new), `codex/adapter.test.ts` (extended). No source file changes. Tests: `decide-wrappers.test.ts` (new), `adapter.test.ts`. Tests first: none cited; every row pins behaviour that exists when the task starts (decision 46), so the report shows its first green run. Gate: pnpm format, then pnpm check. Added on 2026-12-05; the rows and the stop rule are in the step's plan.
 - Owner can try at the end: Choose Codex in the model picker (when it has a tool-free mode); a chat turn and a flow run on Codex (a Chair walk with the owner watching); a flow Codex cannot be limited for says so in plain words and starts nothing.
 - Done when: its tests pass, `pnpm format` then `pnpm check` pass, the security review has no open finding, and the owner tried it.
 
@@ -696,7 +697,7 @@ The owner can open the new window at Order 18, use Settings at 19 and try first 
 
 - Release: V1.
 - Goal: A new person can try FlowDriven from the README, contribute by hand with CONTRIBUTING.md, and add a language with the translating guide.
-- Depends on: B-06; written last, when V1 behavior is known. Build order inside B-31: T3, T1, T2, T4.
+- Depends on: B-06; written last, when V1 behavior is known. Build order inside B-31: T3, T1, T2, T4, T5.
 - Prototype gate: None (documents).
 - Ask first: None.
 - Dependency changes: none.
@@ -706,6 +707,7 @@ The owner can open the new window at Order 18, use Settings at 19 and try first 
   - **B-31.T1 Translating guide and its check.** Files: docs/: `translating.md` (new); apps/desktop/src/i18n/: `translating-steps.test.ts` (new: the steps of the guide are carried out on a temporary copy of the words folder), `i18n.test.ts` (a test language with two words passes and falls back to English). Tests: `docs.test.ts` (extended: created in T3), `i18n.test.ts`, `translating-steps.test.ts`. Tests first: TC-j30-22, TC-DOC-07, TC-DOC-08, TC-DOC-09, TC-I18N-31. Gate: pnpm format, then pnpm check.
   - **B-31.T2 README and CONTRIBUTING.** Files: `README.md`, `CONTRIBUTING.md` (new; contents as in `contributing-plan.md`). Tests: `docs.test.ts` (extended: created in T3). Tests first: TC-DOC-05, TC-DOC-06, TC-DOC-12. Gate: pnpm format, then pnpm check.
   - **B-31.T4 Repository rule tests.** Files: apps/desktop/src/: `test/repo-rules.ts` (extended: `findBypassFlags` and `findUnsafeCodexCommands` (new functions)), `repo-checks.test.ts` (extended: the bypass-flag rule over the instruction files and guides; a Codex command in a guide sets the sandbox explicitly); the existing `tools/checks/test/agent-rules.test.mjs` and `dependency-gate.test.mjs` run unchanged inside `pnpm test` and are the pins of the two cases below (nothing under `tools/checks/` is edited). Tests first: TC-SR4-17, TC-SR4-18, TC-REPO-05, TC-REPO-06. Gate: pnpm format, then pnpm check.
+  - **B-31.T5 Rules for later: skill files, agent tiers and the publish scan.** (Built last in B-31.) Files: docs/design/: `architecture.md` (section 8.4: the tier rule; a new section 8.6 on skill files), `threat-model.md` (T-09: the publish scan checklist); docs/superpowers/specs/: `2026-11-10-flow-maker-design.md` (section 22.7: one research line). Tests: none new. Tests first: none (documents). Gate: pnpm format, then pnpm check. Added on 2026-12-05; the text of each rule is in the step's plan.
 - Owner can try at the end: A fresh reader follows the README quickstart (`pnpm install --frozen-lockfile`, then `pnpm dev:web` or `pnpm start`) and the translating guide; the docs test passes.
 - Done when: its tests pass, `pnpm format` then `pnpm check` pass, and the owner tried it.
 
