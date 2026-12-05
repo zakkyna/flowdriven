@@ -30,6 +30,7 @@ export const LINE_KEYS = [
   "chat.needsDetails",
   "chat.confirmedRunNow",
   "chat.alreadyWaiting",
+  "activity.answerInChat",
   "chat.started",
   "chat.tellMeWhatToChange",
   "chat.afterNext",

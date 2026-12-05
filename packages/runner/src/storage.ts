@@ -271,10 +271,16 @@ export type WaitingQuestion = {
   source: StartSource;
   proactive: boolean;
   flowHash: string;
+  slot?: { at: string; date: string; time: string };
   given: Record<string, TypedValue>;
   outsideInputs?: string[];
   missing: string[];
-  pendingStart: { startId: string; source: StartSource; request: Record<string, Value> };
+  pendingStart: {
+    startId: string;
+    source: StartSource;
+    request: Record<string, Value>;
+    agent?: { agent: string; model: string };
+  };
   answeredAt?: string;
   runId?: string;
   closedReason?: "flow_deleted" | "chat_deleted";

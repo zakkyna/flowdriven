@@ -131,7 +131,7 @@ export function createChainDriver(deps: ChainDriverDeps) {
               kind: "line",
               outside: false,
               language: chat.language,
-              line: { key: "chat.needsDetails", params: { name: nextItem.name } },
+              line: { key: "chat.needsDetails", params: { flow: nextItem.name } },
             });
             store.putChat({ ...chat, updatedAt: at });
             markChanged?.("chats");

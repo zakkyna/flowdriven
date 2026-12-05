@@ -1819,7 +1819,7 @@ test("TC-j21-06 missing inputs create and reuse one question", async () => {
       expect.objectContaining({
         card: expect.objectContaining({
           type: "inputs_ask",
-          lead: { key: "chat.needsDetails", params: { name: "Fill timesheet" } },
+          lead: { key: "chat.needsDetails", params: { flow: "Fill timesheet" } },
         }),
       }),
     );
@@ -2616,6 +2616,260 @@ test("TC-j23-16 TC-j28-18 TC-STR-01 changed flow is held until the new hash is c
     expect(
       h.service.starts.request(flow.manifest.id, "schedule", { slotAt: "2026-11-20T10:00:00.000Z" }).outcome,
     ).toBe("started");
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-j28-10 TC-j28-48 scheduled question has a time lead, slot and notice", async () => {
+  const notices: unknown[] = [];
+  const h = await createServiceHarness(dirname(tempPath()), {
+    zone: "UTC",
+    instant: "2026-11-19T14:32:00Z",
+    notify: (notice) => notices.push(notice),
+  });
+  try {
+    h.store.putSetting("agentPermission", "on");
+    seedSampleFlow(h.store, "example.fill-timesheet");
+    h.store.putHarnessState({
+      id: "claude-code",
+      state: "needs_login",
+      stateAt: h.clock.now().toISOString(),
+      billing: "plan",
+    });
+    const result = h.service.starts.request("example.fill-timesheet", "try_next", {
+      slotAt: "2026-11-19T14:32:00.000Z",
+    });
+    if (result.outcome !== "asked") throw new Error("Expected question");
+    expect(h.store.listMessages(result.chatId)).toContainEqual(
+      expect.objectContaining({
+        line: { key: "chat.itsTime", params: { time: "14:32", flow: "Fill timesheet" } },
+      }),
+    );
+    expect(h.store.listQuestions().find((q) => q.id === result.questionId)).toMatchObject({
+      slot: { at: "2026-11-19T14:32:00.000Z", date: "2026-11-19", time: "14:32" },
+    });
+    expect(notices).toContainEqual(expect.objectContaining({ kind: "question_waiting" }));
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-j28-12 incomplete last answers ask only for remaining inputs", async () => {
+  const { h } = await b12Fixture();
+  try {
+    seedSampleFlow(h.store, "example.fill-timesheet");
+    const hash = h.store.getFlowHead("example.fill-timesheet")?.headHash;
+    if (!hash) throw new Error("Missing head");
+    h.store.putSchedule({
+      flowId: "example.fill-timesheet",
+      type: "weekdays",
+      time: "17:00",
+      whenItsTime: "last",
+      setAt: h.clock.now().toISOString(),
+      setBy: "window",
+      confirmedHash: hash,
+    });
+    h.store.putRemembered({
+      flowId: "example.fill-timesheet",
+      inputId: "duration",
+      kind: "last",
+      value: { type: "duration", value: 480 },
+      outside: false,
+      savedAt: h.clock.now().toISOString(),
+      runId: "old",
+    });
+    const result = h.service.starts.request("example.fill-timesheet", "schedule", {
+      slotAt: "2026-11-19T17:00:00.000Z",
+    });
+    if (result.outcome !== "asked") throw new Error("Expected question");
+    expect(h.store.listQuestions().find((q) => q.id === result.questionId)?.missing).toEqual(["did"]);
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-STR-02 TC-START-02 missing inputs produce one question and audited start", async () => {
+  const { h } = await b12Fixture();
+  try {
+    seedSampleFlow(h.store, "example.fill-timesheet");
+    const result = h.service.starts.request("example.fill-timesheet", "flows", {});
+    if (result.outcome !== "asked") throw new Error("Expected question");
+    expect(h.store.listQuestions().find((q) => q.id === result.questionId)).toMatchObject({
+      missing: ["duration", "did"],
+      pendingStart: { source: "flows" },
+    });
+    expect(h.store.listMessages(result.chatId)).toContainEqual(
+      expect.objectContaining({
+        card: expect.objectContaining({
+          lead: { key: "chat.needsDetails", params: { flow: "Fill timesheet" } },
+        }),
+      }),
+    );
+    expect(h.store.listRuns()).toHaveLength(0);
+    expect(h.store.listAudit()).toContainEqual(
+      expect.objectContaining({
+        kind: "start_requested",
+        detail: expect.objectContaining({ outcome: "asked", questionId: result.questionId }),
+      }),
+    );
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-STR-08 one waiting question is reused and the store rejects another", async () => {
+  const { h } = await b12Fixture();
+  try {
+    seedSampleFlow(h.store, "example.fill-timesheet");
+    const a = h.service.starts.request("example.fill-timesheet", "try_next", {});
+    const b = h.service.starts.request("example.fill-timesheet", "try_next", {});
+    if (a.outcome !== "asked" || b.outcome !== "asked") throw new Error("Expected questions");
+    expect(b).toMatchObject({ questionId: a.questionId, chatId: a.chatId, reused: true });
+    const q = h.store.listQuestions().find((row) => row.id === a.questionId);
+    if (!q) throw new Error("Missing question");
+    expect(() => h.store.putQuestion({ ...q, id: "question-duplicate" })).toThrow();
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-j28-27 TC-j28-47 permission off records a missed slot and audit without values", async () => {
+  const { h } = await b12Fixture();
+  try {
+    seedSampleFlow(h.store, "example.fill-timesheet");
+    h.store.putSetting("agentPermission", "off");
+    const result = h.service.starts.request("example.fill-timesheet", "schedule", {
+      slotAt: "2026-11-19T17:00:00.000Z",
+    });
+    expect(result).toMatchObject({ outcome: "refused", reason: "permission_off" });
+    expect(h.store.listQuestions()).toHaveLength(0);
+    expect(h.store.listRuns()).toHaveLength(0);
+    expect(h.store.listAudit()).toContainEqual(
+      expect.objectContaining({
+        kind: "start_requested",
+        detail: expect.objectContaining({ source: "schedule", outcome: "missed", reason: "permission_off" }),
+      }),
+    );
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-j28-11 complete last answers start a scheduled chat flow", async () => {
+  const { h } = await b12Fixture({ instant: "2026-11-19T17:00:00Z" });
+  try {
+    const { hash } = seedSampleFlow(h.store, "example.fill-timesheet");
+    h.store.putSchedule({
+      flowId: "example.fill-timesheet",
+      type: "weekdays",
+      time: "17:00",
+      whenItsTime: "last",
+      setAt: h.clock.now().toISOString(),
+      setBy: "window",
+      confirmedHash: hash,
+    });
+    for (const [inputId, value] of [
+      ["duration", { type: "duration", value: 480 }],
+      ["did", { type: "longtext", value: "Feature work" }],
+    ] as const)
+      h.store.putRemembered({
+        flowId: "example.fill-timesheet",
+        inputId,
+        kind: "last",
+        value,
+        outside: false,
+        savedAt: h.clock.now().toISOString(),
+        runId: "old",
+      });
+    const result = h.service.starts.request("example.fill-timesheet", "schedule", {
+      slotAt: "2026-11-19T17:00:00.000Z",
+    });
+    if (result.outcome !== "started") throw new Error("Expected run");
+    expect(h.store.getRun(result.runId)?.inputs).toMatchObject({ duration: 480, did: "Feature work" });
+    expect(result.chatId).toBeDefined();
+    expect(h.store.listMessages(result.chatId ?? "")).toContainEqual(
+      expect.objectContaining({ line: { key: "chat.starting", params: { flow: "Fill timesheet" } } }),
+    );
+    expect(h.store.listMessages(result.chatId ?? "")).toContainEqual(
+      expect.objectContaining({ card: expect.objectContaining({ type: "runs" }) }),
+    );
+    expect(h.store.getRun(result.runId)?.inputs.date).toBe("2026-11-19");
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-STR-09 another chat points to the existing question", async () => {
+  const { h } = await b12Fixture();
+  try {
+    seedSampleFlow(h.store, "example.fill-timesheet");
+    const first = h.service.starts.request("example.fill-timesheet", "flows", {});
+    if (first.outcome !== "asked") throw new Error("Expected question");
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    const result = h.service.starts.request("example.fill-timesheet", "chat", { chatId });
+    expect(result).toMatchObject({ outcome: "asked", questionId: first.questionId, reused: true });
+    expect(h.store.listMessages(chatId)).toContainEqual(
+      expect.objectContaining({
+        line: { key: "chat.alreadyWaiting", params: { flow: "Fill timesheet" } },
+        chips: expect.arrayContaining([expect.objectContaining({ kind: "open", chatId: first.chatId })]),
+      }),
+    );
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-START-12 run offer not now and permission off start nothing", async () => {
+  const h = await createServiceHarness(dirname(tempPath()));
+  try {
+    h.store.putSetting("agentPermission", "on");
+    const flow = flowWithRules(h.store, [], {
+      id: "example.offer",
+      name: "Offer",
+      inputs: fillTimesheetInputs,
+    });
+    const first = h.service.starts.request(flow.manifest.id, "schedule", {});
+    if (first.outcome !== "needs_confirmation") throw new Error("Expected confirmation");
+    const question = h.store.listQuestions().find((q) => q.id === first.questionId);
+    if (!question) throw new Error("Missing question");
+    await h.call("chats.act", {
+      chatId: first.chatId,
+      messageId: question.messageId,
+      action: "confirm_flow",
+      values: { hash: flow.hash, onItsOwn: [] },
+    });
+    const offer = h.store.listMessages(first.chatId).find((message) => message.card?.type === "run_offer");
+    if (!offer) throw new Error("Missing offer");
+    h.store.putSetting("agentPermission", "off");
+    await expect(
+      h.call("chats.act", { chatId: first.chatId, messageId: offer.id, action: "run_now" }),
+    ).rejects.toMatchObject({ code: "not_allowed" });
+    expect(h.store.getMessage(offer.id)?.card?.state).toBe("open");
+    h.store.putSetting("agentPermission", "on");
+    await h.call("chats.act", { chatId: first.chatId, messageId: offer.id, action: "not_now" });
+    expect(h.store.getMessage(offer.id)?.card?.state).toBe("answered");
+    expect(h.store.listRuns()).toHaveLength(0);
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-j28-11 an after start opens a chat when its upstream run has none", async () => {
+  const { h, flow } = await b12Fixture();
+  try {
+    seedSampleFlow(h.store, "example.fill-timesheet");
+    const upstream = h.service.starts.request(flow.manifest.id, "flows", {});
+    if (upstream.outcome !== "started") throw new Error("Expected upstream run");
+    const result = h.service.starts.request("example.fill-timesheet", "after", {
+      afterRunId: upstream.runId,
+      inputs: { duration: { type: "duration", value: 120 }, did: { type: "longtext", value: "Work" } },
+    });
+    if (result.outcome !== "started") throw new Error("Expected after run");
+    expect(result.chatId).toBeDefined();
+    expect(h.store.listMessages(result.chatId ?? "")).toContainEqual(
+      expect.objectContaining({ line: { key: "chat.starting", params: { flow: "Fill timesheet" } } }),
+    );
   } finally {
     await h.close();
   }

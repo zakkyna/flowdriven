@@ -571,3 +571,34 @@ test("TC-INP-25 Run again uses earlier inputs without reading or writing remembe
     await h.close();
   }
 });
+
+test("TC-INP-29 outside last answers are never offered until confirmed", () => {
+  const rows: RememberedInputRow[] = [
+    { inputId: "duration", kind: "last", value: { type: "duration", value: 480 }, outside: false },
+    { inputId: "did", kind: "last", value: { type: "longtext", value: "Feature work" }, outside: true },
+  ];
+  expect(canUseLast(fillTimesheetInputs, rows)).toBe(false);
+  expect(
+    canUseLast(
+      fillTimesheetInputs,
+      rows.map((row) => ({ ...row, outside: false })),
+    ),
+  ).toBe(true);
+});
+
+test("TC-INP-29 last answers cover required inputs even when a default exists", () => {
+  const decls = [
+    InputDeclV12.parse({
+      id: "required",
+      type: "text",
+      label: "Required",
+      required: true,
+      default: "default",
+    }),
+    InputDeclV12.parse({ id: "optional", type: "text", label: "Optional", required: false }),
+  ];
+  const rows: RememberedInputRow[] = [
+    { inputId: "optional", kind: "last", value: { type: "text", value: "saved" }, outside: false },
+  ];
+  expect(canUseLast(decls, rows)).toBe(false);
+});

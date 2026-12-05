@@ -1,7 +1,7 @@
 import { Notice } from "@flowdriven/contracts";
 import { createNoticePolicy, type NoticeEvent } from "../notify/policy.ts";
 import type { RunState } from "../states.ts";
-import type { ApprovalRow, Store } from "../storage.ts";
+import type { ApprovalRow, Store, WaitingQuestion } from "../storage.ts";
 import type { FloodEvent, PausedEvent } from "../triggers/service.ts";
 import { appLanguage } from "./settings.ts";
 
@@ -71,7 +71,11 @@ export function createNotifier(o: {
   languages?: readonly string[];
   now: () => Date;
   send: (notice: Notice) => void;
-}): Hooks & { onFlood(event: FloodEvent): void; onPaused(event: PausedEvent): void } {
+}): Hooks & {
+  onQuestion(row: WaitingQuestion): void;
+  onFlood(event: FloodEvent): void;
+  onPaused(event: PausedEvent): void;
+} {
   const policy = createNoticePolicy({
     nowMs: () => o.now().getTime(),
     language: () => appLanguage(o.store, o.languages ?? ["en"]),
@@ -93,6 +97,14 @@ export function createNotifier(o: {
     };
   }
   return {
+    onQuestion(row) {
+      if (row.proactive && row.state === "open")
+        send({
+          kind: row.kind === "inputs" ? "question_waiting" : "confirm_waiting",
+          chatId: row.chatId,
+          questionId: row.id,
+        });
+    },
     onApproval(row) {
       try {
         if (o.store.getApproval(row.id)?.state !== "pending") return;

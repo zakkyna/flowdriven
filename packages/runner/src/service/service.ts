@@ -447,6 +447,8 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
     dayOf,
     newId,
     languages: options.languages ?? ["en"],
+    zone: options.zone,
+    onQuestion: notifier.onQuestion,
     markChanged: options.markChanged,
   });
   chainDriver = createChainDriver({

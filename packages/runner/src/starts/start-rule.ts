@@ -1,4 +1,5 @@
 import type { FlowManifest } from "@flowdriven/sdk";
+import { runsCardMessage, startingLineMessage } from "../assistant/cards.ts";
 import type { Engine } from "../engine.ts";
 import { EngineError } from "../errors.ts";
 import { flowState } from "../flow-state.ts";
@@ -7,6 +8,7 @@ import { fillInputs, toRunInputs } from "../inputs/fill.ts";
 import { normalizeDecl } from "../inputs/parse.ts";
 import { canUseLast } from "../inputs/remember.ts";
 import type { ParseInputDecl, TypedValue } from "../inputs/types.ts";
+import { toRunSummary } from "../service/map-run.ts";
 import type { ChatRow, MessageRow, StartRow, Store, WaitingQuestion } from "../storage.ts";
 
 export type StartSource =
@@ -74,6 +76,7 @@ export type StartRuleDeps = {
   dayOf: (date: Date) => string;
   newId: (prefix: string) => string;
   languages?: readonly string[];
+  zone?: string;
   markChanged?: (topic: "activity" | "runs" | "chats") => void;
   onQuestion?: (question: WaitingQuestion) => void;
 };
@@ -141,6 +144,46 @@ function toOutcomeFromRow(row: StartRow): StartOutcome {
         startId: row.id,
         reason: (row.reason ?? "permission_off") as Extract<StartOutcome, { outcome: "refused" }>["reason"],
       };
+  }
+}
+
+function slotInfo(at: string, zone: string) {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: zone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(new Date(at));
+  const get = (type: string) => parts.find((part) => part.type === type)?.value ?? "";
+  return {
+    at,
+    date: `${get("year")}-${get("month")}-${get("day")}`,
+    time: `${get("hour")}:${get("minute")}`,
+  };
+}
+
+class StartAlreadyClaimed extends Error {
+  readonly row: StartRow;
+  constructor(row: StartRow) {
+    super("Start already claimed");
+    this.row = row;
+  }
+}
+
+function claimStart(store: Store, row: StartRow): void {
+  const claimed = store.claimStart(row);
+  if (!claimed.created) throw new StartAlreadyClaimed(claimed.row);
+}
+
+function transactionStart(store: Store, fn: () => { outcome: StartOutcome; created: boolean }) {
+  try {
+    return store.transaction(fn);
+  } catch (error) {
+    if (!(error instanceof StartAlreadyClaimed)) throw error;
+    return { outcome: toOutcomeFromRow(error.row), created: false };
   }
 }
 
@@ -240,7 +283,7 @@ export function createStartRule(deps: StartRuleDeps) {
           : deriveStartKey(source, context);
       const requestMeta = buildRequest(context);
 
-      const result = store.transaction((): { outcome: StartOutcome; created: boolean } => {
+      const result = transactionStart(store, (): { outcome: StartOutcome; created: boolean } => {
         if (key !== undefined) {
           const existing = store.listStarts().find((row) => row.flowId === flowId && row.key === key);
           if (existing) {
@@ -275,7 +318,7 @@ export function createStartRule(deps: StartRuleDeps) {
             ...(context.slotAt !== undefined ? { slotAt: context.slotAt } : {}),
             request: requestMeta,
           };
-          store.claimStart(row);
+          claimStart(store, row);
           store.appendAudit({
             at,
             kind: "start_requested",
@@ -347,14 +390,18 @@ export function createStartRule(deps: StartRuleDeps) {
         const whenItsTime = ["schedule", "after", "try_next", "proactive"].includes(source)
           ? (schedule?.whenItsTime ?? "ask")
           : "ask";
-        const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+        const zone = deps.zone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
         const ctx = {
           now: now(),
           zone,
           ...(context.slotAt ? { slot: new Date(context.slotAt) } : {}),
         };
 
-        const baseFill = fillInputs(decls, { given, remembered: source === "again" ? [] : remembered, ctx });
+        const baseFill = fillInputs(decls, {
+          given,
+          remembered: source === "again" ? [] : remembered,
+          ctx,
+        });
         const typedGiven: Record<string, TypedValue> = {};
         for (const [id, val] of Object.entries(baseFill.values)) {
           if (val.type === "secret_ref") continue;
@@ -412,7 +459,7 @@ export function createStartRule(deps: StartRuleDeps) {
             request: requestMeta,
             flowHash: liveFlow.hash,
           };
-          store.claimStart(row);
+          claimStart(store, row);
           store.appendAudit({
             at,
             kind: "start_requested",
@@ -439,6 +486,22 @@ export function createStartRule(deps: StartRuleDeps) {
           const open = store.listQuestions().find((q) => q.flowId === flowId && q.state === "open");
           if (open && open.kind === "confirm" && open.flowHash === liveFlow.hash) {
             const existingChat = store.getChat(open.chatId);
+            if (source === "chat" && context.chatId && context.chatId !== open.chatId) {
+              const currentChat = store.getChat(context.chatId);
+              if (currentChat)
+                store.putMessage({
+                  id: newId("msg"),
+                  chatId: currentChat.id,
+                  seq: (store.listMessages(currentChat.id).at(-1)?.seq ?? 0) + 1,
+                  at,
+                  role: "flowdriven",
+                  kind: "line",
+                  outside: false,
+                  language: currentChat.language,
+                  line: { key: "chat.alreadyWaiting", params: { flow: flowName } },
+                  chips: [{ kind: "open", label: { key: "activity.answerInChat" }, chatId: open.chatId }],
+                });
+            }
             if (existingChat) store.putChat({ ...existingChat, updatedAt: at });
             if (proactive && !open.proactive) {
               store.putQuestion({ ...open, proactive: true, updatedAt: at });
@@ -457,7 +520,7 @@ export function createStartRule(deps: StartRuleDeps) {
               request: requestMeta,
               flowHash: liveFlow.hash,
             };
-            store.claimStart(row);
+            claimStart(store, row);
             store.appendAudit({
               at,
               kind: "start_requested",
@@ -560,12 +623,14 @@ export function createStartRule(deps: StartRuleDeps) {
             source,
             proactive,
             flowHash: liveFlow.hash,
+            ...(context.slotAt ? { slot: slotInfo(context.slotAt, zone) } : {}),
             given: typedGiven,
             ...(questionOutsideInputs.length ? { outsideInputs: questionOutsideInputs } : {}),
             missing: [],
             pendingStart: {
               startId,
               source,
+              ...(context.agent ? { agent: { agent: context.agent.agent, model: context.agent.model } } : {}),
               request: {
                 ...requestMeta,
                 ...(questionOutsideInputs.length ? { outsideInputs: questionOutsideInputs } : {}),
@@ -587,7 +652,7 @@ export function createStartRule(deps: StartRuleDeps) {
             request: requestMeta,
             flowHash: liveFlow.hash,
           };
-          store.claimStart(row);
+          claimStart(store, row);
           store.appendAudit({
             at,
             kind: "start_requested",
@@ -620,6 +685,22 @@ export function createStartRule(deps: StartRuleDeps) {
           const open = store.listQuestions().find((q) => q.flowId === flowId && q.state === "open");
           if (open && open.kind === "inputs") {
             const existingChat = store.getChat(open.chatId);
+            if (source === "chat" && context.chatId && context.chatId !== open.chatId) {
+              const currentChat = store.getChat(context.chatId);
+              if (currentChat)
+                store.putMessage({
+                  id: newId("msg"),
+                  chatId: currentChat.id,
+                  seq: (store.listMessages(currentChat.id).at(-1)?.seq ?? 0) + 1,
+                  at,
+                  role: "flowdriven",
+                  kind: "line",
+                  outside: false,
+                  language: currentChat.language,
+                  line: { key: "chat.alreadyWaiting", params: { flow: flowName } },
+                  chips: [{ kind: "open", label: { key: "activity.answerInChat" }, chatId: open.chatId }],
+                });
+            }
             if (existingChat) store.putChat({ ...existingChat, updatedAt: at });
             if (proactive && !open.proactive) {
               store.putQuestion({ ...open, proactive: true, updatedAt: at });
@@ -638,7 +719,7 @@ export function createStartRule(deps: StartRuleDeps) {
               request: requestMeta,
               flowHash: liveFlow.hash,
             };
-            store.claimStart(row);
+            claimStart(store, row);
             store.appendAudit({
               at,
               kind: "start_requested",
@@ -670,7 +751,9 @@ export function createStartRule(deps: StartRuleDeps) {
           const chat = resolveChat(source, context, flowId, flowName, at);
           const questionId = newId("question");
           const cardId = newId("msg");
-          const built = buildAsk({ id: flowId, name: flowName, inputs: decls }, baseFill, {
+          const askFill = whenItsTime === "last" ? lastFill : baseFill;
+          const askMissing = [...askFill.missing, ...askFill.invalid.map((e) => e.inputId)];
+          const built = buildAsk({ id: flowId, name: flowName, inputs: decls }, askFill, {
             questionId,
             canUseLast: canUseLast(decls, remembered),
             remembered,
@@ -678,13 +761,27 @@ export function createStartRule(deps: StartRuleDeps) {
           });
           const card =
             built.type === "inputs_ask" && source !== "chat"
-              ? { ...built, lead: { key: "chat.needsDetails", params: { name: flowName } } }
+              ? { ...built, lead: { key: "chat.needsDetails", params: { flow: flowName } } }
               : built;
-          const seq = (store.listMessages(chat.id).at(-1)?.seq ?? 0) + 1;
+          let seq = store.listMessages(chat.id).at(-1)?.seq ?? 0;
+          if ((source === "schedule" || source === "try_next") && context.slotAt) {
+            const slot = slotInfo(context.slotAt, zone);
+            store.putMessage({
+              id: newId("msg"),
+              chatId: chat.id,
+              seq: ++seq,
+              at,
+              role: "flowdriven",
+              kind: "line",
+              outside: false,
+              language: chat.language,
+              line: { key: "chat.itsTime", params: { time: slot.time, flow: flowName } },
+            });
+          }
           store.putMessage({
             id: cardId,
             chatId: chat.id,
-            seq,
+            seq: ++seq,
             at,
             role: "flowdriven",
             kind: "card",
@@ -720,10 +817,12 @@ export function createStartRule(deps: StartRuleDeps) {
             flowHash: liveFlow.hash,
             given: typedGiven,
             ...(questionOutsideInputs.length ? { outsideInputs: questionOutsideInputs } : {}),
-            missing: missingInputs,
+            missing: askMissing,
+            ...(context.slotAt ? { slot: slotInfo(context.slotAt, zone) } : {}),
             pendingStart: {
               startId,
               source,
+              ...(context.agent ? { agent: { agent: context.agent.agent, model: context.agent.model } } : {}),
               request: {
                 ...requestMeta,
                 ...(questionOutsideInputs.length ? { outsideInputs: questionOutsideInputs } : {}),
@@ -745,7 +844,7 @@ export function createStartRule(deps: StartRuleDeps) {
             request: requestMeta,
             flowHash: liveFlow.hash,
           };
-          store.claimStart(row);
+          claimStart(store, row);
           store.appendAudit({
             at,
             kind: "start_requested",
@@ -783,7 +882,16 @@ export function createStartRule(deps: StartRuleDeps) {
             ? { agent: chatForAgent.agent, model: chatForAgent.model, choice: "chat" }
             : { ...resolveMainAgent(store), choice: "main" });
 
-        const chatId = context.chatId;
+        const needsChat =
+          ["schedule", "after", "try_next", "proactive"].includes(source) &&
+          !(
+            source === "after" &&
+            (context.chatId || (context.afterRunId && store.getRun(context.afterRunId)?.start?.chatId))
+          ) &&
+          "result" in manifest &&
+          manifest.result?.kind === "chat";
+        const startChat = needsChat ? resolveChat(source, context, flowId, flowName, at) : undefined;
+        const chatId = context.chatId ?? startChat?.id;
         const begun = engine.beginStart(flowId, {
           project: projectDir,
           inputs: runInputs,
@@ -795,11 +903,37 @@ export function createStartRule(deps: StartRuleDeps) {
             source,
             startId,
             ...requestMeta,
+            ...(chatId !== undefined ? { chatId } : {}),
             ...(context.questionId !== undefined ? { questionId: context.questionId } : {}),
             ...(context.slotAt !== undefined ? { slotAt: context.slotAt } : {}),
           },
         });
 
+        if (startChat) {
+          let seq = store.listMessages(startChat.id).at(-1)?.seq ?? 0;
+          store.putMessage({
+            id: newId("msg"),
+            chatId: startChat.id,
+            seq: ++seq,
+            at,
+            ...startingLineMessage({
+              flowName,
+              outside: startOutsideInputs.length > 0,
+              language: startChat.language,
+            }),
+          });
+          store.putMessage({
+            id: newId("msg"),
+            chatId: startChat.id,
+            seq: ++seq,
+            at,
+            ...runsCardMessage({
+              mode: "single",
+              runs: [toRunSummary(begun.run, flowName)],
+              language: startChat.language,
+            }),
+          });
+        }
         const row: StartRow = {
           id: startId,
           flowId,
@@ -814,7 +948,7 @@ export function createStartRule(deps: StartRuleDeps) {
           agent: resolvedAgent,
           flowHash: liveFlow.hash,
         };
-        store.claimStart(row);
+        claimStart(store, row);
         store.appendAudit({
           at,
           kind: "start_requested",

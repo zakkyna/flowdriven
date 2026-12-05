@@ -1053,6 +1053,7 @@ The register of decision 15 and `test-plan.md` section 1: an existing test whose
 
 | Existing file | What it pins today | The approved change | Task |
 |---|---|---|---|
+| `packages/runner/src/starts/start-rule.test.ts` (TC-j21-06) | The missing-details Line takes `name` | Assert the Line takes `flow` (TC-STR-02) | B-12.T4 |
 | `packages/runner/src/starts/start-rule.test.ts` (TC-SR3-10) | Chain confirmation starts the flow | Assert outside starts offer a run after confirmation (TC-START-01, FS-j28.A11) | B-12.T3 |
 | `packages/runner/src/starts/start-rule.test.ts` (B-10.T8(d)) | Again overwrites last answers with the new run | Assert outside provenance stays and all remembered and last rows remain unchanged (TC-INP-25) | B-12.T2 |
 | `packages/runner/src/service/handlers.test.ts` (live mode blocks a run) | Claude Code missing gives the legacy scan message | Assert the setup reason and `agent_not_set_up` cause (TC-j21-25) | B-12.T1 |

@@ -137,7 +137,11 @@ export function canUseLast(decls: readonly ParseInputDecl[], rows: readonly Reme
 
   for (const rawDecl of decls) {
     const decl = normalizeDecl(rawDecl);
-    if (NON_REMEMBERED_TYPES.has(decl.type)) continue;
+    if (decl.type === "date" || decl.type === "time") continue;
+    if (decl.type === "secret_ref") {
+      if (decl.required) return false;
+      continue;
+    }
     const row = lastRows.find((r) => r.inputId === decl.id);
     if (row) {
       if (row.outside) return false;
@@ -148,10 +152,10 @@ export function canUseLast(decls: readonly ParseInputDecl[], rows: readonly Reme
             Boolean(decl.choices?.some((choice) => choice.key === row.value.value))));
       if (typeValid) {
         appliedCount += 1;
-      } else if (decl.required && decl.default === undefined) {
+      } else if (decl.required) {
         return false;
       }
-    } else if (decl.required && decl.default === undefined) {
+    } else if (decl.required) {
       return false;
     }
   }

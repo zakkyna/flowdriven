@@ -445,7 +445,7 @@ const en = {
       openFlow: "Open {name}",
       openTheReport: "Open the report",
       reportReady: "Done. The report is in Activity.",
-      needsDetails: "{name} needs a few details.",
+      needsDetails: "{flow} needs a few details.",
       nextFlow: "{previous} finished, so {next} is next.",
       timesheetReminder: "It's 17:00. Time for your timesheet.",
       alwaysAfter: "Yes, every time",

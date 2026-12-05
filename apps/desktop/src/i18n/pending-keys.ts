@@ -230,7 +230,6 @@ export const pendingKeys = [
   "activity.resultFinished",
   "activity.reportStopped",
   "activity.reportIncomplete",
-  "activity.answerInChat",
   "skills.introduction",
   "skills.moreSkills",
   "skills.bundled",
