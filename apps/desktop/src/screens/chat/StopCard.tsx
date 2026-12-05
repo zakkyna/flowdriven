@@ -29,13 +29,17 @@ export function StopCard({
   };
 
   return (
-    <div className={styles.card}>
-      <p>{t("chat.stopFlow", { flow: card.runs.map((run) => run.flowName).join(", ") })}</p>
-      <ul>
-        {card.runs.map((run) => (
-          <li key={run.runId}>{run.flowName}</li>
-        ))}
-      </ul>
+    <article className={styles.card}>
+      <p className={styles.intro}>
+        {t("chat.stopFlow", { flow: card.runs.map((run) => run.flowName).join(", ") })}
+      </p>
+      {card.runs.length > 1 && (
+        <ul>
+          {card.runs.map((run) => (
+            <li key={run.runId}>{run.flowName}</li>
+          ))}
+        </ul>
+      )}
       {card.state === "open" && (
         <div className={styles.actions}>
           <Button disabled={acting} onClick={() => void act("stop_runs")}>
@@ -46,6 +50,6 @@ export function StopCard({
           </Button>
         </div>
       )}
-    </div>
+    </article>
   );
 }

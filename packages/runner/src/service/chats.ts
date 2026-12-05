@@ -569,7 +569,12 @@ export function createChatHandlers({
         if (decl.type === "secret_ref") return [];
         const raw = run.inputs[decl.id];
         if (raw === undefined || raw === null || (typeof raw === "object" && !Array.isArray(raw))) return [];
-        const value = { type: normalizeDecl(decl).type, value: raw } as TypedValue;
+        const normalized = normalizeDecl(decl);
+        const displayValue =
+          normalized.type === "choice"
+            ? (normalized.choices?.find((choice) => choice.key === raw)?.label ?? raw)
+            : raw;
+        const value = { type: normalized.type, value: displayValue } as TypedValue;
         return [{ inputId: decl.id, label: decl.label, value }];
       })
       .slice(0, 50);

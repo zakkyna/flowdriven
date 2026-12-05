@@ -91,7 +91,7 @@ export function Cards({
     card?.type === "inputs_ask" ? (
       <InputsForm card={card} chatId={chatId} messageId={message.id} chatLanguage={chatLanguage} />
     ) : card?.type === "form" ? (
-      <Form card={card} chatId={chatId} messageId={message.id} zone={zone} />
+      <Form card={card} chatId={chatId} messageId={message.id} zone={zone} now={now} />
     ) : card?.type === "plan" || card?.type === "ask_run" ? (
       <PlanCard card={card} chatId={chatId} messageId={message.id} />
     ) : card?.type === "runs" ? (

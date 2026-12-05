@@ -53,6 +53,9 @@ export function Thread({
                   language={message.language ?? chat.chat.language}
                   outside={message.outside}
                   agents={agents}
+                  messageValues={message.values}
+                  now={now}
+                  zone={zone}
                 />
               ) : message.text !== undefined ? (
                 <SafeText text={message.text} outside={message.outside} links="clickable" />
@@ -75,6 +78,9 @@ export function Thread({
                   language={message.language ?? chat.chat.language}
                   outside={message.outside}
                   agents={agents}
+                  messageValues={message.values}
+                  now={now}
+                  zone={zone}
                 />
               ) : message.text !== undefined ? (
                 <SafeText text={message.text} outside={message.outside} links="clickable" />

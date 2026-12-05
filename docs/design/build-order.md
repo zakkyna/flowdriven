@@ -1052,6 +1052,7 @@ The register of decision 15 and `test-plan.md` section 1: an existing test whose
 
 | Existing file | What it pins today | The approved change | Task |
 |---|---|---|---|
+| `packages/runner/src/service/chats-handlers.test.ts` (TC-INP-27) | Starting values reflect the run | Also assert a choice key is displayed as its label (FS-j27.A3) | B-17.T12 |
 | `packages/runner/src/assistant/context.test.ts` (B-10.T7(a)(b)) | Prompt prescribes a single question answer | Assert the full prompt also permits separate values for several questions in one message (B-10.T10(a)) | B-10.T10 |
 | `packages/runner/src/assistant/turn.test.ts` (TC-j20-23, TC-SR2-06, TC-j30-11) | All runs cards block typed answers | Runs cards block answers only while a listed run has a pending decision; assert ordinary replies still reach the agent (B-10.T10(d)) | B-10.T10 |
 | `packages/runner/src/inputs/fill.test.ts` (TC-INP-15, TC-INP-17, TC-SR5-06) | Invalid optional values are dropped | Ask again and keep invalid values out of runs (B-10.T9(b)) | B-10.T9 |

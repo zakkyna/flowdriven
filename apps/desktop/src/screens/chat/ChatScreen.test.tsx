@@ -121,3 +121,26 @@ test("B-17.T10(e) a suggestion posts the original line", async () => {
     line: { key: "common.makeNewFlow" },
   });
 });
+
+test("B-17.T12 Stop card does not repeat a single run", async () => {
+  const { container } = renderApp("#/chat/c1", {
+    scenario: "story-v2",
+    setup(client) {
+      const chat = client.state.chats.find((item) => item.chat.id === "c1");
+      if (!chat) throw new Error("missing chat");
+      chat.messages.push({
+        id: "stop-test",
+        seq: 5,
+        at: "2026-11-20T02:30:00.000Z",
+        role: "flowdriven",
+        kind: "card",
+        outside: false,
+        card: { type: "stop", state: "open", runs: [{ runId: "run-one", flowName: "Fill timesheet" }] },
+      });
+    },
+  });
+  const question = await screen.findByText("Stop Fill timesheet?");
+  expect(question.parentElement?.querySelector("ul")).toBeNull();
+  expect(question.className).toContain("intro");
+  expect(container).toBeTruthy();
+});

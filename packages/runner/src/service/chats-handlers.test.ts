@@ -940,7 +940,7 @@ test("B-17.T11 a 201-character example stores no suggestion chip and keeps use_f
   }
 });
 
-test("B-10.T9(d) Starting line and run card show the values stored on the run", async () => {
+test("B-10.T9(d) TC-INP-27 Starting line and run card show the values stored on the run", async () => {
   const f = await fixture();
   try {
     const { fillTimesheetInputs } = await import("../test-helpers/fill-timesheet.ts");
@@ -981,6 +981,7 @@ test("B-10.T9(d) Starting line and run card show the values stored on the run", 
         date: "2026-11-18",
         duration: 90,
         customer: "Stored Corp",
+        activity: "feature_work",
         did: "stored work",
         token: "example-api-key",
       },
@@ -1040,6 +1041,7 @@ test("B-10.T9(d) Starting line and run card show the values stored on the run", 
         { inputId: "date", label: "Date", value: { type: "date", value: "2026-11-18" } },
         { inputId: "duration", label: "Duration", value: { type: "duration", value: 90 } },
         { inputId: "customer", label: "Customer", value: { type: "text", value: "Stored Corp" } },
+        { inputId: "activity", label: "Activity", value: { type: "choice", value: "Feature work" } },
         { inputId: "did", label: "What you did", value: { type: "longtext", value: "stored work" } },
       ],
     });

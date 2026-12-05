@@ -1,7 +1,6 @@
 import type { CardView, FieldProblem } from "@flowdriven/contracts";
 import { type ReactElement, useEffect, useId, useRef, useState } from "react";
 import type { TranslationKey } from "../../i18n/t";
-import { shortDate } from "../../i18n/when";
 import { useRunnerAction } from "../../runner/runner-context";
 import { useLanguage } from "../../shell/language";
 import { Button } from "../../ui/Button";
@@ -10,6 +9,7 @@ import { useToast } from "../../ui/Toast";
 import { PermissionDialog } from "../settings/PermissionDialog";
 import styles from "./Form.module.css";
 import { problemLine } from "./inputsAsk";
+import { valueWords } from "./values";
 
 type FormCard = Extract<CardView, { type: "form" }>;
 type FormField = FormCard["fields"][number];
@@ -24,30 +24,18 @@ function initialFieldValue(field: FormField): string {
   return raw;
 }
 
-function formatDateField(raw: string, language: string, zone: string): string {
-  const isoDate = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw);
-  if (isoDate) {
-    const year = Number(isoDate[1]);
-    const month = Number(isoDate[2]);
-    const day = Number(isoDate[3]);
-    return shortDate(new Date(Date.UTC(year, month - 1, day, 12)), language, "UTC");
-  }
-  if (!Number.isNaN(Date.parse(raw))) {
-    return shortDate(new Date(raw), language, zone);
-  }
-  return raw;
-}
-
 export function Form({
   card,
   chatId,
   messageId,
   zone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
+  now = Date.now,
 }: {
   card: FormCard;
   chatId: string;
   messageId: string;
   zone?: string;
+  now?: () => number;
 }): ReactElement {
   const { language, t } = useLanguage();
   const action = useRunnerAction();
@@ -138,10 +126,19 @@ export function Form({
           const problem = problems.find((p) => p.inputId === field.inputId);
           const line = problem && problemLine({ ...field, ...problem });
           const value = values[field.inputId] ?? "";
-          const shownValue =
-            field.type === "date" && !edited.includes(field.inputId) && value
-              ? formatDateField(value, language, zone)
-              : value;
+          const duration = /^(?:(\d+)h)?\s*(?:(\d+)m)?$/.exec(value);
+          const formatted =
+            field.type === "date"
+              ? valueWords({ type: "date", value }, language, zone, now())
+              : field.type === "duration" && duration && (duration[1] || duration[2])
+                ? valueWords(
+                    { type: "duration", value: Number(duration[1] ?? 0) * 60 + Number(duration[2] ?? 0) },
+                    language,
+                    zone,
+                    now(),
+                  )
+                : undefined;
+          const shownValue = !edited.includes(field.inputId) ? (formatted ?? value) : value;
           const common = {
             disabled: !open || busy,
             id: fieldId,

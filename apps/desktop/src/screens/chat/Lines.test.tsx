@@ -81,3 +81,73 @@ test("TC-j30-33 signed-out line follows app language while chat stays English", 
   expect(await screen.findByText("Claude Code perlu login.")).toBeTruthy();
   expect(client.state.chats.find((item) => item.chat.id === "c1")?.chat.language).toBe("en");
 });
+
+test.each([
+  ["en", "Starting Fill timesheet: 2h, Example Corp."],
+  ["id", "Memulai Fill timesheet: 2 jam, Example Corp."],
+])("TC-INP-27 Starting line values in %s preserve outside mark", async (language, expected) => {
+  const { container } = renderApp("#/chat/c1", {
+    scenario: "story-v2",
+    language,
+    setup(client) {
+      const chat = client.state.chats.find((item) => item.chat.id === "c1");
+      if (!chat) throw new Error("missing chat");
+      chat.messages.push({
+        id: "starting-values",
+        seq: 5,
+        at: "2026-11-20T02:30:00.000Z",
+        role: "flowdriven",
+        kind: "line",
+        line: { key: "chat.starting", params: { flow: "Fill timesheet" } },
+        language,
+        outside: true,
+        values: [
+          { inputId: "duration", label: "Duration", value: { type: "duration", value: 120 } },
+          { inputId: "customer", label: "Customer", value: { type: "text", value: "Example Corp" } },
+        ],
+      });
+    },
+  });
+  expect(await screen.findByText(expected)).toBeTruthy();
+  expect(container.querySelector('[data-outside-tag="true"]')).toBeTruthy();
+});
+
+test.each([
+  ["en", "today", "3h 15m"],
+  ["id", "hari ini", "3 jam 15 menit"],
+])(
+  "TC-INP-27 form and starting line share date and duration words in %s",
+  async (language, today, duration) => {
+    renderApp("#/chat/c1", {
+      scenario: "story-v2",
+      language,
+      zone: "UTC",
+      now: () => Date.parse("2026-11-20T12:00:00Z"),
+      setup(client) {
+        const chat = client.state.chats.find((item) => item.chat.id === "c1");
+        if (!chat) throw new Error("missing chat");
+        chat.messages.push({
+          id: "form-values",
+          seq: 6,
+          at: "2026-11-20T12:00:00Z",
+          role: "flowdriven",
+          kind: "card",
+          outside: false,
+          card: {
+            type: "form",
+            state: "open",
+            flowId: "fill",
+            name: "Fill",
+            questionId: "q",
+            fields: [
+              { inputId: "date", label: "Date", type: "date", required: true, value: "2026-11-20" },
+              { inputId: "duration", label: "Duration", type: "duration", required: true, value: "3h 15m" },
+            ],
+          },
+        });
+      },
+    });
+    expect(((await screen.findByLabelText("Date")) as HTMLInputElement).value).toBe(today);
+    expect((screen.getByLabelText("Duration") as HTMLInputElement).value).toBe(duration);
+  },
+);

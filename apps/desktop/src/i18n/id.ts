@@ -458,6 +458,8 @@ export default {
       emailSummaryChange: "+ Kirim ringkasan lewat email (bertanya dulu sebelum mengirim)",
       emptyChatHint: "Mulai chat baru untuk menjalankan atau membuat flow.",
       starting: "Memulai {flow}.",
+      startingValues: "Memulai {flow}: {values}.",
+      yes: "Ya",
       planChain: "Saya jalankan berurutan:",
       planTogetherBoth: "Saya jalankan keduanya sekaligus.",
       planTogetherMany: "Saya jalankan {count} flow sekaligus.",

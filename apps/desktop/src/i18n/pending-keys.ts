@@ -124,7 +124,6 @@ export const pendingKeys = [
   "chat.alwaysAfter",
   "chat.onlyOnce",
   "chat.yesSetIt",
-  "chat.no",
   "chat.turnOffConfirm",
   "chat.changeTitle",
   "chat.emailSummaryChange",

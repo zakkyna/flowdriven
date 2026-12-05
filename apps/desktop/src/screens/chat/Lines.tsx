@@ -1,21 +1,28 @@
-import type { Agent, Line } from "@flowdriven/contracts";
+import type { Agent, Line, MessageValue } from "@flowdriven/contracts";
 import type { ReactElement } from "react";
 import { type TranslationKey, t } from "../../i18n/t";
 import { useLanguage } from "../../shell/language";
 import { SafeText } from "../../text/SafeText";
 import { drawDecisionLine } from "../activity/decisionLines";
 import { agentDisplayName, modelDisplayName } from "./ModelPicker";
+import { valueWords } from "./values";
 
 export function Lines({
   line,
   language,
   outside,
   agents,
+  messageValues,
+  now = Date.now,
+  zone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
 }: {
   line: Line;
   language: string;
   outside: boolean;
   agents?: readonly Agent[];
+  messageValues?: readonly MessageValue[];
+  now?: () => number;
+  zone?: string;
 }): ReactElement {
   const { language: appLanguage } = useLanguage();
   let values = line.params;
@@ -36,8 +43,16 @@ export function Lines({
     line.key === "chat.agentSignedOut" || line.key === "chat.agentChanged" || line.key === "chat.modelGone"
       ? appLanguage
       : language;
-  const text = line.key.startsWith("report.")
-    ? drawDecisionLine(line, lineLanguage)
-    : t(line.key as TranslationKey, values, lineLanguage);
+  const formattedValues =
+    line.key === "chat.starting"
+      ? messageValues
+          ?.map((entry) => valueWords(entry.value, language, zone, now()))
+          .filter((value): value is string => value !== undefined)
+      : undefined;
+  const text = formattedValues?.length
+    ? t("chat.startingValues", { ...values, values: formattedValues.join(", ") }, lineLanguage)
+    : line.key.startsWith("report.")
+      ? drawDecisionLine(line, lineLanguage)
+      : t(line.key as TranslationKey, values, lineLanguage);
   return <SafeText text={text} outside={outside || line.outside === true} links="clickable" />;
 }

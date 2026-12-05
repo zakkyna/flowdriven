@@ -458,6 +458,8 @@ const en = {
       emailSummaryChange: "+ Email me a summary (asks you first before sending)",
       emptyChatHint: "Start a new chat to run or create a flow.",
       starting: "Starting {flow}.",
+      startingValues: "Starting {flow}: {values}.",
+      yes: "Yes",
       planChain: "I'll run these one after the other:",
       planTogetherBoth: "I'll run both at the same time.",
       planTogetherMany: "I'll run all {count} at the same time.",

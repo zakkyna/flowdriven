@@ -226,6 +226,11 @@
 .card p {
   margin: 8px 0;
 }
+.card .intro {
+  margin: 0 0 var(--space-2);
+  font-size: var(--text-read);
+  line-height: 1.5;
+}
 .card ul {
   padding-left: 22px;
   margin: 8px 0;
