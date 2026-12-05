@@ -293,7 +293,7 @@ test("B-10.T7(a)(b) renderPrompt starts with standing instruction, sections in o
     "- answer: a question, small talk, or anything below that does not fit. `reply` holds the answer.",
     "- run: the newest message asks to run one flow. Give `flowId` and `values`.",
     "- run_together / run_chain: the newest message itself asks for two or more flows, at the same time / one after the other. Give `flows`, a list of {flowId, values} in order.",
-    "- fill_inputs: a question is open (listed below) and the newest message answers it. Give `flowId` of that question and `values`. `useLast`: true when the person wants their last answers, `cancel`: true when they drop it.",
+    "- fill_inputs: a question is open (listed below) and the newest message answers it. Give `flowId` of that question and `values`; for answers to several questions give `flows` with each `flowId` and its `values`. `useLast`: true when the person wants their last answers, `cancel`: true when they drop it.",
     "- note_run: a flow is running and the newest message is a remark or a correction for that run. `text` is the message.",
     "- stop: the newest message asks to stop running flows. Give `flowId` for one flow, or nothing for all.",
     "- status: asks what is running or what needs the person.",

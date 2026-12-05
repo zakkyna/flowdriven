@@ -104,6 +104,7 @@ function buildRequest(context: StartContext): StartRow["request"] {
     ...(context.chainIndex !== undefined ? { chainIndex: context.chainIndex } : {}),
     ...(context.afterRunId !== undefined ? { afterRunId: context.afterRunId } : {}),
     ...(context.fromRunId !== undefined ? { fromRunId: context.fromRunId } : {}),
+    ...(context.slotAt !== undefined ? { slotAt: context.slotAt } : {}),
   };
 }
 

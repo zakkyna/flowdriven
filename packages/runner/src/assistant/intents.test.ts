@@ -514,3 +514,22 @@ test("B-10.T7(d) coerces number, boolean and scalar list values and refuses obje
   });
   expect(parseIntentDetail("{")).toEqual({ ok: false, reason: "invalid_json", field: "json" });
 });
+
+test("B-10.T10(a) targets the named inputs question and rejects an ambiguous answer", () => {
+  const state: IntentState = {
+    flows: [
+      { id: "a", inputs: ["date"] },
+      { id: "b", inputs: ["date"] },
+    ],
+    openQuestions: [
+      { id: "qa", flowId: "a", state: "open", kind: "inputs" },
+      { id: "qb", flowId: "b", state: "open", kind: "inputs" },
+    ],
+  };
+  const answer = { intent: "fill_inputs", values: { date: "today" }, reply: "", language: "en" };
+  expect(validateIntent(state, { ...answer, flowId: "a" })).toMatchObject({
+    ok: true,
+    intent: { flowId: "a" },
+  });
+  expect(validateIntent(state, answer)).toMatchObject({ ok: false });
+});

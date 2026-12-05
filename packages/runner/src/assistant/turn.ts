@@ -21,6 +21,7 @@ import {
   type ParsedIntent,
   type ParseFailureReason,
   parseIntentDetail,
+  selectInputQuestion,
   selectNoteTarget,
   validateIntent,
 } from "./intents.ts";
@@ -151,13 +152,15 @@ export type TurnStopRun = (runId: string) => { changed: boolean };
 
 export type TurnStartRequest = (
   flowId: string,
-  source: "chat" | "after",
+  source: "chat" | "flows" | "again" | "schedule" | "after" | "try_next" | "proactive" | "phone" | "tool",
   context: {
     chatId?: string;
     messageId?: string;
     chainId?: string;
     chainIndex?: number;
     afterRunId?: string;
+    fromRunId?: string;
+    slotAt?: string;
     questionId?: string;
     inputs?: Record<string, TypedValue>;
     listedInputs?: string[];
@@ -250,7 +253,6 @@ const BLOCKING_CARDS = new Set([
   "schedule",
   "unschedule",
   "stop",
-  "runs",
   "repeat_offer",
   "run_offer",
   "decision",
@@ -526,7 +528,7 @@ async function runSingleTurn(
   // Cancel words are accepted only as the whole typed English or Indonesian message.
   if (
     !prep.outside &&
-    prep.intentState.openQuestions?.some((q) => q.state === "open") &&
+    selectInputQuestion(prep.intentState.openQuestions) &&
     /^(?:cancel|batal)$/i.test(prep.personText.trim())
   ) {
     return { state: "done", attempts: 0, posted: [], cancelQuestion: true };
@@ -586,12 +588,32 @@ async function runSingleTurn(
       for (const id of Object.keys(target.values)) if (!known.has(id)) delete target.values[id];
     }
   } else if (candidate.intent === "fill_inputs") {
-    const question = prep.intentState.openQuestions?.find((q) => q.state === "open");
-    const known = new Set(prep.intentState.flows.find((flow) => flow.id === question?.flowId)?.inputs ?? []);
-    for (const id of Object.keys(candidate.values)) if (!known.has(id)) delete candidate.values[id];
+    for (const target of candidate.flows ?? [candidate]) {
+      const question = selectInputQuestion(prep.intentState.openQuestions, target.flowId);
+      const known = new Set(
+        prep.intentState.flows.find((flow) => flow.id === question?.flowId)?.inputs ?? [],
+      );
+      for (const id of Object.keys(target.values)) if (!known.has(id)) delete target.values[id];
+    }
   }
   const validated = validateIntent(prep.intentState, candidate);
   if (!validated.ok) {
+    if (candidate.intent === "fill_inputs") {
+      return {
+        state: "done",
+        attempts,
+        intent: "fill_inputs",
+        posted: [
+          {
+            role: "flowdriven",
+            kind: "line",
+            outside: false,
+            language: prep.chatLanguage,
+            line: { key: "chat.needsTheseDetails" },
+          },
+        ],
+      };
+    }
     if (validated.reason === "unknown_flow" && prep.activeFlowCount === 0) {
       return {
         state: "failed",

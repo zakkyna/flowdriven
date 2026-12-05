@@ -2072,7 +2072,6 @@ test("TC-j20-23 and TC-SR2-06 card answer vocabulary and card types", async () =
       "schedule",
       "unschedule",
       "stop",
-      "runs",
       "repeat_offer",
       "run_offer",
       "decision",
@@ -6928,6 +6927,7 @@ test("TC-j30-11 run answer and agent report keep the chat language", async () =>
         language: "en",
       },
     },
+    { answer: { intent: "answer", reply: "Okay.", language: "und" } },
     { answer: { intent: "answer", reply: "3", language: "und" } },
     {
       answer: {
@@ -6989,6 +6989,7 @@ test("TC-j30-11 run answer and agent report keep the chat language", async () =>
     expect(h.store.getChat(c1)?.language).toBe("en");
 
     await sendAndWait(h, c1, "ok");
+    expect(h.store.listMessages(c1).some((m) => m.text === "Okay.")).toBe(true); // B-10.T10(d)
     await sendAndWait(h, c1, "3");
     expect(h.store.getChat(c1)?.language).toBe("en");
 
@@ -7846,4 +7847,381 @@ test("B-10.T9(f) decision summaryLine is omitted when held call arguments do not
     },
   });
   expect(matching.cardSummary).toEqual(matching.approvalSummary);
+});
+
+test("B-10.T10(c) answering an after question preserves the pending chain", async () => {
+  const { h, chatId } = await inputsCase([
+    { intent: "fill_inputs", values: { duration: "2 hours", did: "work" }, reply: "", language: "en" },
+  ]);
+  try {
+    const asked = h.service.starts.request("example.fill-timesheet", "after", {
+      chatId,
+      chainId: "chain-1",
+      chainIndex: 1,
+      afterRunId: "run-previous",
+    });
+    if (asked.outcome !== "asked") throw new Error("Expected question");
+    await sendAndWait(h, chatId, "2 hours work");
+    expect(h.store.listRuns()[0]?.start).toMatchObject({
+      source: "after",
+      chainId: "chain-1",
+      chainIndex: 1,
+      afterRunId: "run-previous",
+    });
+  } finally {
+    await h.close();
+  }
+});
+
+test("B-10.T10(d) a runs card without a waiting decision lets yes reach the agent", async () => {
+  const { h, chatId, brain } = await inputsCase([{ intent: "answer", reply: "Yes.", language: "en" }]);
+  try {
+    h.store.putMessage({
+      id: "runs-card",
+      chatId,
+      seq: 1,
+      at: h.clock.now().toISOString(),
+      role: "flowdriven",
+      kind: "card",
+      outside: false,
+      language: "en",
+      card: {
+        type: "runs",
+        state: "open",
+        mode: "single",
+        runs: [],
+        notStarted: [],
+      } as unknown as NonNullable<import("../storage.ts").MessageRow["card"]>,
+    });
+    await sendAndWait(h, chatId, "yes");
+    expect(brain.calls).toHaveLength(1);
+  } finally {
+    await h.close();
+  }
+});
+
+test("B-10.T10(e) a note whose run ends during the agent call says nothing is running", async () => {
+  let release = () => {};
+  const hold = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const brain = createFakeBrain([{ hold, answer: { intent: "note_run", reply: "Noted", language: "en" } }]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain });
+  try {
+    seedReadyChatAgent(h);
+    const { hash } = seedConfirmedFlow(h, "example.note", "Note");
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    h.store.createRun({
+      id: "run-note",
+      flowId: "example.note",
+      flowHash: hash,
+      flowVersion: "1",
+      state: "running",
+      project: ".",
+      inputs: {},
+      params: {},
+      requirements: [],
+      startedAt: h.clock.now().toISOString(),
+      start: { source: "chat", chatId },
+    });
+    const { messageId } = (await h.call("chats.send", { chatId, text: "remember this" })) as {
+      messageId: string;
+    };
+    await vi.waitFor(() => expect(brain.calls).toHaveLength(1));
+    h.store.updateRun("run-note", { state: "done" });
+    release();
+    await vi.waitFor(() => expect(h.store.getMessage(messageId)?.turn).toMatchObject({ state: "done" }));
+    expect(h.store.listMessages(chatId).at(-1)?.line).toMatchObject({ key: "chat.nothingRunning" });
+  } finally {
+    release();
+    await h.close();
+  }
+});
+
+test("B-10.T10(b) permission switched off during the answer leaves the question open and posts a line", async () => {
+  let release = () => {};
+  const hold = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const brain = createFakeBrain([
+    {
+      hold,
+      answer: {
+        intent: "fill_inputs",
+        values: { duration: "2 hours", did: "work" },
+        reply: "",
+        language: "en",
+      },
+    },
+  ]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain, zone: "UTC" });
+  try {
+    seedReadyChatAgent(h);
+    seedSampleFlow(h.store, "example.fill-timesheet");
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    const asked = h.service.starts.request("example.fill-timesheet", "chat", { chatId });
+    if (asked.outcome !== "asked") throw new Error("Expected question");
+    const { messageId } = (await h.call("chats.send", { chatId, text: "2 hours work" })) as {
+      messageId: string;
+    };
+    await vi.waitFor(() => expect(brain.calls).toHaveLength(1));
+    h.store.putSetting("agentPermission", "off");
+    release();
+    await vi.waitFor(() => expect(h.store.getMessage(messageId)?.turn).toMatchObject({ state: "done" }));
+    expect(h.store.listQuestions().find((q) => q.id === asked.questionId)?.state).toBe("open");
+    expect(h.store.listMessages(chatId).at(-1)?.line).toMatchObject({ key: "chat.permissionOff" });
+    expect(h.store.listRuns()).toHaveLength(0);
+  } finally {
+    release();
+    await h.close();
+  }
+});
+
+test("B-10.T10(a) two questions with the same input id keep separate dates", async () => {
+  const brain = createFakeBrain([
+    {
+      answer: {
+        intent: "run_chain",
+        flows: [
+          { flowId: "example.first", values: {} },
+          { flowId: "example.second", values: {} },
+        ],
+        reply: "",
+        language: "en",
+      },
+    },
+    {
+      answer: {
+        intent: "fill_inputs",
+        flowId: "example.second",
+        values: { date: "2026-12-07" },
+        reply: "",
+        language: "en",
+      },
+    },
+    {
+      answer: {
+        intent: "fill_inputs",
+        flowId: "example.first",
+        values: { date: "2026-12-06" },
+        reply: "",
+        language: "en",
+      },
+    },
+  ]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain, zone: "UTC" });
+  try {
+    seedReadyChatAgent(h);
+    const inputs = [{ id: "date", type: "date", label: "Date", required: true, remember: false }];
+    seedConfirmedFlow(h, "example.first", "First", { inputs });
+    seedConfirmedFlow(h, "example.second", "Second", { inputs });
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await sendAndWait(h, chatId, "Run First then Second");
+    expect(h.store.listQuestions().filter((q) => q.state === "open")).toHaveLength(2);
+    await sendAndWait(h, chatId, "Second is December 7");
+    expect(h.store.listQuestions().find((q) => q.flowId === "example.second")?.given.date).toEqual({
+      type: "date",
+      value: "2026-12-07",
+    });
+    expect(h.store.listQuestions().find((q) => q.flowId === "example.second")?.state).toBe("open");
+    await sendAndWait(h, chatId, "First is December 6");
+    const plan = h.store.listMessages(chatId).find((m) => m.card?.type === "plan");
+    expect(plan?.card).toMatchObject({
+      items: [
+        { flowId: "example.first", typedValues: { date: { type: "date", value: "2026-12-06" } } },
+        { flowId: "example.second", typedValues: { date: { type: "date", value: "2026-12-07" } } },
+      ],
+    });
+  } finally {
+    await h.close();
+  }
+});
+
+test("B-10.T10(a) one message answers two questions with separate dates", async () => {
+  const brain = createFakeBrain([
+    {
+      answer: {
+        intent: "run_chain",
+        flows: [
+          { flowId: "example.first", values: {} },
+          { flowId: "example.second", values: {} },
+        ],
+        reply: "",
+        language: "en",
+      },
+    },
+    {
+      answer: {
+        intent: "fill_inputs",
+        flows: [
+          { flowId: "example.second", values: { date: "2026-12-07" } },
+          { flowId: "example.first", values: { date: "2026-12-06" } },
+        ],
+        reply: "",
+        language: "en",
+      },
+    },
+  ]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain, zone: "UTC" });
+  try {
+    seedReadyChatAgent(h);
+    const inputs = [{ id: "date", type: "date", label: "Date", required: true, remember: false }];
+    seedConfirmedFlow(h, "example.first", "First", { inputs });
+    seedConfirmedFlow(h, "example.second", "Second", { inputs });
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await sendAndWait(h, chatId, "Run First then Second");
+    expect(h.store.listQuestions().filter((q) => q.state === "open")).toHaveLength(2);
+    await sendAndWait(h, chatId, "First is December 6 and Second is December 7");
+    expect(h.store.listQuestions().find((q) => q.flowId === "example.second")?.given.date).toEqual({
+      type: "date",
+      value: "2026-12-07",
+    });
+    const plan = h.store.listMessages(chatId).find((m) => m.card?.type === "plan");
+    expect(plan?.card).toMatchObject({
+      items: [
+        { flowId: "example.first", typedValues: { date: { type: "date", value: "2026-12-06" } } },
+        { flowId: "example.second", typedValues: { date: { type: "date", value: "2026-12-07" } } },
+      ],
+    });
+  } finally {
+    await h.close();
+  }
+});
+
+test("B-10.T10(d) a runs card with a pending decision requires its buttons", async () => {
+  const { h, chatId, brain } = await inputsCase([{ intent: "answer", reply: "Unexpected", language: "en" }]);
+  try {
+    const decision = pendingDecision(h.store, { id: "b10-pending", createdAt: h.clock.now().toISOString() });
+    h.store.putMessage({
+      id: "runs-with-decision",
+      chatId,
+      seq: 1,
+      at: h.clock.now().toISOString(),
+      role: "flowdriven",
+      kind: "card",
+      outside: false,
+      language: "en",
+      card: {
+        type: "runs",
+        state: "open",
+        mode: "single",
+        runs: [{ id: decision.runId }],
+        notStarted: [],
+      } as unknown as NonNullable<import("../storage.ts").MessageRow["card"]>,
+    });
+    for (const text of ["yes", "ok", "start", "no", "ya", "mulai", "Hanya kali ini"])
+      await sendAndWait(h, chatId, text);
+    expect(brain.calls).toHaveLength(0);
+    expect(h.store.listMessages(chatId).filter((m) => m.line?.key === "chat.useTheButtons")).toHaveLength(7);
+    expect(h.store.getApproval(decision.id)?.state).toBe("pending");
+    expect(h.store.hasCallGrant(decision.runId, decision.stepId, decision.itemKey)).toBe(false);
+  } finally {
+    await h.close();
+  }
+});
+
+test("B-10.T10(c) a scheduled question keeps its slot when the answer says today", async () => {
+  const brain = createFakeBrain([
+    {
+      answer: {
+        intent: "fill_inputs",
+        flowId: "example.slot",
+        values: { date: "today" },
+        reply: "",
+        language: "en",
+      },
+    },
+  ]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain, zone: "UTC" });
+  try {
+    seedReadyChatAgent(h);
+    seedConfirmedFlow(h, "example.slot", "Slot", {
+      inputs: [{ id: "date", type: "date", label: "Date", required: true, remember: false }],
+    });
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    const asked = h.service.starts.request("example.slot", "schedule", {
+      chatId,
+      slotAt: "2026-11-18T09:00:00.000Z",
+    });
+    if (asked.outcome !== "asked") throw new Error("Expected question");
+    await sendAndWait(h, asked.chatId, "today");
+    expect(h.store.listRuns()[0]).toMatchObject({
+      inputs: { date: "2026-11-18" },
+      start: { source: "schedule", slotAt: "2026-11-18T09:00:00.000Z" },
+    });
+  } finally {
+    await h.close();
+  }
+});
+
+test("B-10.T10(a) two questions with the same input id can be answered by form", async () => {
+  const brain = createFakeBrain([
+    {
+      answer: {
+        intent: "run_chain",
+        flows: [
+          { flowId: "example.first", values: {} },
+          { flowId: "example.second", values: {} },
+        ],
+        reply: "",
+        language: "en",
+      },
+    },
+  ]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain, zone: "UTC" });
+  try {
+    seedReadyChatAgent(h);
+    const inputs = [{ id: "date", type: "date", label: "Date", required: true, remember: false }];
+    seedConfirmedFlow(h, "example.first", "First", { inputs });
+    seedConfirmedFlow(h, "example.second", "Second", { inputs });
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await sendAndWait(h, chatId, "Run First then Second");
+    for (const [flowId, date] of [
+      ["example.first", "2026-12-06"],
+      ["example.second", "2026-12-07"],
+    ] as const) {
+      const question = h.store.listQuestions().find((q) => q.flowId === flowId);
+      if (!question) throw new Error("Missing question");
+      await h.call("chats.act", { chatId, messageId: question.messageId, action: "use_form" });
+      const form = h.store.listQuestions().find((q) => q.id === question.id);
+      if (!form) throw new Error("Missing form");
+      await h.call("chats.act", {
+        chatId,
+        messageId: form.messageId,
+        action: "submit_form",
+        values: { fields: { date } },
+      });
+    }
+    expect(h.store.listQuestions().every((q) => q.state === "answered")).toBe(true);
+    expect(h.store.listMessages(chatId).find((m) => m.card?.type === "plan")?.card).toMatchObject({
+      items: [
+        { flowId: "example.first", typedValues: { date: { value: "2026-12-06" } } },
+        { flowId: "example.second", typedValues: { date: { value: "2026-12-07" } } },
+      ],
+    });
+  } finally {
+    await h.close();
+  }
+});
+
+test("B-10.T10(b) a thrown start leaves the question open and posts a line", async () => {
+  const { h, chatId } = await inputsCase([
+    { intent: "fill_inputs", values: { duration: "2 hours", did: "work" }, reply: "", language: "en" },
+  ]);
+  try {
+    const asked = h.service.starts.request("example.fill-timesheet", "chat", { chatId });
+    if (asked.outcome !== "asked") throw new Error("Expected question");
+    vi.spyOn(h.service.engine, "beginStart").mockImplementation(() => {
+      throw new Error("start failed");
+    });
+    const { messageId } = (await h.call("chats.send", { chatId, text: "2 hours work" })) as {
+      messageId: string;
+    };
+    await vi.waitFor(() => expect(h.store.getMessage(messageId)?.turn).toMatchObject({ state: "done" }));
+    expect(h.store.listQuestions().find((q) => q.id === asked.questionId)?.state).toBe("open");
+    expect(h.store.listMessages(chatId).at(-1)?.line).toMatchObject({ key: "chat.useTheButtons" });
+    expect(h.store.listRuns()).toHaveLength(0);
+  } finally {
+    await h.close();
+  }
 });

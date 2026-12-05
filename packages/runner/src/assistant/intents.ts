@@ -111,6 +111,7 @@ export type ParsedIntent =
     }
   | {
       intent: "fill_inputs";
+      flows?: FlowTarget[];
       flowId?: string;
       values: Record<string, string>;
       useLast?: boolean;
@@ -185,7 +186,17 @@ export type IntentQuestionState = {
   id: string;
   flowId: string;
   state: string;
+  kind?: "inputs" | "confirm";
 };
+
+export function selectInputQuestion<T extends IntentQuestionState>(
+  questions: readonly T[] | undefined,
+  flowId?: string,
+): T | undefined {
+  const open = (questions ?? []).filter((q) => q.state === "open" && q.kind !== "confirm");
+  if (flowId) return open.find((q) => q.flowId === flowId);
+  return open.length === 1 ? open[0] : undefined;
+}
 
 export type IntentOpenCardState = {
   type: string;
@@ -684,6 +695,14 @@ export function parseIntentDetail(raw: unknown): ParseIntentDetailResult {
   }
 
   // fill_inputs
+  if (data.flows !== undefined) {
+    const parsed = parseFlowTargets(data, true);
+    if (!parsed.ok || parsed.targets.length < 2) return { ok: false, reason: "shape", field: "flows" };
+    return {
+      ok: true,
+      intent: { intent: "fill_inputs", flows: parsed.targets, values: {}, reply, language },
+    };
+  }
   let flowId: string | undefined;
   if (data.flowId !== undefined) {
     if (!isNonEmptyString(data.flowId, 100)) return { ok: false, reason: "shape", field: "flowId" };
@@ -821,9 +840,21 @@ export function validateIntent(state: IntentState, input: unknown): ValidateInte
   }
 
   if (intent.intent !== "fill_inputs") return { ok: false, reason: "shape" };
-  const openQuestion = [...(state.openQuestions ?? [])].reverse().find((q) => q.state === "open");
-  if (!openQuestion || (intent.flowId && intent.flowId !== openQuestion.flowId))
-    return { ok: false, reason: "shape" };
+  if (intent.flows) {
+    const seen = new Set<string>();
+    for (const target of intent.flows) {
+      if (seen.has(target.flowId)) return { ok: false, reason: "duplicate_flow" };
+      seen.add(target.flowId);
+      const question = selectInputQuestion(state.openQuestions, target.flowId);
+      const flow = activeFlows.get(target.flowId);
+      if (!question || !flow) return { ok: false, reason: "shape" };
+      const error = checkFlowInputs(flow, target.values);
+      if (error) return { ok: false, reason: error };
+    }
+    return { ok: true, intent };
+  }
+  const openQuestion = selectInputQuestion(state.openQuestions, intent.flowId);
+  if (!openQuestion) return { ok: false, reason: "shape" };
   const targetFlowId = openQuestion.flowId;
   const flow = activeFlows.get(targetFlowId);
   if (!flow) return { ok: false, reason: "unknown_flow" };

@@ -1092,3 +1092,107 @@ test("B-10.T9(d) Starting line and run card show the values stored on the run", 
     f.close();
   }
 });
+
+test("B-10.T10(b) a card that needs a secret remains open when START asks", async () => {
+  const f = await fixture();
+  try {
+    const { manifest, hash } = flowWithRules(f.store, [], {
+      id: "example.secret",
+      name: "Secret",
+      inputs: [{ id: "key", type: "secret_ref", label: "Key", required: true, remember: false }],
+      steps: [{ id: "work", do: "worker", instructions: "Work.", checks: [] }],
+    });
+    f.store.confirmFlow({
+      confirmation: {
+        flowId: manifest.id,
+        hash,
+        at: "2026-11-23T00:00:00.000Z",
+        by: "confirm_dialog",
+        onItsOwn: [],
+        pins: { skills: {}, folders: {} },
+      },
+      rules: [],
+    });
+    const { chatId } = await f.create();
+    f.store.putMessage({
+      id: "msg-secret",
+      chatId,
+      seq: 1,
+      at: "2026-11-23T00:00:00.000Z",
+      role: "flowdriven",
+      kind: "card",
+      outside: false,
+      language: "en",
+      card: {
+        type: "ask_run",
+        state: "open",
+        flowId: manifest.id,
+        name: "Secret",
+        values: [],
+        typedValues: {},
+      } as NonNullable<ReturnType<typeof f.store.getMessage>>["card"],
+    });
+    const result = await f.service.call("chats.act", { chatId, messageId: "msg-secret", action: "run" });
+    expect(result).toMatchObject({ starts: [{ outcome: "asked" }] });
+    expect(f.store.getMessage("msg-secret")?.card?.state).toBe("open");
+    expect(f.store.listRuns()).toHaveLength(0);
+    expect(f.store.listMessages(chatId).some((m) => m.line)).toBe(true);
+  } finally {
+    f.close();
+  }
+});
+
+test("B-10.T10(b) a chain plan remains open when its first start asks for a secret", async () => {
+  const f = await fixture();
+  try {
+    const { manifest, hash } = flowWithRules(f.store, [], {
+      id: "example.secretplan",
+      name: "Secret plan",
+      inputs: [{ id: "key", type: "secret_ref", label: "Key", required: true, remember: false }],
+      steps: [{ id: "work", do: "worker", instructions: "Work.", checks: [] }],
+    });
+    f.store.confirmFlow({
+      confirmation: {
+        flowId: manifest.id,
+        hash,
+        at: "2026-11-23T00:00:00.000Z",
+        by: "confirm_dialog",
+        onItsOwn: [],
+        pins: { skills: {}, folders: {} },
+      },
+      rules: [],
+    });
+    const { chatId } = await f.create();
+    f.store.putMessage({
+      id: "msg-plan-secret",
+      chatId,
+      seq: 1,
+      at: "2026-11-23T00:00:00.000Z",
+      role: "flowdriven",
+      kind: "card",
+      outside: false,
+      language: "en",
+      card: {
+        type: "plan",
+        state: "open",
+        mode: "chain",
+        items: [
+          { flowId: manifest.id, name: "Secret plan", flowState: "confirmed", values: [], typedValues: {} },
+        ],
+        agent: "claude-code",
+        model: "claude-sonnet-5-5",
+      } as NonNullable<ReturnType<typeof f.store.getMessage>>["card"],
+    });
+    const result = await f.service.call("chats.act", {
+      chatId,
+      messageId: "msg-plan-secret",
+      action: "start",
+    });
+    expect(result).toMatchObject({ starts: [{ outcome: "asked" }] });
+    expect(f.store.getMessage("msg-plan-secret")?.card?.state).toBe("open");
+    expect(f.store.listRuns()).toHaveLength(0);
+    expect(f.store.listMessages(chatId).some((m) => m.line)).toBe(true);
+  } finally {
+    f.close();
+  }
+});
