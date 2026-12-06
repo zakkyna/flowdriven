@@ -5,6 +5,7 @@ import { openSqliteStore } from "../sqlite-store.ts";
 import type { Store } from "../storage.ts";
 import { cleanup, tempPath } from "../test-helpers/tmp.ts";
 import { r4Flow } from "../test-helpers/trigger-rig.ts";
+import { createCapabilities } from "./capabilities.ts";
 import { nativeHostPath, WEB_FIX, webReadiness } from "./readiness-web.ts";
 import { createRunnerService, type RunnerService } from "./service.ts";
 
@@ -125,7 +126,15 @@ test("triggers.setEnabled(true) for a flow that needs the allow is refused until
     code: "not_allowed",
     message: "Allow what this flow may touch on its screen first.",
   });
-  await service.call("flows.allowCapabilities", { flowId: input.flowId, hash });
+  await expect(service.call("flows.allowCapabilities", { flowId: input.flowId, hash })).rejects.toMatchObject(
+    { code: "unavailable", reason: "retired" },
+  );
+  const store = active.at(-1)?.store;
+  if (!store) throw new Error("Missing store");
+  createCapabilities({ store, now: () => new Date(), facts: () => ({ hooks: false, chrome: false }) }).allow(
+    input.flowId,
+    hash,
+  );
   expect(await service.call("triggers.setEnabled", input)).toMatchObject({ state: "on" });
 });
 test("for a flow that does not need the allow, and for turning a trigger off, nothing changes", async () => {

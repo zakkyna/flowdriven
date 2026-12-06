@@ -8893,3 +8893,825 @@ test("TC-j22-04 a question without chips also uses the one question", async () =
     await h.close();
   }
 });
+
+test("TC-j22-09 Save flow creates a confirmed flow", async () => {
+  const brain = createFakeBrain([{ answer: makeAnswer }]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain });
+  try {
+    seedReadyChatAgent(h);
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await h.call("chats.send", { chatId, text: "make a flow" });
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+    const draft = h.store.listDrafts(chatId)[0];
+    expect(draft).toBeDefined();
+    await h.call("chats.act", { chatId, messageId: draft?.messageId, action: "save_flow" });
+    expect(h.store.listFlowHeads()).toHaveLength(1);
+    expect(h.store.getConfirmation(h.store.listFlowHeads()[0]?.id ?? "")).toBeDefined();
+    expect(h.store.getDraft(draft?.id ?? "")?.state).toBe("saved");
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-j22-08 a draft creates no flow or confirmation before Save", async () => {
+  const answer = {
+    ...makeAnswer,
+    draft: { ...makeDraft, schedule: { type: "weekly", day: "fri", time: "17:00", whenItsTime: "ask" } },
+  };
+  const brain = createFakeBrain([{ answer }]);
+  const h = await createServiceHarness(dirname(tempPath()), {
+    brain,
+    mode: "live",
+    zone: "Asia/Bangkok",
+    instant: "2026-11-20T01:00:00.000Z",
+  });
+  try {
+    seedReadyChatAgent(h);
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await h.call("chats.send", { chatId, text: "make a flow" });
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+    expect(h.store.listFlowHeads()).toEqual([]);
+    expect(h.store.listRules()).toEqual([]);
+    expect(h.store.listSchedules()).toEqual([]);
+    const draft = h.store.listDrafts(chatId)[0];
+    expect(draft?.state).toBe("drafted");
+    if (!draft) throw new Error("Missing draft");
+    expect(await h.call("flows.list", {})).toEqual([]);
+    await expect(h.call("flows.start", { flowId: draft.id, source: "flows" })).rejects.toMatchObject({
+      code: "not_found",
+    });
+    expect(h.store.listTriggers()).toEqual([]);
+    const { createTriggerService } = await import("../triggers/service.ts");
+    const trigger = createTriggerService({
+      store: h.store,
+      now: h.clock.now,
+      dayOf: (date) => date.toISOString().slice(0, 10),
+      zone: () => "Asia/Bangkok",
+      projectDir: h.dataDir,
+      request: h.service.starts.request,
+      every: () => () => {},
+      watch: () => undefined,
+      summaryOf: (item) => item.kind,
+    });
+    h.clock.advance(9 * 60 * 60 * 1000);
+    await trigger.tick();
+    expect(h.store.listStarts()).toEqual([]);
+    expect(h.store.listRuns()).toEqual([]);
+    const db = new DatabaseSync(join(h.dataDir, "flowdriven.sqlite"), { readOnly: true });
+    try {
+      expect(db.prepare("SELECT count(*) AS n FROM confirmations").get()?.n).toBe(0);
+    } finally {
+      db.close();
+    }
+  } finally {
+    await h.close();
+  }
+});
+
+for (const caseId of ["TC-j22-11", "TC-j29-29"]) {
+  test(`${caseId} saving repeatedly and concurrently keeps one confirmation`, async () => {
+    const h = await createServiceHarness(dirname(tempPath()), {
+      brain: createFakeBrain([{ answer: makeAnswer }]),
+    });
+    try {
+      seedReadyChatAgent(h);
+      const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+      await h.call("chats.send", { chatId, text: "make a flow" });
+      await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+      const draft = h.store.listDrafts(chatId)[0];
+      if (!draft) throw new Error("Missing draft");
+      const action = { chatId, messageId: draft.messageId, action: "save_flow" };
+      const first = await h.call("chats.act", action);
+      const later = await Promise.all([h.call("chats.act", action), h.call("chats.act", action)]);
+      expect(first).toMatchObject({
+        card: { type: "draft", draft: { state: "saved", flowId: expect.any(String) } },
+        posted: [expect.any(String)],
+      });
+      const firstResult = first as { card: unknown };
+      expect(later).toEqual([
+        { card: firstResult.card, posted: [] },
+        { card: firstResult.card, posted: [] },
+      ]);
+      const saved = h.store.getDraft(draft.id)?.saved;
+      expect(saved).toMatchObject({ flowId: expect.any(String), hash: draft.hash, at: expect.any(String) });
+      expect(await h.call("flows.get", { flowId: saved?.flowId })).toMatchObject({ hash: saved?.hash });
+      expect(h.store.listFlowHeads()).toHaveLength(1);
+      expect(h.store.listAudit().filter((row) => row.kind === "flow_saved")).toHaveLength(1);
+    } finally {
+      await h.close();
+    }
+  });
+}
+
+test("TC-SR3-06 saving refuses changed draft files", async () => {
+  const h = await createServiceHarness(dirname(tempPath()), {
+    brain: createFakeBrain([{ answer: makeAnswer }]),
+  });
+  try {
+    seedReadyChatAgent(h);
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await h.call("chats.send", { chatId, text: "make a flow" });
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+    const draft = h.store.listDrafts(chatId)[0];
+    if (!draft) throw new Error("Missing draft");
+    h.store.putDraft({ ...draft, files: { ...draft.files, "extra.txt": "changed" } });
+    await expect(
+      h.call("chats.act", { chatId, messageId: draft.messageId, action: "save_flow" }),
+    ).rejects.toMatchObject({ code: "conflict", reason: "card_stale" });
+    expect(h.store.listFlowHeads()).toEqual([]);
+    expect(h.store.listRules()).toEqual([]);
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-j22-27 Save audit records the three lists without chat text", async () => {
+  const h = await createServiceHarness(dirname(tempPath()), {
+    brain: createFakeBrain([{ answer: makeAnswer }]),
+  });
+  try {
+    seedReadyChatAgent(h);
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    const token = `sk-${"x".repeat(24)}`;
+    await h.call("chats.send", { chatId, text: `make a flow ${token}` });
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+    const draft = h.store.listDrafts(chatId)[0];
+    if (!draft) throw new Error("Missing draft");
+    await h.call("chats.act", { chatId, messageId: draft.messageId, action: "save_flow" });
+    const audit = h.store.listAudit().filter((row) => row.kind === "flow_saved");
+    expect(audit).toHaveLength(1);
+    expect(audit[0]?.detail).toMatchObject({ name: draft.name, chatId, ...draft.lists });
+    expect(JSON.stringify(audit)).not.toContain(token);
+    expect(JSON.stringify(h.store.getDraft(draft.id)?.files)).not.toContain(token);
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-SR1-46 forged draft cannot save a risky touch on its own", async () => {
+  const answer = {
+    ...makeAnswer,
+    draft: {
+      ...makeDraft,
+      touches: [
+        {
+          id: "send",
+          sentence: "Send email",
+          tool: "mcp__claude_ai_Gmail__send_message",
+          place: "email:boss@example.test",
+        },
+      ],
+    },
+  };
+  const h = await createServiceHarness(dirname(tempPath()), { brain: createFakeBrain([{ answer }]) });
+  try {
+    seedReadyChatAgent(h);
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await h.call("chats.send", { chatId, text: "make a flow" });
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+    const draft = h.store.listDrafts(chatId)[0];
+    if (!draft) throw new Error("Missing draft");
+    h.store.putDraft({ ...draft, lists: { ...draft.lists, onItsOwn: ["send"], asksFirst: [] } });
+    await expect(
+      h.call("chats.act", { chatId, messageId: draft.messageId, action: "save_flow" }),
+    ).rejects.toMatchObject({ code: "not_allowed", reason: "always_asks" });
+    expect(h.store.listFlowHeads()).toEqual([]);
+    expect(h.store.listRules()).toEqual([]);
+    expect(h.store.listAudit().filter((row) => row.kind === "flow_saved")).toEqual([]);
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-j22-15 a replaced draft is refused and the newest draft saves", async () => {
+  const h = await createServiceHarness(dirname(tempPath()), {
+    brain: createFakeBrain([{ answer: makeAnswer }, { answer: makeAnswer }]),
+  });
+  try {
+    seedReadyChatAgent(h);
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await h.call("chats.send", { chatId, text: "make a flow" });
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+    const old = h.store.listDrafts(chatId)[0];
+    if (!old) throw new Error("Missing draft");
+    await h.call("chats.act", {
+      chatId,
+      messageId: old.messageId,
+      action: "change_draft",
+      values: { text: "change it" },
+    });
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(2));
+    await expect(
+      h.call("chats.act", { chatId, messageId: old.messageId, action: "save_flow" }),
+    ).rejects.toMatchObject({ code: "conflict", reason: "card_replaced" });
+    expect(h.store.listFlowHeads()).toEqual([]);
+    expect(h.store.listRules()).toEqual([]);
+    expect(h.store.listMessages(chatId)).toContainEqual(
+      expect.objectContaining({ line: { key: "chat.draftReplaced" } }),
+    );
+    const current = h.store.listDrafts(chatId).find((draft) => draft.state === "drafted");
+    if (!current) throw new Error("Missing current draft");
+    await h.call("chats.act", { chatId, messageId: current.messageId, action: "save_flow" });
+    expect(h.store.listFlowHeads()).toHaveLength(1);
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-j22-12 and TC-j22-13 drafts use unique names and save without replacing the original", async () => {
+  const h = await createServiceHarness(dirname(tempPath()), {
+    brain: createFakeBrain([{ answer: makeAnswer }, { answer: makeAnswer }, { answer: makeAnswer }]),
+  });
+  try {
+    seedReadyChatAgent(h);
+    const first = (await h.call("chats.create", {})) as { chatId: string };
+    await h.call("chats.send", { chatId: first.chatId, text: "make a flow" });
+    await vi.waitFor(() => expect(h.store.listDrafts(first.chatId)).toHaveLength(1));
+    const original = h.store.listDrafts(first.chatId)[0];
+    if (!original) throw new Error("Missing draft");
+    await h.call("chats.act", { chatId: first.chatId, messageId: original.messageId, action: "save_flow" });
+    const head = h.store.listFlowHeads()[0];
+    if (!head) throw new Error("Missing flow");
+    const second = (await h.call("chats.create", {})) as { chatId: string };
+    await h.call("chats.send", { chatId: second.chatId, text: "make a flow" });
+    await vi.waitFor(() => expect(h.store.listDrafts(second.chatId)).toHaveLength(1));
+    const draft = h.store.listDrafts(second.chatId)[0];
+    expect(draft?.name).toBe("Invoice collector 2");
+    if (!draft) throw new Error("Missing draft");
+    await h.call("chats.act", { chatId: second.chatId, messageId: draft.messageId, action: "save_flow" });
+    expect(
+      h.store
+        .listFlowHeads()
+        .map((flow) => flow.name)
+        .sort(),
+    ).toEqual(["Invoice collector", "Invoice collector 2"]);
+    expect(h.store.getFlowHead(head.id)?.headHash).toBe(head.headHash);
+    const third = (await h.call("chats.create", {})) as { chatId: string };
+    await h.call("chats.send", { chatId: third.chatId, text: "make a flow" });
+    await vi.waitFor(() => expect(h.store.listDrafts(third.chatId)).toHaveLength(1));
+    expect(h.store.listDrafts(third.chatId)[0]?.name).toBe("Invoice collector 3");
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-j22-23 every Save write rolls back on a fault", async () => {
+  for (const table of [
+    "flows",
+    "flow_heads",
+    "confirmations",
+    "standing_rules",
+    "schedules",
+    "drafts",
+    "messages",
+    "audit_log",
+  ]) {
+    let fail = false;
+    let hit = false;
+    const answer = {
+      ...makeAnswer,
+      draft: {
+        ...makeDraft,
+        schedule: { type: "weekly", day: "fri", time: "17:00", whenItsTime: "ask" },
+        touches: [
+          {
+            id: "label",
+            sentence: "Label email",
+            tool: "mcp__claude_ai_Gmail__label_thread",
+            place: "gmail:Boss",
+          },
+        ],
+      },
+    };
+    const h = await createServiceHarness(dirname(tempPath()), {
+      brain: createFakeBrain([{ answer }]),
+      afterWrite: (name) => {
+        if (fail && name === table) {
+          hit = true;
+          throw new Error(`store fault: ${table}`);
+        }
+      },
+    });
+    try {
+      seedReadyChatAgent(h);
+      const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+      await h.call("chats.send", { chatId, text: "make a flow for Boss" });
+      await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+      const draft = h.store.listDrafts(chatId)[0];
+      if (!draft) throw new Error("Missing draft");
+      expect(draft.lists.onItsOwn).toContain("label");
+      fail = true;
+      await expect(
+        h.call("chats.act", { chatId, messageId: draft.messageId, action: "save_flow" }),
+      ).rejects.toMatchObject({ code: "unavailable", reason: "internal_error" });
+      expect(hit).toBe(true);
+      fail = false;
+      expect(h.store.listFlowHeads()).toEqual([]);
+      expect(h.store.listRules()).toEqual([]);
+      expect(h.store.listSchedules()).toEqual([]);
+      expect(h.store.listAudit().filter((row) => row.kind === "flow_saved")).toEqual([]);
+      expect(h.store.getDraft(draft.id)?.state).toBe("drafted");
+      expect(h.store.getMessage(draft.messageId)?.card?.state).toBe("open");
+      const reopened = await openSqliteStore(join(h.dataDir, "flowdriven.sqlite"));
+      try {
+        expect(reopened.listFlowHeads()).toEqual([]);
+        expect(reopened.listRules()).toEqual([]);
+        expect(reopened.listSchedules()).toEqual([]);
+        expect(reopened.listAudit().filter((row) => row.kind === "flow_saved")).toEqual([]);
+        expect(reopened.getDraft(draft.id)?.state).toBe("drafted");
+        expect(reopened.getMessage(draft.messageId)?.card?.state).toBe("open");
+      } finally {
+        reopened.close();
+      }
+      await h.call("chats.act", { chatId, messageId: draft.messageId, action: "save_flow" });
+      expect(h.store.listFlowHeads()).toHaveLength(1);
+    } finally {
+      await h.close();
+    }
+  }
+});
+
+test("TC-j22-25 scheduled Save sets the next slot and starts nothing", async () => {
+  for (const [zone, nextAt] of [
+    ["Asia/Bangkok", "2026-11-20T10:00:00.000Z"],
+    ["UTC", "2026-11-20T17:00:00.000Z"],
+  ] as const) {
+    const answer = {
+      ...makeAnswer,
+      draft: { ...makeDraft, schedule: { type: "weekly", day: "fri", time: "17:00", whenItsTime: "ask" } },
+    };
+    const h = await createServiceHarness(dirname(tempPath()), {
+      brain: createFakeBrain([{ answer }]),
+      zone,
+      instant: "2026-11-20T01:00:00.000Z",
+    });
+    try {
+      seedReadyChatAgent(h);
+      const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+      await h.call("chats.send", { chatId, text: "make a weekly flow" });
+      await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+      const draft = h.store.listDrafts(chatId)[0];
+      if (!draft) throw new Error("Missing draft");
+      await h.call("chats.act", { chatId, messageId: draft.messageId, action: "save_flow" });
+      const saved = h.store.getDraft(draft.id)?.saved;
+      if (!saved) throw new Error("Missing save");
+      expect(await h.call("flows.get", { flowId: saved.flowId })).toMatchObject({
+        summary: { schedule: { type: "weekly", day: "fri", time: "17:00", nextAt } },
+      });
+      expect(h.store.listRuns()).toEqual([]);
+      expect(h.store.listStarts()).toEqual([]);
+      const { createTriggerService } = await import("../triggers/service.ts");
+      const trigger = createTriggerService({
+        store: h.store,
+        now: h.clock.now,
+        dayOf: (date) => date.toISOString().slice(0, 10),
+        zone: () => zone,
+        projectDir: h.dataDir,
+        request: h.service.starts.request,
+        every: () => () => {},
+        watch: () => undefined,
+        summaryOf: (item) => item.kind,
+      });
+      h.clock.advance(Date.parse(nextAt) - h.clock.now().getTime() - 60_000);
+      await trigger.tick();
+      expect(h.store.listStarts()).toEqual([]);
+      h.clock.advance(60_000);
+      await trigger.tick();
+      expect(h.store.listStarts()).toContainEqual(
+        expect.objectContaining({ flowId: saved.flowId, source: "schedule", outcome: "started" }),
+      );
+    } finally {
+      await h.close();
+    }
+  }
+});
+
+test("TC-j22-12 a name taken after drafting replaces the card before saving", async () => {
+  const h = await createServiceHarness(dirname(tempPath()), {
+    brain: createFakeBrain([{ answer: makeAnswer }, { answer: makeAnswer }]),
+  });
+  try {
+    seedReadyChatAgent(h);
+    const one = (await h.call("chats.create", {})) as { chatId: string };
+    await h.call("chats.send", { chatId: one.chatId, text: "make a flow" });
+    await vi.waitFor(() => expect(h.store.listDrafts(one.chatId)).toHaveLength(1));
+    const two = (await h.call("chats.create", {})) as { chatId: string };
+    await h.call("chats.send", { chatId: two.chatId, text: "make a flow" });
+    await vi.waitFor(() => expect(h.store.listDrafts(two.chatId)).toHaveLength(1));
+    const first = h.store.listDrafts(one.chatId)[0];
+    const second = h.store.listDrafts(two.chatId)[0];
+    if (!first || !second) throw new Error("Missing draft");
+    await h.call("chats.act", { chatId: one.chatId, messageId: first.messageId, action: "save_flow" });
+    await expect(
+      h.call("chats.act", { chatId: two.chatId, messageId: second.messageId, action: "save_flow" }),
+    ).rejects.toMatchObject({ code: "conflict", reason: "card_replaced" });
+    expect(h.store.listFlowHeads()).toHaveLength(1);
+    expect(h.store.getDraft(second.id)?.state).toBe("replaced");
+    const replacement = h.store.listDrafts(two.chatId).find((draft) => draft.state === "drafted");
+    expect(replacement).toMatchObject({ name: "Invoice collector 2", nameAdjusted: true });
+    expect(h.store.listMessages(two.chatId)).toContainEqual(
+      expect.objectContaining({ line: { key: "chat.draftReplaced" } }),
+    );
+    if (!replacement) throw new Error("Missing replacement");
+    await h.call("chats.act", { chatId: two.chatId, messageId: replacement.messageId, action: "save_flow" });
+    expect(h.store.listFlowHeads()).toHaveLength(2);
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-SR5-07 a forged outside-only place cannot become a standing rule", async () => {
+  const answer = {
+    ...makeAnswer,
+    draft: {
+      ...makeDraft,
+      touches: [
+        {
+          id: "label",
+          sentence: "Label email",
+          tool: "mcp__claude_ai_Gmail__label_thread",
+          place: "gmail:Boss",
+        },
+      ],
+    },
+  };
+  const h = await createServiceHarness(dirname(tempPath()), { brain: createFakeBrain([{ answer }]) });
+  try {
+    seedReadyChatAgent(h);
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await h.call("chats.send", { chatId, text: "Label Boss", pasted: true });
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+    const draft = h.store.listDrafts(chatId)[0];
+    if (!draft) throw new Error("Missing draft");
+    expect(draft.fixedTouchIds).toEqual([]);
+    h.store.putDraft({ ...draft, lists: { ...draft.lists, onItsOwn: ["label"], asksFirst: [] } });
+    await expect(
+      h.call("chats.act", { chatId, messageId: draft.messageId, action: "save_flow" }),
+    ).rejects.toMatchObject({ code: "not_allowed", reason: "place_not_fixed" });
+    expect(h.store.listFlowHeads()).toEqual([]);
+    expect(h.store.listRules()).toEqual([]);
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-SR5-07 saved outside-only touches cannot be confirmed on their own", async () => {
+  const answer = {
+    ...makeAnswer,
+    draft: {
+      ...makeDraft,
+      touches: [
+        {
+          id: "label",
+          sentence: "Label email",
+          tool: "mcp__claude_ai_Gmail__label_thread",
+          place: "gmail:Boss",
+        },
+        {
+          id: "send",
+          sentence: "Send email",
+          tool: "mcp__claude_ai_Gmail__send_message",
+          place: "email:boss@example.test",
+        },
+      ],
+    },
+  };
+  const h = await createServiceHarness(dirname(tempPath()), { brain: createFakeBrain([{ answer }]) });
+  try {
+    seedReadyChatAgent(h);
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await h.call("chats.send", { chatId, text: "Label Boss and send to boss@example.test", pasted: true });
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+    const draft = h.store.listDrafts(chatId)[0];
+    if (!draft) throw new Error("Missing draft");
+    await expect(
+      h.call("chats.act", {
+        chatId,
+        messageId: draft.messageId,
+        action: "save_flow",
+        values: { lists: { onItsOwn: ["send"] } },
+      }),
+    ).rejects.toMatchObject({ code: "invalid_input" });
+    expect(h.store.listFlowHeads()).toEqual([]);
+    await h.call("chats.act", { chatId, messageId: draft.messageId, action: "save_flow" });
+    const saved = h.store.getDraft(draft.id)?.saved;
+    if (!saved) throw new Error("Missing saved result");
+    expect(h.store.listRules()).toEqual([]);
+    for (const [id, reason] of [
+      ["send", "always_asks"],
+      ["label", "place_not_fixed"],
+    ] as const) {
+      await expect(
+        h.call("flows.confirm", { flowId: saved.flowId, hash: saved.hash, onItsOwn: [id] }),
+      ).rejects.toMatchObject({ code: "not_allowed", reason });
+      expect(h.store.listRules()).toEqual([]);
+      expect(h.store.getConfirmation(saved.flowId)?.hash).toBe(saved.hash);
+    }
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-j22-09 Save binds the shown hash, rules, schedule and offer", async () => {
+  const { contentHash } = await import("@flowdriven/sdk/node");
+  const answer = {
+    ...makeAnswer,
+    draft: {
+      ...makeDraft,
+      schedule: { type: "weekly", day: "fri", time: "17:00", whenItsTime: "last" },
+      touches: [
+        {
+          id: "read-email",
+          sentence: "Reads invoices",
+          tool: "mcp__claude_ai_Gmail__search_threads",
+          place: null,
+        },
+        {
+          id: "label",
+          sentence: "Label invoices",
+          tool: "mcp__claude_ai_Gmail__label_thread",
+          place: "gmail:Boss",
+        },
+        {
+          id: "send",
+          sentence: "Send email",
+          tool: "mcp__claude_ai_Gmail__send_message",
+          place: "email:boss@example.test",
+        },
+      ],
+    },
+  };
+  const h = await createServiceHarness(dirname(tempPath()), {
+    brain: createFakeBrain([{ answer }]),
+    zone: "Asia/Bangkok",
+    instant: "2026-11-20T01:00:00.000Z",
+  });
+  try {
+    seedReadyChatAgent(h);
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await h.call("chats.send", { chatId, text: "make a flow for Boss" });
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+    const draft = h.store.listDrafts(chatId)[0];
+    if (!draft) throw new Error("Missing draft");
+    expect(draft.lists.onItsOwn).toEqual(["read-email", "label"]);
+    expect(draft.lists.asksFirst).toEqual(["send"]);
+    const output = await h.call("chats.act", { chatId, messageId: draft.messageId, action: "save_flow" });
+    const saved = h.store.getDraft(draft.id)?.saved;
+    if (!saved) throw new Error("Missing saved flow");
+    const flow = h.store.getFlow(saved.flowId, saved.hash);
+    if (!flow) throw new Error("Missing flow files");
+    expect(
+      contentHash(new Map(Object.entries(flow.files).map(([path, value]) => [path, Buffer.from(value)]))),
+    ).toBe(draft.hash);
+    expect(h.store.getFlowHead(saved.flowId)?.headHash).toBe(draft.hash);
+    expect(h.store.getConfirmation(saved.flowId)).toMatchObject({
+      hash: draft.hash,
+      by: "save_flow",
+      onItsOwn: ["read-email", "label"],
+    });
+    expect(h.store.listRules()).toMatchObject([
+      {
+        flowId: saved.flowId,
+        touchId: "label",
+        effect: "change",
+        place: { kind: "account", value: "gmail-boss" },
+      },
+    ]);
+    expect(h.store.getSchedule(saved.flowId)).toMatchObject({
+      type: "weekly",
+      day: "fri",
+      time: "17:00",
+      whenItsTime: "last",
+      setAt: "2026-11-20T01:00:00.000Z",
+    });
+    expect(output).toMatchObject({
+      card: { state: "answered", draft: { state: "saved", flowId: saved.flowId } },
+      posted: [expect.any(String)],
+    });
+    expect(h.store.listMessages(chatId).at(-1)).toMatchObject({
+      line: { key: "chat.flowSaved" },
+      card: { type: "run_offer", state: "open", flowId: saved.flowId },
+    });
+    expect(h.store.listRuns()).toEqual([]);
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-j29-29 two first Save calls at once return one saved result", async () => {
+  const h = await createServiceHarness(dirname(tempPath()), {
+    brain: createFakeBrain([{ answer: makeAnswer }]),
+  });
+  try {
+    seedReadyChatAgent(h);
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await h.call("chats.send", { chatId, text: "make a flow" });
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+    const draft = h.store.listDrafts(chatId)[0];
+    if (!draft) throw new Error("Missing draft");
+    const action = { chatId, messageId: draft.messageId, action: "save_flow" };
+    const results = await Promise.all([h.call("chats.act", action), h.call("chats.act", action)]);
+    const saved = h.store.getDraft(draft.id)?.saved;
+    expect(saved).toMatchObject({ flowId: expect.any(String), hash: draft.hash, at: expect.any(String) });
+    for (const result of results)
+      expect(result).toMatchObject({ card: { draft: { flowId: saved?.flowId, state: "saved" } } });
+    expect(results).toContainEqual(expect.objectContaining({ posted: [] }));
+    expect(h.store.listFlowHeads()).toHaveLength(1);
+    expect(h.store.getConfirmation(saved?.flowId ?? "")?.hash).toBe(draft.hash);
+    expect(h.store.listAudit().filter((row) => row.kind === "flow_saved")).toHaveLength(1);
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-j22-13 changing a suffixed draft can save the person's new name", async () => {
+  const changed = { ...makeAnswer, draft: { ...makeDraft, name: "Supplier invoices" } };
+  const h = await createServiceHarness(dirname(tempPath()), {
+    brain: createFakeBrain([{ answer: makeAnswer }, { answer: makeAnswer }, { answer: changed }]),
+  });
+  try {
+    seedReadyChatAgent(h);
+    const first = (await h.call("chats.create", {})) as { chatId: string };
+    await h.call("chats.send", { chatId: first.chatId, text: "make a flow" });
+    await vi.waitFor(() => expect(h.store.listDrafts(first.chatId)).toHaveLength(1));
+    const initial = h.store.listDrafts(first.chatId)[0];
+    if (!initial) throw new Error("Missing draft");
+    await h.call("chats.act", { chatId: first.chatId, messageId: initial.messageId, action: "save_flow" });
+    const old = h.store.listFlowHeads()[0];
+    if (!old) throw new Error("Missing flow");
+    const second = (await h.call("chats.create", {})) as { chatId: string };
+    await h.call("chats.send", { chatId: second.chatId, text: "make a flow" });
+    await vi.waitFor(() => expect(h.store.listDrafts(second.chatId)).toHaveLength(1));
+    const suffixed = h.store.listDrafts(second.chatId)[0];
+    expect(suffixed?.name).toBe("Invoice collector 2");
+    if (!suffixed) throw new Error("Missing draft");
+    await h.call("chats.act", {
+      chatId: second.chatId,
+      messageId: suffixed.messageId,
+      action: "change_draft",
+      values: { text: "call it Supplier invoices" },
+    });
+    await vi.waitFor(() => expect(h.store.listDrafts(second.chatId)).toHaveLength(2));
+    const replacement = h.store.listDrafts(second.chatId).find((draft) => draft.state === "drafted");
+    expect(replacement?.name).toBe("Supplier invoices");
+    if (!replacement) throw new Error("Missing replacement");
+    await h.call("chats.act", {
+      chatId: second.chatId,
+      messageId: replacement.messageId,
+      action: "save_flow",
+    });
+    expect(
+      h.store
+        .listFlowHeads()
+        .map((flow) => flow.name)
+        .sort(),
+    ).toEqual(["Invoice collector", "Supplier invoices"]);
+    expect(h.store.getFlowHead(old.id)?.headHash).toBe(old.headHash);
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-SR1-46 save and confirm refuse all five forged risky selections", async () => {
+  const { contentHash } = await import("@flowdriven/sdk/node");
+  const h = await createServiceHarness(dirname(tempPath()), {
+    brain: createFakeBrain([{ answer: makeAnswer }]),
+  });
+  try {
+    seedReadyChatAgent(h);
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await h.call("chats.send", { chatId, text: "make a flow" });
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+    const draft = h.store.listDrafts(chatId)[0];
+    if (!draft) throw new Error("Missing draft");
+    const source = draft.files["flow.yaml"];
+    if (!source) throw new Error("Missing manifest");
+    const manifest = JSON.parse(source) as Record<string, unknown>;
+    const ids = ["send", "post", "pay", "delete", "merge"];
+    manifest.touches = ids.map((effect) => ({
+      id: effect,
+      sentence: effect,
+      effect,
+      rule: "asks_first",
+      covers: [],
+    }));
+    const files = { ...draft.files, "flow.yaml": JSON.stringify(manifest) };
+    const hash = contentHash(
+      new Map(Object.entries(files).map(([path, value]) => [path, Buffer.from(value)])),
+    );
+    const forged = {
+      ...draft,
+      files,
+      hash,
+      lists: { ...draft.lists, onItsOwn: [], asksFirst: ids },
+      fixedTouchIds: [],
+    };
+    for (const id of ids) {
+      h.store.putDraft({
+        ...forged,
+        lists: { ...forged.lists, onItsOwn: [id], asksFirst: ids.filter((item) => item !== id) },
+      });
+      await expect(
+        h.call("chats.act", { chatId, messageId: draft.messageId, action: "save_flow" }),
+      ).rejects.toMatchObject({ code: "not_allowed", reason: "always_asks" });
+      expect(h.store.listFlowHeads()).toEqual([]);
+      expect(h.store.listRules()).toEqual([]);
+      expect(h.store.listAudit().filter((row) => row.kind === "flow_saved")).toEqual([]);
+    }
+    h.store.putDraft(forged);
+    await h.call("chats.act", { chatId, messageId: draft.messageId, action: "save_flow" });
+    const saved = h.store.getDraft(draft.id)?.saved;
+    if (!saved) throw new Error("Missing saved result");
+    expect(await h.call("flows.get", { flowId: saved.flowId })).toMatchObject({ lists: { asksFirst: ids } });
+    for (const id of ids)
+      await expect(
+        h.call("flows.confirm", { flowId: saved.flowId, hash: saved.hash, onItsOwn: [id] }),
+      ).rejects.toMatchObject({ code: "not_allowed", reason: "always_asks" });
+    expect(h.store.listRules()).toEqual([]);
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-SR5-07 deleting a chat preserves fixed-place evidence without trusting outside places", async () => {
+  const answer = {
+    ...makeAnswer,
+    draft: {
+      ...makeDraft,
+      touches: [
+        {
+          id: "known",
+          sentence: "Label Boss",
+          tool: "mcp__claude_ai_Gmail__label_thread",
+          place: "gmail:Boss",
+        },
+        {
+          id: "outside",
+          sentence: "Label Other",
+          tool: "mcp__claude_ai_Gmail__label_message",
+          place: "gmail:Other",
+        },
+      ],
+    },
+  };
+  const h = await createServiceHarness(dirname(tempPath()), { brain: createFakeBrain([{ answer }]) });
+  try {
+    seedReadyChatAgent(h);
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await h.call("chats.send", { chatId, text: "make a flow for Boss" });
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+    const draft = h.store.listDrafts(chatId)[0];
+    if (!draft) throw new Error("Missing draft");
+    expect(draft.lists.onItsOwn).toEqual(["known"]);
+    expect(draft.lists.asksFirst).toEqual(["outside"]);
+    await h.call("chats.act", { chatId, messageId: draft.messageId, action: "save_flow" });
+    const saved = h.store.getDraft(draft.id)?.saved;
+    if (!saved) throw new Error("Missing save");
+    await h.call("chats.delete", { chatId });
+    await expect(
+      h.call("flows.confirm", { flowId: saved.flowId, hash: saved.hash, onItsOwn: ["outside"] }),
+    ).rejects.toMatchObject({ code: "not_allowed", reason: "place_not_fixed" });
+    await h.call("flows.confirm", { flowId: saved.flowId, hash: saved.hash, onItsOwn: ["known"] });
+    expect(
+      h.store
+        .listRules()
+        .filter((rule) => rule.state === "active")
+        .map((rule) => rule.touchId),
+    ).toEqual(["known"]);
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-SR3-06 Save validates a forged manifest before any write", async () => {
+  const { contentHash } = await import("@flowdriven/sdk/node");
+  const h = await createServiceHarness(dirname(tempPath()), {
+    brain: createFakeBrain([{ answer: makeAnswer }]),
+  });
+  try {
+    seedReadyChatAgent(h);
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await h.call("chats.send", { chatId, text: "make a flow" });
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+    const draft = h.store.listDrafts(chatId)[0];
+    if (!draft) throw new Error("Missing draft");
+    const source = draft.files["flow.yaml"];
+    if (!source) throw new Error("Missing manifest");
+    const manifest = JSON.parse(source) as Record<string, unknown>;
+    manifest.name = `Invoice${String.fromCodePoint(0x202e)} collector`;
+    const files = { ...draft.files, "flow.yaml": JSON.stringify(manifest) };
+    h.store.putDraft({
+      ...draft,
+      files,
+      hash: contentHash(new Map(Object.entries(files).map(([path, value]) => [path, Buffer.from(value)]))),
+    });
+    await expect(
+      h.call("chats.act", { chatId, messageId: draft.messageId, action: "save_flow" }),
+    ).rejects.toMatchObject({ code: "invalid_input" });
+    expect(h.store.listFlowHeads()).toEqual([]);
+    expect(h.store.listRules()).toEqual([]);
+    expect(h.store.listAudit().filter((row) => row.kind === "flow_saved")).toEqual([]);
+  } finally {
+    await h.close();
+  }
+});

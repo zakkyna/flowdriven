@@ -1454,3 +1454,239 @@ test("TC-j21-35 tryNextRun uses the saved schedule", async () => {
     x.store.close();
   }
 });
+
+test("TC-SR1-14 confirmation makes rules only for fixed non-risky touches", async () => {
+  const x = await setup([
+    touch("read", "read"),
+    touch("log", "change", account),
+    touch("mail", "send", account),
+    touch("unfixed", "change"),
+  ]);
+  try {
+    for (const [id, reason] of [
+      ["mail", "always_asks"],
+      ["unfixed", "place_not_fixed"],
+    ] as const) {
+      await expect(x.service.call("flows.confirm", { ...x.input, onItsOwn: [id] })).rejects.toMatchObject({
+        code: "not_allowed",
+        reason,
+      });
+      expect(x.store.getConfirmation(x.input.flowId)).toBeUndefined();
+      expect(x.store.listRules()).toEqual([]);
+      expect(x.store.listAudit()).toEqual([]);
+    }
+    await x.service.call("flows.confirm", { ...x.input, onItsOwn: ["read", "log"] });
+    expect(x.store.listRules()).toMatchObject([
+      { touchId: "log", effect: "change", place: account, createdBy: "confirm" },
+    ]);
+  } finally {
+    x.service.stop();
+    x.store.close();
+  }
+});
+
+test("TC-SR1-44 all risky kinds are refused individually and together", async () => {
+  const risky = ["send", "post", "pay", "delete", "merge"] as const;
+  const x = await setup(risky.map((effect) => touch(effect, effect, account)));
+  try {
+    for (const ids of [...risky.map((effect) => [effect]), [...risky]]) {
+      await expect(x.service.call("flows.confirm", { ...x.input, onItsOwn: ids })).rejects.toMatchObject({
+        code: "not_allowed",
+        reason: "always_asks",
+      });
+      expect(x.store.getConfirmation(x.input.flowId)).toBeUndefined();
+      expect(x.store.listRules()).toEqual([]);
+      expect(x.store.listAudit()).toEqual([]);
+    }
+    const result = (await x.service.call(
+      "flows.confirm",
+      x.input,
+    )) as import("@flowdriven/contracts").FlowsConfirmOutput;
+    expect(result.flow.lists.asksFirst).toEqual(expect.arrayContaining([...risky]));
+  } finally {
+    x.service.stop();
+    x.store.close();
+  }
+});
+
+test("TC-SR3-05 confirmation refuses an old hash and confirms the head", async () => {
+  const x = await setup([]);
+  try {
+    await expect(
+      x.service.call("flows.confirm", { ...x.input, hash: `sha256:${"b".repeat(64)}` }),
+    ).rejects.toMatchObject({ code: "conflict", reason: "hash_mismatch" });
+    expect(x.store.getConfirmation(x.input.flowId)).toBeUndefined();
+    expect(x.store.listRules()).toEqual([]);
+    expect(x.store.listAudit()).toEqual([]);
+    await x.service.call("flows.confirm", x.input);
+    expect(x.store.getConfirmation(x.input.flowId)?.hash).toBe(hash);
+  } finally {
+    x.service.stop();
+    x.store.close();
+  }
+});
+
+test("TC-SR1-22 changed places end only the affected rule", async () => {
+  const x = await setup([
+    touch("log", "change", account),
+    touch("report", "change", folder),
+    touch("note", "local_write", folder),
+  ]);
+  try {
+    await x.service.call("flows.confirm", { ...x.input, onItsOwn: ["log", "report", "note"] });
+    const rules = x.store.listRules();
+    if (!rules[0] || !rules[1] || !rules[2]) throw new Error("Missing rules");
+    const nextHash = `sha256:${"b".repeat(64)}`;
+    const manifest = FlowManifest.parse({
+      ...x.manifest,
+      touches: [
+        touch("log", "change", { ...account, value: "other" }),
+        touch("report", "change", folder),
+        touch("note", "local_write", folder),
+      ],
+    });
+    x.store.putFlow({
+      id: manifest.id,
+      hash: nextHash,
+      version: manifest.version,
+      manifest,
+      files: {},
+      registeredAt: at,
+    });
+    const head = x.store.getFlowHead(manifest.id);
+    if (!head) throw new Error("Missing head");
+    x.store.putFlowHead({ ...head, headHash: nextHash });
+    const result = await x.service.call("flows.confirm", {
+      flowId: manifest.id,
+      hash: nextHash,
+      onItsOwn: ["report", "note"],
+    });
+    expect(result).toMatchObject({
+      rules: { kept: [rules[1].id, rules[2].id], ended: [rules[0].id], created: [] },
+    });
+    expect(x.store.listRules()[0]).toMatchObject({ state: "revoked", revokedBy: "flow_changed" });
+  } finally {
+    x.service.stop();
+    x.store.close();
+  }
+});
+
+test("TC-SR3-07 settings leave confirmed flow state and hash unchanged", async () => {
+  const { mkdirSync, rmSync, symlinkSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const { AGENT_PROFILES } = await import("../test-helpers/agent-profiles.ts");
+  const { makeFakeHome } = await import("../test-helpers/fake-claude-script.ts");
+  const { FAKE_CODEX_PATH, writeFakeCodexScript } = await import("../test-helpers/fake-codex-script.ts");
+  const home = makeFakeHome();
+  const bin = join(home, "bin");
+  mkdirSync(bin);
+  symlinkSync(FAKE_CODEX_PATH, join(bin, "codex"));
+  writeFakeCodexScript(home, { profile: AGENT_PROFILES.codex, signedIn: true });
+  const x = await setup([]);
+  const service = createRunnerService({
+    store: x.store,
+    dataDir: home,
+    mode: "demo",
+    languages: ["en", "id"],
+    env: { HOME: home, PATH: `${bin}:${process.env.PATH}` },
+    agents: { extraDirs: [], codexPath: join(bin, "codex") },
+  });
+  try {
+    await service.call("flows.confirm", x.input);
+    const confirmedAt = x.store.getConfirmation(x.manifest.id)?.at;
+    await service.call("flows.setSchedule", {
+      flowId: x.manifest.id,
+      hash,
+      schedule: { type: "daily", time: "17:00" },
+    });
+    await service.call("settings.update", { patch: { language: "id", agentPermission: "on" } });
+    expect(
+      service.starts.request(x.manifest.id, "schedule", { slotAt: "2026-11-24T17:00:00.000Z" }).outcome,
+    ).not.toBe("needs_confirmation");
+    expect(x.store.getConfirmation(x.manifest.id)?.at).toBe(confirmedAt);
+    for (const patch of [
+      { mainAgent: { agent: "codex", model: AGENT_PROFILES.codex.models[0] } },
+      { mainAgent: { agent: "codex", model: AGENT_PROFILES.codex.models[1] } },
+      { spendingLimit: 50 },
+      { busyFallback: true },
+      { agentPermission: "off" },
+      { agentPermission: "on" },
+    ]) {
+      await service.call("settings.update", { patch });
+      expect(await service.call("flows.get", { flowId: x.manifest.id })).toMatchObject({
+        hash,
+        summary: { state: "confirmed" },
+      });
+      expect(await service.call("flows.list", {})).toMatchObject([{ state: "confirmed" }]);
+      expect(x.store.getConfirmation(x.manifest.id)?.at).toBe(confirmedAt);
+    }
+  } finally {
+    service.stop();
+    x.service.stop();
+    x.store.close();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("TC-SR3-09 importing a changed copy preserves its schedule", async () => {
+  const { rmSync, writeFileSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const { flowV12Yaml } = await import("../../../sdk/src/test-data/flow-v12.ts");
+  const path = await importFixture();
+  const x = await setup([]);
+  try {
+    const first = (await x.service.call("flows.import", { path })) as { flow: { id: string }; hash: string };
+    expect(first).toMatchObject({
+      flow: { state: "new" },
+      hash: expect.any(String),
+      issues: [],
+    });
+    x.store.putConfirmation({
+      flowId: first.flow.id,
+      hash: first.hash,
+      at,
+      by: "confirm_dialog",
+      onItsOwn: [],
+      pins: { skills: {}, folders: {} },
+    });
+    x.store.putSchedule({
+      flowId: first.flow.id,
+      type: "daily",
+      time: "17:00",
+      whenItsTime: "ask",
+      setAt: at,
+      setBy: "window",
+      confirmedHash: first.hash,
+    });
+    writeFileSync(join(path, "flow.yaml"), flowV12Yaml({ summary: "Changed summary" }));
+    expect(await x.service.call("flows.import", { path })).toMatchObject({
+      flow: { state: "changed", schedule: { type: "daily", time: "17:00" } },
+    });
+    expect(x.store.getSchedule(first.flow.id)).toMatchObject({ type: "daily", time: "17:00" });
+    x.store.putSetting("agentPermission", "on");
+    expect(
+      x.service.starts.request(first.flow.id, "schedule", { slotAt: "2026-11-24T17:00:00.000Z" }).outcome,
+    ).toBe("needs_confirmation");
+    writeFileSync(join(path, "flow.yaml"), flowV12Yaml({ schedule: { type: "daily", time: "17:00" } }));
+    expect(await x.service.call("flows.import", { path })).toMatchObject({
+      flow: { state: "confirmed", schedule: { type: "daily", time: "17:00" } },
+      hash: first.hash,
+    });
+    writeFileSync(join(path, "flow.yaml"), flowV12Yaml({ id: "example.report-copy", name: "Report copy" }));
+    expect(await x.service.call("flows.import", { path })).toMatchObject({
+      flow: { id: "example.report-copy", state: "new", schedule: { type: "manual" } },
+    });
+    expect(x.store.getSchedule("example.report-copy")).toBeUndefined();
+    expect(x.store.listRules().filter((rule) => rule.flowId === "example.report-copy")).toEqual([]);
+    expect(x.store.listRemembered("example.report-copy")).toEqual([]);
+    expect(x.store.listAudit()).toContainEqual(expect.objectContaining({ kind: "flow_imported" }));
+    expect(x.service.knows("flows.duplicate")).toBe(false);
+    await expect(x.service.call("flows.duplicate", { flowId: x.manifest.id })).rejects.toMatchObject({
+      code: "not_found",
+    });
+  } finally {
+    x.service.stop();
+    x.store.close();
+    rmSync(path, { recursive: true, force: true });
+  }
+});

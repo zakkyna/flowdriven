@@ -10,7 +10,7 @@ import {
   type RunnerTopic,
   ScheduleSpec,
 } from "@flowdriven/contracts";
-import { parseManifest } from "@flowdriven/sdk";
+import { hasErrors, parseManifest, validateManifest } from "@flowdriven/sdk";
 import { contentHash, parseFlowYaml } from "@flowdriven/sdk/node";
 import { AGENT_CATALOG, type CatalogEntry } from "../agents/catalog.ts";
 import type { createAgentRegistry } from "../agents/registry.ts";
@@ -69,6 +69,7 @@ import {
 } from "../starts/proactive.ts";
 import { setSchedule } from "../starts/schedules.ts";
 import type { ChatRow, MessageRow, Store, StoredAgentRow } from "../storage.ts";
+import { checkConfirmable } from "./flows.ts";
 import { toDecision } from "./map-decision.ts";
 import { toFlowDetail, toFlowSummary } from "./map-flow.ts";
 import { currentStep, runLinkage, toRunSummary } from "./map-run.ts";
@@ -324,7 +325,9 @@ export function createChatHandlers({
               state: stale ? "stale" : draft.state,
               name: draft.name,
               nameAdjusted: draft.nameAdjusted,
-              ...(draft.flowId ? { flowId: draft.flowId } : {}),
+              ...((draft.saved?.flowId ?? draft.flowId)
+                ? { flowId: draft.saved?.flowId ?? draft.flowId }
+                : {}),
               steps: detail?.steps.map(({ title, asksFirst }) => ({ title, asksFirst })) ?? [],
               inputs: detail?.inputs ?? [],
               result: detail?.result.kind ?? "report",
@@ -2262,6 +2265,7 @@ export function createChatHandlers({
         (input.action !== "start" || cardMsg.card?.type !== "plan") &&
         (input.action !== "change_plan" || cardMsg.card?.type !== "plan") &&
         (input.action !== "change_draft" || cardMsg.card?.type !== "draft") &&
+        (input.action !== "save_flow" || cardMsg.card?.type !== "draft") &&
         (input.action !== "confirm_flow" || cardMsg.card?.type !== "confirm") &&
         (input.action !== "choose" || cardMsg.card?.type !== "choose") &&
         (input.action !== "submit_form" || cardMsg.card?.type !== "form") &&
@@ -2280,6 +2284,169 @@ export function createChatHandlers({
           !("suggested" in cardMsg.card))
       ) {
         throw new RunnerError("invalid_input", "Unknown action.", { reason: "unknown_action" });
+      }
+      if (input.action === "save_flow" && cardMsg.card?.type === "draft" && "draftId" in cardMsg.card) {
+        const draftId = cardMsg.card.draftId;
+        if (typeof draftId !== "string") throw new RunnerError("not_found", "Draft not found.");
+        const draft = store.getDraft(draftId);
+        if (!draft) throw new RunnerError("not_found", "Draft not found.");
+        if (draft.state === "saved" && draft.saved) {
+          return { card: CardView.parse(toMessageView(cardMsg).card), posted: [] };
+        }
+        if (draft.state === "replaced" || cardMsg.card.state === "replaced") {
+          store.putMessage({
+            id: newId("msg"),
+            chatId: chat.id,
+            seq: (store.listMessages(chat.id).at(-1)?.seq ?? 0) + 1,
+            at: now().toISOString(),
+            role: "flowdriven",
+            kind: "line",
+            outside: false,
+            language: chat.language,
+            line: { key: "chat.draftReplaced" },
+          });
+          markChanged?.("chats");
+          throw new RunnerError("conflict", "Draft replaced.", { reason: "card_replaced" });
+        }
+        const result = store.transaction(() => {
+          const fresh = store.getDraft(draftId);
+          if (!fresh) throw new RunnerError("not_found", "Draft not found.");
+          if (fresh.state === "saved" && fresh.saved) return { saved: fresh.saved, posted: [] as string[] };
+          if (fresh.state !== "drafted")
+            throw new RunnerError("conflict", "Draft replaced.", { reason: "card_replaced" });
+          const source = fresh.files["flow.yaml"];
+          if (!source) throw new RunnerError("invalid_input", "Flow manifest missing.");
+          let parsed: ReturnType<typeof parseManifest>;
+          try {
+            parsed = parseManifest(parseFlowYaml(source));
+          } catch {
+            throw new RunnerError("invalid_input", "Invalid flow manifest.");
+          }
+          if (
+            !parsed.ok ||
+            hasErrors(validateManifest(parsed.manifest, { files: new Set(Object.keys(fresh.files)) }))
+          )
+            throw new RunnerError("invalid_input", "Invalid flow manifest.");
+          checkConfirmable(parsed.manifest, fresh.lists.onItsOwn, fresh.fixedTouchIds ?? []);
+          const hash = contentHash(
+            new Map(Object.entries(fresh.files).map(([path, value]) => [path, Buffer.from(value)])),
+          );
+          if (hash !== fresh.hash)
+            throw new RunnerError("conflict", "Draft changed.", { reason: "card_stale" });
+          if (
+            newFlowId(store, fresh.name) !== parsed.manifest.id ||
+            store
+              .listFlowHeads()
+              .some((head) => !head.deletedAt && head.name.toLowerCase() === fresh.name.toLowerCase())
+          ) {
+            const manifest = parsed.manifest;
+            const draftCard = buildDraftCard(
+              {
+                name: fresh.name,
+                summary: manifest.summary ?? "",
+                steps: manifest.steps.map((step) => step.title ?? step.id),
+                inputs: manifest.inputs,
+                result: ("result" in manifest ? manifest.result : undefined) ?? { kind: "report" },
+                schedule: ("schedule" in manifest ? manifest.schedule : undefined) ?? { type: "manual" },
+                touches: ("touches" in manifest ? (manifest.touches ?? []) : []).map((touch) => ({
+                  id: touch.id,
+                  sentence: touch.sentence,
+                  tool: touch.covers[0] ?? "",
+                  place: touch.place?.label ?? null,
+                })),
+                assumptions: fresh.assumptions,
+              },
+              {
+                catalog: EFFECTS,
+                fixedPlaces: [],
+                flowNames: [
+                  ...store
+                    .listFlowHeads()
+                    .filter((head) => !head.deletedAt)
+                    .map((head) => head.name),
+                  fresh.name,
+                ],
+              },
+            );
+            const id = newFlowId(store, draftCard.name);
+            const generated = buildDraftFiles(draftCard, {
+              flowId: id,
+              catalog: EFFECTS,
+              lists: fresh.lists,
+            });
+            const files = {
+              ...generated,
+              ...fresh.files,
+              "flow.yaml": JSON.stringify({ ...(parseFlowYaml(source) as object), id, name: draftCard.name }),
+            };
+            const at = now().toISOString();
+            const replacementId = newId("draft");
+            const messageId = newId("msg");
+            store.putDraft({ ...fresh, state: "replaced", updatedAt: at });
+            store.putMessage({ ...cardMsg, card: { ...cardMsg.card, type: "draft", state: "replaced" } });
+            store.putDraft({
+              ...fresh,
+              id: replacementId,
+              messageId,
+              name: draftCard.name,
+              nameAdjusted: true,
+              state: "drafted",
+              files,
+              hash: contentHash(
+                new Map(Object.entries(files).map(([path, value]) => [path, Buffer.from(value)])),
+              ),
+              createdAt: at,
+              updatedAt: at,
+            });
+            store.putMessage({
+              id: messageId,
+              chatId: chat.id,
+              seq: (store.listMessages(chat.id).at(-1)?.seq ?? 0) + 1,
+              at,
+              role: "flowdriven",
+              kind: "card",
+              outside: fresh.outside,
+              language: chat.language,
+              line: { key: "chat.draftReplaced" },
+              card: { type: "draft", state: "open", draftId: replacementId } as MessageRow["card"],
+            });
+            return { replaced: true as const };
+          }
+          const saved = store.saveFlow(draftId);
+          const flow = store.getFlow(saved.flowId, saved.hash);
+          if (!flow) throw new RunnerError("not_found", "Saved flow missing.");
+          const id = newId("msg");
+          store.putMessage({
+            id,
+            chatId: chat.id,
+            seq: (store.listMessages(chat.id).at(-1)?.seq ?? 0) + 1,
+            at: now().toISOString(),
+            role: "flowdriven",
+            kind: "card",
+            outside: false,
+            language: chat.language,
+            line: fresh.schedule
+              ? { key: "chat.flowSaved" }
+              : { key: "chat.flowReady", params: { flow: fresh.name } },
+            card: runOfferCard({
+              flowId: saved.flowId,
+              name: fresh.name,
+              schedule: toFlowSummary(flow, store, now(), zone?.()).schedule,
+            }),
+          });
+          return { saved, posted: [id] };
+        });
+        if ("replaced" in result) {
+          markChanged?.("chats");
+          throw new RunnerError("conflict", "Draft name taken.", { reason: "card_replaced" });
+        }
+        const updated = store.getMessage(cardMsg.id);
+        if (!updated) throw new RunnerError("not_found", "Card not found.");
+        markChanged?.("flows");
+        markChanged?.("rules");
+        markChanged?.("chats");
+        markChanged?.("activity");
+        return { card: CardView.parse(toMessageView(updated).card), posted: result.posted };
       }
       if (cardMsg.card && cardMsg.card.state !== "open") {
         const state: string = cardMsg.card.state;

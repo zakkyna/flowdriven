@@ -179,17 +179,17 @@ test("through the dispatcher the three operations validate their input and the o
     }),
   );
   const service = createRunnerService({ store, dataDir: "/tmp/flowdriven-capabilities", mode: "demo", now });
+  expect(
+    FlowCapabilities.safeParse(await service.call("flows.capabilities", { flowId: "local.test" })).success,
+  ).toBe(true);
+  await expect(service.call("flows.capabilities", {})).rejects.toMatchObject({ code: "invalid_input" });
   for (const [name, input] of [
-    ["flows.capabilities", { flowId: "local.test" }],
     ["flows.allowCapabilities", { flowId: "local.test", hash }],
     ["flows.withdrawCapabilities", { flowId: "local.test" }],
   ] as const) {
-    expect(FlowCapabilities.safeParse(await service.call(name, input)).success).toBe(true);
-    await expect(service.call(name, {})).rejects.toMatchObject({ code: "invalid_input" });
+    await expect(service.call(name, input)).rejects.toMatchObject({ code: "unavailable", reason: "retired" });
+    await expect(service.call(name, {})).rejects.toMatchObject({ code: "unavailable", reason: "retired" });
   }
-  await expect(
-    service.call("flows.allowCapabilities", { flowId: "local.test", hash: "bad" }),
-  ).rejects.toMatchObject({ code: "invalid_input" });
   service.stop();
 });
 test("allow is refused with the not-routed sentence while a used web row is dropped, and accepted once it is routed", async () => {

@@ -4,6 +4,38 @@ import { FlowManifest } from "@flowdriven/sdk";
 import type { RuleInput, Store } from "../storage.ts";
 import { toFlowDetail } from "./map-flow.ts";
 
+export function checkConfirmable(
+  manifest: import("@flowdriven/sdk").FlowManifest,
+  onItsOwn: string[],
+  fixedTouchIds?: readonly string[],
+) {
+  const touches = "touches" in manifest ? (manifest.touches ?? []) : [];
+  if (onItsOwn.some((id) => !touches.some((t) => t.id === id)))
+    throw new RunnerError("invalid_input", "Unknown touch.", { reason: "touch_unknown" });
+  const selected = touches.filter((t) => onItsOwn.includes(t.id));
+  if (selected.some((t) => t.rule === "not_allowed"))
+    throw new RunnerError("not_allowed", "Touch is forbidden.", { reason: "never_does" });
+  if (selected.some((t) => ["send", "post", "pay", "delete", "merge"].includes(t.effect)))
+    throw new RunnerError("not_allowed", "Touch always asks.", { reason: "always_asks" });
+  if (
+    selected.some(
+      (t) =>
+        t.effect !== "read" &&
+        ((fixedTouchIds !== undefined && !fixedTouchIds.includes(t.id)) ||
+          !t.place ||
+          !(t.effect === "change"
+            ? ["account", "folder"].includes(t.place.kind)
+            : t.effect === "local_write"
+              ? t.place.kind === "folder"
+              : t.effect === "run_command" && t.place.kind === "command")),
+    )
+  )
+    throw new RunnerError("not_allowed", "Place is not fixed.", { reason: "place_not_fixed" });
+  if (manifest.inputs.some((i) => i.type === "secret_ref"))
+    throw new RunnerError("not_allowed", "Keychain required.", { reason: "needs_keychain" });
+  return { touches, selected };
+}
+
 export function createFlowHandlers(store: Store, now: () => Date) {
   return {
     confirm(input: FlowsConfirmInput): FlowsConfirmOutput {
@@ -19,29 +51,29 @@ export function createFlowHandlers(store: Store, now: () => Date) {
         throw new RunnerError("conflict", "Flow changed.", { reason: "hash_mismatch" });
       if (!row) throw new RunnerError("not_found", "Flow version not found.");
       const manifest = FlowManifest.parse(row.manifest);
-      if (manifest.inputs.some((i) => i.type === "secret_ref"))
-        throw new RunnerError("not_allowed", "Keychain required.", { reason: "needs_keychain" });
-      const touches = "touches" in manifest ? (manifest.touches ?? []) : [];
-      if (input.onItsOwn.some((id) => !touches.some((t) => t.id === id)))
-        throw new RunnerError("invalid_input", "Unknown touch.", { reason: "touch_unknown" });
-      const selected = touches.filter((t) => input.onItsOwn.includes(t.id));
-      if (selected.some((t) => t.rule === "not_allowed"))
-        throw new RunnerError("not_allowed", "Touch is forbidden.", { reason: "never_does" });
-      if (selected.some((t) => ["send", "post", "pay", "delete", "merge"].includes(t.effect)))
-        throw new RunnerError("not_allowed", "Touch always asks.", { reason: "always_asks" });
-      if (
-        selected.some(
-          (t) =>
-            t.effect !== "read" &&
-            (!t.place ||
-              !(t.effect === "change"
-                ? ["account", "folder"].includes(t.place.kind)
-                : t.effect === "local_write"
-                  ? t.place.kind === "folder"
-                  : t.effect === "run_command" && t.place.kind === "command")),
-        )
-      )
-        throw new RunnerError("not_allowed", "Place is not fixed.", { reason: "place_not_fixed" });
+      const draftId = row.savedBy?.kind === "save_flow" ? row.savedBy.draftId : undefined;
+      const saveAudit =
+        draftId && !store.getDraft(draftId)
+          ? store
+              .listAudit()
+              .find(
+                (entry) =>
+                  entry.kind === "flow_saved" &&
+                  entry.detail !== null &&
+                  typeof entry.detail === "object" &&
+                  !Array.isArray(entry.detail) &&
+                  entry.detail.draftId === draftId &&
+                  entry.detail.flowId === input.flowId &&
+                  entry.detail.hash === input.hash,
+              )
+          : undefined;
+      const detail = saveAudit?.detail;
+      const savedIds =
+        detail && typeof detail === "object" && !Array.isArray(detail) && Array.isArray(detail.onItsOwn)
+          ? detail.onItsOwn.filter((id): id is string => typeof id === "string")
+          : [];
+      const fixedTouchIds = draftId ? (store.getDraft(draftId)?.fixedTouchIds ?? savedIds) : undefined;
+      const { touches, selected } = checkConfirmable(manifest, input.onItsOwn, fixedTouchIds);
       const folders = manifest.requirements.filter((r) => r.type === "path");
       if (folders.some((r) => !input.pins?.[r.id]))
         throw new RunnerError("invalid_input", "Folder pin is missing.", { reason: "pins_missing" });

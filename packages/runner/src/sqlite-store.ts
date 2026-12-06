@@ -38,6 +38,7 @@ export async function openSqliteStore(
   options?: MigrationOptions & {
     exclusive?: boolean;
     afterWrite?: (table: string) => void;
+    now?: () => Date;
     onStatement?: (sql: string, params: readonly SearchParam[]) => void;
   },
 ): Promise<Store> {
@@ -596,7 +597,7 @@ export async function openSqliteStore(
           new Map(Object.entries(draft.files).map(([path, value]) => [path, Buffer.from(value)])),
         );
         if (hash !== draft.hash) throw new EngineError("invalid_input", "Draft hash changed.");
-        const at = new Date().toISOString();
+        const at = (options?.now?.() ?? new Date()).toISOString();
         const touches =
           parsed.manifest.format === "flowdriven-flow/1.2" ? (parsed.manifest.touches ?? []) : [];
         const selected = draft.lists.onItsOwn.map((id) => {
@@ -662,7 +663,11 @@ export async function openSqliteStore(
           ...message,
           card: { ...message.card, state: "answered", answer: { action: "save_flow", at } },
         });
-        store.appendAudit({ at, kind: "flow_saved", detail: { flowId, hash, draftId, ...draft.lists } });
+        store.appendAudit({
+          at,
+          kind: "flow_saved",
+          detail: { flowId, hash, draftId, name: draft.name, chatId: draft.chatId, ...draft.lists },
+        });
         return saved;
       });
     },

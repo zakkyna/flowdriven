@@ -342,6 +342,9 @@ export default {
     },
     chat: {
       confirmedRunNow: "Sudah dikonfirmasi. Jalankan sekarang?",
+      flowSaved: "Tersimpan. Berjalan {schedule}. Jalankan sekarang?",
+      flowReady: "{flow} siap. Jalankan sekarang?",
+      draftReplaced: "Draf ini diganti. Gunakan yang terbaru.",
       tellMe: "Ceritakan apa yang harus dilakukan, dengan kata-kata Anda sendiri.",
       whatToChange: "Apa yang ingin Anda ubah dari {flow}?",
       exampleMake: "Setiap Jumat, kumpulkan faktur dari email saya ke spreadsheet",

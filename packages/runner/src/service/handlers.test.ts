@@ -428,7 +428,7 @@ test("TC-ENG-25 selects version 2 before legacy and validates each map with its 
   await expect(old("agents.list", {})).rejects.toMatchObject({ code: "unavailable" });
 });
 
-test("TC-SR2-02 retired operations refuse tool and phone but reach window handlers", async () => {
+test("TC-SR2-02 retired operations refuse all callers", async () => {
   const audit = vi.fn();
   const reached = vi.fn(() => {
     throw new Error("reached legacy handler");
@@ -457,10 +457,10 @@ test("TC-SR2-02 retired operations refuse tool and phone but reach window handle
     }
     await expect(dispatch(name, input, "window")).rejects.toMatchObject({
       code: "unavailable",
-      reason: name === "harnesses.setConsent" ? "retired" : "internal_error",
+      reason: "retired",
     });
   }
-  expect(reached).toHaveBeenCalledTimes(2);
+  expect(reached).toHaveBeenCalledTimes(0);
 });
 
 test("TC-AGT-32 runner.info reports live, demo and sample modes", async () => {
@@ -702,4 +702,83 @@ test("TC-ENG-24 kept operations enforce the current hash and person-only access"
     service.call("triggers.setEnabled", { ...input, hash: `sha256:${"2".repeat(64)}` }),
   ).rejects.toMatchObject({ code: "conflict", reason: "hash_mismatch" });
   expect(store.listRuns()).toHaveLength(0);
+});
+
+test("TC-j22-23 Save rolls back every named store write", async () => {
+  const { dirname } = await import("node:path");
+  const { createServiceHarness } = await import("../test-helpers/service-harness.ts");
+  const { createFakeBrain } = await import("../test-helpers/fake-brain.ts");
+  const { storeFaults } = await import("../test-helpers/store-faults.ts");
+  const { tempPath } = await import("../test-helpers/tmp.ts");
+  for (const table of [
+    "flows",
+    "flow_heads",
+    "confirmations",
+    "standing_rules",
+    "schedules",
+    "drafts",
+    "messages",
+    "audit_log",
+  ]) {
+    const fault = storeFaults();
+    const brain = createFakeBrain([
+      {
+        answer: {
+          intent: "make_flow",
+          language: "en",
+          reply: "Draft",
+          draft: {
+            name: "Fault flow",
+            summary: "Fault test",
+            steps: ["Label"],
+            inputs: [],
+            result: { kind: "chat" },
+            schedule: { type: "weekly", day: "fri", time: "17:00", whenItsTime: "ask" },
+            touches: [
+              {
+                id: "label",
+                sentence: "Label Boss",
+                tool: "mcp__claude_ai_Gmail__label_thread",
+                place: "gmail:Boss",
+              },
+            ],
+          },
+        },
+      },
+    ]);
+    const h = await createServiceHarness(dirname(tempPath()), { brain, afterWrite: fault.afterWrite });
+    try {
+      h.store.putSetting("agentPermission", "on");
+      h.store.putSetting("mainAgent", { agent: "claude-code", model: "claude-sonnet-5-5" });
+      h.store.putHarnessState({
+        id: "claude-code",
+        state: "ready",
+        stateAt: h.clock.now().toISOString(),
+        billing: "plan",
+      });
+      const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+      await h.call("chats.send", { chatId, text: "make a flow for Boss" });
+      await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+      const draft = h.store.listDrafts(chatId)[0];
+      if (!draft) throw new Error("Missing draft");
+      expect(draft.lists.onItsOwn).toEqual(["label"]);
+      fault.failAfter(table);
+      await expect(
+        h.call("chats.act", { chatId, messageId: draft.messageId, action: "save_flow" }),
+      ).rejects.toMatchObject({ code: "unavailable", reason: "internal_error" });
+      fault.clear();
+      expect(h.store.listFlowHeads()).toEqual([]);
+      expect(h.store.getFlow("local.fault-flow")).toBeUndefined();
+      expect(h.store.getConfirmation("local.fault-flow")).toBeUndefined();
+      expect(h.store.listRules()).toEqual([]);
+      expect(h.store.listSchedules()).toEqual([]);
+      expect(h.store.listAudit().filter((row) => row.kind === "flow_saved")).toEqual([]);
+      expect(h.store.getDraft(draft.id)?.state).toBe("drafted");
+      expect(h.store.getMessage(draft.messageId)?.card?.state).toBe("open");
+      await h.call("chats.act", { chatId, messageId: draft.messageId, action: "save_flow" });
+      expect(h.store.listFlowHeads()).toHaveLength(1);
+    } finally {
+      await h.close();
+    }
+  }
 });

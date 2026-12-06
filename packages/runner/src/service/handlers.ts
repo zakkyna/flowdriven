@@ -1,5 +1,6 @@
 import type { SettingsPatch } from "@flowdriven/contracts";
 import {
+  ChatAct,
   type ErrorReason,
   operations,
   RUNNER_ERROR_CODES as ROOT_ERROR_CODES,
@@ -97,6 +98,8 @@ export function createDispatcher({
       name === "flows.build" ||
       name === "flows.update" ||
       name === "flows.run" ||
+      name === "flows.allowCapabilities" ||
+      name === "flows.withdrawCapabilities" ||
       name === "harnesses.setConsent" ||
       name === "harnesses.list" ||
       name === "harnesses.rescan" ||
@@ -112,6 +115,16 @@ export function createDispatcher({
     const handler = v2Handler ?? (legacyHandler ? (input: unknown) => legacyHandler(input) : undefined);
     if (!handler) throw new RunnerError("unavailable", "Operation unavailable.");
     const schema = v2Handler ? operations[rootKey] : legacyOperations[legacyKey];
+    if (
+      name === "chats.act" &&
+      input &&
+      typeof input === "object" &&
+      "action" in input &&
+      input.action === "save_flow"
+    ) {
+      const action = { action: input.action, ...("values" in input ? { values: input.values } : {}) };
+      if (!ChatAct.safeParse(action).success) throw new RunnerError("invalid_input", "Invalid action.");
+    }
     const parsed = schema.input.safeParse(input);
     if (
       !parsed.success &&
@@ -215,6 +228,8 @@ export function createHandlers({
   | "flows.get"
   | "flows.import"
   | "flows.run"
+  | "flows.allowCapabilities"
+  | "flows.withdrawCapabilities"
   | "runner.info"
   | "settings.get"
   | "settings.update"
@@ -295,16 +310,6 @@ export function createHandlers({
     "flows.capabilities": ({ flowId }) => {
       flow(flowId);
       return capabilities ? capabilities.get(flowId) : unavailable("The preview arrives in this plan.");
-    },
-    "flows.allowCapabilities": ({ flowId, hash, pins }) => {
-      flow(flowId);
-      return capabilities
-        ? capabilities.allow(flowId, hash, pins)
-        : unavailable("The preview arrives in this plan.");
-    },
-    "flows.withdrawCapabilities": ({ flowId }) => {
-      flow(flowId);
-      return capabilities ? capabilities.withdraw(flowId) : unavailable("The preview arrives in this plan.");
     },
     "flows.build": () => unavailable("Building a flow from chat arrives with the agent."),
     "flows.update": () => unavailable("Editing a flow in the app arrives with the agent."),

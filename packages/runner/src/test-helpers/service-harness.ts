@@ -27,12 +27,12 @@ export async function createServiceHarness(
 ) {
   const dataDir = options.dataDir ?? (await mkdtemp(join(testFolder, "runner-")));
   try {
-    const store = await openSqliteStore(
-      join(dataDir, "flowdriven.sqlite"),
-      options.afterWrite ? { afterWrite: options.afterWrite } : undefined,
-    );
+    const baseClock = createClock(options.instant ?? "2026-11-19T10:00:00.000Z", options.zone);
+    const store = await openSqliteStore(join(dataDir, "flowdriven.sqlite"), {
+      now: baseClock.now,
+      ...(options.afterWrite ? { afterWrite: options.afterWrite } : {}),
+    });
     try {
-      const baseClock = createClock(options.instant ?? "2026-11-19T10:00:00.000Z", options.zone);
       const turnTicks = new Set<() => void>();
       const clock = {
         ...baseClock,
