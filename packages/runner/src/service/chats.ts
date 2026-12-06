@@ -17,6 +17,7 @@ import type { createAgentRegistry } from "../agents/registry.ts";
 import {
   agentNeededCardMessage,
   buildDraftCard,
+  type DraftCatalog,
   nothingRunningMessage,
   planCardMessage,
   runOfferCard,
@@ -80,6 +81,7 @@ type ChatHandlerDeps = {
   brain?: Brain;
   registry: ReturnType<typeof createAgentRegistry>;
   catalog: CatalogEntry[];
+  effectCatalog?: DraftCatalog;
   languages: readonly string[];
   now: () => Date;
   zone?: () => string;
@@ -134,6 +136,7 @@ export function createChatHandlers({
   brain,
   registry,
   catalog,
+  effectCatalog = EFFECTS,
   languages,
   now,
   zone = () => Intl.DateTimeFormat().resolvedOptions().timeZone,
@@ -1831,14 +1834,14 @@ export function createChatHandlers({
           }
           if (outcome.makeIntent?.draft) {
             const draft = outcome.makeIntent.draft;
-            const messages = store.listMessages(chatId);
+            const messages = store.listMessages(chatId).filter((item) => item.seq <= message.seq);
             const fixed = fixedPlaces({
               messages,
               knownAccounts: [],
               places: draft.touches.flatMap((touch) => (touch.place ? [touch.place] : [])),
             });
             const card = buildDraftCard(draft, {
-              catalog: EFFECTS,
+              catalog: effectCatalog,
               fixedPlaces: fixed,
               flowNames: store
                 .listFlowHeads()
@@ -1847,7 +1850,7 @@ export function createChatHandlers({
             });
             const files = buildDraftFiles(card, {
               flowId: newFlowId(store, card.name),
-              catalog: EFFECTS,
+              catalog: effectCatalog,
               lists: card.lists,
             });
             const parsed = parseManifest(parseFlowYaml(files["flow.yaml"] ?? ""));
@@ -2364,7 +2367,7 @@ export function createChatHandlers({
                 assumptions: fresh.assumptions,
               },
               {
-                catalog: EFFECTS,
+                catalog: effectCatalog,
                 fixedPlaces: [],
                 flowNames: [
                   ...store
@@ -2378,7 +2381,7 @@ export function createChatHandlers({
             const id = newFlowId(store, draftCard.name);
             const generated = buildDraftFiles(draftCard, {
               flowId: id,
-              catalog: EFFECTS,
+              catalog: effectCatalog,
               lists: fresh.lists,
             });
             const files = {

@@ -10,6 +10,7 @@ export async function createServiceHarness(
     dataDir?: string;
     mode?: ServiceOptions["mode"];
     brain?: ServiceOptions["brain"];
+    effectCatalog?: ServiceOptions["effectCatalog"];
     harness?: ServiceOptions["harness"];
     claudePath?: ServiceOptions["claudePath"];
     caller?: "window" | "tool" | "phone";
@@ -51,6 +52,7 @@ export async function createServiceHarness(
       const service = createRunnerService({
         store,
         brain: options.brain,
+        ...(options.effectCatalog ? { effectCatalog: options.effectCatalog } : {}),
         harness: options.harness,
         claudePath: options.claudePath,
         dataDir,

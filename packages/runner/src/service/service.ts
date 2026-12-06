@@ -8,6 +8,7 @@ import { CONTRACT_VERSION, operations, RunnerError, type RunnerTopic } from "@fl
 import { AGENT_CATALOG } from "../agents/catalog.ts";
 import { createAgentRegistry, type RegistryOptions } from "../agents/registry.ts";
 import { createAgentSetup, type SetupOptions } from "../agents/setup.ts";
+import type { DraftCatalog } from "../assistant/cards.ts";
 import type { Brain } from "../assistant/turn.ts";
 import { createClaudeAdapter } from "../claude/adapter.ts";
 import { STOP } from "../claude/browser-post.ts";
@@ -60,6 +61,7 @@ import { createWeekly } from "./weekly-limit.ts";
 export type ServiceOptions = {
   store: Store;
   brain?: Brain;
+  effectCatalog?: DraftCatalog;
   languages?: readonly string[];
   /** Keeps the Mac awake during a long step; tests pass their own so no real caffeinate runs. */
   keepAwake?: (pid: number) => void;
@@ -482,6 +484,7 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
     registry,
     brain,
     catalog: options.agents?.catalog ?? AGENT_CATALOG,
+    ...(options.effectCatalog ? { effectCatalog: options.effectCatalog } : {}),
     languages: options.languages ?? ["en"],
     now,
     zone,
