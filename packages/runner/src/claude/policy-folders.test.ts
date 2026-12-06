@@ -3,7 +3,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Requirement } from "@flowdriven/sdk";
 import { afterEach, expect, test } from "vitest";
+import { fold } from "../folders/extra.ts";
 import { DENY, decide } from "./decide.ts";
+import { isInside } from "./paths.ts";
 import { buildPolicy, FOLDER_STOP } from "./policy.ts";
 
 const homes: string[] = [];
@@ -101,4 +103,83 @@ test("a Write outside the granted folder is denied by the hook, .git inside it s
   expect(read.tools).not.toContain("Write");
   expect(read.tools).not.toContain("Edit");
   expect(decide(read, call("Write", join(t.home, "work", "x"))).allow).toBe(false);
+});
+
+test("TC-SR2-09 buildPolicy refuses pins overlapping the data or control folder and accepts a normal folder", () => {
+  const home = realpathSync.native(mkdtempSync(join(tmpdir(), "folder-sr2-09-")));
+  homes.push(home);
+  const holder = join(home, "holder");
+  const data = join(holder, "data");
+  const control = join(data, "control");
+  const attemptControl = join(control, "attempt-1");
+  const project = join(home, "project");
+  const sources = join(home, "sources");
+  const dataLink = join(home, "data-link");
+  const controlLink = join(home, "control-link");
+  mkdirSync(attemptControl, { recursive: true });
+  mkdirSync(project, { recursive: true });
+  mkdirSync(sources, { recursive: true });
+  symlinkSync(data, dataLink);
+  symlinkSync(control, controlLink);
+
+  const base = {
+    kind: "worker" as const,
+    project,
+    home,
+    controlRoot: control,
+    controlCwd: join(attemptControl, "cwd"),
+    sessionId: "session",
+    schema: false,
+  };
+
+  for (const [ref, grantedPath] of [
+    ["~/holder/data", data],
+    ["~/holder", holder],
+    ["~/holder/data/control", control],
+    ["~/data-link", data],
+    ["~/data-link", dataLink],
+    ["~/holder/data/control/attempt-1", attemptControl],
+    ["~/control-link", control],
+    ["~/control-link", controlLink],
+  ] as const) {
+    const req = Requirement.parse({ id: "sources", type: "path", ref, access: "read_write" });
+    expect(() =>
+      buildPolicy({
+        ...base,
+        requirements: [req],
+        grantedFolders: { sources: { path: grantedPath, access: "read_write" } },
+      }),
+    ).toThrow();
+  }
+
+  for (const overlappingProject of [data, control, attemptControl]) {
+    const req = Requirement.parse({ id: "sources", type: "path", ref: ".", access: "read_write" });
+    expect(() =>
+      buildPolicy({
+        ...base,
+        project: overlappingProject,
+        requirements: [req],
+      }),
+    ).toThrow();
+  }
+
+  const normalReq = Requirement.parse({
+    id: "sources",
+    type: "path",
+    ref: "~/sources",
+    access: "read_write",
+  });
+  const policy = buildPolicy({
+    ...base,
+    requirements: [normalReq],
+    grantedFolders: { sources: { path: sources, access: "read_write" } },
+  });
+  expect(policy.folders).toEqual([{ path: sources, write: true }]);
+  for (const folder of policy.folders) {
+    const folderFold = fold(folder.path);
+    expect(isInside(fold(data), folderFold)).toBe(false);
+    expect(isInside(folderFold, fold(data))).toBe(false);
+    expect(isInside(fold(control), folderFold)).toBe(false);
+    expect(isInside(folderFold, fold(control))).toBe(false);
+  }
 });

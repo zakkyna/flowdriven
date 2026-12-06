@@ -115,7 +115,7 @@ test("S1 a run resumed by an answer after consent was taken back does not start 
     flowId: m.id,
     hash: DEMO_HASH,
     onItsOwn: [],
-    pins: { notes: join(dataDir, "project", "notes") },
+    pins: { notes: join(h, "notes") },
   });
   const started = (await service.call("flows.start", { flowId: m.id, source: "flows" })) as {
     outcome: string;

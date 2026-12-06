@@ -1690,3 +1690,81 @@ test("TC-SR3-09 importing a changed copy preserves its schedule", async () => {
     rmSync(path, { recursive: true, force: true });
   }
 });
+
+test("TC-SR2-09 confirm refuses pins overlapping the data or control folder and accepts a normal folder", async () => {
+  const { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const home = realpathSync.native(mkdtempSync(join(tmpdir(), "flowdriven-sr2-09-")));
+  const holder = join(home, "holder");
+  const dataDir = join(holder, "data");
+  const controlDir = join(dataDir, "control");
+  const attemptControlDir = join(controlDir, "attempt-1");
+  const dataLink = join(home, "data-link");
+  const controlLink = join(home, "control-link");
+  const brokenLink = join(home, "broken-link");
+  const normalDir = join(home, "sources");
+  const siblingPrefixDir = join(holder, "data-notes");
+  mkdirSync(attemptControlDir, { recursive: true });
+  mkdirSync(normalDir, { recursive: true });
+  mkdirSync(siblingPrefixDir, { recursive: true });
+  symlinkSync(dataDir, dataLink);
+  symlinkSync(controlDir, controlLink);
+  symlinkSync(join(home, "missing-target"), brokenLink);
+  const store = await openSqliteStore(":memory:");
+  const { manifest } = flowWithRules(
+    store,
+    [touch("write", "local_write", { kind: "folder", value: "sources", label: "Sources" })],
+    { requirements: [{ id: "sources", type: "path", ref: "~/sources", access: "read_write" }] },
+  );
+  const service = createRunnerService({ store, dataDir, mode: "demo", now: () => new Date(at) });
+  try {
+    for (const badPin of [
+      dataDir,
+      holder,
+      controlDir,
+      attemptControlDir,
+      dataLink,
+      controlLink,
+      join(dataDir, "nested", "sub"),
+      brokenLink,
+      `${home}/holder/../sources`,
+      dataDir.toUpperCase(),
+    ]) {
+      await expect(
+        service.call("flows.confirm", {
+          flowId: manifest.id,
+          hash,
+          onItsOwn: [],
+          pins: { sources: badPin },
+        }),
+      ).rejects.toMatchObject({ code: "invalid_input", reason: "pin_invalid" });
+      expect(store.getConfirmation(manifest.id)).toBeUndefined();
+      expect(store.listRules()).toEqual([]);
+      expect(store.listAudit()).toEqual([]);
+    }
+    await expect(
+      service.call("flows.confirm", {
+        flowId: manifest.id,
+        hash,
+        onItsOwn: [],
+        pins: { sources: normalDir },
+      }),
+    ).resolves.toMatchObject({ flow: { summary: { state: "confirmed" } } });
+    expect(store.getConfirmation(manifest.id)).toMatchObject({
+      pins: { folders: { sources: { path: normalDir, access: "read_write" } } },
+    });
+    await expect(
+      service.call("flows.confirm", {
+        flowId: manifest.id,
+        hash,
+        onItsOwn: [],
+        pins: { sources: siblingPrefixDir },
+      }),
+    ).resolves.toMatchObject({ flow: { summary: { state: "confirmed" } } });
+  } finally {
+    service.stop();
+    store.close();
+    rmSync(home, { recursive: true, force: true });
+  }
+});

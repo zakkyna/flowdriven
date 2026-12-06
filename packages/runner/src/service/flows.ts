@@ -1,6 +1,8 @@
-import { isAbsolute } from "node:path";
+import { resolve } from "node:path";
 import { type FlowsConfirmInput, type FlowsConfirmOutput, RunnerError } from "@flowdriven/contracts";
 import { FlowManifest } from "@flowdriven/sdk";
+import { isInside, resolveDeep } from "../claude/paths.ts";
+import { fold } from "../folders/extra.ts";
 import type { RuleInput, Store, WaitingQuestion } from "../storage.ts";
 import { toFlowDetail } from "./map-flow.ts";
 
@@ -39,6 +41,7 @@ export function checkConfirmable(
 export function createFlowHandlers(
   store: Store,
   now: () => Date,
+  dataDir: string,
   onConfirmed?: (
     flowId: string,
     hash: string,
@@ -86,8 +89,21 @@ export function createFlowHandlers(
       const folders = manifest.requirements.filter((r) => r.type === "path");
       if (folders.some((r) => !input.pins?.[r.id]))
         throw new RunnerError("invalid_input", "Folder pin is missing.", { reason: "pins_missing" });
-      if (Object.values(input.pins ?? {}).some((path) => !isAbsolute(path)))
-        throw new RunnerError("invalid_input", "Folder pin is invalid.", { reason: "pin_invalid" });
+      const pinPaths = Object.values(input.pins ?? {});
+      if (pinPaths.length > 0) {
+        const resolvedData = dataDir ? resolveDeep(resolve(dataDir)) : undefined;
+        if (!resolvedData)
+          throw new RunnerError("invalid_input", "Folder pin is invalid.", { reason: "pin_invalid" });
+        const dataFold = fold(resolvedData);
+        for (const path of pinPaths) {
+          const resolvedPin = resolveDeep(path);
+          if (!resolvedPin)
+            throw new RunnerError("invalid_input", "Folder pin is invalid.", { reason: "pin_invalid" });
+          const pinFold = fold(resolvedPin);
+          if (isInside(dataFold, pinFold) || isInside(pinFold, dataFold))
+            throw new RunnerError("invalid_input", "Folder pin is invalid.", { reason: "pin_invalid" });
+        }
+      }
       const at = now().toISOString();
       const ruleInputs: RuleInput[] = selected.flatMap((t) =>
         t.effect === "read" || !t.place

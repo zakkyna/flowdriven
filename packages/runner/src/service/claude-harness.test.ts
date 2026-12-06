@@ -410,7 +410,7 @@ test("end to end in live mode: blocked for lack of consent, then given and the s
     flowId: m.id,
     hash: DEMO_HASH,
     onItsOwn: [],
-    pins: { notes: join(dataDir, "project", "notes") },
+    pins: { notes: join(h, "notes") },
   });
   expect(await service.call("flows.start", { flowId: m.id, source: "flows" })).toMatchObject({
     outcome: "refused",
@@ -462,7 +462,7 @@ test("service.stop() ends a running step as interrupted", { timeout: 20_000 }, a
     flowId: m.id,
     hash: DEMO_HASH,
     onItsOwn: [],
-    pins: { notes: join(dataDir, "project", "notes") },
+    pins: { notes: join(h, "notes") },
   });
   const started = (await service.call("flows.start", { flowId: m.id, source: "flows" })) as {
     outcome: string;
@@ -500,7 +500,7 @@ test("a revoke stops a step that is running and blocks the run with the consent 
     flowId: m.id,
     hash: DEMO_HASH,
     onItsOwn: [],
-    pins: { notes: join(dataDir, "project", "notes") },
+    pins: { notes: join(h, "notes") },
   });
   const started = (await service.call("flows.start", { flowId: m.id, source: "flows" })) as {
     outcome: string;

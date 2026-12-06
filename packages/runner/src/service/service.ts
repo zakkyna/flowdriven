@@ -494,7 +494,7 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
     clearNotice: (id) => options.clearNotice?.(id),
     startRequest: starts.request,
     stopRun,
-    confirmFlow: createFlowHandlers(store, now).confirm,
+    confirmFlow: createFlowHandlers(store, now, options.dataDir).confirm,
     waitingOf: engine.waitingOf,
     getRunView: engine.getRun,
   });
@@ -598,7 +598,7 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
             input.source === "again" && caller === "window" ? { fromRunId: input.fromRunId } : {};
           return starts.request(input.flowId, source, context);
         },
-        "flows.confirm": createFlowHandlers(store, now, (flowId, _hash, pending, given) => {
+        "flows.confirm": createFlowHandlers(store, now, options.dataDir, (flowId, _hash, pending, given) => {
           chainDriver?.continueConfirmed(flowId, pending, given);
         }).confirm,
         "flows.delete": (input) => {

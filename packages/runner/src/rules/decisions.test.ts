@@ -1537,7 +1537,7 @@ test("TC-SR1-48 outside Bash approval runs once, re-arms on repeat, ignores rule
 
   const service = createRunnerService({
     store,
-    dataDir: root,
+    dataDir: join(root, "data"),
     mode: "demo",
     harness: adapter,
     now,
@@ -2283,7 +2283,7 @@ test.each([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13] as const)(
 
       const service = createRunnerService({
         store,
-        dataDir: root,
+        dataDir: join(root, "data"),
         mode: "demo",
         harness: adapter,
         now,
