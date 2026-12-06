@@ -451,7 +451,7 @@ test("TC-SR3-10 A chain stops at a flow that changed while an earlier flow ran",
         flowId: manifest.id,
         source: "after",
         outcome: "needs_confirmation",
-        key: "chain:chain-1:1",
+        key: "confirm:chain:chain-1:1",
         chatId,
         questionId: first.questionId,
       },
@@ -484,7 +484,7 @@ test("TC-SR3-10 A chain stops at a flow that changed while an earlier flow ran",
           name: "Fill timesheet",
           hash: newHash,
           // biome-ignore lint/suspicious/noThenProperty: The contract names this field then.
-          then: "offer",
+          then: "start",
         }),
       }),
     );
@@ -615,7 +615,7 @@ test("TC-SR3-10 A chain stops at a flow that changed while an earlier flow ran",
         expect.objectContaining({
           flowId: ts.manifest.id,
           source: "after",
-          key: `chain:${planMsg.id}:1`,
+          key: `confirm:chain:${planMsg.id}:1`,
           outcome: "needs_confirmation",
         }),
       ),
@@ -629,7 +629,7 @@ test("TC-SR3-10 A chain stops at a flow that changed while an earlier flow ran",
           flowId: ts.manifest.id,
           hash: newTsHash,
           // biome-ignore lint/suspicious/noThenProperty: The contract names this field then.
-          then: "offer",
+          then: "start",
         }),
       }),
     );
@@ -679,7 +679,9 @@ test("TC-START-08 The next flow of a chain goes through the same rule", async ()
       reused: false,
     });
     if (first.outcome !== "needs_confirmation") throw new Error("Expected needs_confirmation");
-    expect(h1.store.listStarts()).toMatchObject([{ key: "chain:chain-s1:1", outcome: "needs_confirmation" }]);
+    expect(h1.store.listStarts()).toMatchObject([
+      { key: "confirm:chain:chain-s1:1", outcome: "needs_confirmation" },
+    ]);
     expect(await h1.call("runs.list", {})).toEqual([]);
     const repeated = starts.request(manifest.id, "after", {
       chatId,
@@ -898,7 +900,7 @@ test("TC-START-08 The next flow of a chain goes through the same rule", async ()
             expect.objectContaining({
               flowId: ts.manifest.id,
               source: "after",
-              key: `chain:${planMsgId}:1`,
+              key: `${scenario === "changed_after_done" ? "confirm:" : ""}chain:${planMsgId}:1`,
               outcome: expectedOutcome,
               chatId,
             }),

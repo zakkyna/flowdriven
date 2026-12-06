@@ -1055,6 +1055,7 @@ The register of decision 15 and `test-plan.md` section 1: an existing test whose
 
 | Existing file | What it pins today | The approved change | Task |
 |---|---|---|---|
+| `packages/runner/src/starts/start-rule.test.ts` (TC-j20-14, TC-SR3-10, TC-START-08) | A pending chain confirmation uses the chain claim and offers a run | Its pending claim stays unique and the card continues the chain; the actual start claims the chain key (TC-j20-14) | B-13.T3 |
 | `packages/runner/src/assistant/context.test.ts` | Prompt fixture omitted fixed places and draft instructions | Supply empty fixed places and assert the drafting instructions for required inputs (TC-SR5-07, TC-j22-05) | B-13.T1 |
 | `packages/runner/src/service/trigger-wiring.test.ts` (stale hash) | Stale hash returns not_allowed | Stale hash returns conflict with hash_mismatch (TC-ENG-24) | B-12.T12 |
 | `packages/runner/src/assistant/turn.test.ts` (TC-AST-37) | Scheduling returns the brain's reply | Scheduling creates a proposal card (TC-j20-40, FS-j20.P9) | B-12.T11 |

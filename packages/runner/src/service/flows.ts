@@ -1,7 +1,7 @@
 import { isAbsolute } from "node:path";
 import { type FlowsConfirmInput, type FlowsConfirmOutput, RunnerError } from "@flowdriven/contracts";
 import { FlowManifest } from "@flowdriven/sdk";
-import type { RuleInput, Store } from "../storage.ts";
+import type { RuleInput, Store, WaitingQuestion } from "../storage.ts";
 import { toFlowDetail } from "./map-flow.ts";
 
 export function checkConfirmable(
@@ -36,7 +36,16 @@ export function checkConfirmable(
   return { touches, selected };
 }
 
-export function createFlowHandlers(store: Store, now: () => Date) {
+export function createFlowHandlers(
+  store: Store,
+  now: () => Date,
+  onConfirmed?: (
+    flowId: string,
+    hash: string,
+    pending: WaitingQuestion["pendingStart"],
+    given?: WaitingQuestion["given"],
+  ) => void,
+) {
   return {
     confirm(input: FlowsConfirmInput): FlowsConfirmOutput {
       const head = store.getFlowHead(input.flowId);
@@ -96,7 +105,8 @@ export function createFlowHandlers(store: Store, now: () => Date) {
               },
             ],
       );
-      return store.transaction(() => {
+      const pending: { pending: WaitingQuestion["pendingStart"]; given: WaitingQuestion["given"] }[] = [];
+      const result = store.transaction(() => {
         const previous = store.getConfirmation(input.flowId);
         const rules = { created: [] as string[], kept: [] as string[], ended: [] as string[] };
         for (const existing of store
@@ -160,6 +170,7 @@ export function createFlowHandlers(store: Store, now: () => Date) {
         for (const q of store
           .listQuestions()
           .filter((q) => q.flowId === input.flowId && q.kind === "confirm" && q.state === "open")) {
+          pending.push({ pending: q.pendingStart, given: q.given });
           store.putQuestion({ ...q, state: "closed", updatedAt: at });
           const message = store.getMessage(q.messageId);
           if (message?.card?.state === "open")
@@ -187,6 +198,8 @@ export function createFlowHandlers(store: Store, now: () => Date) {
           });
         return { flow: toFlowDetail(row, store), rules };
       });
+      for (const item of pending) onConfirmed?.(input.flowId, input.hash, item.pending, item.given);
+      return result;
     },
   };
 }

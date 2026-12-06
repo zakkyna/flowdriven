@@ -306,3 +306,132 @@ test("TC-AST-29 TC-SR2-07 TC-j31-18 run action obeys permission, caller, and sin
     await h.close();
   }
 });
+
+test("TC-SR2-07 save_flow and decision cards obey caller, card-action, and idempotent-save rules", async () => {
+  const brain = createFakeBrain([
+    {
+      answer: {
+        intent: "make_flow",
+        language: "en",
+        reply: "Here is the draft.",
+        draft: {
+          name: "Invoice collector",
+          summary: "Collects invoices",
+          steps: ["Read invoices"],
+          inputs: [],
+          result: { kind: "report" },
+          schedule: { type: "manual" },
+          touches: [
+            {
+              id: "read-email",
+              sentence: "Reads invoices",
+              tool: "mcp__claude_ai_Gmail__search_threads",
+              place: null,
+            },
+          ],
+        },
+      },
+    },
+  ]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain, mode: "live" });
+  try {
+    h.store.putSetting("agentPermission", "on");
+    h.store.putSetting("mainAgent", { agent: "claude-code", model: "claude-sonnet-5-5" });
+    h.store.putHarnessState({
+      id: "claude-code",
+      state: "ready",
+      stateAt: h.clock.now().toISOString(),
+      billing: "plan",
+    });
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await h.call("chats.send", { chatId, text: "make a flow" });
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+    const draft = h.store.listDrafts(chatId)[0];
+    if (!draft) throw new Error("Missing draft");
+
+    const at = h.clock.now().toISOString();
+    h.store.putMessage({
+      id: "msg-answered-ask",
+      chatId,
+      seq: 90,
+      at,
+      role: "flowdriven",
+      kind: "card",
+      outside: false,
+      card: {
+        type: "ask_run",
+        state: "answered",
+        flowId: "local.invoice-collector",
+        name: "Invoice collector",
+        values: [],
+        answer: { action: "not_now", at },
+      } as NonNullable<ReturnType<typeof h.store.getMessage>>["card"],
+    });
+    h.store.putMessage({
+      id: "msg-decision-card",
+      chatId,
+      seq: 91,
+      at,
+      role: "flowdriven",
+      kind: "card",
+      outside: false,
+      card: {
+        type: "decision",
+        state: "open",
+        decision: { id: "dec-1" },
+      } as NonNullable<ReturnType<typeof h.store.getMessage>>["card"],
+    });
+    h.store.putMessage({
+      id: "msg-plain-text",
+      chatId,
+      seq: 92,
+      at,
+      role: "person",
+      kind: "text",
+      outside: false,
+      text: "just text",
+    });
+
+    await expect(
+      h.service.call("chats.act", { chatId, messageId: draft.messageId, action: "save_flow" }, "tool"),
+    ).rejects.toMatchObject({ code: "not_allowed", reason: "caller_not_allowed" });
+
+    const first = (await h.service.call(
+      "chats.act",
+      { chatId, messageId: draft.messageId, action: "save_flow" },
+      "window",
+    )) as { card?: { type: string; state: string; draft?: { flowId?: string } }; posted: string[] };
+    expect(first.card?.type).toBe("draft");
+    expect(first.card?.state).toBe("answered");
+    expect(first.card?.draft?.flowId).toBeTruthy();
+    expect(await h.call("flows.list", {})).toHaveLength(1);
+
+    const second = (await h.service.call(
+      "chats.act",
+      { chatId, messageId: draft.messageId, action: "save_flow" },
+      "window",
+    )) as { card?: { type: string; state: string; draft?: { flowId?: string } }; posted: string[] };
+    expect(second.card?.draft?.flowId).toBe(first.card?.draft?.flowId);
+    expect(second.posted).toEqual([]);
+    expect(h.store.listAudit().filter((row) => row.kind === "flow_saved")).toHaveLength(1);
+
+    await expect(
+      h.call("chats.act", { chatId, messageId: draft.messageId, action: "run" }),
+    ).rejects.toMatchObject({ code: "invalid_input", reason: "unknown_action" });
+    await expect(
+      h.call("chats.act", { chatId, messageId: "msg-decision-card", action: "approve" }),
+    ).rejects.toMatchObject({ code: "invalid_input" });
+    await expect(
+      h.call("chats.act", { chatId, messageId: "msg-decision-card", action: "run" }),
+    ).rejects.toMatchObject({ code: "invalid_input", reason: "unknown_action" });
+    await expect(
+      h.call("chats.act", { chatId, messageId: "msg-answered-ask", action: "run" }),
+    ).rejects.toMatchObject({ code: "conflict", reason: "card_answered" });
+    await expect(
+      h.call("chats.act", { chatId, messageId: "msg-plain-text", action: "save_flow" }),
+    ).rejects.toMatchObject({ code: "not_found" });
+    expect(await h.call("flows.list", {})).toHaveLength(1);
+  } finally {
+    await h.close();
+  }
+});

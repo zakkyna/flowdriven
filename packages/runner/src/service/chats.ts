@@ -1624,6 +1624,13 @@ export function createChatHandlers({
             })),
             openCards,
           },
+          draftedFlows: store
+            .listDrafts(chatId)
+            .filter((draft) => draft.state === "drafted")
+            .map((draft) => {
+              const parsed = parseManifest(parseFlowYaml(draft.files["flow.yaml"] ?? ""));
+              return { id: parsed.ok ? parsed.manifest.id : "", name: draft.name };
+            }),
           askedMakeQuestion: allMessages.some(
             (item, index) =>
               item.role === "agent" &&
@@ -2951,6 +2958,7 @@ export function createChatHandlers({
                 ...cardMsg,
                 card: { ...raw, state: "answered", answer: { action: "confirm_flow", at } },
               });
+              if (question?.proactive) clearedNotices.push(questionNoticeId(question.id));
               store.putMessage({
                 id: newId("msg"),
                 chatId: chat.id,
@@ -2984,10 +2992,14 @@ export function createChatHandlers({
             ...linkedQuestion?.pendingStart.request,
             chatId: chat.id,
             messageId: cardMsg.id,
-            ...(startQuestionId ? { questionId: startQuestionId } : {}),
+            ...(startQuestionId && !linkedQuestion?.pendingStart.request.chainId
+              ? { questionId: startQuestionId }
+              : {}),
             inputs: values,
             outsideInputs: effectiveOutside,
-            agent: { agent: chat.agent, model: chat.model, choice: "chat" },
+            agent: linkedQuestion?.pendingStart.agent
+              ? { ...linkedQuestion.pendingStart.agent, choice: "chat" }
+              : { agent: chat.agent, model: chat.model, choice: "chat" },
           });
           if (!startOutcome) return undefined;
           if (startOutcome.outcome === "started") {

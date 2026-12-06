@@ -108,6 +108,7 @@ export type PreparedTurn = {
   chatLanguage: string;
   registeredLanguages: readonly string[];
   intentState: IntentState;
+  draftedFlows?: { id: string; name: string }[];
   askedMakeQuestion?: boolean;
   activeFlowCount: number;
   flowNames: readonly string[];
@@ -567,6 +568,23 @@ async function runSingleTurn(
       ],
     };
   }
+  const openDraft = prep.intentState.openCards?.some(
+    (card) => card.state === "open" && (card.type === "draft" || card.type === "change"),
+  );
+  const useButtons = (attempts: number, auditFailure?: TurnFailure): TurnOutcome => ({
+    state: "done",
+    attempts,
+    ...(auditFailure ? { auditFailure } : {}),
+    posted: [
+      {
+        role: "flowdriven",
+        kind: "line",
+        outside: false,
+        language: prep.chatLanguage,
+        line: { key: "chat.useTheButtons" },
+      },
+    ],
+  });
   const first = await invokeBrainAttempt(brain, prep.call, 1, {
     ...deps,
     canCall: prep.canCall,
@@ -602,9 +620,13 @@ async function runSingleTurn(
       !parsed.ok ||
       (parsed.intent.intent === "make_flow" && !!parsed.intent.question && prep.askedMakeQuestion)
     ) {
+      if (openDraft && !parsed.ok && parsed.reason === "unknown_intent")
+        return useButtons(attempts, "not_understood");
       return failedOutcome(prep, { state: "failed", attempts, failure: "not_understood" });
     }
   }
+
+  if (openDraft && /\b(?:save|simpan)\b/i.test(prep.personText)) return useButtons(attempts);
 
   // Unknown input names are inert data, not a reason to discard valid answers.
   const candidate = parsed.intent;
@@ -640,6 +662,44 @@ async function runSingleTurn(
       );
       for (const id of Object.keys(target.values)) if (!known.has(id)) delete target.values[id];
     }
+  }
+  if (candidate.intent === "run" || candidate.intent === "run_chain" || candidate.intent === "run_together") {
+    const refs = [
+      ...candidate.flows.map((target) => target.flowId),
+      ...(candidate.intent === "run" && candidate.flowName ? [candidate.flowName] : []),
+    ];
+    const draft = refs
+      .map((rawRef) => {
+        const ref = rawRef.toLowerCase();
+        if (
+          prep.intentState.flows.some(
+            (flow) =>
+              !flow.deleted &&
+              !flow.deletedAt &&
+              (flow.id.toLowerCase() === ref || flow.name?.toLowerCase() === ref),
+          )
+        )
+          return undefined;
+        return prep.draftedFlows?.find(
+          (item) => (item.id.length > 0 && item.id.toLowerCase() === ref) || item.name.toLowerCase() === ref,
+        );
+      })
+      .find((item) => item !== undefined);
+    if (draft)
+      return {
+        state: "done",
+        attempts,
+        intent: candidate.intent,
+        posted: [
+          {
+            role: "flowdriven",
+            kind: "line",
+            outside: false,
+            language: prep.chatLanguage,
+            line: { key: "chat.saveFirst", params: { flow: draft.name } },
+          },
+        ],
+      };
   }
   const validated = validateIntent(prep.intentState, candidate);
   if (!validated.ok) {

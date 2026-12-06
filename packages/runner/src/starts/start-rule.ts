@@ -322,9 +322,13 @@ export function createStartRule(deps: StartRuleDeps) {
       manifestTrigger = undefined;
       const at = now().toISOString();
       const key =
-        context.questionId && flowState(store, flowId) !== "confirmed"
-          ? undefined
-          : deriveStartKey(source, context);
+        flowState(store, flowId) !== "confirmed" &&
+        context.chainId !== undefined &&
+        context.chainIndex !== undefined
+          ? `confirm:chain:${context.chainId}:${context.chainIndex}`
+          : context.questionId && flowState(store, flowId) !== "confirmed"
+            ? undefined
+            : deriveStartKey(source, context);
       const requestMeta = buildRequest(context);
 
       const result = transactionStart(store, (): { outcome: StartOutcome; created: boolean } => {
@@ -601,7 +605,9 @@ export function createStartRule(deps: StartRuleDeps) {
         if (decision.kind === "confirm") {
           const proactive = source !== "chat";
           const thenMode: "start" | "offer" =
-            source === "chat" || context.questionId !== undefined ? "start" : "offer";
+            source === "chat" || context.questionId !== undefined || context.chainId !== undefined
+              ? "start"
+              : "offer";
           const open = findOpenQuestion(store, flowId);
           if (open && open.kind === "confirm" && open.flowHash === liveFlow.hash) {
             const requestingChatId =

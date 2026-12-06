@@ -344,6 +344,7 @@ export default {
       confirmedRunNow: "Sudah dikonfirmasi. Jalankan sekarang?",
       flowSaved: "Tersimpan. Berjalan {schedule}. Jalankan sekarang?",
       flowReady: "{flow} siap. Jalankan sekarang?",
+      saveFirst: "Simpan {flow} terlebih dahulu, lalu saya dapat menjalankannya.",
       draftReplaced: "Draf ini diganti. Gunakan yang terbaru.",
       tellMe: "Ceritakan apa yang harus dilakukan, dengan kata-kata Anda sendiri.",
       whatToChange: "Apa yang ingin Anda ubah dari {flow}?",

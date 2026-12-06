@@ -344,6 +344,7 @@ const en = {
       confirmedRunNow: "Confirmed. Run it now?",
       flowSaved: "Saved. It runs {schedule}. Run it now?",
       flowReady: "{flow} is ready. Run it now?",
+      saveFirst: "Save {flow} first, then I can run it.",
       draftReplaced: "This draft was replaced. Use the newest one.",
       tellMe: "Tell me what it should do, in your own words.",
       whatToChange: "What should change in {flow}?",

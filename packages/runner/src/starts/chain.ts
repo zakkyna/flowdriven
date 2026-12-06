@@ -1,10 +1,11 @@
+import { runsCardMessage, startingLineMessage } from "../assistant/cards.ts";
 import type { RunView } from "../engine.ts";
 import type { TypedValue } from "../inputs/types.ts";
 import { reportLines } from "../report.ts";
 import { toFlowSummary } from "../service/map-flow.ts";
 import { runLinkage, toRunSummary } from "../service/map-run.ts";
 import type { RunState } from "../states.ts";
-import type { MessageRow, Store } from "../storage.ts";
+import type { ChatRow, MessageRow, RunRow, Store, WaitingQuestion } from "../storage.ts";
 import type { StartAgent, StartContext, StartOutcome, StartSource } from "./start-rule.ts";
 
 export type StoredPlanItem = {
@@ -58,6 +59,67 @@ function isStoredPlanCard(card: MessageRow["card"] | undefined): card is StoredP
 
 export function createChainDriver(deps: ChainDriverDeps) {
   const { store, starts, now, newId, waitingOf, markChanged, getRunView } = deps;
+
+  function postChainNext(
+    chat: ChatRow,
+    planCard: StoredPlanCard,
+    chainId: string,
+    nextIndex: number,
+    nextRun: RunRow,
+    firstName: string,
+    at: string,
+  ): void {
+    const nextItem = planCard.items[nextIndex];
+    const nextName = nextRun.flowName ?? nextItem?.name ?? nextRun.flowId;
+    const waiting = waitingOf?.(nextRun.id).run;
+    const head = store.getFlowHead(nextRun.flowId);
+    const summary = toRunSummary(
+      nextRun,
+      nextName,
+      undefined,
+      waiting,
+      undefined,
+      head?.headHash,
+      undefined,
+      runLinkage(nextRun, store, waiting),
+    );
+    store.transaction(() => {
+      let seq = store.listMessages(chat.id).at(-1)?.seq ?? 0;
+      seq += 1;
+      store.putMessage({
+        id: newId("msg"),
+        chatId: chat.id,
+        seq,
+        at,
+        role: "flowdriven",
+        kind: "line",
+        outside: false,
+        language: chat.language,
+        line: { key: "chat.afterNext", params: { first: firstName, flow: nextName } },
+      });
+      seq += 1;
+      store.putMessage({
+        id: newId("msg"),
+        chatId: chat.id,
+        seq,
+        at,
+        role: "flowdriven",
+        kind: "card",
+        outside: false,
+        language: chat.language,
+        card: {
+          type: "runs",
+          state: "open",
+          mode: "chain",
+          chainId,
+          runs: [summary],
+          notStarted: planCard.items.slice(nextIndex + 1).map((item) => item.name),
+        } as unknown as NonNullable<MessageRow["card"]>,
+      });
+      store.putChat({ ...chat, updatedAt: at });
+    });
+    markChanged?.("chats");
+  }
 
   function handleEndState(runId: string, state: RunState): void {
     if (!CHAIN_END_STATES.has(state)) return;
@@ -210,56 +272,7 @@ export function createChainDriver(deps: ChainDriverDeps) {
       const nextRun = store.getRun(outcome.runId);
       if (!nextRun) return;
       const firstName = run.flowName ?? items[chainIndex]?.name ?? run.flowId;
-      const nextName = nextRun.flowName ?? nextItem.name;
-      const waiting = waitingOf?.(nextRun.id).run;
-      const head = store.getFlowHead(nextRun.flowId);
-      const summary = toRunSummary(
-        nextRun,
-        nextName,
-        undefined,
-        waiting,
-        undefined,
-        head?.headHash,
-        undefined,
-        runLinkage(nextRun, store, waiting),
-      );
-
-      store.transaction(() => {
-        let seq = store.listMessages(chatId).at(-1)?.seq ?? 0;
-        seq += 1;
-        store.putMessage({
-          id: newId("msg"),
-          chatId,
-          seq,
-          at,
-          role: "flowdriven",
-          kind: "line",
-          outside: false,
-          language: chat.language,
-          line: { key: "chat.afterNext", params: { first: firstName, flow: nextName } },
-        });
-        seq += 1;
-        store.putMessage({
-          id: newId("msg"),
-          chatId,
-          seq,
-          at,
-          role: "flowdriven",
-          kind: "card",
-          outside: false,
-          language: chat.language,
-          card: {
-            type: "runs",
-            state: "open",
-            mode: "chain",
-            chainId,
-            runs: [summary],
-            notStarted: items.slice(nextIndex + 1).map((item) => item.name),
-          } as unknown as NonNullable<MessageRow["card"]>,
-        });
-        store.putChat({ ...chat, updatedAt: at });
-      });
-      markChanged?.("chats");
+      postChainNext(chat, planMsg.card, chainId, nextIndex, nextRun, firstName, at);
       return;
     }
 
@@ -306,7 +319,126 @@ export function createChainDriver(deps: ChainDriverDeps) {
     if (posted) markChanged?.("chats");
   }
 
+  function continueConfirmed(
+    flowId: string,
+    pending: WaitingQuestion["pendingStart"],
+    given?: WaitingQuestion["given"],
+  ): void {
+    if (pending.request.chainId === undefined || pending.request.chainIndex === undefined) return;
+    const chainId = String(pending.request.chainId);
+    const chainIndex = Number(pending.request.chainIndex);
+    if (!Number.isFinite(chainIndex)) return;
+    const key = `chain:${chainId}:${chainIndex}`;
+    if (store.listStarts().some((row) => row.flowId === flowId && row.key === key)) return;
+    const planMsg = store.getMessage(chainId);
+    const planCard = planMsg && isStoredPlanCard(planMsg.card) ? planMsg.card : undefined;
+    if (planCard?.stoppedRunId) return;
+    const planItem = planCard?.items[chainIndex];
+    const mergedInputs = { ...(planItem?.typedValues ?? {}), ...(given ?? {}) };
+    const outsideInputs = Array.isArray(pending.request.outsideInputs)
+      ? pending.request.outsideInputs.filter((id): id is string => typeof id === "string")
+      : planItem?.outsideInputs;
+    const agent: StartAgent | undefined = planCard?.startedAgent
+      ? planCard.startedAgent
+      : pending.agent
+        ? { ...pending.agent, choice: "chat" }
+        : undefined;
+    const source: StartSource = pending.source === "chat" ? "chat" : "after";
+    const outcome = starts.request(flowId, source, {
+      ...pending.request,
+      ...(Object.keys(mergedInputs).length > 0 ? { inputs: mergedInputs } : {}),
+      ...(outsideInputs && outsideInputs.length > 0 ? { outsideInputs } : {}),
+      ...(agent ? { agent } : {}),
+    });
+    const at = now().toISOString();
+    if (!planMsg || !planCard) return;
+    const chatId = typeof pending.request.chatId === "string" ? pending.request.chatId : planMsg.chatId;
+    const chat = store.getChat(chatId);
+    if (!chat) return;
+    if (outcome.outcome === "started") {
+      const nextRun = store.getRun(outcome.runId);
+      if (!nextRun) return;
+      if (chainIndex === 0) {
+        const waiting = waitingOf?.(nextRun.id).run;
+        const head = store.getFlowHead(nextRun.flowId);
+        const summary = toRunSummary(
+          nextRun,
+          nextRun.flowName ?? planItem?.name ?? flowId,
+          undefined,
+          waiting,
+          undefined,
+          head?.headHash,
+          undefined,
+          runLinkage(nextRun, store, waiting),
+        );
+        store.transaction(() => {
+          const freshPlan = store.getMessage(chainId);
+          if (freshPlan && isStoredPlanCard(freshPlan.card) && freshPlan.card.state === "open") {
+            store.putMessage({
+              ...freshPlan,
+              card: { ...freshPlan.card, state: "answered", answer: { action: "start", at } },
+            });
+          }
+          let seq = store.listMessages(chat.id).at(-1)?.seq ?? 0;
+          const startedLine = startingLineMessage({
+            flowName: nextRun.flowName ?? planItem?.name ?? flowId,
+            outside: (nextRun.outsideInputs?.length ?? 0) > 0,
+            language: chat.language,
+          });
+          seq += 1;
+          store.putMessage({ id: newId("msg"), chatId: chat.id, seq, at, ...startedLine });
+          seq += 1;
+          store.putMessage({
+            id: newId("msg"),
+            chatId: chat.id,
+            seq,
+            at,
+            ...(runsCardMessage({
+              mode: "chain",
+              runs: [summary],
+              notStarted: planCard.items.slice(1).map((item) => item.name),
+              language: chat.language,
+            }) as Pick<MessageRow, "role" | "kind" | "outside" | "language" | "card">),
+            card: {
+              type: "runs",
+              state: "open",
+              mode: "chain",
+              chainId,
+              runs: [summary],
+              notStarted: planCard.items.slice(1).map((item) => item.name),
+            } as unknown as NonNullable<MessageRow["card"]>,
+          });
+          store.putChat({ ...chat, updatedAt: at });
+        });
+        markChanged?.("chats");
+      } else {
+        const afterRunId =
+          typeof pending.request.afterRunId === "string" ? pending.request.afterRunId : undefined;
+        const firstName =
+          (afterRunId ? store.getRun(afterRunId)?.flowName : undefined) ??
+          planCard.items[chainIndex - 1]?.name ??
+          "";
+        postChainNext(chat, planCard, chainId, chainIndex, nextRun, firstName, at);
+      }
+    } else if (outcome.outcome === "asked" && !outcome.reused && planItem) {
+      store.putMessage({
+        id: newId("msg"),
+        chatId: chat.id,
+        seq: (store.listMessages(chat.id).at(-1)?.seq ?? 0) + 1,
+        at,
+        role: "flowdriven",
+        kind: "line",
+        outside: false,
+        language: chat.language,
+        line: { key: "chat.needsDetails", params: { flow: planItem.name } },
+      });
+      store.putChat({ ...chat, updatedAt: at });
+      markChanged?.("chats");
+    }
+  }
+
   return {
+    continueConfirmed,
     onRunState(runId: string, state: RunState): void {
       handleEndState(runId, state);
     },

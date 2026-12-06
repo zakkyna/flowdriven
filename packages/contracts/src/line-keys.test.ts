@@ -146,3 +146,11 @@ test("TC-j22-09 and TC-j22-15 register Save flow lines", () => {
     params: { flow: "Invoice collector" },
   });
 });
+
+test("TC-j22-18 registers the unsaved draft line", () => {
+  expect(LINE_KEYS).toContain("chat.saveFirst");
+  expect(Line.parse({ key: "chat.saveFirst", params: { flow: "Invoice collector" } })).toEqual({
+    key: "chat.saveFirst",
+    params: { flow: "Invoice collector" },
+  });
+});
