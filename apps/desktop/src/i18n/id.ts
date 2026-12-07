@@ -347,6 +347,8 @@ export default {
       saveFirst: "Simpan {flow} terlebih dahulu, lalu saya dapat menjalankannya.",
       draftReplaced: "Draf ini diganti. Gunakan yang terbaru.",
       tellMe: "Ceritakan apa yang harus dilakukan, dengan kata-kata Anda sendiri.",
+      alreadyPart: "{step} sudah menjadi bagian dari {flow}.",
+      whichFlow: "Flow yang mana?",
       whatToChange: "Apa yang ingin Anda ubah dari {flow}?",
       exampleMake: "Setiap Jumat, kumpulkan faktur dari email saya ke spreadsheet",
       improveSummary: "Kirim juga ringkasannya melalui email",

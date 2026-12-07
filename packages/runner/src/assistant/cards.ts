@@ -481,3 +481,125 @@ export function buildDraftCard(
     },
   };
 }
+
+export type FlowChange = {
+  addSteps?: { title: string }[];
+  removeSteps?: string[];
+  addTouches?: DraftTouch[];
+  replaceTouches?: DraftTouch[];
+  removeTouches?: string[];
+};
+
+type ChangeTouch = {
+  id: string;
+  sentence: string;
+  effect: string;
+  place?: { kind: string; value: string; label?: string };
+  covers: string[];
+  rule?: string;
+};
+type ChangeBase = {
+  steps: { title?: string }[];
+  touches: ChangeTouch[];
+  rules: { touchId: string; effect: string; place: { kind: string; value: string }; state: string }[];
+};
+
+export function buildChangeCard(
+  base: ChangeBase,
+  change: FlowChange,
+  options: { catalog: DraftCatalog; fixedPlaces: readonly string[] },
+) {
+  const changes: { sign: "+" | "-" | "~"; stepTitle?: string; touchId?: string }[] = [];
+  for (const title of change.removeSteps ?? []) changes.push({ sign: "-", stepTitle: title });
+  for (const step of change.addSteps ?? []) changes.push({ sign: "+", stepTitle: step.title });
+  for (const id of change.removeTouches ?? []) changes.push({ sign: "-", touchId: id });
+  for (const touch of change.replaceTouches ?? []) changes.push({ sign: "~", touchId: touch.id });
+  for (const touch of change.addTouches ?? []) changes.push({ sign: "+", touchId: touch.id });
+  const removed = new Set(change.removeTouches ?? []);
+  const replaced = new Set((change.replaceTouches ?? []).map((touch) => touch.id));
+  const unchanged = base.touches.filter((touch) => !removed.has(touch.id) && !replaced.has(touch.id));
+  const incoming = [...(change.replaceTouches ?? []), ...(change.addTouches ?? [])];
+  const onItsOwn: string[] = [];
+  const asksFirst: string[] = [];
+  const declaredNever: string[] = [];
+  for (const touch of unchanged) {
+    if (touch.rule === "not_allowed") {
+      declaredNever.push(touch.id);
+      continue;
+    }
+    const allowed =
+      touch.effect === "read" ||
+      (touch.effect !== "send" &&
+        touch.effect !== "post" &&
+        touch.effect !== "pay" &&
+        touch.effect !== "delete" &&
+        touch.effect !== "merge" &&
+        base.rules.some(
+          (rule) =>
+            rule.state === "active" &&
+            rule.touchId === touch.id &&
+            rule.effect === touch.effect &&
+            rule.place.kind === touch.place?.kind &&
+            rule.place.value === touch.place.value,
+        ));
+    (allowed ? onItsOwn : asksFirst).push(touch.id);
+  }
+  for (const touch of incoming) {
+    const entry = options.catalog.find((item) => item.tool === touch.tool);
+    const effect = entry?.effect ?? "change";
+    const kind = entry?.place?.kind ?? (effect === "run_command" ? "command" : undefined);
+    let value = touch.place?.toLowerCase();
+    if (value && (kind === "account" || kind === "folder")) {
+      value = value.replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+      if (!/^[a-z]/.test(value)) value = `place-${value}`;
+    }
+    const previous = base.touches.find((item) => item.id === touch.id);
+    const same =
+      previous &&
+      previous.effect === effect &&
+      previous.place?.kind === kind &&
+      previous.place?.value === value;
+    if (same && previous.rule === "not_allowed") {
+      declaredNever.push(touch.id);
+    } else if (same) {
+      const allowed =
+        effect === "read" ||
+        (["local_write", "run_command", "change"].includes(effect) &&
+          base.rules.some(
+            (rule) =>
+              rule.state === "active" &&
+              rule.touchId === touch.id &&
+              rule.effect === effect &&
+              rule.place.kind === previous.place?.kind &&
+              rule.place.value === previous.place.value,
+          ));
+      (allowed ? onItsOwn : asksFirst).push(touch.id);
+    } else {
+      const placed = placeDrafted([touch], options);
+      onItsOwn.push(...placed.onItsOwn);
+      asksFirst.push(...placed.asksFirst);
+    }
+  }
+  const effects = new Set([
+    ...unchanged.map((touch) => touch.effect),
+    ...incoming.map(
+      (touch) => options.catalog.find((entry) => entry.tool === touch.tool)?.effect ?? "change",
+    ),
+  ]);
+  return {
+    lists: {
+      onItsOwn,
+      asksFirst,
+      never: [
+        ...declaredNever,
+        ...(["send", "post", "pay", "delete", "merge"] as const)
+          .filter((effect) => !effects.has(effect))
+          .map((effect) => `never-${effect}`),
+      ],
+    },
+    newTouchIds: (change.addTouches ?? [])
+      .filter((touch) => !base.touches.some((item) => item.id === touch.id))
+      .map((touch) => touch.id),
+    changes,
+  };
+}

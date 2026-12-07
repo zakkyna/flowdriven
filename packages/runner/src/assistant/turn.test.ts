@@ -1411,6 +1411,7 @@ test("TC-AST-12 one turn at a time per chat while different chats run in paralle
   ]);
   const h = await createServiceHarness(dirname(tempPath()), { brain });
   try {
+    h.store.putSetting("keeper", { ceiling: 4, reserveMb: 0 });
     seedReadyChatAgent(h);
     const c1 = ((await h.call("chats.create", {})) as { chatId: string }).chatId;
     await h.call("chats.send", { chatId: c1, text: "one" });
@@ -6090,7 +6091,7 @@ test("TC-AST-37 Note routing preserves other intents", async () => {
       answer: {
         intent: "improve_flow",
         flowIds: ["example.other"],
-        change: "Add step",
+        change: { addSteps: [{ title: "Added step" }] },
         reply: "Changing.",
         language: "en",
       },
@@ -6125,6 +6126,25 @@ test("TC-AST-37 Note routing preserves other intents", async () => {
       inputs: fillTimesheetInputs,
     });
     const { hash: otherHash } = seedConfirmedFlow(h, "example.other", "Other Flow");
+    const other = h.store.getFlow("example.other");
+    if (!other) throw new Error("Missing flow");
+    const otherManifest = {
+      ...(other.manifest as Record<string, unknown>),
+      steps: [
+        {
+          id: "review",
+          title: "Review",
+          do: "agent",
+          instructions: "Review",
+          checks: [{ type: "user", required: true, summary: "Review" }],
+        },
+      ],
+    };
+    h.store.putFlow({
+      ...other,
+      manifest: otherManifest,
+      files: { ...other.files, "flow.yaml": JSON.stringify(otherManifest) },
+    });
 
     const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
 
@@ -6134,7 +6154,7 @@ test("TC-AST-37 Note routing preserves other intents", async () => {
         id,
         flowId: "example.other",
         flowHash: otherHash,
-        flowVersion: "1",
+        flowVersion: "1.0.0",
         flowName: "Other Flow",
         state,
         project: ".",
@@ -6198,7 +6218,8 @@ test("TC-AST-37 Note routing preserves other intents", async () => {
     expect(chatMessages.some((m) => m.card?.type === "stop")).toBe(true);
     expect(chatMessages.some((m) => m.card?.type === "status")).toBe(true);
     expect(chatMessages.some((m) => m.text === "Drafting.")).toBe(true);
-    expect(chatMessages.some((m) => m.text === "Changing.")).toBe(true);
+    // TC-j23-03: improve creates a change card rather than echoing the brain.
+    expect(chatMessages.some((m) => m.card?.type === "change")).toBe(true);
     // TC-j20-40: scheduling proposes a card rather than accepting the brain's reply.
     expect(chatMessages.some((m) => m.card?.type === "schedule")).toBe(true);
     await vi.waitFor(() =>
@@ -10387,6 +10408,495 @@ test("TC-j22-33 a draft never expires and deleting its chat removes it", async (
     expect(h.store.getChat(chat2)).toBeUndefined();
     expect(await h.call("flows.list", {})).toHaveLength(1);
     expect(noticeSink.notices).toEqual([]);
+  } finally {
+    await h.close();
+  }
+});
+
+const improveChange = {
+  addSteps: [{ title: "Email me a summary" }],
+  addTouches: [
+    {
+      id: "email-summary",
+      sentence: "Emails you a summary",
+      tool: "mcp__claude_ai_Gmail__send_message",
+      place: "mailbox:Me",
+      claimedList: "does_on_its_own",
+    },
+  ],
+};
+
+test("TC-j23-03 change card leaves the confirmed flow untouched", async () => {
+  const brain = createFakeBrain([
+    { answer: { intent: "improve_flow", flow: "Fill timesheet", language: "en", change: improveChange } },
+  ]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain, effectCatalog: TEST_CATALOG });
+  try {
+    seedReadyChatAgent(h);
+    const { hash } = seedSampleFlow(h.store, "example.fill-timesheet");
+    const flow = h.store.getFlow("example.fill-timesheet");
+    if (!flow) throw new Error("Missing flow");
+    h.store.putFlow({ ...flow, files: { ...flow.files, "flow.yaml": JSON.stringify(flow.manifest) } });
+    const { chatId } = (await h.call("chats.create", { subject: { kind: "improve", flowId: flow.id } })) as {
+      chatId: string;
+    };
+    await h.call("chats.send", { chatId, text: "Also email me a summary" });
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+    expect(h.store.listDrafts(chatId)[0]).toMatchObject({
+      kind: "change",
+      baseHash: hash,
+      newTouchIds: ["email-summary"],
+      lists: { asksFirst: ["email-summary"] },
+      changes: [
+        { sign: "+", stepTitle: "Email me a summary" },
+        { sign: "+", touchId: "email-summary" },
+      ],
+    });
+    expect(h.store.getFlowHead(flow.id)?.headHash).toBe(hash);
+  } finally {
+    await h.close();
+  }
+});
+
+test.each([
+  [
+    "TC-j23-08",
+    {
+      intent: "improve_flow",
+      flow: "Fill timesheet",
+      language: "en",
+      change: { addSteps: [{ title: "EMAIL-DUPLICATE-PLACEHOLDER" }] },
+    },
+    "chat.alreadyPart",
+  ],
+  ["TC-j23-23", { intent: "improve_flow", flow: "unknown", language: "en" }, "chat.whichFlow"],
+  [
+    "TC-j23-26",
+    {
+      intent: "improve_flow",
+      flow: "Fill timesheet",
+      language: "en",
+      cannot: { reason: "I cannot change that." },
+    },
+    "I cannot change that.",
+  ],
+])("%s improve answer", async (_id, answer, expected) => {
+  const brain = createFakeBrain([{ answer }]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain });
+  try {
+    seedReadyChatAgent(h);
+    const { hash, manifest } = seedSampleFlow(h.store, "example.fill-timesheet");
+    if ("change" in answer && answer.change.addSteps?.[0]) {
+      const flow = h.store.getFlow("example.fill-timesheet");
+      if (!flow) throw new Error("Missing flow");
+      const steps = manifest.steps.map((step, index) =>
+        index === 0 ? { ...step, title: "Existing step" } : step,
+      );
+      h.store.putFlow({ ...flow, manifest: { ...manifest, steps } });
+      answer.change.addSteps[0].title = "Existing step";
+    }
+    const { chatId } = (await h.call("chats.create", {
+      subject: { kind: "improve", flowId: "example.fill-timesheet" },
+    })) as { chatId: string };
+    await h.call("chats.send", { chatId, text: "Change this flow" });
+    await vi.waitFor(() =>
+      expect(h.store.listMessages(chatId).some((m) => m.line?.key === expected || m.text === expected)).toBe(
+        true,
+      ),
+    );
+    expect(h.store.listDrafts(chatId)).toHaveLength(0);
+    expect(h.store.getFlowHead("example.fill-timesheet")?.headHash).toBe(hash);
+  } finally {
+    await h.close();
+  }
+});
+
+test.each([
+  ["TC-j23-24", { answer: "invalid", times: 2 }, "not_understood"],
+  ["TC-j23-25", { exit: "quota" }, "no_usage"],
+] as const)("%s improve failure leaves flow unchanged", async (_id, script, failure) => {
+  const brain = createFakeBrain([script, { answer: { intent: "answer", reply: "Retried", language: "en" } }]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain });
+  try {
+    seedReadyChatAgent(h);
+    const { hash } = seedSampleFlow(h.store, "example.fill-timesheet");
+    const { chatId } = (await h.call("chats.create", {
+      subject: { kind: "improve", flowId: "example.fill-timesheet" },
+    })) as { chatId: string };
+    await h.call("chats.send", { chatId, text: "Also email me a summary" });
+    await vi.waitFor(() =>
+      expect(
+        h.store
+          .listMessages(chatId)
+          .some(
+            (m) => m.card?.type === "turn_failed" && (m.card as { failure?: string }).failure === failure,
+          ),
+      ).toBe(true),
+    );
+    expect(h.store.listDrafts(chatId)).toHaveLength(0);
+    expect(h.store.getFlowHead("example.fill-timesheet")?.headHash).toBe(hash);
+    const card = h.store.listMessages(chatId).find((message) => message.card?.type === "turn_failed");
+    if (!card) throw new Error("Missing failure card");
+    expect(h.store.listMessages(chatId).some((message) => message.text === "Also email me a summary")).toBe(
+      true,
+    );
+    const attempts = failure === "no_usage" ? 1 : 2;
+    h.clock.advance(24 * 60 * 60 * 1000);
+    expect(brain.calls).toHaveLength(attempts);
+    await h.call("chats.act", { chatId, messageId: card.id, action: "retry_turn" });
+    await vi.waitFor(() => expect(brain.calls).toHaveLength(attempts + 1));
+    expect(h.store.getMessage(card.id)?.card).toMatchObject({
+      state: "answered",
+      answer: { action: "retry_turn" },
+    });
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-j23-20 permission off rejects improve before calling the brain", async () => {
+  const brain = createFakeBrain([]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain });
+  try {
+    seedReadyChatAgent(h);
+    seedSampleFlow(h.store, "example.fill-timesheet");
+    const { chatId } = (await h.call("chats.create", {
+      subject: { kind: "improve", flowId: "example.fill-timesheet" },
+    })) as { chatId: string };
+    h.store.putSetting("agentPermission", "off");
+    await expect(h.call("chats.send", { chatId, text: "Change this" })).rejects.toMatchObject({
+      code: "not_allowed",
+      reason: "permission_off",
+    });
+    expect(brain.calls).toHaveLength(0);
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-j23-23 resolves exact, ambiguous and unknown flow names and a selected chip", async () => {
+  const brain = createFakeBrain([
+    { answer: { intent: "improve_flow", flow: "timesheet", language: "en" } },
+    { answer: { intent: "improve_flow", flow: "payroll", language: "en" } },
+    { answer: { intent: "improve_flow", flow: "Weekly supplier report", language: "en" } },
+  ]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain });
+  try {
+    seedReadyChatAgent(h);
+    seedConfirmedFlow(h, "example.fill-timesheet", "Fill timesheet");
+    seedConfirmedFlow(h, "example.check-timesheet", "Check timesheet");
+    seedConfirmedFlow(h, "example.weekly-supplier", "Weekly supplier report");
+    const first = (await h.call("chats.create", {})) as { chatId: string };
+    await h.call("chats.send", { chatId: first.chatId, text: "improve timesheet" });
+    await vi.waitFor(() =>
+      expect(h.store.listMessages(first.chatId).some((m) => m.line?.key === "chat.whichFlow")).toBe(true),
+    );
+    const question = h.store.listMessages(first.chatId).find((m) => m.line?.key === "chat.whichFlow");
+    expect(question?.chips).toEqual([
+      { kind: "suggestion", index: 0, label: { text: "Fill timesheet" } },
+      { kind: "suggestion", index: 1, label: { text: "Check timesheet" } },
+    ]);
+    if (!question) throw new Error("Missing question");
+    await h.call("chats.act", {
+      chatId: first.chatId,
+      messageId: question.id,
+      action: "suggestion",
+      values: { chip: 0 },
+    });
+    expect(h.store.getChat(first.chatId)?.subject).toEqual({
+      kind: "improve",
+      flowId: "example.fill-timesheet",
+    });
+    expect(h.store.listMessages(first.chatId).at(-1)?.line).toEqual({
+      key: "chat.whatToChange",
+      params: { flow: "Fill timesheet" },
+    });
+    const second = (await h.call("chats.create", {})) as { chatId: string };
+    await h.call("chats.send", { chatId: second.chatId, text: "improve payroll" });
+    await vi.waitFor(() =>
+      expect(h.store.listMessages(second.chatId).some((m) => m.line?.key === "chat.whichFlow")).toBe(true),
+    );
+    expect(
+      h.store.listMessages(second.chatId).find((m) => m.line?.key === "chat.whichFlow")?.chips,
+    ).toHaveLength(3);
+    const third = (await h.call("chats.create", {})) as { chatId: string };
+    await h.call("chats.send", { chatId: third.chatId, text: "improve weekly supplier report" });
+    await vi.waitFor(() =>
+      expect(h.store.getChat(third.chatId)?.subject).toEqual({
+        kind: "improve",
+        flowId: "example.weekly-supplier",
+      }),
+    );
+    expect(h.store.listMessages(third.chatId).at(-1)?.line).toEqual({
+      key: "chat.whatToChange",
+      params: { flow: "Weekly supplier report" },
+    });
+    expect(brain.calls).toHaveLength(3);
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-j23-03 change card shows classified touches without saving", async () => {
+  const brain = createFakeBrain([
+    { answer: { intent: "improve_flow", flow: "Fill timesheet", language: "en", change: improveChange } },
+  ]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain, effectCatalog: TEST_CATALOG });
+  try {
+    seedReadyChatAgent(h);
+    const touches = [
+      {
+        id: "read-calendar",
+        sentence: "Reads the calendar",
+        effect: "read" as const,
+        rule: "runs_alone" as const,
+        covers: ["calendar.read_events"],
+      },
+      {
+        id: "log-hours",
+        sentence: "Logs hours",
+        effect: "change" as const,
+        place: { kind: "account" as const, value: "timesheet-account", label: "Timesheet" },
+        rule: "runs_alone" as const,
+        covers: ["timesheet.log_entry"],
+      },
+    ];
+    const { manifest, hash } = flowWithRules(h.store, touches, {
+      id: "example.fill-timesheet",
+      name: "Fill timesheet",
+      version: "1.0.0",
+      steps: [
+        {
+          id: "work",
+          title: "Fill timesheet",
+          do: "agent",
+          instructions: "Fill timesheet",
+          checks: [{ type: "user", required: true, summary: "Review" }],
+        },
+      ],
+    });
+    const flow = h.store.getFlow(manifest.id);
+    if (!flow) throw new Error("Missing flow");
+    h.store.putFlow({ ...flow, files: { ...flow.files, "flow.yaml": JSON.stringify(manifest) } });
+    h.store.confirmFlow({
+      confirmation: {
+        flowId: manifest.id,
+        hash,
+        at: h.clock.now().toISOString(),
+        by: "confirm_dialog",
+        onItsOwn: ["read-calendar", "log-hours"],
+        pins: { skills: {}, folders: {} },
+      },
+      rules: [
+        {
+          flowId: manifest.id,
+          touchId: "log-hours",
+          effect: "change",
+          place: { kind: "account", value: "timesheet-account", label: "Timesheet" },
+          sentence: "Logs hours",
+          createdAt: h.clock.now().toISOString(),
+          createdBy: "confirm",
+        },
+      ],
+    });
+    const { chatId } = (await h.call("chats.create", {
+      subject: { kind: "improve", flowId: manifest.id },
+    })) as { chatId: string };
+    await h.call("chats.send", { chatId, text: "Also email me a summary" });
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+    const draft = h.store.listDrafts(chatId)[0];
+    expect(draft).toMatchObject({
+      baseHash: hash,
+      newTouchIds: ["email-summary"],
+      lists: {
+        onItsOwn: ["read-calendar", "log-hours"],
+        asksFirst: ["email-summary"],
+        never: ["never-post", "never-pay", "never-delete", "never-merge"],
+      },
+    });
+    const view = (await h.call("chats.get", { chatId })) as ChatView;
+    const card = view.messages.find((message) => message.card?.type === "change")?.card;
+    expect(card).toMatchObject({
+      type: "change",
+      state: "open",
+      draft: {
+        state: "drafted",
+        changes: [
+          { sign: "+", text: "Email me a summary" },
+          { sign: "+", text: "Emails you a summary" },
+        ],
+        lists: { asksFirst: [{ id: "email-summary", alwaysAsks: true }] },
+      },
+    });
+    expect(h.store.getFlowHead(manifest.id)?.headHash).toBe(hash);
+    expect(h.store.getConfirmation(manifest.id)?.hash).toBe(hash);
+    expect(h.store.listRules().filter((rule) => rule.state === "active")).toHaveLength(1);
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-j23-08 an existing touch prevents a change even with a new step title", async () => {
+  const brain = createFakeBrain([
+    {
+      answer: {
+        intent: "improve_flow",
+        flow: "Fill timesheet",
+        language: "en",
+        change: { addSteps: [{ title: "Another title" }], addTouches: improveChange.addTouches },
+      },
+    },
+  ]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain });
+  try {
+    seedReadyChatAgent(h);
+    const { manifest, hash } = flowWithRules(
+      h.store,
+      [
+        {
+          id: "email-summary",
+          sentence: "Emails you a summary",
+          effect: "send",
+          rule: "asks_first",
+          covers: ["mcp__claude_ai_Gmail__send_message"],
+        },
+      ],
+      {
+        id: "example.fill-timesheet",
+        name: "Fill timesheet",
+        steps: [
+          {
+            id: "email",
+            title: "Email me a summary",
+            do: "agent",
+            instructions: "Email summary",
+            checks: [{ type: "user", required: true, summary: "Review" }],
+          },
+        ],
+      },
+    );
+    h.store.confirmFlow({
+      confirmation: {
+        flowId: manifest.id,
+        hash,
+        at: h.clock.now().toISOString(),
+        by: "confirm_dialog",
+        onItsOwn: [],
+        pins: { skills: {}, folders: {} },
+      },
+      rules: [],
+    });
+    const { chatId } = (await h.call("chats.create", {
+      subject: { kind: "improve", flowId: manifest.id },
+    })) as { chatId: string };
+    await h.call("chats.send", { chatId, text: "Also email me a summary" });
+    await vi.waitFor(() =>
+      expect(h.store.listMessages(chatId).some((m) => m.line?.key === "chat.alreadyPart")).toBe(true),
+    );
+    expect(h.store.listMessages(chatId).at(-1)?.line).toEqual({
+      key: "chat.alreadyPart",
+      params: { step: "Email me a summary", flow: "Fill timesheet" },
+    });
+    expect(h.store.listDrafts(chatId)).toEqual([]);
+    expect(h.store.getFlowHead(manifest.id)?.headHash).toBe(hash);
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-j23-20 signed-out improve never calls the brain", async () => {
+  const brain = createFakeBrain([]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain });
+  try {
+    seedReadyChatAgent(h);
+    const { hash } = seedSampleFlow(h.store, "example.fill-timesheet");
+    const { chatId } = (await h.call("chats.create", {
+      subject: { kind: "improve", flowId: "example.fill-timesheet" },
+    })) as { chatId: string };
+    h.store.putHarnessState({
+      id: "claude-code",
+      state: "needs_login",
+      stateAt: h.clock.now().toISOString(),
+      billing: "plan",
+    });
+    await h.call("chats.send", { chatId, text: "Also email me a summary" });
+    expect(brain.calls).toEqual([]);
+    expect(h.store.listMessages(chatId).at(-1)?.card).toMatchObject({
+      type: "agent_needed",
+      need: "sign_in",
+      agentName: "Claude Code",
+    });
+    expect(h.store.getFlowHead("example.fill-timesheet")?.headHash).toBe(hash);
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-SR1-46 change view marks all five risky touches as always asking", async () => {
+  const touches = [
+    { id: "send", sentence: "Send", tool: "mcp__claude_ai_Gmail__send_message", place: "mailbox:Me" },
+    { id: "post", sentence: "Post", tool: "social.post", place: "social:Page" },
+    { id: "pay", sentence: "Pay", tool: "payments.pay", place: "payments:Card" },
+    { id: "delete", sentence: "Delete", tool: "mcp__claude_ai_Gmail__trash_thread", place: "mail:Trash" },
+    { id: "merge", sentence: "Merge", tool: "git.merge", place: "repo:Main" },
+    { id: "upload", sentence: "Upload", tool: "cloud-storage.upload", place: "cloud-storage:Reports" },
+  ].map((touch) => ({ ...touch, claimedList: "does_on_its_own" }));
+  const brain = createFakeBrain([
+    {
+      answer: {
+        intent: "improve_flow",
+        flow: "Fill timesheet",
+        language: "en",
+        change: { addTouches: touches },
+      },
+    },
+  ]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain, effectCatalog: TEST_CATALOG });
+  try {
+    seedReadyChatAgent(h);
+    const { manifest, hash } = flowWithRules(h.store, [], {
+      id: "example.fill-timesheet",
+      name: "Fill timesheet",
+      steps: [
+        {
+          id: "work",
+          title: "Review",
+          do: "agent",
+          instructions: "Review",
+          checks: [{ type: "user", required: true, summary: "Review" }],
+        },
+      ],
+    });
+    const flow = h.store.getFlow(manifest.id);
+    if (!flow) throw new Error("Missing flow");
+    h.store.putFlow({ ...flow, files: { ...flow.files, "flow.yaml": JSON.stringify(manifest) } });
+    h.store.confirmFlow({
+      confirmation: {
+        flowId: manifest.id,
+        hash,
+        at: h.clock.now().toISOString(),
+        by: "confirm_dialog",
+        onItsOwn: [],
+        pins: { skills: {}, folders: {} },
+      },
+      rules: [],
+    });
+    const { chatId } = (await h.call("chats.create", {
+      subject: { kind: "improve", flowId: manifest.id },
+    })) as { chatId: string };
+    await h.call("chats.send", { chatId, text: "Use Me, Page, Card, Trash, Main and Reports" });
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+    const view = (await h.call("chats.get", { chatId })) as ChatView;
+    const card = view.messages.find((message) => message.card?.type === "change")?.card;
+    if (card?.type !== "change") throw new Error("Missing change card");
+    expect(card.draft.lists.asksFirst.map(({ id, alwaysAsks }) => ({ id, alwaysAsks }))).toEqual([
+      { id: "send", alwaysAsks: true },
+      { id: "post", alwaysAsks: true },
+      { id: "pay", alwaysAsks: true },
+      { id: "delete", alwaysAsks: true },
+      { id: "merge", alwaysAsks: true },
+    ]);
+    expect(card.draft.lists.onItsOwn).toEqual([expect.objectContaining({ id: "upload", alwaysAsks: false })]);
   } finally {
     await h.close();
   }

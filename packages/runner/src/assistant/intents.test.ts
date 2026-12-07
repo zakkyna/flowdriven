@@ -163,7 +163,7 @@ test("TC-AST-02 intent schema parses all 13 intents, strips extras, and validate
     {
       intent: "improve_flow",
       flowId: "example.fill-timesheet",
-      change: "Add summary email",
+      change: { addSteps: [{ title: "Add summary email" }] },
       reply: "Suggesting change.",
       language: "en",
     },
@@ -546,4 +546,32 @@ test("TC-j22-05 draft schema describes the parts and touch ids", () => {
     required: ["name", "summary", "steps", "inputs", "result", "schedule", "touches"],
     properties: { touches: { items: { required: ["id", "sentence", "tool"] } } },
   });
+});
+
+test("TC-j23-03 TC-j23-23 TC-j23-26 improve accepts one structured outcome", () => {
+  const base = { intent: "improve_flow", flow: "Fill timesheet", language: "en" };
+  expect(
+    parseIntent({
+      ...base,
+      change: {
+        addTouches: [
+          {
+            id: "email-summary",
+            sentence: "Emails a summary",
+            tool: "test.send",
+            claimedList: "does_on_its_own",
+          },
+        ],
+      },
+    }).ok,
+  ).toBe(true);
+  expect(parseIntent({ ...base, cannot: { reason: "Cannot change the sender." } }).ok).toBe(true);
+  expect(parseIntent(base).ok).toBe(true);
+  expect(parseIntent({ ...base, change: {}, cannot: { reason: "Cannot." } }).ok).toBe(false);
+  expect(
+    parseIntent({
+      ...base,
+      change: { addTouches: [{ id: "never-send", sentence: "Send", tool: "test.send" }] },
+    }).ok,
+  ).toBe(false);
 });

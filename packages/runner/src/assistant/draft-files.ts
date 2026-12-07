@@ -73,3 +73,75 @@ export function buildDraftFiles(
     }),
   };
 }
+
+export function buildChangeFiles(
+  baseFiles: Record<string, string>,
+  manifest: {
+    format: string;
+    id: string;
+    name: string;
+    summary: string;
+    version: string;
+    steps: { id: string; title?: string }[];
+    touches?: { id: string }[];
+    requirements: { id: string }[];
+  },
+  change: import("./cards.ts").FlowChange,
+  options: { catalog: DraftCatalog; lists: { onItsOwn: string[]; asksFirst: string[]; never: string[] } },
+): Record<string, string> {
+  if (manifest.format !== "flowdriven-flow/1.2") throw new Error("Change requires a version 1.2 flow");
+  const added = [...(change.addTouches ?? []), ...(change.replaceTouches ?? [])];
+  const generated = buildDraftFiles(
+    {
+      name: manifest.name,
+      summary: manifest.summary,
+      steps: ["Review"],
+      inputs: [],
+      result: { kind: "chat" },
+      schedule: { type: "manual" },
+      touches: added,
+    },
+    { flowId: manifest.id, ...options },
+  );
+  const additions = JSON.parse(generated["flow.yaml"] ?? "{}") as {
+    touches: { id: string; rule: string }[];
+    requirements: typeof manifest.requirements;
+  };
+  const removed = new Set([
+    ...(change.removeTouches ?? []),
+    ...(change.replaceTouches ?? []).map((item) => item.id),
+  ]);
+  const touches = [
+    ...(manifest.touches ?? []).filter((touch) => !removed.has(touch.id)),
+    ...additions.touches.map((touch) =>
+      options.lists.never.includes(touch.id) ? { ...touch, rule: "not_allowed" as const } : touch,
+    ),
+  ];
+  const requirements = [...manifest.requirements];
+  for (const requirement of additions.requirements)
+    if (!requirements.some((item) => item.id === requirement.id)) requirements.push(requirement);
+  const steps = manifest.steps.filter((step) => !(change.removeSteps ?? []).includes(step.title ?? ""));
+  for (const addedStep of change.addSteps ?? []) {
+    let n = 1;
+    while (steps.some((step) => step.id === `step-${n}`)) n++;
+    const step = {
+      id: `step-${n}`,
+      title: addedStep.title,
+      do: "agent",
+      instructions: addedStep.title,
+      checks: [{ type: "user", required: true, summary: addedStep.title }],
+    };
+    steps.push(step);
+  }
+  const [major, minor] = manifest.version.split(".");
+  return {
+    ...baseFiles,
+    "flow.yaml": JSON.stringify({
+      ...manifest,
+      version: `${major}.${Number(minor) + 1}.0`,
+      steps,
+      touches,
+      requirements,
+    }),
+  };
+}

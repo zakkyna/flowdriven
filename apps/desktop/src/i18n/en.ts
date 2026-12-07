@@ -347,6 +347,8 @@ const en = {
       saveFirst: "Save {flow} first, then I can run it.",
       draftReplaced: "This draft was replaced. Use the newest one.",
       tellMe: "Tell me what it should do, in your own words.",
+      alreadyPart: "{step} is already part of {flow}.",
+      whichFlow: "Which flow?",
       whatToChange: "What should change in {flow}?",
       exampleMake: "Every Friday, collect the invoices from my email into a spreadsheet",
       improveSummary: "Also email me a summary",

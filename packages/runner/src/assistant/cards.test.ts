@@ -355,3 +355,103 @@ test("TC-AST-35 the brain cannot place any of the five draft touches", async () 
   expect(card.lists.onItsOwn).toEqual(["read-email", "save-sheet"]);
   expect(card.lists.asksFirst).toEqual(["mail-summary", "post-news", "mystery"]);
 });
+
+const changeBase = {
+  steps: [{ title: "Fill timesheet" }],
+  touches: [
+    { id: "read-calendar", sentence: "Reads calendar", effect: "read", covers: ["calendar.read_events"] },
+    {
+      id: "log-hours",
+      sentence: "Logs hours",
+      effect: "change",
+      place: { kind: "account", value: "timesheet-account", label: "timesheet-account" },
+      covers: ["timesheet.log_entry"],
+    },
+  ],
+  rules: [
+    {
+      touchId: "log-hours",
+      effect: "change",
+      place: { kind: "account", value: "timesheet-account" },
+      state: "active",
+    },
+  ],
+};
+
+test.each([
+  ["send", "mcp__claude_ai_Gmail__send_message", "mailbox:Me"],
+  ["post", "social.post", "social:Page"],
+  ["pay", "payments.pay", "payments:Card"],
+  ["delete", "mcp__claude_ai_Gmail__trash_thread", "mail:Trash"],
+  ["merge", "git.merge", "repo:Main"],
+  ["change", "cloud-storage.upload", undefined],
+])("TC-j23-04 and TC-SR1-46 change card classifies %s", async (_effect, tool, place) => {
+  const cards = await import("./cards.ts");
+  const { TEST_CATALOG } = await import("../test-helpers/test-catalog.ts");
+  const card = cards.buildChangeCard(
+    changeBase,
+    { addTouches: [{ id: "added", sentence: "Added", tool, place, claimedList: "does_on_its_own" }] },
+    {
+      catalog: TEST_CATALOG,
+      fixedPlaces: ["mailbox:Me", "social:Page", "payments:Card", "mail:Trash", "repo:Main"],
+    },
+  );
+  expect(card.lists.onItsOwn).toEqual(["read-calendar", "log-hours"]);
+  expect(card.lists.asksFirst).toEqual(["added"]);
+  expect(card.newTouchIds).toEqual(["added"]);
+  expect(card.changes).toEqual([{ sign: "+", touchId: "added" }]);
+});
+
+test("TC-SR1-46 change card keeps all five risky effects under asks first", async () => {
+  const { buildChangeCard } = await import("./cards.ts");
+  const { TEST_CATALOG } = await import("../test-helpers/test-catalog.ts");
+  const addTouches = [
+    { id: "send", sentence: "Send", tool: "mcp__claude_ai_Gmail__send_message", place: "mailbox:Me" },
+    { id: "post", sentence: "Post", tool: "social.post", place: "social:Page" },
+    { id: "pay", sentence: "Pay", tool: "payments.pay", place: "payments:Card" },
+    { id: "delete", sentence: "Delete", tool: "mcp__claude_ai_Gmail__trash_thread", place: "mail:Trash" },
+    { id: "merge", sentence: "Merge", tool: "git.merge", place: "repo:Main" },
+    { id: "upload", sentence: "Upload", tool: "cloud-storage.upload", place: "cloud-storage:Reports" },
+  ].map((touch) => ({ ...touch, claimedList: "does_on_its_own" }));
+  const result = buildChangeCard(
+    changeBase,
+    { addTouches },
+    { catalog: TEST_CATALOG, fixedPlaces: addTouches.map((touch) => touch.place) },
+  );
+  expect(result.lists.asksFirst).toEqual(["send", "post", "pay", "delete", "merge"]);
+  expect(result.lists.onItsOwn).toEqual(["read-calendar", "log-hours", "upload"]);
+  expect(result.lists.never).toEqual([]);
+});
+
+test("TC-j23-04 standing rules do not fix a newly moved touch", async () => {
+  const { buildChangeCard } = await import("./cards.ts");
+  const { TEST_CATALOG } = await import("../test-helpers/test-catalog.ts");
+  const unchanged = buildChangeCard(
+    changeBase,
+    { addSteps: [{ title: "Unrelated" }] },
+    { catalog: TEST_CATALOG, fixedPlaces: [] },
+  );
+  expect(unchanged.lists.onItsOwn).toEqual(["read-calendar", "log-hours"]);
+  const moved = buildChangeCard(
+    changeBase,
+    {
+      replaceTouches: [
+        {
+          id: "log-hours",
+          sentence: "Logs elsewhere",
+          tool: "timesheet.log_entry",
+          place: "timesheet-account:Other",
+        },
+      ],
+    },
+    { catalog: TEST_CATALOG, fixedPlaces: [] },
+  );
+  expect(moved.lists.asksFirst).toEqual(["log-hours"]);
+  expect(moved.lists.onItsOwn).toEqual(["read-calendar"]);
+  const ended = buildChangeCard(
+    { ...changeBase, rules: [] },
+    { addSteps: [{ title: "Unrelated" }] },
+    { catalog: TEST_CATALOG, fixedPlaces: [] },
+  );
+  expect(ended.lists.asksFirst).toEqual(["log-hours"]);
+});

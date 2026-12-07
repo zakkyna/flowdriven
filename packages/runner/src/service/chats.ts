@@ -16,6 +16,7 @@ import { AGENT_CATALOG, type CatalogEntry } from "../agents/catalog.ts";
 import type { createAgentRegistry } from "../agents/registry.ts";
 import {
   agentNeededCardMessage,
+  buildChangeCard,
   buildDraftCard,
   type DraftCatalog,
   nothingRunningMessage,
@@ -31,7 +32,7 @@ import {
   turnFailedCardMessage,
 } from "../assistant/cards.ts";
 import { buildContext, fixedPlaces, renderPrompt } from "../assistant/context.ts";
-import { buildDraftFiles } from "../assistant/draft-files.ts";
+import { buildChangeFiles, buildDraftFiles } from "../assistant/draft-files.ts";
 import {
   INTENT_JSON_SCHEMA,
   isNoteEligibleState,
@@ -317,6 +318,10 @@ export function createChatHandlers({
               )
             : undefined;
           const touches = detail?.touches ?? [];
+          const base =
+            draft.flowId && draft.baseHash ? store.getFlow(draft.flowId, draft.baseHash) : undefined;
+          const baseTouches =
+            (base?.manifest as { touches?: { id: string; sentence: string }[] } | undefined)?.touches ?? [];
           const stale =
             draft.flowId !== undefined && draft.baseHash !== store.getFlowHead(draft.flowId)?.headHash;
           card = {
@@ -369,15 +374,20 @@ export function createChatHandlers({
                     fixedPlace: draft.fixedTouchIds?.includes(touch.id) ?? false,
                     list: "asks_first",
                   })),
-                never: draft.lists.never.map((id) => ({
-                  id,
-                  effect: id.slice(6),
-                  sentence: "",
-                  declared: "not_allowed",
-                  list: "never",
-                  alwaysAsks: true,
-                  fixedPlace: false,
-                })),
+                never: draft.lists.never.map((id) => {
+                  const touch = touches.find((item) => item.id === id);
+                  return touch
+                    ? { ...touch, list: "never" as const }
+                    : {
+                        id,
+                        effect: id.slice(6),
+                        sentence: "",
+                        declared: "not_allowed" as const,
+                        list: "never" as const,
+                        alwaysAsks: true,
+                        fixedPlace: false,
+                      };
+                }),
               },
               outside: draft.outside,
               assumptions: draft.assumptions,
@@ -388,6 +398,7 @@ export function createChatHandlers({
                       text:
                         change.stepTitle ??
                         touches.find((touch) => touch.id === change.touchId)?.sentence ??
+                        baseTouches.find((touch) => touch.id === change.touchId)?.sentence ??
                         "",
                     })),
                   }
@@ -1510,6 +1521,9 @@ export function createChatHandlers({
         const openDraft = store.listDrafts(chatId).find((draft) => draft.state === "drafted");
         const context = buildContext({
           chat: currentChat,
+          ...((currentChat.subject as { kind?: string; flowId?: string } | undefined)?.kind === "improve"
+            ? { improveFlowId: (currentChat.subject as { flowId?: string }).flowId }
+            : {}),
           ...(openDraft
             ? { draft: { text: openDraft.files["flow.yaml"] ?? "", outside: openDraft.outside } }
             : {}),
@@ -1830,6 +1844,183 @@ export function createChatHandlers({
                   language: outcome.language ?? current.language,
                   card,
                 });
+            }
+          }
+          if (outcome.improveIntent) {
+            const intent = outcome.improveIntent;
+            const heads = store.listFlowHeads().filter((head) => !head.deletedAt);
+            const query = (intent.flowName ?? "").trim().toLocaleLowerCase();
+            const exact = heads.find((head) => head.name.toLocaleLowerCase() === query);
+            const words = query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+            const matches = exact
+              ? [exact]
+              : heads.filter(
+                  (head) =>
+                    query &&
+                    new RegExp(`(?<![\\p{L}\\p{N}])${words}(?![\\p{L}\\p{N}])`, "iu").test(head.name),
+                );
+            const subject = current.subject as { kind?: string; flowId?: string } | undefined;
+            const subjectId = subject?.kind === "improve" ? subject.flowId : undefined;
+            const selected =
+              (intent.change || intent.cannot) && subjectId
+                ? heads.find((head) => head.id === subjectId)
+                : intent.flowIds[0]
+                  ? heads.find((head) => head.id === intent.flowIds[0])
+                  : matches.length === 1
+                    ? matches[0]
+                    : undefined;
+            const lang = outcome.language ?? current.language;
+            if (intent.cannot) {
+              posted.push({
+                role: "agent",
+                kind: "reply",
+                outside: Boolean(
+                  (message.turn as { outsideInContext?: boolean } | undefined)?.outsideInContext,
+                ),
+                text: intent.cannot.reason,
+                language: lang,
+              });
+            } else if (!selected) {
+              const choices = matches.length ? matches : heads;
+              posted.push({
+                role: "flowdriven",
+                kind: "line",
+                outside: false,
+                language: lang,
+                line: { key: "chat.whichFlow" },
+                chips: choices.map((head, index) => ({
+                  kind: "suggestion" as const,
+                  index,
+                  label: { text: head.name },
+                })),
+              });
+            } else if (!intent.change) {
+              store.putChat({ ...current, subject: { kind: "improve", flowId: selected.id } });
+              posted.push({
+                role: "flowdriven",
+                kind: "line",
+                outside: false,
+                language: lang,
+                line: { key: "chat.whatToChange", params: { flow: selected.name } },
+                chips: [
+                  { kind: "suggestion", index: 0, label: { key: "chat.improveSummary" } },
+                  ...(store.getSchedule(selected.id)?.type === "weekdays" &&
+                  store.getSchedule(selected.id)?.time === "17:00"
+                    ? []
+                    : [{ kind: "suggestion" as const, index: 1, label: { key: "chat.improveWeekday" } }]),
+                ],
+              });
+            } else {
+              const flow = store.getFlow(selected.id);
+              const parsed = flow ? parseManifest(flow.manifest) : undefined;
+              if (
+                !flow ||
+                !parsed?.ok ||
+                parsed.manifest.format !== "flowdriven-flow/1.2" ||
+                store.getConfirmation(selected.id)?.hash !== selected.headHash
+              )
+                throw new Error("Invalid flow for change");
+              const manifest = parsed.manifest;
+              const duplicateStep = intent.change.addSteps?.find((step) =>
+                manifest.steps.some((existing) => existing.title === step.title),
+              );
+              const duplicateTouch = intent.change.addTouches?.find((touch) =>
+                manifest.touches?.some((existing) => existing.id === touch.id),
+              );
+              if (duplicateStep || duplicateTouch) {
+                const touchWords = duplicateTouch?.id.toLowerCase().split("-") ?? [];
+                const existingStep =
+                  duplicateTouch &&
+                  manifest.steps.find((step) => {
+                    const words: string[] = step.title?.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+                    return touchWords.every((word) => words.includes(word));
+                  });
+                posted.push({
+                  role: "flowdriven",
+                  kind: "line",
+                  outside: false,
+                  language: lang,
+                  line: {
+                    key: "chat.alreadyPart",
+                    params: {
+                      step: duplicateStep?.title ?? existingStep?.title ?? duplicateTouch?.sentence ?? "",
+                      flow: selected.name,
+                    },
+                  },
+                });
+              } else {
+                const fixed = fixedPlaces({
+                  messages: store.listMessages(chatId).filter((item) => item.seq <= message.seq),
+                  knownAccounts: [],
+                  places: [
+                    ...(intent.change.addTouches ?? []),
+                    ...(intent.change.replaceTouches ?? []),
+                  ].flatMap((touch) => (touch.place ? [touch.place] : [])),
+                });
+                const changeCard = buildChangeCard(
+                  {
+                    steps: manifest.steps,
+                    touches: manifest.touches ?? [],
+                    rules: store.listRules().filter((rule) => rule.flowId === selected.id),
+                  },
+                  intent.change,
+                  { catalog: effectCatalog, fixedPlaces: fixed },
+                );
+                const files = buildChangeFiles(flow.files, manifest, intent.change, {
+                  catalog: effectCatalog,
+                  lists: changeCard.lists,
+                });
+                const draftId = newId("draft");
+                const cardId = newId("msg");
+                const outside = Boolean(
+                  (message.turn as { outsideInContext?: boolean } | undefined)?.outsideInContext,
+                );
+                store.putDraft({
+                  id: draftId,
+                  chatId,
+                  messageId: cardId,
+                  kind: "change",
+                  state: "drafted",
+                  createdAt: endedAt,
+                  updatedAt: endedAt,
+                  files,
+                  hash: contentHash(
+                    new Map(Object.entries(files).map(([name, value]) => [name, Buffer.from(value)])),
+                  ),
+                  name: selected.name,
+                  nameAdjusted: false,
+                  lists: changeCard.lists,
+                  newTouchIds: changeCard.newTouchIds,
+                  changes: changeCard.changes,
+                  fixedTouchIds: [
+                    ...(manifest.touches ?? [])
+                      .filter(
+                        (touch) =>
+                          touch.place !== undefined &&
+                          !(intent.change?.replaceTouches ?? []).some((item) => item.id === touch.id) &&
+                          !(intent.change?.removeTouches ?? []).includes(touch.id),
+                      )
+                      .map((touch) => touch.id),
+                    ...[...(intent.change.addTouches ?? []), ...(intent.change.replaceTouches ?? [])]
+                      .filter((touch) => touch.place && fixed.includes(touch.place))
+                      .map((touch) => touch.id),
+                  ],
+                  flowId: selected.id,
+                  baseHash: selected.headHash,
+                  outside,
+                  assumptions: [],
+                });
+                store.putMessage({
+                  id: cardId,
+                  chatId,
+                  seq: (store.listMessages(chatId).at(-1)?.seq ?? 0) + 1,
+                  at: endedAt,
+                  role: "flowdriven",
+                  kind: "card",
+                  outside,
+                  card: { type: "change", state: "open", draftId } as MessageRow["card"],
+                });
+              }
             }
           }
           if (outcome.makeIntent?.draft) {
@@ -3483,6 +3674,50 @@ export function createChatHandlers({
           .find((item) => item.kind === "suggestion" && item.index === act.values.chip);
         if (!chip || chip.kind !== "suggestion")
           throw new RunnerError("invalid_input", "Unknown action.", { reason: "unknown_action" });
+        if (cardMsg.line?.key === "chat.whichFlow" && "text" in chip.label) {
+          const selected = store
+            .listFlowHeads()
+            .find((head) => !head.deletedAt && head.name === ("text" in chip.label ? chip.label.text : ""));
+          if (!selected) throw new RunnerError("not_found", "Flow not found.");
+          const at = now().toISOString();
+          const personId = newId("msg");
+          const replyId = newId("msg");
+          store.transaction(() => {
+            const seq = (store.listMessages(chat.id).at(-1)?.seq ?? 0) + 1;
+            store.putMessage({
+              id: personId,
+              chatId: chat.id,
+              seq,
+              at,
+              role: "person",
+              kind: "text",
+              text: selected.name,
+              outside: false,
+              fromChip: true,
+            });
+            store.putMessage({
+              id: replyId,
+              chatId: chat.id,
+              seq: seq + 1,
+              at,
+              role: "flowdriven",
+              kind: "line",
+              outside: false,
+              language: chat.language,
+              line: { key: "chat.whatToChange", params: { flow: selected.name } },
+              chips: [
+                { kind: "suggestion", index: 0, label: { key: "chat.improveSummary" } },
+                ...(store.getSchedule(selected.id)?.type === "weekdays" &&
+                store.getSchedule(selected.id)?.time === "17:00"
+                  ? []
+                  : [{ kind: "suggestion" as const, index: 1, label: { key: "chat.improveWeekday" } }]),
+              ],
+            });
+            store.putChat({ ...chat, updatedAt: at, subject: { kind: "improve", flowId: selected.id } });
+          });
+          markChanged?.("chats");
+          return { posted: [personId, replyId] };
+        }
         if (store.getSetting("agentPermission") !== "on")
           throw new RunnerError("not_allowed", "Permission is off.", { reason: "permission_off" });
         if (turns.state(chat.id).queued >= 20) throw new RunnerError("unavailable", "Chat is busy.");

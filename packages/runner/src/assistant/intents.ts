@@ -1,4 +1,4 @@
-import type { Draft } from "./cards.ts";
+import type { Draft, FlowChange } from "./cards.ts";
 export const INTENTS = [
   "answer",
   "run",
@@ -106,8 +106,8 @@ export type ParsedIntent =
       flows: FlowTarget[];
       flowIds: string[];
       flowName?: string;
-      change?: string;
-      draft?: Record<string, unknown>;
+      change?: FlowChange;
+      cannot?: { reason: string };
       reply: string;
       language: string;
     }
@@ -250,7 +250,7 @@ export function selectNoteTarget(runs: readonly NoteTargetRun[] | undefined): No
 export const INTENT_JSON_SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["intent", "reply", "language"],
+  required: ["intent", "language"],
   properties: {
     intent: { type: "string", enum: [...INTENTS] },
     reply: { type: "string", maxLength: 4000 },
@@ -304,7 +304,59 @@ export const INTENT_JSON_SCHEMA = {
         chips: { type: "array", items: { type: "string" } },
       },
     },
-    change: { type: "string", maxLength: 4000 },
+    flow: { type: "string", minLength: 1, maxLength: 200 },
+    cannot: {
+      type: "object",
+      additionalProperties: false,
+      required: ["reason"],
+      properties: { reason: { type: "string", maxLength: 4000 } },
+    },
+    change: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        addSteps: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: false,
+            required: ["title"],
+            properties: { title: { type: "string" } },
+          },
+        },
+        removeSteps: { type: "array", items: { type: "string" } },
+        addTouches: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: false,
+            required: ["id", "sentence", "tool"],
+            properties: {
+              id: { type: "string" },
+              sentence: { type: "string" },
+              tool: { type: "string" },
+              place: { type: ["string", "null"] },
+              claimedList: { type: "string" },
+            },
+          },
+        },
+        replaceTouches: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: false,
+            required: ["id", "sentence", "tool"],
+            properties: {
+              id: { type: "string" },
+              sentence: { type: "string" },
+              tool: { type: "string" },
+              place: { type: ["string", "null"] },
+            },
+          },
+        },
+        removeTouches: { type: "array", items: { type: "string" } },
+      },
+    },
     skillId: { type: "string", minLength: 1, maxLength: 100 },
     skillName: { type: "string", minLength: 1, maxLength: 200 },
     draft: {
@@ -400,6 +452,54 @@ function isDraft(value: unknown): value is Draft {
     ids.add(touch.id);
     return true;
   });
+}
+
+function isFlowChange(value: unknown): value is FlowChange {
+  if (
+    !isRecord(value) ||
+    Object.keys(value).some(
+      (key) => !["addSteps", "removeSteps", "addTouches", "replaceTouches", "removeTouches"].includes(key),
+    )
+  )
+    return false;
+  for (const key of ["removeSteps", "removeTouches"] as const)
+    if (
+      value[key] !== undefined &&
+      (!Array.isArray(value[key]) || !value[key].every((v: unknown) => isNonEmptyString(v)))
+    )
+      return false;
+  if (
+    value.addSteps !== undefined &&
+    (!Array.isArray(value.addSteps) ||
+      !value.addSteps.every(
+        (v: unknown) =>
+          isRecord(v) && Object.keys(v).every((key) => key === "title") && isNonEmptyString(v.title),
+      ))
+  )
+    return false;
+  for (const key of ["addTouches", "replaceTouches"] as const)
+    if (
+      value[key] !== undefined &&
+      (!Array.isArray(value[key]) ||
+        !value[key].every(
+          (v: unknown) =>
+            isRecord(v) &&
+            Object.keys(v).every((field) =>
+              ["id", "sentence", "tool", "place", ...(key === "addTouches" ? ["claimedList"] : [])].includes(
+                field,
+              ),
+            ) &&
+            isNonEmptyString(v.id, 64) &&
+            /^[a-z][a-z0-9-]*$/.test(v.id) &&
+            !v.id.startsWith("never-") &&
+            isNonEmptyString(v.sentence, 4000) &&
+            isNonEmptyString(v.tool) &&
+            (v.place == null || typeof v.place === "string") &&
+            (v.claimedList === undefined || typeof v.claimedList === "string"),
+        ))
+    )
+      return false;
+  return true;
 }
 
 function isNonEmptyString(value: unknown, max = 200): value is string {
@@ -562,19 +662,22 @@ export function parseIntentDetail(raw: unknown): ParseIntentDetailResult {
   if (!isRecord(data)) return { ok: false, reason: "shape", field: "root" };
   if (typeof data.intent !== "string") return { ok: false, reason: "shape", field: "intent" };
   if (!INTENT_SET.has(data.intent)) return { ok: false, reason: "unknown_intent", field: "intent" };
-  if (typeof data.reply !== "string" || data.reply.length > 4000) {
+  if (
+    (typeof data.reply !== "string" && !(data.intent === "improve_flow" && data.reply === undefined)) ||
+    (typeof data.reply === "string" && data.reply.length > 4000)
+  ) {
     return { ok: false, reason: "shape", field: "reply" };
   }
   const language = data.language === undefined ? "und" : data.language;
   if (typeof language !== "string" || !LANGUAGE_RE.test(language)) {
     return { ok: false, reason: "shape", field: "language" };
   }
-  for (const key of ["description", "change"] as const) {
+  for (const key of ["description"] as const) {
     if (data[key] !== undefined && (typeof data[key] !== "string" || data[key].length > 4000))
       return { ok: false, reason: "shape", field: key };
   }
   const intent = data.intent as IntentName;
-  const reply = data.reply;
+  const reply = typeof data.reply === "string" ? data.reply : "";
 
   if (intent === "answer") {
     return { ok: true, intent: { intent: "answer", reply, language } };
@@ -754,23 +857,27 @@ export function parseIntentDetail(raw: unknown): ParseIntentDetailResult {
   if (intent === "improve_flow") {
     const parsedFlows = parseFlowTargets(data, false);
     if (!parsedFlows.ok) return { ok: false, reason: "shape", field: parsedFlows.field };
-    if (data.flowName !== undefined && !isNonEmptyString(data.flowName, 200)) {
+    const name = data.flow ?? data.flowName;
+    if (name !== undefined && !isNonEmptyString(name, 200))
       return { ok: false, reason: "shape", field: "flowName" };
-    }
-    if (data.change !== undefined && typeof data.change !== "string") {
+    if (data.change !== undefined && !isFlowChange(data.change))
       return { ok: false, reason: "shape", field: "change" };
-    }
-    if (data.draft !== undefined && !isRecord(data.draft))
-      return { ok: false, reason: "shape", field: "draft" };
+    if (
+      data.cannot !== undefined &&
+      (!isRecord(data.cannot) || !isNonEmptyString(data.cannot.reason, 4000) || data.change !== undefined)
+    )
+      return { ok: false, reason: "shape", field: "change" };
     return {
       ok: true,
       intent: {
-        intent: "improve_flow",
+        intent,
         flows: parsedFlows.targets,
         flowIds: parsedFlows.targets.map((t) => t.flowId),
-        ...(data.flowName !== undefined ? { flowName: data.flowName } : {}),
-        ...(data.change !== undefined ? { change: data.change } : {}),
-        ...(data.draft !== undefined ? { draft: data.draft } : {}),
+        ...(name !== undefined ? { flowName: name } : {}),
+        ...(data.change !== undefined ? { change: data.change as FlowChange } : {}),
+        ...(isRecord(data.cannot) && typeof data.cannot.reason === "string"
+          ? { cannot: { reason: data.cannot.reason } }
+          : {}),
         reply,
         language,
       },

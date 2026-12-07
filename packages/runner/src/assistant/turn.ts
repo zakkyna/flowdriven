@@ -131,6 +131,7 @@ export type TurnOutcome = {
   inputIntent?: Extract<ParsedIntent, { intent: "run" | "run_chain" | "run_together" | "fill_inputs" }>;
   scheduleIntent?: Extract<ParsedIntent, { intent: "schedule" | "unschedule" }>;
   makeIntent?: Extract<ParsedIntent, { intent: "make_flow" }>;
+  improveIntent?: Extract<ParsedIntent, { intent: "improve_flow" }>;
   noteRun?: { runId: string; text: string; outside: boolean };
   directStart?: boolean;
   cancelQuestion?: boolean;
@@ -774,6 +775,17 @@ async function runSingleTurn(
         posted: [],
         makeIntent: intent,
       };
+  }
+
+  if (intent.intent === "improve_flow") {
+    return {
+      state: "done",
+      attempts,
+      intent: intent.intent,
+      ...(language ? { language } : {}),
+      improveIntent: intent,
+      posted: [],
+    };
   }
 
   if (intent.intent === "schedule" || intent.intent === "unschedule") {

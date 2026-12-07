@@ -154,3 +154,8 @@ test("TC-j22-18 registers the unsaved draft line", () => {
     params: { flow: "Invoice collector" },
   });
 });
+
+test("TC-j23-08 and TC-j23-23 register improve lines", () => {
+  expect(LINE_KEYS).toContain("chat.alreadyPart");
+  expect(LINE_KEYS).toContain("chat.whichFlow");
+});

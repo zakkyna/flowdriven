@@ -80,6 +80,8 @@ export const LINE_KEYS = [
   "chat.makeNewFlow",
   "chat.tellMe",
   "chat.whatToChange",
+  "chat.alreadyPart",
+  "chat.whichFlow",
   "chat.exampleMake",
   "chat.improveSummary",
   "chat.improveWeekday",

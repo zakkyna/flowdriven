@@ -871,6 +871,8 @@ A case moves only when its code, its file or the screen it checks belongs to ano
 
 | Case | First stated step | Now | Reason |
 |---|---|---|---|
+| j23-20, j23-25 (save of an earlier card) | B-14.T1 | B-14.T2 | T1 checks agent readiness and limits; T2 implements and tests saving a change without an agent. |
+| j23-03, j23-04 (heading, change lines and button clauses) | B-14.T1 | B-17.T8 | The renderer draws these clauses; T1 asserts the structured change and list data. |
 | j28-18, START-01, STR-01 (notice clauses) | B-12.T3 | B-12.T10 | T3 checks the question and notifier seam; T10 checks delivery and reuse, with runner notices wired in T4. |
 | j20-05 (agent pill clause) | B-17.T2 | B-17.T6 | The agent picker is built in T6; T2 supplies a trailing slot. |
 | j27-28 (form clause) | B-17.T2 | B-17.T5 | The form is built in T5; T2 checks the send clause. |
@@ -1057,6 +1059,9 @@ The register of decision 15 and `test-plan.md` section 1: an existing test whose
 
 | Existing file | What it pins today | The approved change | Task |
 |---|---|---|---|
+| `packages/runner/src/assistant/turn.test.ts` (TC-AST-12) | Concurrent chats under the machine's default memory reserve | Set a zero reserve in the test so its concurrency assertions do not depend on the machine's default reserve (TC-AST-12); assertions remain unchanged | B-14.T1 |
+| `packages/runner/src/assistant/context.test.ts` (B-10.T7) | Prompt requests a text change | Prompt requests the structured change or refusal (TC-j23-03, TC-j23-26) | B-14.T1 |
+| `packages/runner/src/assistant/intents.test.ts` (TC-AST-02), `assistant/turn.test.ts` (TC-AST-37) | Improve returned a text change and brain reply | Improve accepts structured changes and posts a change card (TC-j23-03, FS-j23.S3) | B-14.T1 |
 | `packages/runner/src/service/claude-harness.test.ts`, `service/review-03-s1.test.ts`, `rules/decisions.test.ts` | Unrelated `flows.confirm` setups pinned a folder inside `dataDir` | Move the setup's dummy pin or `dataDir` outside the overlap while keeping every runtime and refusal assertion unchanged (TC-SR2-09) | B-13.T5 |
 | `packages/runner/src/starts/start-rule.test.ts` (TC-j20-14, TC-SR3-10, TC-START-08) | A pending chain confirmation uses the chain claim and offers a run | Its pending claim stays unique and the card continues the chain; the actual start claims the chain key (TC-j20-14) | B-13.T3 |
 | `packages/runner/src/assistant/context.test.ts` | Prompt fixture omitted fixed places and draft instructions | Supply empty fixed places and assert the drafting instructions for required inputs (TC-SR5-07, TC-j22-05) | B-13.T1 |
