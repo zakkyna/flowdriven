@@ -1,10 +1,11 @@
-import type { Agent, Line, MessageValue } from "@flowdriven/contracts";
+import type { Agent, Line, MessageValue, MessageView } from "@flowdriven/contracts";
 import type { ReactElement } from "react";
 import { type TranslationKey, t } from "../../i18n/t";
 import { useLanguage } from "../../shell/language";
 import { SafeText } from "../../text/SafeText";
 import { drawDecisionLine } from "../activity/decisionLines";
 import { agentDisplayName, modelDisplayName } from "./ModelPicker";
+import { scheduleWordsInSentence } from "./scheduleWords";
 import { valueWords } from "./values";
 
 export function Lines({
@@ -13,6 +14,7 @@ export function Lines({
   outside,
   agents,
   messageValues,
+  message,
   now = Date.now,
   zone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
 }: {
@@ -21,13 +23,23 @@ export function Lines({
   outside: boolean;
   agents?: readonly Agent[];
   messageValues?: readonly MessageValue[];
+  message?: MessageView;
   now?: () => number;
   zone?: string;
 }): ReactElement {
   const { language: appLanguage } = useLanguage();
+  const lineLanguage =
+    line.key === "chat.agentSignedOut" || line.key === "chat.agentChanged" || line.key === "chat.modelGone"
+      ? appLanguage
+      : language;
   let values = line.params;
   if (line.key === "chat.fillInForm") {
     values = { ...line.params, start: t("common.start", {}, appLanguage) };
+  } else if (line.key === "chat.flowSaved" && message?.card?.type === "run_offer") {
+    values = {
+      ...line.params,
+      schedule: scheduleWordsInSentence(message.card.schedule, lineLanguage),
+    };
   } else if (line.key === "chat.agentChanged" || line.key === "chat.modelGone") {
     const agentId = typeof line.params?.agent === "string" ? line.params.agent : "";
     const modelId = typeof line.params?.model === "string" ? line.params.model : "";
@@ -39,10 +51,6 @@ export function Lines({
       ...(oldValue !== undefined ? { old: modelDisplayName(agentId, oldValue, agents) } : {}),
     };
   }
-  const lineLanguage =
-    line.key === "chat.agentSignedOut" || line.key === "chat.agentChanged" || line.key === "chat.modelGone"
-      ? appLanguage
-      : language;
   const formattedValues =
     line.key === "chat.starting"
       ? messageValues

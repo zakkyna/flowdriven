@@ -478,6 +478,38 @@ export function createFixtureRunnerClient(
         }
         return { card, posted: [] };
       }
+      if (input.action === "save_flow" && card.type === "draft") {
+        if (card.draft.state === "replaced") {
+          throw new RunnerError("conflict", "Draft replaced.", { reason: "card_replaced" });
+        }
+        const flowId = card.draft.flowId ?? `example.${card.draft.id}`;
+        card.draft.state = "saved";
+        card.draft.flowId = flowId;
+        card.state = "answered";
+        card.answer = { action: "save_flow", at: now() };
+        const offerMessageId = `message-fixture-${++state.counters.message}`;
+        chat.messages.push({
+          id: offerMessageId,
+          seq: Math.max(-1, ...chat.messages.map((m) => m.seq)) + 1,
+          at: now(),
+          role: "flowdriven",
+          kind: "card",
+          outside: false,
+          language: chat.chat.language,
+          line:
+            card.draft.schedule.type !== "manual"
+              ? { key: "chat.flowSaved" }
+              : { key: "chat.flowReady", params: { flow: card.draft.name } },
+          card: {
+            type: "run_offer",
+            state: "open",
+            flowId,
+            name: card.draft.name,
+            schedule: card.draft.schedule,
+          },
+        });
+        return { card, posted: [offerMessageId] };
+      }
       const starts: import("@flowdriven/contracts").StartOutcome[] = [];
       if (input.action === "confirm_flow" && card.type === "confirm")
         handlers["flows.confirm"]?.(

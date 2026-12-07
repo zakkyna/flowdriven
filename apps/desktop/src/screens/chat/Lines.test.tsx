@@ -1,5 +1,6 @@
 import { screen } from "@testing-library/react";
 import { expect, test } from "vitest";
+import { t } from "../../i18n/t";
 import { renderApp } from "../../test/render";
 
 test.each([
@@ -149,5 +150,98 @@ test.each([
     });
     expect(((await screen.findByLabelText("Date")) as HTMLInputElement).value).toBe(today);
     expect((screen.getByLabelText("Duration") as HTMLInputElement).value).toBe(duration);
+  },
+);
+
+test.each([
+  ["en", "Saved. It runs every Friday at 17:00. Run it now?"],
+  ["id", "Tersimpan. Berjalan setiap Jumat jam 17:00. Jalankan sekarang?"],
+])(
+  "B-17.T7 chat.flowSaved reads schedule from run_offer card on same message in %s",
+  async (language, expected) => {
+    renderApp("#/chat/c1", {
+      scenario: "story-v2",
+      language,
+      setup(client) {
+        const chat = client.state.chats.find((item) => item.chat.id === "c1");
+        if (!chat) throw new Error("missing chat");
+        chat.chat.language = language;
+        chat.messages.push({
+          id: "flow-saved-line",
+          seq: 7,
+          at: "2026-11-20T12:00:00Z",
+          role: "flowdriven",
+          kind: "card",
+          outside: false,
+          line: { key: "chat.flowSaved" },
+          language,
+          card: {
+            type: "run_offer",
+            state: "open",
+            flowId: "example.invoice-collector",
+            name: "Invoice collector",
+            schedule: {
+              type: "weekly",
+              day: "fri",
+              time: "17:00",
+              whenItsTime: "last",
+              needsAnswers: false,
+              canUseLast: false,
+            },
+          },
+        });
+      },
+    });
+    expect(await screen.findByText(expected)).toBeTruthy();
+  },
+);
+
+test.each(["en", "id"])(
+  "B-17.T7 chat.flowReady, chat.draftReplaced, and chat.saveFirst in %s",
+  async (language) => {
+    renderApp("#/chat/c1", {
+      scenario: "story-v2",
+      language,
+      setup(client) {
+        const chat = client.state.chats.find((item) => item.chat.id === "c1");
+        if (!chat) throw new Error("missing chat");
+        chat.chat.language = language;
+        chat.messages.push(
+          {
+            id: "flow-ready-line",
+            seq: 7,
+            at: "2026-11-20T12:00:00Z",
+            role: "flowdriven",
+            kind: "line",
+            outside: false,
+            line: { key: "chat.flowReady", params: { flow: "Check timesheet" } },
+            language,
+          },
+          {
+            id: "draft-replaced-line",
+            seq: 8,
+            at: "2026-11-20T12:00:01Z",
+            role: "flowdriven",
+            kind: "line",
+            outside: false,
+            line: { key: "chat.draftReplaced" },
+            language,
+          },
+          {
+            id: "save-first-line",
+            seq: 9,
+            at: "2026-11-20T12:00:02Z",
+            role: "flowdriven",
+            kind: "line",
+            outside: false,
+            line: { key: "chat.saveFirst", params: { flow: "Invoice collector" } },
+            language,
+          },
+        );
+      },
+    });
+    expect(await screen.findByText(t("chat.flowReady", { flow: "Check timesheet" }, language))).toBeTruthy();
+    expect(screen.getByText(t("chat.draftReplaced", {}, language))).toBeTruthy();
+    expect(screen.getByText(t("chat.saveFirst", { flow: "Invoice collector" }, language))).toBeTruthy();
   },
 );

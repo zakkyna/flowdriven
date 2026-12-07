@@ -4,13 +4,16 @@ import { useLanguage } from "../../shell/language";
 import { SafeText } from "../../text/SafeText";
 import { AgentNeededCard } from "./AgentNeededCard";
 import styles from "./Chat.module.css";
+import { ConfirmCard } from "./ConfirmCard";
 import { DecisionCard } from "./DecisionCard";
+import { DraftCard } from "./DraftCard";
 import { Form } from "./Form";
 import { InputsForm } from "./InputsForm";
 import { Lines } from "./Lines";
 import { MessageChips } from "./MessageChips";
 import { PlanCard } from "./PlanCard";
 import { RunCardGroup } from "./RunCard";
+import { RunOfferCard } from "./RunOfferCard";
 import { StatusCard } from "./StatusCard";
 import { StopCard } from "./StopCard";
 
@@ -81,6 +84,7 @@ export function Cards({
             language={message.language ?? chatLanguage}
             outside={message.outside}
             agents={agents}
+            message={message}
           />
         )}
         {message.text && <SafeText text={message.text} outside={message.outside} links="text" />}
@@ -104,6 +108,12 @@ export function Cards({
       <AgentNeededCard card={card} />
     ) : card?.type === "decision" ? (
       <DecisionCard card={card} now={now} zone={zone} />
+    ) : card?.type === "draft" ? (
+      <DraftCard card={card} chatId={chatId} messageId={message.id} />
+    ) : card?.type === "confirm" ? (
+      <ConfirmCard card={card} chatId={chatId} messageId={message.id} />
+    ) : card?.type === "run_offer" ? (
+      <RunOfferCard card={card} chatId={chatId} messageId={message.id} />
     ) : card ? (
       <UnhandledCard card={card} />
     ) : null;
