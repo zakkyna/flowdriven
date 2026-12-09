@@ -1,7 +1,13 @@
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Approval, FlowDetail, RunDetail, RunSummary as RunSummaryV2 } from "@flowdriven/contracts";
+import {
+  Approval,
+  FlowDetail,
+  operations,
+  RunDetail,
+  RunSummary as RunSummaryV2,
+} from "@flowdriven/contracts";
 import { RunSummary } from "@flowdriven/contracts/v1";
 import { Requirement } from "@flowdriven/sdk";
 import { afterEach, expect, test, vi } from "vitest";
@@ -286,25 +292,13 @@ test("TC-STO-37 flows.import registers a valid folder, reports the issues of an 
   expect(await s.call("flows.list", {})).toHaveLength(1);
 });
 
-test("queue.move refuses a run that is running", async () => {
-  const { service, store } = await setup();
-  store.createRun({
-    id: "running",
-    flowId: "f",
-    flowHash: "h",
-    flowVersion: "1.0.0",
-    state: "running",
-    project: "/p",
-    inputs: {},
-    params: {},
-    requirements: [],
-    startedAt: fixed().toISOString(),
-  });
-  await expect(service.call("queue.move", { runId: "running" })).rejects.toMatchObject({
-    code: "not_allowed",
-    message: "This run is not waiting.",
-  });
-  await expect(service.call("queue.move", { runId: "missing" })).rejects.toMatchObject({ code: "not_found" });
+test("TC-SR2-19 queue.move is retired", async () => {
+  const { service } = await setup();
+  for (const runId of ["running", "missing"])
+    await expect(service.call("queue.move", { runId })).rejects.toMatchObject({
+      code: "unavailable",
+      reason: "retired",
+    });
 });
 
 test("TC-SR2-02 refuses person-only calls before parsing and audits each caller", async () => {
@@ -781,4 +775,66 @@ test("TC-j22-23 Save rolls back every named store write", async () => {
       await h.close();
     }
   }
+});
+
+test("TC-SR2-19 retired operations refuse before parsing or writing", async () => {
+  const { service, store } = await setup();
+  const rows = [
+    ["flows.build", { description: "x" }],
+    ["flows.update", { flowId: "x", instruction: "x" }],
+    ["flows.run", { flowId: "x" }],
+    ["flows.run", { description: "x" }],
+    ["flows.capabilities", { flowId: "x" }],
+    ["flows.allowCapabilities", { flowId: "x", hash: "x" }],
+    ["flows.withdrawCapabilities", { flowId: "x" }],
+    ["harnesses.list", {}],
+    ["harnesses.rescan", {}],
+    ["harnesses.setConsent", { harnessId: "claude-code", consent: "given" }],
+    ["queue.list", {}],
+    ["queue.move", { runId: "x", position: 0 }],
+    ["usage.summary", {}],
+  ] as const;
+  const source = readFileSync(new URL("./handlers.ts", import.meta.url), "utf8");
+  const handlers = source.slice(
+    source.indexOf("export function createHandlers("),
+    source.indexOf("export function createKeptHandlers("),
+  );
+  for (const [name] of rows) {
+    const entry = operations[name];
+    expect(entry).toMatchObject({
+      retired: true,
+      errors: ["unavailable"],
+      reasons: ["retired"],
+      mcp: "no",
+      phone: "no",
+    });
+    expect(handlers).not.toContain(`"${name}":`);
+  }
+  const tables = [
+    "capability_consents",
+    "consent_pins",
+    "grants",
+    "confirmations",
+    "call_grants",
+    "standing_rules",
+    "settings",
+    "runs",
+    "chats",
+    "approvals",
+    "audit_log",
+  ];
+  const snapshot = () =>
+    Object.fromEntries(tables.map((table) => [table, store.searchRows(`SELECT * FROM ${table}`)]));
+  const before = snapshot();
+  const writes = vi.spyOn(store, "transaction");
+  for (const [name, input] of rows) {
+    for (const value of [input, {}, { invalid: true }])
+      await expect(service.call(name, value)).rejects.toMatchObject({
+        code: "unavailable",
+        reason: "retired",
+      });
+  }
+  expect(writes).not.toHaveBeenCalled();
+  expect(snapshot()).toEqual(before);
+  expect(store.listFlows()).toHaveLength(1);
 });

@@ -42,7 +42,6 @@ import { toApproval } from "./map-approval.ts";
 import { toDecision } from "./map-decision.ts";
 import { toFlowSummary } from "./map-flow.ts";
 import { type LocalChecks, toReadinessReport } from "./map-flow-v1.ts";
-import { toQueueView } from "./map-queue.ts";
 import { runTrigger, toRunSummary } from "./map-run-v1.ts";
 import { toTriggerStatus } from "./map-trigger.ts";
 import { readSettings } from "./settings.ts";
@@ -95,18 +94,7 @@ export function createDispatcher({
       audit("caller_refused", { operation: name, caller });
       throw new RunnerError("not_allowed", "Caller is not allowed.", { reason: "caller_not_allowed" });
     }
-    if (
-      name === "flows.build" ||
-      name === "flows.update" ||
-      name === "flows.run" ||
-      name === "flows.capabilities" ||
-      name === "flows.allowCapabilities" ||
-      name === "flows.withdrawCapabilities" ||
-      name === "harnesses.setConsent" ||
-      name === "harnesses.list" ||
-      name === "harnesses.rescan" ||
-      name === "usage.summary"
-    )
+    if ("retired" in operations[rootKey])
       throw new RunnerError("unavailable", "Operation retired.", { reason: "retired" });
     const v2Handler = (v2[rootKey] ??
       (rootKey === "activity.summary" ? legacy["activity.summary"] : undefined)) as
@@ -222,10 +210,13 @@ export function createHandlers({
   engine,
   store,
   now,
-  keeper,
   weekly,
 }: HandlerContext): Omit<
   Handlers,
+  | "flows.build"
+  | "flows.update"
+  | "queue.list"
+  | "queue.move"
   | "flows.list"
   | "flows.get"
   | "flows.import"
@@ -252,11 +243,6 @@ export function createHandlers({
   | "triggers.setEnabled"
 > &
   Pick<V2Handlers, "activity.summary"> {
-  function flow(id: string): FlowRow {
-    const row = store.getFlow(id);
-    if (!row) throw new RunnerError("not_found", `There is no flow ${id}.`);
-    return row;
-  }
   function run(id: string): RunRow {
     const row = store.getRun(id);
     if (!row) throw new RunnerError("not_found", `There is no run ${id}.`);
@@ -279,39 +265,8 @@ export function createHandlers({
     if (!f) throw new Error("Flow not found.");
     return toApproval(row, r, FlowManifest.parse(f.manifest));
   }
-  function unavailable(message: string): never {
-    throw new RunnerError("unavailable", message);
-  }
-  function queue() {
-    return toQueueView({
-      snapshot: keeper?.snapshot(),
-      ceiling: readKeeperSettings(store).ceiling,
-      flowName: (id) => flowName(run(id)),
-      stepTitle: (id, stepId) => {
-        const manifest = engine.getRun(id).manifest;
-        const find = (steps: typeof manifest.steps): string | undefined => {
-          for (const step of steps) {
-            if (step.id === stepId) return step.title ?? step.id;
-            if ("steps" in step) {
-              const title = find(step.steps);
-              if (title) return title;
-            }
-          }
-          return undefined;
-        };
-        return find(manifest.steps);
-      },
-      overlap: store
-        .listRuns({ state: "queued" })
-        .filter((r) => engine.waitingOf(r.id).run?.reason === "flow_overlap")
-        .map((r) => ({ runId: r.id, startedAt: r.startedAt })),
-      nowMs: now().getTime(),
-    });
-  }
   return {
     "activity.summary": createActivityHandler(store, engine),
-    "flows.build": () => unavailable("Building a flow from chat arrives with the agent."),
-    "flows.update": () => unavailable("Editing a flow in the app arrives with the agent."),
     "runs.export": ({ runId }) => {
       run(runId);
       return { markdown: renderRunReport(engine.getRun(runId)) };
@@ -332,14 +287,6 @@ export function createHandlers({
         ...engine.listApprovals({ state }).reverse().map(approval),
         ...(weekly?.list() ?? []).filter((a) => !state || a.state === state),
       ].sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
-    "queue.list": queue,
-    "queue.move": ({ runId }) => {
-      run(runId);
-      if (engine.waitingOf(runId).run?.reason === "flow_overlap")
-        throw new RunnerError("not_allowed", "This run waits for the earlier run of its flow.");
-      if (!keeper?.move(runId)) throw new RunnerError("not_allowed", "This run is not waiting.");
-      return queue();
-    },
   };
 }
 

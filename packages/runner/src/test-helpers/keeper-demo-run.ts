@@ -1,8 +1,7 @@
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { RunDetail } from "@flowdriven/contracts";
-import { QueueView } from "@flowdriven/contracts/v1";
+import { ActivitySummary, RunDetail } from "@flowdriven/contracts";
 import { FlowManifest } from "@flowdriven/sdk";
 import { createRunnerService, DEMO_HASH } from "../service/service.ts";
 import { openSqliteStore } from "../sqlite-store.ts";
@@ -75,34 +74,41 @@ export async function runKeeperDemo(o: { releaseFile: string }): Promise<string[
     }
     const a = service.engine.beginStart("local.alpha", { project: join(dataDir, "project") });
     const b = service.engine.beginStart("local.beta", { project: join(dataDir, "project") });
-    let queue: QueueView | undefined;
+    let detailA: RunDetail | undefined;
+    let detailB: RunDetail | undefined;
+    let activity: ActivitySummary | undefined;
     for (let turn = 0; turn < 200; turn++) {
-      const current = QueueView.parse(await service.call("queue.list", {}));
-      if (current.running === 1 && current.waiting === 1) {
-        queue = current;
+      detailA = RunDetail.parse(await service.call("runs.status", { runId: a.run.id }));
+      detailB = RunDetail.parse(await service.call("runs.status", { runId: b.run.id }));
+      activity = ActivitySummary.parse(await service.call("activity.summary", {}));
+      if (
+        detailA.state === "running" &&
+        detailB.waiting?.reason === "ceiling" &&
+        activity.running.length === 2
+      )
         break;
-      }
       await new Promise<void>((resolve) => setImmediate(resolve));
     }
-    const waiting = queue?.rows.find((row) => row.runId === b.run.id && row.state === "waiting")?.waiting;
+    const waiting = detailB?.waiting;
     if (
-      !queue ||
+      !activity ||
+      !detailA ||
+      !detailB ||
+      detailA.state !== "running" ||
+      detailB.state !== "running" ||
       waiting?.reason !== "ceiling" ||
       waiting.running === undefined ||
       waiting.ceiling === undefined ||
-      !queue.rows.some((row) => row.runId === a.run.id && row.state === "running")
+      !activity.running.some((row) => row.id === a.run.id) ||
+      !activity.running.some((row) => row.id === b.run.id)
     )
       throw new Error("Expected ceiling queue was not reached");
-    const detailA = RunDetail.parse(await service.call("runs.status", { runId: a.run.id }));
-    const detailB = RunDetail.parse(await service.call("runs.status", { runId: b.run.id }));
-    if (detailA.state !== "running" || detailB.state !== "running" || detailB.waiting?.reason !== "ceiling")
-      throw new Error("Unexpected run states");
     const label = `Waiting: ${waiting.running} of ${waiting.ceiling} running`;
     const lines = [
       `ceiling 1: ${a.run.id} running, ${b.run.id} waiting: ${label}`,
-      `queue: ${queue.running} step running, ${queue.waiting} waiting`,
+      `queue: ${waiting.running} step running, ${activity.running.filter((row) => row.waiting?.reason === "ceiling").length} waiting`,
       `${a.run.id} ${detailA.state}`,
-      `${b.run.id} ${detailB.state}, waiting: ${detailB.waiting.reason}`,
+      `${b.run.id} ${detailB.state}, waiting: ${waiting.reason}`,
     ];
     writeFileSync(o.releaseFile, "release");
     const [doneA, doneB] = await Promise.all([a.settled, b.settled]);
