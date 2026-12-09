@@ -228,6 +228,20 @@ export function createFixtureRunnerClient(
         state.chats.push(chat);
       }
       chat.chat.updatedAt = now();
+      if (subject?.kind === "make") {
+        chat.chat.subject = subject;
+        chat.messages.push({
+          id: `message-fixture-${++state.counters.message}`,
+          seq: Math.max(-1, ...chat.messages.map((m) => m.seq)) + 1,
+          at: now(),
+          role: "flowdriven",
+          kind: "line",
+          line: { key: "chat.tellMe" },
+          language: chat.chat.language,
+          outside: false,
+          chips: [{ kind: "suggestion", index: 0, label: { key: "chat.exampleMake" } }],
+        });
+      }
       return { chatId: chat.chat.id, reused };
     },
     "chats.send": (input) => {
@@ -687,6 +701,7 @@ export function createFixtureRunnerClient(
           reused: false,
         };
       }
+      f.summary.live = "running";
       const runId = `run-fixture-${++state.counters.run}`;
       state.runs.push({
         id: runId,

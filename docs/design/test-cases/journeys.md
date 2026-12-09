@@ -1833,7 +1833,7 @@ Shared test support: "Harness H" and the other shared fakes (clock, zone, store,
 - File: apps/desktop/src/screens/flows/MakeFlowDialog.test.tsx (new)
 - Given: the dialog of TC-j22-01 is open; the fixture client records calls.
 - When: the person clicks "Describe it in chat".
-- Then: `chats.create` was called exactly once with `{subject: {kind: "make"}}`; the router shows the new chat (hash `#/chat/<id>`); the first assistant message reads "Tell me what it should do, in your own words."; one chip named "Every Friday, collect the invoices from my email into a spreadsheet" is visible; clicking the chip puts that text in the thread as a user message and calls `chats.send` once with that exact text. The words "In this prototype" appear nowhere on the screen.
+- Then: `chats.create` was called exactly once with `{subject: {kind: "make"}}`; the router shows the new chat (hash `#/chat/<id>`); the first assistant message reads "Tell me what it should do, in your own words."; one chip named "Every Friday, collect the invoices from my email into a spreadsheet" is visible; clicking the chip calls `chats.act` once with `{action: "suggestion", values: {chip: 0}}` (runner-api 6.3 and 8.3: the renderer sends the index, never the words) and the thread then shows that exact text as the person's message. The words "In this prototype" appear nowhere on the screen.
 - Traces: FS-j22.S2, FS-j22.A1, F-10, F-03
 - Build step: B-18
 - Fails first because: there is no chat screen, no `chats.create` operation and no make intent in the contract.

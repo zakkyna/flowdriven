@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { renderApp } from "./test/render";
 
@@ -10,7 +10,7 @@ function oldRouteLinks(): string[] {
     .filter((href) => oldHashPattern.test(href));
 }
 
-test("TC-UI-30 renders the new routes and Welcome screen, no old-route links, and TC-j01-02 redirects bare chat", async () => {
+test("TC-UI-30 and TC-j21-01 render the new routes and Welcome screen, no old-route links, and TC-j01-02 redirects bare chat", async () => {
   const cases: [string, string][] = [
     ["#/chat", "Chats"],
     ["#/chat/chat-1", "Chats"],
@@ -31,6 +31,10 @@ test("TC-UI-30 renders the new routes and Welcome screen, no old-route links, an
       )[0];
       expect(window.location.hash).toBe(`#/chat/${newest?.chat.id}`);
     } else expect(window.location.hash, hash).toBe(hash);
+    if (hash === "#/flows") {
+      await waitFor(() => expect(view.client.calls).toContainEqual({ operation: "flows.list", input: {} }));
+      expect(screen.getByRole("button", { name: "Make a new flow" })).toBeTruthy();
+    }
     expect(heading.getAttribute("tabindex"), hash).toBe("-1");
     expect(document.activeElement, hash).toBe(heading);
     expect(document.title, hash).toBe(`${title} - FlowDriven`);
