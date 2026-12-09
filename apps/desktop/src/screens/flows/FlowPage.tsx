@@ -9,10 +9,10 @@ import { Icon } from "../../ui/icons";
 import { Page } from "../../ui/Page";
 import { StatusBadge, ToneIcon } from "../../ui/StatusBadge";
 import { useToast } from "../../ui/Toast";
-import { scheduleWords } from "../chat/scheduleWords";
 import { PermissionDialog } from "../settings/PermissionDialog";
 import { ConfirmDialog } from "./ConfirmDialog";
 import styles from "./FlowPage.module.css";
+import { ScheduleSection } from "./ScheduleSection";
 
 export function FlowPage({ flowId, zone }: { flowId: string; zone?: string }): ReactElement {
   const { t, language } = useLanguage();
@@ -255,10 +255,7 @@ export function FlowPage({ flowId, zone }: { flowId: string; zone?: string }): R
               </section>
             ))}
           </div>
-          <section className={styles.section}>
-            <h2>{t("flows.schedule")}</h2>
-            <p>{scheduleWords(flow.summary.schedule, language)}</p>
-          </section>
+          <ScheduleSection flow={flow} zone={zone} />
           <section className={styles.section}>
             <h2>{t("activity.needsYou")}</h2>
             {settings.data && settings.data.agentPermission !== "on" ? (

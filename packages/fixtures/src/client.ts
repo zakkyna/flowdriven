@@ -869,7 +869,9 @@ export function createFixtureRunnerClient(
         whenItsTime: schedule.type === "manual" ? "ask" : (schedule.whenItsTime ?? "ask"),
         needsAnswers,
         canUseLast: !needsAnswers,
-        ...("time" in schedule ? { time: schedule.time } : {}),
+        ...("time" in schedule
+          ? { time: schedule.time, nextAt: new Date(new Date(now()).getTime() + 3_600_000).toISOString() }
+          : {}),
         ...("day" in schedule ? { day: schedule.day } : {}),
         ...(schedule.type === "after"
           ? { afterFlow: { id: schedule.afterFlowId, name: flow(schedule.afterFlowId).summary.name } }

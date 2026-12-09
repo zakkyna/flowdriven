@@ -536,6 +536,7 @@ export default {
       describeItInChat: "Ceritakan di chat",
       chooseHowToStart: "Pilih cara memulai.",
       fromASkill: "Dari skill",
+      saveSchedule: "Simpan",
       schedule: "Jadwal",
       when: "Kapan",
       everyDay: "Setiap hari",

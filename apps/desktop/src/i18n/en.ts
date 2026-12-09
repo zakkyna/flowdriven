@@ -536,6 +536,7 @@ const en = {
       describeItInChat: "Describe it in chat",
       chooseHowToStart: "Choose how to start.",
       fromASkill: "From a skill",
+      saveSchedule: "Save",
       schedule: "Schedule",
       when: "When",
       everyDay: "Every day",
