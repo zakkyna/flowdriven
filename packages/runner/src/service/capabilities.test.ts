@@ -1,4 +1,4 @@
-import { FlowCapabilities } from "@flowdriven/contracts/v1";
+import { FlowDetail, ReadinessReport } from "@flowdriven/contracts";
 import { FlowManifest } from "@flowdriven/sdk";
 import { afterEach, expect, test } from "vitest";
 import { openSqliteStore } from "../sqlite-store.ts";
@@ -175,14 +175,35 @@ test("through the dispatcher the three operations validate their input and the o
   // requirement so that the allow has nothing routed to refuse.
   const { store } = await setup(
     base(undefined, {
-      steps: [{ id: "worker", do: "worker", instructions: "Secret instructions", uses: ["skill"] }],
+      steps: [
+        {
+          id: "worker",
+          do: "worker",
+          instructions: "Secret instructions",
+          checks: [{ type: "user" }],
+          uses: ["skill"],
+        },
+      ],
     }),
   );
+  const existing = store.getFlow("local.test");
+  if (!existing) throw new Error("Missing flow");
+  store.putFlow({ ...existing, registeredAt: now().toISOString() });
   const service = createRunnerService({ store, dataDir: "/tmp/flowdriven-capabilities", mode: "demo", now });
-  expect(
-    FlowCapabilities.safeParse(await service.call("flows.capabilities", { flowId: "local.test" })).success,
-  ).toBe(true);
-  await expect(service.call("flows.capabilities", {})).rejects.toMatchObject({ code: "invalid_input" });
+  // FS-j21.P6: the old preview is retired; flow detail and readiness replace it.
+  for (const input of [{ flowId: "local.test" }, {}])
+    await expect(service.call("flows.capabilities", input)).rejects.toMatchObject({
+      code: "unavailable",
+      reason: "retired",
+    });
+  for (const [name, schema] of [
+    ["flows.get", FlowDetail],
+    ["readiness.check", ReadinessReport],
+  ] as const) {
+    const result = await service.call(name, { flowId: "local.test" });
+    expect(schema.safeParse(result).success).toBe(true);
+    await expect(service.call(name, {})).rejects.toMatchObject({ code: "invalid_input" });
+  }
   for (const [name, input] of [
     ["flows.allowCapabilities", { flowId: "local.test", hash }],
     ["flows.withdrawCapabilities", { flowId: "local.test" }],

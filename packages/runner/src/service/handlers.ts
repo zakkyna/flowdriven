@@ -99,6 +99,7 @@ export function createDispatcher({
       name === "flows.build" ||
       name === "flows.update" ||
       name === "flows.run" ||
+      name === "flows.capabilities" ||
       name === "flows.allowCapabilities" ||
       name === "flows.withdrawCapabilities" ||
       name === "harnesses.setConsent" ||
@@ -223,13 +224,13 @@ export function createHandlers({
   now,
   keeper,
   weekly,
-  capabilities,
 }: HandlerContext): Omit<
   Handlers,
   | "flows.list"
   | "flows.get"
   | "flows.import"
   | "flows.run"
+  | "flows.capabilities"
   | "flows.allowCapabilities"
   | "flows.withdrawCapabilities"
   | "runner.info"
@@ -309,10 +310,6 @@ export function createHandlers({
   }
   return {
     "activity.summary": createActivityHandler(store, engine),
-    "flows.capabilities": ({ flowId }) => {
-      flow(flowId);
-      return capabilities ? capabilities.get(flowId) : unavailable("The preview arrives in this plan.");
-    },
     "flows.build": () => unavailable("Building a flow from chat arrives with the agent."),
     "flows.update": () => unavailable("Editing a flow in the app arrives with the agent."),
     "runs.export": ({ runId }) => {

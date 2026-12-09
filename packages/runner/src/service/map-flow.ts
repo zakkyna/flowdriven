@@ -103,7 +103,12 @@ export function toFlowSummary(
     format: manifest.format,
     createdAt: head?.createdAt ?? row.registeredAt,
     ...(head?.origin.kind === "skill"
-      ? { madeFromSkill: { skillId: head.origin.skillId, name: head.origin.skillId } }
+      ? {
+          madeFromSkill: {
+            skillId: head.origin.skillId,
+            name: head.origin.skillId.slice(head.origin.skillId.indexOf(":") + 1),
+          },
+        }
       : {}),
   });
 }

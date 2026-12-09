@@ -225,3 +225,33 @@ test("B-01.T23 flow detail answers the input question", async () => {
     store.close();
   }
 });
+
+test("TC-j21-29 skill origin shows the skill name", async () => {
+  const { openSqliteStore } = await import("../sqlite-store.ts");
+  const { flowWithRules } = await import("../test-helpers/builders.ts");
+  const { toFlowDetail: rootDetail } = await import("./map-flow.ts");
+  const store = await openSqliteStore(":memory:");
+  try {
+    const { manifest, hash } = flowWithRules(store, []);
+    const row = store.getFlow(manifest.id, hash);
+    const head = store.getFlowHead(manifest.id);
+    if (!row || !head) throw new Error("Missing flow");
+    store.putFlowHead({
+      ...head,
+      origin: { kind: "skill", chatId: "chat", draftId: "draft", skillId: "claude-code:timesheet-skill" },
+    });
+    expect(rootDetail(row, store).summary.madeFromSkill).toEqual({
+      skillId: "claude-code:timesheet-skill",
+      name: "timesheet-skill",
+    });
+    store.putFlowHead({ ...head, origin: { kind: "chat", chatId: "chat", draftId: "draft" } });
+    expect(rootDetail(row, store).summary.madeFromSkill).toBeUndefined();
+    store.putFlowHead({
+      ...head,
+      origin: { kind: "skill", chatId: "chat", draftId: "draft", skillId: "timesheet-skill" },
+    });
+    expect(rootDetail(row, store).summary.madeFromSkill?.name).toBe("timesheet-skill");
+  } finally {
+    store.close();
+  }
+});
