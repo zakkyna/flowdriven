@@ -1,4 +1,5 @@
 export const pendingKeys = [
+  // chat.readingSkill, chat.whichSkill, chat.unknownSkill, chat.draftFailed and chat.skillNotFound are registered Line keys.
   // chat.scheduleDone is a registered Line key.
   // chat.changeSaved and chat.changeStale are registered Line keys.
   // chat.alreadyPart and chat.whichFlow are registered Line keys.

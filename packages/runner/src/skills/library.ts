@@ -110,6 +110,21 @@ export function createSkillLibrary(options: {
       return { ...skill, usedBy, ...(lastUsedAt ? { lastUsedAt } : {}) };
     });
   }
+  function resolveWithoutReading(idOrName: string): { id: string; name: string } {
+    const rows =
+      scannedAt === undefined || now().getTime() - scannedAt >= 60000
+        ? scan().map(({ name, origin }) => ({
+            id: `${origin === "agent" ? "claude-code" : "flowdriven"}:${name}`,
+            name,
+          }))
+        : cache;
+    const exact = rows.find((row) => row.id === idOrName);
+    const matches = rows.filter((row) => row.name === idOrName);
+    const result = exact ?? (matches.length === 1 ? matches[0] : undefined);
+    if (!result)
+      throw Object.assign(new Error("Skill not found."), { code: "not_found", reason: "skill_not_found" });
+    return { id: result.id, name: result.name };
+  }
   function resolveSkill(idOrName: string): Skill {
     const rows = list();
     const exact = rows.find((row) => row.id === idOrName);
@@ -119,5 +134,5 @@ export function createSkillLibrary(options: {
       throw Object.assign(new Error("Skill not found."), { code: "not_found", reason: "skill_not_found" });
     return result;
   }
-  return { list, rescan, resolveSkill };
+  return { list, rescan, resolveSkill, resolveWithoutReading };
 }

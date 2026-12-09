@@ -60,6 +60,8 @@ import { canUseLast, isValueOutside } from "../inputs/remember.ts";
 import type { ParseInputDecl, TypedValue } from "../inputs/types.ts";
 import { reportLines } from "../report.ts";
 import { EFFECTS } from "../rules/effects.ts";
+import type { createSkillLibrary } from "../skills/library.ts";
+import { readSkillFolder, skillSource } from "../skills/skill-folder.ts";
 import type { StoredPlanCard, StoredPlanItem } from "../starts/chain.ts";
 import {
   answerSource,
@@ -80,6 +82,9 @@ import { appLanguage, readSettings } from "./settings.ts";
 type ChatHandlerDeps = {
   store: Store;
   brain?: Brain;
+  skillLibrary: ReturnType<typeof createSkillLibrary>;
+  skillHome: string;
+  skillFlowdrivenDir?: string;
   registry: ReturnType<typeof createAgentRegistry>;
   catalog: CatalogEntry[];
   effectCatalog?: DraftCatalog;
@@ -135,6 +140,9 @@ function modelDisplayName(catalog: CatalogEntry[], agentId: string, modelId: str
 export function createChatHandlers({
   store,
   brain,
+  skillLibrary,
+  skillHome,
+  skillFlowdrivenDir,
   registry,
   catalog,
   effectCatalog = EFFECTS,
@@ -395,6 +403,9 @@ export function createChatHandlers({
                 }),
               },
               outside: draft.outside,
+              ...(draft.madeFrom
+                ? { madeFromSkill: { skillId: draft.madeFrom.skillId, name: draft.madeFrom.skillName } }
+                : {}),
               assumptions: draft.assumptions,
               ...(draft.changes
                 ? {
@@ -1604,7 +1615,62 @@ export function createChatHandlers({
         const pendingApprovals = store.listApprovals({ state: "pending" });
         const allRuns = store.listRuns();
         const openDraft = store.listDrafts(chatId).find((draft) => draft.state === "drafted");
+        const turnSkill = message.turn as { skillId?: string; skillDraft?: boolean } | undefined;
+        const skillId = message.byButton || turnSkill?.skillDraft ? turnSkill?.skillId : undefined;
+        let skillDraft: { skillId: string; skillName: string; skillHash: string; text: string } | undefined;
+        if (skillId) {
+          const row = store.getHarnessState(currentChat.agent);
+          if (
+            store.getSetting("agentPermission") !== "on" ||
+            agentNeedForState(row?.state, row?.problem?.code)
+          )
+            return undefined;
+          const source = skillSource(skillId, { home: skillHome, flowdrivenDir: skillFlowdrivenDir });
+          const skillName = skillId.slice(skillId.indexOf(":") + 1);
+          store.putMessage({
+            id: newId("msg"),
+            chatId,
+            seq: (store.listMessages(chatId).at(-1)?.seq ?? 0) + 1,
+            at: now().toISOString(),
+            role: "flowdriven",
+            kind: "line",
+            outside: false,
+            language: currentChat.language,
+            line: { key: "chat.readingSkill", params: { skill: skillName } },
+          });
+          const loaded = source?.kind === "installed" ? readSkillFolder(source.dir, source.name) : undefined;
+          if (!loaded?.ok) {
+            const missing = !loaded || loaded.code === "missing";
+            store.putMessage({
+              id: newId("msg"),
+              chatId,
+              seq: (store.listMessages(chatId).at(-1)?.seq ?? 0) + 1,
+              at: now().toISOString(),
+              role: "flowdriven",
+              kind: "line",
+              outside: false,
+              language: currentChat.language,
+              line: missing
+                ? { key: "chat.skillNotFound", params: { skill: skillName } }
+                : { key: "chat.skillUnreadable", params: { reason: loaded.code } },
+            });
+            store.putMessage({
+              ...message,
+              turn: { ...(message.turn as object), state: "failed", endedAt: now().toISOString() },
+            });
+            markChanged?.("chats");
+            return undefined;
+          }
+          const { name, description, body, hash } = loaded.skill;
+          skillDraft = {
+            skillId,
+            skillName: name,
+            skillHash: hash,
+            text: JSON.stringify({ name, description, body }),
+          };
+        }
         const context = buildContext({
+          ...(skillDraft ? { skill: { text: skillDraft.text } } : {}),
           chat: currentChat,
           ...((currentChat.subject as { kind?: string; flowId?: string } | undefined)?.kind === "improve"
             ? { improveFlowId: (currentChat.subject as { flowId?: string }).flowId }
@@ -1638,11 +1704,19 @@ export function createChatHandlers({
           ...message,
           turn: {
             ...existingTurn,
+            ...(skillDraft ? { skillHash: skillDraft.skillHash, skillName: skillDraft.skillName } : {}),
             state: "running",
             agent: currentChat.agent,
             model: currentChat.model,
             startedAt: now().toISOString(),
             outsideInContext: context.hasOutside,
+            ...(skillDraft
+              ? {
+                  otherOutside: context.parts.some(
+                    (part, index) => part.outside && context.kinds[index] !== "skill",
+                  ),
+                }
+              : {}),
           },
         });
         const flowNames = activeFlows
@@ -1678,8 +1752,9 @@ export function createChatHandlers({
             parts: context.parts,
           },
           messageId,
+          ...(skillDraft ? { skillDraft: true } : {}),
           personText: text,
-          fromChip: message.fromChip === true,
+          fromChip: message.fromChip === true || message.byButton === true,
           outside: message.outside,
           outsideInContext: context.hasOutside,
           chatLanguage: currentChat.language,
@@ -1801,6 +1876,7 @@ export function createChatHandlers({
         const message = store.listMessages(chatId).find((item) => item.id === messageId);
         if (!current || !message) return;
         const endedAt = now().toISOString();
+        let nextSkillId: string | undefined;
         let noteAdded = false;
         const clearedNotices: string[] = [];
         store.transaction(() => {
@@ -1857,6 +1933,54 @@ export function createChatHandlers({
                 language: current.language,
                 line: { key: "chat.questionCancelled" },
               });
+            }
+          }
+          if (
+            (message.turn as { skillId?: string } | undefined)?.skillId &&
+            outcome.failure === "not_understood"
+          )
+            outcome.posted.unshift({
+              role: "flowdriven",
+              kind: "line",
+              outside: false,
+              language: current.language,
+              line: { key: "chat.draftFailed" },
+            });
+          if (outcome.skillIntent) {
+            const requested = outcome.skillIntent.skillId ?? outcome.skillIntent.skillName;
+            try {
+              if (requested) nextSkillId = skillLibrary.resolveSkill(requested).id;
+            } catch {
+              /* An unknown name is answered with choices. */
+            }
+            if (!nextSkillId) {
+              const choices = skillLibrary.list();
+              outcome.posted.push({
+                role: "flowdriven",
+                kind: "line",
+                outside: false,
+                language: outcome.language ?? current.language,
+                line: requested
+                  ? { key: "chat.unknownSkill", params: { skill: requested } }
+                  : { key: "chat.whichSkill" },
+                chips: choices.map((skill, index) => ({
+                  kind: "suggestion",
+                  index,
+                  label: { text: skill.name },
+                })),
+              });
+            } else {
+              const updated = store.getMessage(messageId);
+              if (updated)
+                store.putMessage({
+                  ...updated,
+                  turn: {
+                    ...(updated.turn as object),
+                    skillId: nextSkillId,
+                    skillDraft: true,
+                    state: "queued",
+                  },
+                });
             }
           }
           const inputIntents =
@@ -2135,13 +2259,48 @@ export function createChatHandlers({
             }
           }
           if (outcome.makeIntent?.draft) {
-            const draft = outcome.makeIntent.draft;
+            const sourceSkill = message.turn as
+              | {
+                  skillId?: string;
+                  skillHash?: string;
+                  skillName?: string;
+                  outsideInContext?: boolean;
+                  otherOutside?: boolean;
+                }
+              | undefined;
+            const madeFrom =
+              sourceSkill?.skillId && sourceSkill.skillHash && sourceSkill.skillName
+                ? {
+                    skillId: sourceSkill.skillId,
+                    skillHash: sourceSkill.skillHash,
+                    skillName: sourceSkill.skillName,
+                  }
+                : undefined;
+            const rawDraft = outcome.makeIntent.draft;
             const messages = store.listMessages(chatId).filter((item) => item.seq <= message.seq);
             const fixed = fixedPlaces({
               messages,
               knownAccounts: [],
-              places: draft.touches.flatMap((touch) => (touch.place ? [touch.place] : [])),
+              places: rawDraft.touches.flatMap((touch) => (touch.place ? [touch.place] : [])),
             });
+            const draft = madeFrom
+              ? {
+                  ...rawDraft,
+                  schedule: { type: "manual" },
+                  touches: rawDraft.touches
+                    .filter((touch) => {
+                      const entry = effectCatalog.find((item) => item.tool === touch.tool);
+                      return (
+                        !(["Bash", "Write"].includes(touch.tool) && !entry) &&
+                        !(entry?.place?.kind === "folder" && touch.place && !fixed.includes(touch.place))
+                      );
+                    })
+                    .map((touch) => ({
+                      ...touch,
+                      place: touch.place && fixed.includes(touch.place) ? touch.place : null,
+                    })),
+                }
+              : rawDraft;
             const card = buildDraftCard(draft, {
               catalog: effectCatalog,
               fixedPlaces: fixed,
@@ -2155,6 +2314,20 @@ export function createChatHandlers({
               catalog: effectCatalog,
               lists: card.lists,
             });
+            if (madeFrom) {
+              const manifest = JSON.parse(files["flow.yaml"] ?? "{}") as {
+                requirements: object[];
+                steps: object[];
+              };
+              manifest.requirements.push({
+                id: madeFrom.skillName,
+                type: "skill",
+                ref: madeFrom.skillId,
+                required: true,
+              });
+              manifest.steps = manifest.steps.map((step) => ({ ...step, uses: [madeFrom.skillName] }));
+              files["flow.yaml"] = JSON.stringify(manifest);
+            }
             const parsed = parseManifest(parseFlowYaml(files["flow.yaml"] ?? ""));
             if (!parsed.ok) throw new Error("Invalid draft manifest");
             const draftId = newId("draft");
@@ -2180,6 +2353,7 @@ export function createChatHandlers({
                 new Map(Object.entries(files).map(([name, value]) => [name, Buffer.from(value)])),
               ),
               name: card.name,
+              ...(madeFrom ? { madeFrom } : {}),
               nameAdjusted: card.nameAdjusted,
               lists: card.lists,
               fixedTouchIds: draft.touches
@@ -2188,11 +2362,19 @@ export function createChatHandlers({
               ...(schedule?.success && schedule.data.type !== "manual"
                 ? { schedule: { ...schedule.data, whenItsTime: schedule.data.whenItsTime ?? "ask" } }
                 : {}),
-              outside: Boolean(
-                (message.turn as { outsideInContext?: boolean } | undefined)?.outsideInContext,
-              ),
+              outside: Boolean(madeFrom ? sourceSkill?.otherOutside : sourceSkill?.outsideInContext),
               assumptions: card.assumptions ?? [],
             });
+            if (madeFrom) {
+              for (const post of posted.splice(0))
+                store.putMessage({
+                  id: newId("msg"),
+                  chatId,
+                  seq: (store.listMessages(chatId).at(-1)?.seq ?? 0) + 1,
+                  at: endedAt,
+                  ...post,
+                });
+            }
             store.putMessage({
               id: cardId,
               chatId,
@@ -2200,9 +2382,7 @@ export function createChatHandlers({
               at: endedAt,
               role: "flowdriven",
               kind: "card",
-              outside: Boolean(
-                (message.turn as { outsideInContext?: boolean } | undefined)?.outsideInContext,
-              ),
+              outside: Boolean(madeFrom ? sourceSkill?.otherOutside : sourceSkill?.outsideInContext),
               card: { type: "draft", state: "open", draftId } as MessageRow["card"],
             });
           }
@@ -2244,6 +2424,7 @@ export function createChatHandlers({
         for (const noticeId of clearedNotices) clearNotice?.(noticeId);
         markChanged?.("chats");
         if (noteAdded) markChanged?.("runs");
+        if (nextSkillId) enqueueMessageTurn(chatId, messageId);
       },
       onAbortQueued() {
         const current = store.getChat(chatId);
@@ -2424,6 +2605,72 @@ export function createChatHandlers({
       });
     },
 
+    makeFromSkill(input: OperationInput<"skills.makeFlow">) {
+      if (store.getSetting("agentPermission") !== "on")
+        throw new RunnerError("not_allowed", "Permission is off.", { reason: "permission_off" });
+      const skill = skillLibrary.resolveWithoutReading(input.skillId);
+      const at = now().toISOString();
+      const initial = resolveInitialAgent();
+      const chatId = newId("chat");
+      const messageId = newId("msg");
+      const language = appLanguage(store, languages);
+      const row = store.getHarnessState(initial.agent);
+      const need = agentNeedForState(row?.state, row?.problem?.code);
+      store.transaction(() => {
+        store.putChat({
+          id: chatId,
+          title: "",
+          titleSource: "default",
+          createdAt: at,
+          updatedAt: at,
+          from: "person",
+          language,
+          languageSource: "app",
+          agent: initial.agent,
+          model: initial.model,
+          agentSource: "main_default",
+          subject: { kind: "skill", skillId: skill.id },
+        });
+        store.putMessage({
+          id: messageId,
+          chatId,
+          seq: 1,
+          at,
+          role: "person",
+          kind: "line",
+          outside: false,
+          byButton: true,
+          language,
+          line: { key: "chat.makeFromSkill", params: { skill: skill.name } },
+          turn: {
+            state: need ? "done" : "queued",
+            agent: initial.agent,
+            model: initial.model,
+            queuedAt: at,
+            attempts: 0,
+            outsideInContext: false,
+            skillId: skill.id,
+            skillDraft: true,
+          },
+        });
+        if (need)
+          store.putMessage({
+            id: newId("msg"),
+            chatId,
+            seq: 2,
+            at,
+            ...agentNeededCardMessage({
+              need,
+              agentId: initial.agent,
+              agentName: agentDisplayName(initial.agent),
+              language,
+            }),
+          });
+      });
+      markChanged?.("chats");
+      if (!need) enqueueMessageTurn(chatId, messageId);
+      return { chatId };
+    },
     list() {
       return store
         .listChats()
@@ -3999,6 +4246,11 @@ export function createChatHandlers({
         const current = reconcileModel(chat);
         const row = store.getHarnessState(current.agent);
         const need = agentNeedForState(row?.state, row?.problem?.code);
+        const selectedSkill =
+          (cardMsg.line?.key === "chat.whichSkill" || cardMsg.line?.key === "chat.unknownSkill") &&
+          "text" in chip.label
+            ? skillLibrary.resolveSkill(chip.label.text)
+            : undefined;
         const at = now().toISOString();
         const id = newId("msg");
         store.transaction(() => {
@@ -4017,11 +4269,14 @@ export function createChatHandlers({
             ...(need
               ? {}
               : {
-                  turn: resetTurnForRetry(undefined, {
-                    agent: current.agent,
-                    model: current.model,
-                    queuedAt: at,
-                  }),
+                  turn: {
+                    ...resetTurnForRetry(undefined, {
+                      agent: current.agent,
+                      model: current.model,
+                      queuedAt: at,
+                    }),
+                    ...(selectedSkill ? { skillId: selectedSkill.id, skillDraft: true } : {}),
+                  },
                 }),
           });
           if (need)
@@ -4142,7 +4397,12 @@ export function createChatHandlers({
       return ChatView.parse({
         chat: {
           ...toChatSummary(chat),
-          ...(chat.subject ? { subject: chat.subject } : {}),
+          ...(chat.subject
+            ? {
+                subject:
+                  (chat.subject as { kind?: string }).kind === "skill" ? { kind: "skill" } : chat.subject,
+              }
+            : {}),
         },
         messages,
         more,

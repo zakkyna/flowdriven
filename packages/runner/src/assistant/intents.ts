@@ -97,7 +97,7 @@ export type ParsedIntent =
       skillId?: string;
       skillName?: string;
       description?: string;
-      draft?: Record<string, unknown>;
+      draft?: Draft;
       reply: string;
       language: string;
     }
@@ -359,6 +359,7 @@ export const INTENT_JSON_SCHEMA = {
     },
     skillId: { type: "string", minLength: 1, maxLength: 100 },
     skillName: { type: "string", minLength: 1, maxLength: 200 },
+    skill: { type: "string", minLength: 1, maxLength: 200 },
     draft: {
       type: "object",
       required: ["name", "summary", "steps", "inputs", "result", "schedule", "touches"],
@@ -832,20 +833,26 @@ export function parseIntentDetail(raw: unknown): ParseIntentDetailResult {
     if (data.skillId !== undefined && !isNonEmptyString(data.skillId, 100)) {
       return { ok: false, reason: "shape", field: "skillId" };
     }
+    if (data.skill !== undefined && !isNonEmptyString(data.skill, 200))
+      return { ok: false, reason: "shape", field: "skillName" };
     if (data.skillName !== undefined && !isNonEmptyString(data.skillName, 200)) {
       return { ok: false, reason: "shape", field: "skillName" };
     }
     if (data.description !== undefined && typeof data.description !== "string") {
       return { ok: false, reason: "shape", field: "description" };
     }
-    if (data.draft !== undefined && !isRecord(data.draft))
+    if (data.draft !== undefined && !isDraft(data.draft))
       return { ok: false, reason: "shape", field: "draft" };
     return {
       ok: true,
       intent: {
         intent: "make_flow_from_skill",
         ...(data.skillId !== undefined ? { skillId: data.skillId } : {}),
-        ...(data.skillName !== undefined ? { skillName: data.skillName } : {}),
+        ...(data.skillName !== undefined
+          ? { skillName: data.skillName }
+          : data.skill !== undefined
+            ? { skillName: data.skill as string }
+            : {}),
         ...(data.description !== undefined ? { description: data.description } : {}),
         ...(data.draft !== undefined ? { draft: data.draft } : {}),
         reply,

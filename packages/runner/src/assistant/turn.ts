@@ -108,6 +108,7 @@ export type PreparedTurn = {
   chatLanguage: string;
   registeredLanguages: readonly string[];
   intentState: IntentState;
+  skillDraft?: boolean;
   draftedFlows?: { id: string; name: string }[];
   askedMakeQuestion?: boolean;
   activeFlowCount: number;
@@ -131,6 +132,7 @@ export type TurnOutcome = {
   inputIntent?: Extract<ParsedIntent, { intent: "run" | "run_chain" | "run_together" | "fill_inputs" }>;
   scheduleIntent?: Extract<ParsedIntent, { intent: "schedule" | "unschedule" }>;
   makeIntent?: Extract<ParsedIntent, { intent: "make_flow" }>;
+  skillIntent?: Extract<ParsedIntent, { intent: "make_flow_from_skill" }>;
   improveIntent?: Extract<ParsedIntent, { intent: "improve_flow" }>;
   noteRun?: { runId: string; text: string; outside: boolean };
   directStart?: boolean;
@@ -283,6 +285,7 @@ export function isCardAnswerText(text: string): boolean {
     .toLowerCase()
     .replace(/hanya\s+kali\s+ini/g, "ya")
     .replace(/[,!.?]/g, " ")
+    .replace(/\bi\s+confirm\b/g, "confirm")
     .trim();
   return normalized.length > 0 && normalized.split(/\s+/).every((word) => CARD_ANSWER_WORDS.has(word));
 }
@@ -596,6 +599,12 @@ async function runSingleTurn(
 
   let attempts = 1;
   let parsed = parseIntentDetail(first.structured !== undefined ? first.structured : first.text);
+  if (
+    prep.skillDraft &&
+    parsed.ok &&
+    (parsed.intent.intent !== "make_flow_from_skill" || !parsed.intent.draft)
+  )
+    parsed = { ok: false, reason: "shape", field: "draft" };
   const secondQuestion =
     parsed.ok && parsed.intent.intent === "make_flow" && !!parsed.intent.question && prep.askedMakeQuestion;
   if (!parsed.ok || secondQuestion) {
@@ -617,6 +626,12 @@ async function runSingleTurn(
     }
     attempts = 2;
     parsed = parseIntentDetail(second.structured !== undefined ? second.structured : second.text);
+    if (
+      prep.skillDraft &&
+      parsed.ok &&
+      (parsed.intent.intent !== "make_flow_from_skill" || !parsed.intent.draft)
+    )
+      parsed = { ok: false, reason: "shape", field: "draft" };
     if (
       !parsed.ok ||
       (parsed.intent.intent === "make_flow" && !!parsed.intent.question && prep.askedMakeQuestion)
@@ -748,6 +763,30 @@ async function runSingleTurn(
       : undefined;
   const effectiveLanguage = language ?? prep.chatLanguage;
 
+  if (intent.intent === "make_flow_from_skill") {
+    if (prep.skillDraft && intent.draft)
+      return {
+        state: "done",
+        attempts,
+        intent: intent.intent,
+        ...(language ? { language } : {}),
+        posted: intent.reply ? [answerReplyMessage(intent.reply, true)] : [],
+        makeIntent: {
+          intent: "make_flow",
+          draft: intent.draft,
+          reply: intent.reply,
+          language: intent.language,
+        },
+      };
+    return {
+      state: "done",
+      attempts,
+      intent: intent.intent,
+      ...(language ? { language } : {}),
+      posted: [],
+      skillIntent: intent,
+    };
+  }
   if (intent.intent === "make_flow") {
     if (intent.question)
       return {

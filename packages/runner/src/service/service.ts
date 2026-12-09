@@ -494,6 +494,9 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
     store,
     registry,
     brain,
+    skillLibrary: library,
+    skillHome: (options.env ?? process.env).HOME ?? "",
+    skillFlowdrivenDir: options.skills?.flowdrivenDir,
     catalog: options.agents?.catalog ?? AGENT_CATALOG,
     ...(options.effectCatalog ? { effectCatalog: options.effectCatalog } : {}),
     languages: options.languages ?? ["en"],
@@ -589,6 +592,7 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
           return result.list;
         },
         "skills.list": () => skillHandlers.list(),
+        "skills.makeFlow": (input) => chats.makeFromSkill(input),
         "agents.rescan": async () => {
           library.rescan();
           options.markChanged?.("skills");

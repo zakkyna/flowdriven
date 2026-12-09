@@ -168,3 +168,14 @@ test("TC-j23-05 TC-j23-18 change lines are registered", () => {
 test("TC-j23-12 schedule result line is registered", () => {
   expect(LINE_KEYS).toContain("chat.scheduleDone");
 });
+
+test("B-15.T2 skill draft lines are registered", () => {
+  for (const key of [
+    "chat.readingSkill",
+    "chat.whichSkill",
+    "chat.unknownSkill",
+    "chat.draftFailed",
+    "chat.skillNotFound",
+  ])
+    expect(LINE_KEYS).toContain(key);
+});
