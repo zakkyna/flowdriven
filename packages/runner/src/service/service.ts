@@ -71,6 +71,7 @@ export type ServiceOptions = {
   /** Keeps the Mac awake during a long step; tests pass their own so no real caffeinate runs. */
   keepAwake?: (pid: number) => void;
   dataDir: string;
+  volumes?: string;
   mode: "demo" | "live";
   now?: () => Date;
   zone?: string;
@@ -176,6 +177,7 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
           store,
           dataDir: options.dataDir,
           projectDir,
+          volumes: options.volumes,
           env: options.env ?? {},
           claudePath: options.claudePath ?? options.agents?.claudePath,
           now,

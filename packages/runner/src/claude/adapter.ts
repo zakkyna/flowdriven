@@ -52,6 +52,7 @@ export type ClaudeAdapterOptions = {
   grantedFolders?: (runId: string) => ConsentPins["folders"] | undefined;
   skillPin?: (runId: string, requirementId: string) => string | undefined;
   home?: string;
+  volumes?: string;
   flowFiles?: (runId: string) => Record<string, string>;
   copyRoot?: string;
   admit?: (req: StepRequest) => string | undefined;
@@ -249,6 +250,7 @@ export function createClaudeAdapter(options: ClaudeAdapterOptions): ClaudeAdapte
                   project: req.project,
                   itemKey: req.itemKey,
                   home,
+                  volumes: options.volumes,
                   grantedFolders: options.grantedFolders?.(req.runId),
                   controlRoot: control.root,
                   controlCwd: control.cwd,

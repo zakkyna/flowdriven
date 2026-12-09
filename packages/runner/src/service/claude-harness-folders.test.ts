@@ -196,3 +196,82 @@ test("B-13.T11(a) 1.2 runs use only matching confirmation folder pins", async ()
     spy.mockRestore();
   }
 });
+
+test("B-13.T13(c) a 1.2 run receives its drive confirmation pin", async () => {
+  const home = makeFakeHome();
+  homes.push(home);
+  const store = await openSqliteStore(":memory:");
+  stores.push(store);
+  const original = adapterModule.createClaudeAdapter;
+  let options: Parameters<typeof original>[0] | undefined;
+  const spy = vi.spyOn(adapterModule, "createClaudeAdapter").mockImplementation((input) => {
+    options = input;
+    return original(input);
+  });
+  try {
+    const hs = createHarnessService({
+      store,
+      dataDir: join(home, "data"),
+      projectDir: home,
+      env: { HOME: home },
+      now: () => new Date("2026-11-17"),
+      newId: (p) => p,
+    });
+    services.push(hs);
+    const flow = FlowManifest.parse({
+      ...manifest,
+      format: "flowdriven-flow/1.2",
+      requirements: [{ id: "work", type: "path", ref: "/Volumes/Disk/work", access: "read_write" }],
+      touches: [],
+    });
+    const hash = `sha256:${"a".repeat(64)}`;
+    store.putFlow({
+      id: flow.id,
+      version: flow.version,
+      hash,
+      manifest: flow,
+      files: {},
+      registeredAt: "2026-11-17",
+    });
+    store.createRun({
+      id: "r",
+      flowId: flow.id,
+      flowHash: hash,
+      flowVersion: flow.version,
+      state: "running",
+      project: home,
+      inputs: {},
+      params: {},
+      requirements: flow.requirements,
+      startedAt: "2026-11-17",
+    });
+    const pin = { work: { path: join(home, "volumes", "Disk", "work"), access: "read_write" as const } };
+    store.putCapabilityConsent({
+      flowId: flow.id,
+      hash,
+      at: "2026-11-17",
+      pins: { folders: pin, skills: {} },
+    });
+    expect(options?.grantedFolders?.("r")).toBeUndefined();
+    store.putConfirmation({
+      flowId: flow.id,
+      hash,
+      at: "2026-11-17",
+      by: "confirm_dialog",
+      onItsOwn: [],
+      pins: { folders: pin, skills: {} },
+    });
+    expect(options?.grantedFolders?.("r")).toEqual(pin);
+    store.putConfirmation({
+      flowId: flow.id,
+      hash: `sha256:${"b".repeat(64)}`,
+      at: "2026-11-17",
+      by: "confirm_dialog",
+      onItsOwn: [],
+      pins: { folders: pin, skills: {} },
+    });
+    expect(options?.grantedFolders?.("r")).toBeUndefined();
+  } finally {
+    spy.mockRestore();
+  }
+});

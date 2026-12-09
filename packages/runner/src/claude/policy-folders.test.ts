@@ -188,3 +188,31 @@ test("B-13.T11 marks a granted folder as pinned", () => {
   const t = setup();
   expect(buildPolicy(t.input).folders[0]).toMatchObject({ path: join(t.home, "work"), pinned: true });
 });
+
+test("B-13.T13(b) drive pins are checked and moved folders stop the step", () => {
+  const t = setup();
+  const volumes = join(t.home, "volumes");
+  const disk = join(volumes, "Disk");
+  mkdirSync(join(disk, "in"), { recursive: true });
+  mkdirSync(join(disk, "out"));
+  const requirements = [
+    Requirement.parse({ id: "in", type: "path", ref: "/Volumes/Disk/in", access: "read" }),
+    Requirement.parse({ id: "out", type: "path", ref: "/Volumes/Disk/out", access: "read_write" }),
+  ];
+  const input = {
+    ...t.input,
+    volumes,
+    requirements,
+    grantedFolders: {
+      in: { path: join(disk, "in"), access: "read" as const },
+      out: { path: join(disk, "out"), access: "read_write" as const },
+    },
+  };
+  expect(buildPolicy(input).folders).toEqual([
+    { path: join(disk, "in"), write: false, pinned: true },
+    { path: join(disk, "out"), write: true, pinned: true },
+  ]);
+  rmSync(join(disk, "out"), { recursive: true });
+  symlinkSync(join(disk, "in"), join(disk, "out"));
+  expect(() => buildPolicy(input)).toThrow(FOLDER_STOP.moved("out"));
+});

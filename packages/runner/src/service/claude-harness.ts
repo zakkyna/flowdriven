@@ -275,6 +275,7 @@ export function createHarnessService(options: {
   store: Store;
   dataDir: string;
   projectDir: string;
+  volumes?: string;
   env: Record<string, string | undefined>;
   claudePath?: string;
   platform?: string;
@@ -374,6 +375,7 @@ export function createHarnessService(options: {
     controlRoot: controlRoot(options.dataDir),
     copyRoot: join(options.dataDir, "skill-copies"),
     home: options.env.HOME ?? homedir(),
+    volumes: options.volumes,
     grantedFolders: (runId) => {
       const run = options.store.getRun(runId);
       const flow = run && options.store.getFlow(run.flowId, run.flowHash);

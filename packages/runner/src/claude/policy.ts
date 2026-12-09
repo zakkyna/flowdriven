@@ -99,6 +99,7 @@ export function buildPolicy(input: {
   takesOutside?: boolean;
   grantedFolders?: Record<string, { path: string; access: "read" | "read_write" }>;
   home?: string;
+  volumes?: string;
   itemKey?: string;
 }): Policy {
   const policy: Policy = {
@@ -311,7 +312,11 @@ export function buildPolicy(input: {
         : undefined;
       if (!pin || pin.access !== requirement.access) throw new Error(FOLDER_STOP.notGranted(requirement.id));
       const resolve = () =>
-        resolveExtraFolder(ref, { home: input.home ?? homedir(), dataDir: dirname(input.controlRoot) });
+        resolveExtraFolder(ref, {
+          home: input.home ?? homedir(),
+          dataDir: dirname(input.controlRoot),
+          volumes: input.volumes,
+        });
       const check = () => {
         const result = resolve();
         if (!result.ok || result.path !== pin.path) throw new Error(FOLDER_STOP.moved(requirement.id));
