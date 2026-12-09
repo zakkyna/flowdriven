@@ -33,6 +33,7 @@ export const LINE_KEYS = [
   "chat.flowReady",
   "chat.saveFirst",
   "chat.draftReplaced",
+  "chat.scheduleDone",
   "chat.changeSaved",
   "chat.changeStale",
   "chat.alreadyWaiting",

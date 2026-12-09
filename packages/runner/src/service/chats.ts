@@ -2880,13 +2880,31 @@ export function createChatHandlers({
           input.action === "every_time";
         const posted: string[] = [];
         let answered: unknown;
+        if (
+          writes &&
+          (!confirmedHash ||
+            store.getConfirmation(card.flowId)?.hash !== confirmedHash ||
+            store.getFlowHead(card.flowId)?.headHash !== confirmedHash)
+        ) {
+          if (input.action === "set_schedule") {
+            store.putMessage({
+              id: newId("msg"),
+              chatId: chat.id,
+              seq: (store.listMessages(chat.id).at(-1)?.seq ?? 0) + 1,
+              at: now().toISOString(),
+              role: "flowdriven",
+              kind: "line",
+              outside: false,
+              language: chat.language,
+              line: { key: "chat.changeStale" },
+            });
+            markChanged?.("chats");
+          }
+          throw new RunnerError("conflict", "Flow changed.", { reason: "hash_mismatch" });
+        }
         store.transaction(() => {
           if (writes) {
-            if (
-              !confirmedHash ||
-              store.getConfirmation(card.flowId)?.hash !== confirmedHash ||
-              store.getFlowHead(card.flowId)?.headHash !== confirmedHash
-            )
+            if (!confirmedHash)
               throw new RunnerError("conflict", "Flow changed.", { reason: "hash_mismatch" });
             const spec =
               card.type === "schedule"
@@ -2916,6 +2934,30 @@ export function createChatHandlers({
             ...cardMsg,
             card: { ...storedCard, state: "answered", answer: { action: input.action, at } },
           });
+          if (input.action === "set_schedule" && card.type === "schedule") {
+            const id = newId("msg");
+            store.putMessage({
+              id,
+              chatId: chat.id,
+              seq: (store.listMessages(chat.id).at(-1)?.seq ?? 0) + 1,
+              at,
+              role: "flowdriven",
+              kind: "line",
+              outside: false,
+              language: chat.language,
+              line: {
+                key: "chat.scheduleDone",
+                params: {
+                  flow: card.name,
+                  type: card.schedule.type,
+                  ...(card.schedule.time ? { time: card.schedule.time } : {}),
+                  ...(card.schedule.day ? { day: card.schedule.day } : {}),
+                  ...(card.schedule.afterFlow ? { afterFlow: card.schedule.afterFlow.name } : {}),
+                },
+              },
+            });
+            posted.push(id);
+          }
           if (input.action === "every_time" && card.type === "repeat_offer") {
             const id = newId("msg");
             store.putMessage({

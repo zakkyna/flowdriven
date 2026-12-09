@@ -245,3 +245,31 @@ test.each(["en", "id"])(
     expect(screen.getByText(t("chat.saveFirst", { flow: "Invoice collector" }, language))).toBeTruthy();
   },
 );
+
+test.each([
+  ["en", "Done. Fill timesheet runs every weekday at 09:00."],
+  ["id", "Selesai. Fill timesheet berjalan setiap hari kerja jam 09:00."],
+])("TC-j23-12 schedule result renders in %s", async (language, expected) => {
+  renderApp("#/chat/c1", {
+    scenario: "story-v2",
+    language,
+    setup(client) {
+      const chat = client.state.chats.find((item) => item.chat.id === "c1");
+      if (!chat) throw new Error("missing chat");
+      chat.messages.push({
+        id: "schedule-done",
+        seq: 2,
+        at: "2026-11-20T02:30:00.000Z",
+        role: "flowdriven",
+        kind: "line",
+        line: {
+          key: "chat.scheduleDone",
+          params: { flow: "Fill timesheet", type: "weekdays", time: "09:00" },
+        },
+        language,
+        outside: false,
+      });
+    },
+  });
+  expect(await screen.findByText(expected)).toBeTruthy();
+});

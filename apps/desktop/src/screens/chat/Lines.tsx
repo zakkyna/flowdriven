@@ -1,4 +1,10 @@
-import type { Agent, Line, MessageValue, MessageView } from "@flowdriven/contracts";
+import {
+  type Agent,
+  type Line,
+  type MessageValue,
+  type MessageView,
+  ScheduleSpec,
+} from "@flowdriven/contracts";
 import type { ReactElement } from "react";
 import { type TranslationKey, t } from "../../i18n/t";
 import { useLanguage } from "../../shell/language";
@@ -40,6 +46,28 @@ export function Lines({
       ...line.params,
       schedule: scheduleWordsInSentence(message.card.schedule, lineLanguage),
     };
+  } else if (line.key === "chat.scheduleDone") {
+    const params = line.params ?? {};
+    const schedule = ScheduleSpec.safeParse({
+      type: params.type,
+      ...(params.time ? { time: params.time } : {}),
+      ...(params.day ? { day: params.day } : {}),
+      ...(params.type === "after" ? { afterFlowId: "flow" } : {}),
+    });
+    if (schedule.success) {
+      values = {
+        ...params,
+        schedule: scheduleWordsInSentence(
+          {
+            ...schedule.data,
+            ...(typeof params.afterFlow === "string"
+              ? { afterFlow: { id: "flow", name: params.afterFlow } }
+              : {}),
+          },
+          lineLanguage,
+        ),
+      };
+    }
   } else if (line.key === "chat.agentChanged" || line.key === "chat.modelGone") {
     const agentId = typeof line.params?.agent === "string" ? line.params.agent : "";
     const modelId = typeof line.params?.model === "string" ? line.params.model : "";

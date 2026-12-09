@@ -25,6 +25,7 @@ import { recordRuleUse } from "../rules/standing.ts";
 import { scriptedHarness } from "../scripted-harness.ts";
 import { createRunnerService } from "../service/service.ts";
 import { openSqliteStore } from "../sqlite-store.ts";
+import * as schedulesModule from "../starts/schedules.ts";
 import { AGENT_PROFILES } from "../test-helpers/agent-profiles.ts";
 import { flowWithRules, pendingDecision, scheduleSet, seedSampleFlow } from "../test-helpers/builders.ts";
 import { createClock, createIdGenerator } from "../test-helpers/clock.ts";
@@ -11382,6 +11383,164 @@ test("TC-j23-19 outside text stays tagged and cannot approve the change", async 
       lists: { asksFirst: ["email-summary"] },
     });
     expect(h.store.listRules()).toEqual([]);
+  } finally {
+    await h.close();
+  }
+});
+
+test.each([false, true])("TC-j23-12 schedule result line, stale=%s", async (stale) => {
+  const brain = createFakeBrain([
+    {
+      answer: {
+        intent: "schedule",
+        flowIds: ["example.fill-timesheet"],
+        schedule: { type: "weekdays", time: "09:00" },
+        reply: "",
+        language: "en",
+      },
+    },
+  ]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain });
+  try {
+    seedReadyChatAgent(h);
+    const { hash } = seedConfirmedFlow(h, "example.fill-timesheet", "Fill timesheet");
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await sendAndWait(h, chatId, "every weekday at 9");
+    const card = h.store.listMessages(chatId).find((m) => m.card?.type === "schedule");
+    if (!card) throw new Error("Missing schedule card");
+    if (stale) {
+      const flow = h.store.getFlow("example.fill-timesheet", hash);
+      const head = h.store.getFlowHead("example.fill-timesheet");
+      if (!flow || !head) throw new Error("Missing flow");
+      const changed = `sha256:${"d".repeat(64)}`;
+      h.store.putFlow({ ...flow, hash: changed });
+      h.store.putFlowHead({ ...head, headHash: changed });
+      await expect(
+        h.call("chats.act", { chatId, messageId: card.id, action: "set_schedule" }),
+      ).rejects.toMatchObject({ code: "conflict", reason: "hash_mismatch" });
+      expect(h.store.getSchedule(flow.id)).toBeUndefined();
+      expect(h.store.listMessages(chatId).at(-1)?.line).toEqual({ key: "chat.changeStale" });
+    } else {
+      await h.call("chats.act", { chatId, messageId: card.id, action: "set_schedule" });
+      expect(h.store.getSchedule("example.fill-timesheet")).toMatchObject({
+        type: "weekdays",
+        time: "09:00",
+        whenItsTime: "ask",
+      });
+      expect(h.store.listMessages(chatId).at(-1)?.line).toEqual({
+        key: "chat.scheduleDone",
+        params: { flow: "Fill timesheet", type: "weekdays", time: "09:00" },
+      });
+    }
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-j23-11 schedule card asks first and skipping leaves the flow unchanged", async () => {
+  const brain = createFakeBrain([
+    {
+      answer: {
+        intent: "schedule",
+        flowIds: ["example.fill-timesheet"],
+        schedule: { type: "weekdays", time: "09:00" },
+        reply: "",
+        language: "en",
+      },
+    },
+  ]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain });
+  try {
+    seedReadyChatAgent(h);
+    seedConfirmedFlow(h, "example.fill-timesheet", "Fill timesheet");
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await sendAndWait(h, chatId, "every weekday at 9");
+    const card = h.store.listMessages(chatId).find((m) => m.card?.type === "schedule");
+    expect(card?.card).toMatchObject({ type: "schedule", schedule: { type: "weekdays", time: "09:00" } });
+    expect(h.store.getSchedule("example.fill-timesheet")).toBeUndefined();
+    if (!card) throw new Error("Missing schedule card");
+    await h.call("chats.act", { chatId, messageId: card.id, action: "skip_schedule" });
+    expect(h.store.getSchedule("example.fill-timesheet")).toBeUndefined();
+    expect(h.store.listMessages(chatId).find((m) => m.id === card.id)?.card).toMatchObject({
+      state: "answered",
+      answer: { action: "skip_schedule" },
+    });
+  } finally {
+    await h.close();
+  }
+});
+
+test.each([
+  { type: "weekdays", time: "09:00" },
+  { type: "after", afterFlowId: "example.build-apk" },
+] as const)("TC-j23-13 setting $type starts nothing", async (schedule) => {
+  const brain = createFakeBrain([
+    {
+      answer: {
+        intent: "schedule",
+        flowIds: ["example.fill-timesheet"],
+        schedule,
+        reply: "",
+        language: "en",
+      },
+    },
+  ]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain });
+  const spy = vi.spyOn(schedulesModule, "setSchedule");
+  try {
+    seedReadyChatAgent(h);
+    const { hash } = seedConfirmedFlow(h, "example.fill-timesheet", "Fill timesheet");
+    seedConfirmedFlow(h, "example.build-apk", "Build APK");
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await sendAndWait(h, chatId, "set schedule");
+    const card = h.store.listMessages(chatId).find((m) => m.card?.type === "schedule");
+    if (!card) throw new Error("Missing schedule card");
+    await h.call("chats.act", { chatId, messageId: card.id, action: "set_schedule" });
+    expect(spy).toHaveBeenCalledOnce();
+    expect(spy).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        flowId: "example.fill-timesheet",
+        hash,
+        schedule: { ...schedule, whenItsTime: "ask" },
+      }),
+    );
+    expect(h.store.getSchedule("example.fill-timesheet")).toMatchObject({ ...schedule, whenItsTime: "ask" });
+    expect(h.store.listRuns()).toHaveLength(0);
+    expect(h.store.listQuestions()).toHaveLength(0);
+  } finally {
+    spy.mockRestore();
+    await h.close();
+  }
+});
+
+test("TC-j23-15 two schedules set none and turning off asks first", async () => {
+  const brain = createFakeBrain([
+    {
+      answer: {
+        intent: "schedule",
+        flowIds: ["example.fill-timesheet", "example.build-apk"],
+        schedule: { type: "weekdays", time: "09:00" },
+        reply: "",
+        language: "en",
+      },
+    },
+    { answer: { intent: "unschedule", flowIds: ["example.fill-timesheet"], reply: "", language: "en" } },
+  ]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain });
+  try {
+    seedReadyChatAgent(h);
+    const { hash } = seedConfirmedFlow(h, "example.fill-timesheet", "Fill timesheet");
+    seedConfirmedFlow(h, "example.build-apk", "Build APK");
+    scheduleSet(h.store, hash, h.clock.now().toISOString());
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await sendAndWait(h, chatId, "schedule both");
+    expect(h.store.listMessages(chatId).at(-1)?.line?.key).toBe("chat.oneScheduleAtATime");
+    expect(h.store.listMessages(chatId).some((m) => m.card?.type === "schedule")).toBe(false);
+    await sendAndWait(h, chatId, "turn it off");
+    expect(h.store.listMessages(chatId).some((m) => m.card?.type === "unschedule")).toBe(true);
+    expect(h.store.getSchedule("example.fill-timesheet")?.type).toBe("weekdays");
+    expect(h.store.getSchedule("example.build-apk")).toBeUndefined();
   } finally {
     await h.close();
   }

@@ -347,6 +347,7 @@ export default {
       flowReady: "{flow} siap. Jalankan sekarang?",
       saveFirst: "Simpan {flow} terlebih dahulu, lalu saya dapat menjalankannya.",
       draftReplaced: "Draf ini diganti. Gunakan yang terbaru.",
+      scheduleDone: "Selesai. {flow} berjalan {schedule}.",
       changeSaved: "Tersimpan. Perubahan berlaku mulai proses berikutnya.",
       changeStale: "Flow ini berubah sejak saya membuat saran ini. Minta lagi.",
       tellMe: "Ceritakan apa yang harus dilakukan, dengan kata-kata Anda sendiri.",

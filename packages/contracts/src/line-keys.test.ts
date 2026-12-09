@@ -164,3 +164,7 @@ test("TC-j23-05 TC-j23-18 change lines are registered", () => {
   expect(LINE_KEYS).toContain("chat.changeSaved");
   expect(LINE_KEYS).toContain("chat.changeStale");
 });
+
+test("TC-j23-12 schedule result line is registered", () => {
+  expect(LINE_KEYS).toContain("chat.scheduleDone");
+});
