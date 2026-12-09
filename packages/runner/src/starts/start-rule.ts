@@ -628,7 +628,7 @@ export function createStartRule(deps: StartRuleDeps) {
         if (decision.kind === "confirm") {
           const proactive = source !== "chat";
           const thenMode: "start" | "offer" =
-            source === "chat" || context.questionId !== undefined || context.chainId !== undefined
+            source === "chat" || (context.questionId !== undefined && context.chainId === undefined)
               ? "start"
               : "offer";
           const open = findOpenQuestion(store, flowId);
@@ -754,9 +754,17 @@ export function createStartRule(deps: StartRuleDeps) {
           });
 
           if (source === "after" && context.chainId !== undefined) {
-            const planCard = store.getMessage(context.chainId)?.card as
-              | { type?: string; items?: { name?: string }[] }
-              | undefined;
+            const planMessage = store.getMessage(context.chainId);
+            if (planMessage?.card?.type === "plan") {
+              store.putMessage({
+                ...planMessage,
+                card: {
+                  ...planMessage.card,
+                  stoppedRunId: context.afterRunId ?? context.chainId,
+                } as typeof planMessage.card,
+              });
+            }
+            const planCard = planMessage?.card as { type?: string; items?: { name?: string }[] } | undefined;
             const notStartedNames =
               planCard?.type === "plan" && Array.isArray(planCard.items)
                 ? planCard.items

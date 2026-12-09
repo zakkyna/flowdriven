@@ -1071,6 +1071,7 @@ The register of decision 15 and `test-plan.md` section 1: an existing test whose
 
 | Existing file | What it pins today | The approved change | Task |
 |---|---|---|---|
+| `packages/runner/src/starts/start-rule.test.ts` (TC-SR3-10, TC-START-08), `packages/runner/src/assistant/turn.test.ts` (TC-j20-14) | A chain confirmation resumes the next item | The stopped plan stays stopped and confirmation offers the flow (TC-SR3-10, TC-START-08, TC-j20-14; B-12.T14) | B-12.T14 |
 | `packages/runner/src/assistant/turn.test.ts` (TC-j23-03) | A change card classifies a fixed account touch | Declare the account in the fixture so the change draft validates; all card assertions remain (FS-j23.S3, B-13.T6) | B-13.T6 |
 | `packages/contracts/src/line-keys.test.ts` | Registered chat keys include flow save lines | Also require the skill save and reread lines (TC-j29-08, TC-j29-11, FS-j29.A7, FS-j29.A10) | B-15.T3 |
 | `packages/sdk/src/skill/skill-file.test.ts` | Skill parsing failures have reason sentences | Failures also carry the specific code, retaining each reason (TC-SKL-02, FS-j29.E7) | B-15.T1 |

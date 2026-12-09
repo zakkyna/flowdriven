@@ -370,6 +370,12 @@ export function createChainDriver(deps: ChainDriverDeps) {
     const planMsg = store.getMessage(chainId);
     const planCard = planMsg && isStoredPlanCard(planMsg.card) ? planMsg.card : undefined;
     if (planCard?.stoppedRunId) return;
+    if (chainIndex > 0) {
+      const upstream =
+        typeof pending.request.afterRunId === "string" ? store.getRun(pending.request.afterRunId) : undefined;
+      const endedAt = upstream?.endedAt ? Date.parse(upstream.endedAt) : Number.NaN;
+      if (!Number.isFinite(endedAt) || now().getTime() - endedAt > CATCH_UP_GRACE_MS) return;
+    }
     const planItem = planCard?.items[chainIndex];
     const mergedInputs = { ...(planItem?.typedValues ?? {}), ...(given ?? {}) };
     const outsideInputs = Array.isArray(pending.request.outsideInputs)

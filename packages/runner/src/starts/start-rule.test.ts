@@ -551,7 +551,7 @@ test("TC-SR3-10 A chain stops at a flow that changed while an earlier flow ran",
           name: "Fill timesheet",
           hash: newHash,
           // biome-ignore lint/suspicious/noThenProperty: The contract names this field then.
-          then: "start",
+          then: "offer",
         }),
       }),
     );
@@ -605,6 +605,7 @@ test("TC-SR3-10 A chain stops at a flow that changed while an earlier flow ran",
         flows: [
           { flowId: "example.build-apk" },
           { flowId: "example.fill-timesheet", values: { duration: "2 hours", did: "release" } },
+          { flowId: "example.third" },
         ],
         reply: "",
         language: "en",
@@ -641,7 +642,14 @@ test("TC-SR3-10 A chain stops at a flow that changed while an earlier flow ran",
       id: "example.fill-timesheet",
       name: "Fill timesheet",
       inputs: fillTimesheetInputs,
-      steps: [{ id: "ts-step", do: "worker", instructions: "Timesheet", checks: [] }],
+      steps: [
+        {
+          id: "ts-step",
+          do: "worker",
+          instructions: "Timesheet",
+          checks: [{ type: "contains", pattern: "ok" }],
+        },
+      ],
     });
     hd.store.confirmFlow({
       confirmation: {
@@ -654,6 +662,7 @@ test("TC-SR3-10 A chain stops at a flow that changed while an earlier flow ran",
       },
       rules: [],
     });
+    flowWithRules(hd.store, [], { id: "example.third", name: "Third", inputs: [] });
     const { chatId } = (await hd.call("chats.create", {})) as { chatId: string };
     const { messageId } = (await hd.call("chats.send", {
       chatId,
@@ -696,16 +705,38 @@ test("TC-SR3-10 A chain stops at a flow that changed while an earlier flow ran",
           flowId: ts.manifest.id,
           hash: newTsHash,
           // biome-ignore lint/suspicious/noThenProperty: The contract names this field then.
-          then: "start",
+          then: "offer",
         }),
       }),
     );
     expect(viewDriver.messages).toContainEqual(
       expect.objectContaining({
-        line: { key: "chat.chainStopped", params: { names: "Fill timesheet" } },
+        line: { key: "chat.chainStopped", params: { names: "Fill timesheet, Third" } },
       }),
     );
     expect(hd.store.listRuns().some((r) => r.flowId === ts.manifest.id)).toBe(false);
+    expect(hd.store.getMessage(planMsg.id)?.card).toMatchObject({ stoppedRunId: expect.any(String) });
+    const question = hd.store.listQuestions().find((q) => q.flowId === ts.manifest.id && q.state === "open");
+    if (!question) throw new Error("Missing confirmation");
+    await hd.call("chats.act", {
+      chatId,
+      messageId: question.messageId,
+      action: "confirm_flow",
+      values: { hash: newTsHash, onItsOwn: [] },
+    });
+    expect(hd.store.listRuns().some((r) => r.flowId === ts.manifest.id)).toBe(false);
+    expect(hd.store.listMessages(chatId)).toContainEqual(
+      expect.objectContaining({
+        card: expect.objectContaining({ type: "run_offer", flowId: ts.manifest.id }),
+      }),
+    );
+    hd.clock.advance(7_200_001);
+    const upstream = hd.store.listRuns().find((r) => r.flowId === build.manifest.id);
+    if (!upstream) throw new Error("Missing upstream run");
+    hd.service.chains.onStartupDone(upstream.id);
+    expect(
+      hd.store.listRuns().filter((r) => r.flowId === ts.manifest.id || r.flowId === "example.third"),
+    ).toHaveLength(0);
   } finally {
     buildGate.release();
     await hd.close();
@@ -989,7 +1020,9 @@ test("TC-START-08 The next flow of a chain goes through the same rule", async ()
             }),
           }),
         );
-        expect(hd.store.getMessage(planMsgId)?.card).not.toHaveProperty("stoppedRunId");
+        if (scenario === "changed_after_done")
+          expect(hd.store.getMessage(planMsgId)?.card).toHaveProperty("stoppedRunId");
+        else expect(hd.store.getMessage(planMsgId)?.card).not.toHaveProperty("stoppedRunId");
       }
     } finally {
       buildGate.release();
@@ -1697,6 +1730,33 @@ test("B-10.T11 (a) Stop follows a chain past the run on its card", async () => {
     expect(h.store.listMessages(chatId)).toContainEqual(
       expect.objectContaining({ line: { key: "chat.nothingRunning" } }),
     );
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-START-19 expired chain confirmation cannot resume", async () => {
+  const { h, planId } = await reviewChainFixture();
+  try {
+    const { createChainDriver } = await import("./chain.ts");
+    const request = vi.fn(() => ({
+      outcome: "refused" as const,
+      startId: "refused",
+      reason: "permission_off" as const,
+    }));
+    const driver = createChainDriver({
+      store: h.store,
+      now: h.clock.now,
+      newId: h.newId,
+      starts: { request },
+    });
+    h.clock.advance(7_200_001);
+    driver.continueConfirmed("example.review-next", {
+      startId: "pending",
+      source: "after",
+      request: { chainId: planId, chainIndex: 1, afterRunId: "review-run" },
+    });
+    expect(request).not.toHaveBeenCalled();
   } finally {
     await h.close();
   }

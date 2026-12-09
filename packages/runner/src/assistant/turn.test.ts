@@ -9914,7 +9914,7 @@ test("TC-SR3-06 Save validates a forged manifest before any write", async () => 
   }
 });
 
-test("TC-j20-14 a new flow in a chain stops for confirm first, then continues after flows.confirm", async () => {
+test("TC-j20-14 a new flow in a chain stops for confirm first, then offers the flow after confirmation", async () => {
   const buildGate = gate();
   const baseHarness = scriptedHarness({
     steps: {
@@ -10018,36 +10018,29 @@ test("TC-j20-14 a new flow in a chain stops for confirm first, then continues af
           name: "Fill timesheet",
           hash: tsHash,
           // biome-ignore lint/suspicious/noThenProperty: The contract names this field then.
-          then: "start",
+          then: "offer",
         }),
       }),
     );
     expect(confirmView.messages.filter((m) => m.line?.key === "chat.chainStopped")).toHaveLength(1);
 
-    await h.call("flows.confirm", { flowId: "example.fill-timesheet", hash: tsHash, onItsOwn: [] });
-    await h.call("flows.confirm", { flowId: "example.fill-timesheet", hash: tsHash, onItsOwn: [] });
-
-    const tsRuns = h.store.listRuns().filter((r) => r.flowId === "example.fill-timesheet");
-    expect(tsRuns).toHaveLength(1);
-    expect(tsRuns[0]).toMatchObject({
-      flowId: "example.fill-timesheet",
-      inputs: expect.objectContaining({ duration: 120, did: "release build" }),
-      start: expect.objectContaining({ source: "after", chainId: planMsg.id, chainIndex: 1 }),
+    const question = h.store
+      .listQuestions()
+      .find((q) => q.flowId === "example.fill-timesheet" && q.state === "open");
+    if (!question) throw new Error("Missing confirmation");
+    await h.call("chats.act", {
+      chatId,
+      messageId: question.messageId,
+      action: "confirm_flow",
+      values: { hash: tsHash, onItsOwn: [] },
     });
+    await h.call("flows.confirm", { flowId: "example.fill-timesheet", hash: tsHash, onItsOwn: [] });
+    expect(h.store.listRuns().filter((r) => r.flowId === "example.fill-timesheet")).toHaveLength(0);
     const finalView = (await h.call("chats.get", { chatId })) as ChatView;
     expect(finalView.messages.filter((m) => m.line?.key === "chat.chainStopped")).toHaveLength(1);
     expect(finalView.messages).toContainEqual(
       expect.objectContaining({
-        line: { key: "chat.afterNext", params: { first: "Build APK", flow: "Fill timesheet" } },
-      }),
-    );
-    expect(finalView.messages).toContainEqual(
-      expect.objectContaining({
-        card: expect.objectContaining({
-          type: "runs",
-          mode: "chain",
-          runs: expect.arrayContaining([expect.objectContaining({ flowId: "example.fill-timesheet" })]),
-        }),
+        card: expect.objectContaining({ type: "run_offer", flowId: "example.fill-timesheet" }),
       }),
     );
   } finally {
@@ -10230,7 +10223,7 @@ test("TC-j22-26 run offer starts only when run now is clicked", async () => {
   }
 });
 
-test("TC-j20-14 confirming the chain card starts its pending item once", async () => {
+test("TC-j20-14 confirming a stopped chain offers its pending flow", async () => {
   const h = await createServiceHarness(dirname(tempPath()));
   try {
     seedReadyChatAgent(h);
@@ -10247,7 +10240,7 @@ test("TC-j20-14 confirming the chain card starts its pending item once", async (
     expect(h.store.getMessage(question.messageId)?.card).toMatchObject({
       type: "confirm",
       // biome-ignore lint/suspicious/noThenProperty: The contract names this field then.
-      then: "start",
+      then: "offer",
     });
     await h.call("chats.act", {
       chatId,
@@ -10256,10 +10249,13 @@ test("TC-j20-14 confirming the chain card starts its pending item once", async (
       values: { hash, onItsOwn: [] },
     });
     await h.call("flows.confirm", { flowId: "example.chain-card", hash, onItsOwn: [] });
-    expect(h.store.listRuns()).toHaveLength(1);
-    expect(h.store.listStarts().filter((item) => item.outcome === "started")).toMatchObject([
-      { key: "chain:chain-card:1", source: "after" },
-    ]);
+    expect(h.store.listRuns()).toHaveLength(0);
+    expect(h.store.listStarts().filter((item) => item.outcome === "started")).toHaveLength(0);
+    expect(h.store.listMessages(chatId)).toContainEqual(
+      expect.objectContaining({
+        card: expect.objectContaining({ type: "run_offer", flowId: "example.chain-card" }),
+      }),
+    );
     expect(
       h.store.listMessages(chatId).filter((item) => item.line?.key === "chat.chainStopped"),
     ).toHaveLength(1);
