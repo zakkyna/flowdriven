@@ -387,6 +387,12 @@ export default {
       unknownSkill: "Saya tidak mengenal skill bernama {skill}. Pilih satu:",
       draftFailed: "Saya tidak dapat membuat draf.",
       skillNotFound: "Saya tidak dapat menemukan skill {skill}.",
+      skillReason: {
+        hiddenCharacters: "memiliki karakter tersembunyi",
+        invalidSkillFile: "SKILL.md tidak valid",
+        tooLong: "terlalu panjang",
+        tooLarge: "ada file yang terlalu besar",
+      },
       skillUnreadable: "Saya tidak dapat membaca skill ini: {reason}. Tidak ada yang diubah.",
       makeFromSkill: "Buat flow dari skill {skill}",
       turnOnPermission: "Aktifkan izin",

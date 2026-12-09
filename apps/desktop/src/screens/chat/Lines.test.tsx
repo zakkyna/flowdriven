@@ -273,3 +273,30 @@ test.each([
   });
   expect(await screen.findByText(expected)).toBeTruthy();
 });
+
+test.each([
+  ["hidden_characters", "it has hidden characters"],
+  ["invalid_skill_file", "SKILL.md is not valid"],
+  ["too_long", "it is too long"],
+  ["too_large", "a file in it is too big"],
+])("B-15.T4 skill unreadable reason %s", async (reason, words) => {
+  renderApp("#/chat/c1", {
+    scenario: "story-v2",
+    language: "en",
+    setup(client) {
+      const chat = client.state.chats.find((item) => item.chat.id === "c1");
+      if (!chat) throw new Error("missing chat");
+      chat.messages.push({
+        id: "skill-reason",
+        seq: 99,
+        at: "2026-11-20T12:00:00.000Z",
+        role: "flowdriven",
+        kind: "line",
+        outside: false,
+        language: "en",
+        line: { key: "chat.skillUnreadable", params: { reason } },
+      });
+    },
+  });
+  expect(await screen.findByText(`I could not read this skill: ${words}. Nothing was changed.`)).toBeTruthy();
+});

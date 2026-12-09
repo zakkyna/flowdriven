@@ -39,7 +39,17 @@ export function Lines({
       ? appLanguage
       : language;
   let values = line.params;
-  if (line.key === "chat.fillInForm") {
+  if (line.key === "chat.skillUnreadable") {
+    const reasons = {
+      hidden_characters: t("chat.skillReason.hiddenCharacters", {}, lineLanguage),
+      invalid_skill_file: t("chat.skillReason.invalidSkillFile", {}, lineLanguage),
+      too_long: t("chat.skillReason.tooLong", {}, lineLanguage),
+      too_large: t("chat.skillReason.tooLarge", {}, lineLanguage),
+    } as const;
+    const reason = String(line.params?.reason ?? "");
+    const key = reasons[reason as keyof typeof reasons];
+    values = { ...line.params, reason: key ?? reason };
+  } else if (line.key === "chat.fillInForm") {
     values = { ...line.params, start: t("common.start", {}, appLanguage) };
   } else if (line.key === "chat.flowSaved" && message?.card?.type === "run_offer") {
     values = {

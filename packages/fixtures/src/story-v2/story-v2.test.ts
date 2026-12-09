@@ -77,3 +77,27 @@ test("B-01.T23 timesheet questions are in the sample data", () => {
     { id: "did", ask: "What did you work on?" },
   ]);
 });
+
+test("B-15.T4 story skills cover origins and usage", () => {
+  const skills = buildStoryV2().skills;
+  expect(skills.map(({ id, origin, usedBy, lastUsedAt }) => ({ id, origin, usedBy, lastUsedAt }))).toEqual([
+    {
+      id: "timesheet-skill",
+      origin: "agent",
+      usedBy: [{ flowId: "example.fill-timesheet", name: "Fill timesheet" }],
+      lastUsedAt: "2026-11-18T12:00:00.000Z",
+    },
+    {
+      id: "weekly-report-writer",
+      origin: "flowdriven",
+      usedBy: [{ flowId: "example.weekly-supplier-report", name: "Weekly supplier report" }],
+      lastUsedAt: "2026-11-17T12:00:00.000Z",
+    },
+    {
+      id: "spreadsheet-helper",
+      origin: "library",
+      usedBy: [{ flowId: "example.email-triage", name: "Email triage" }],
+      lastUsedAt: "2026-11-01T12:00:00.000Z",
+    },
+  ]);
+});

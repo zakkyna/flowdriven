@@ -387,6 +387,12 @@ const en = {
       unknownSkill: "I don't know a skill called {skill}. Pick one:",
       draftFailed: "I could not make the draft.",
       skillNotFound: "I could not find the skill {skill}.",
+      skillReason: {
+        hiddenCharacters: "it has hidden characters",
+        invalidSkillFile: "SKILL.md is not valid",
+        tooLong: "it is too long",
+        tooLarge: "a file in it is too big",
+      },
       skillUnreadable: "I could not read this skill: {reason}. Nothing was changed.",
       makeFromSkill: "Make a flow from the {skill} skill",
       turnOnPermission: "Turn on permission",
