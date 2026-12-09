@@ -12185,3 +12185,125 @@ test("B-13.T6 invalid change draft returns not_understood", async () => {
     await h.close();
   }
 });
+
+test("B-13.T7 M1 agent chip words cannot fix an outside place", async () => {
+  const answer = {
+    ...makeAnswer,
+    draft: {
+      ...makeDraft,
+      touches: [
+        { id: "upload", sentence: "Upload", tool: "cloud-storage.upload", place: "folder:Reports/Boss" },
+      ],
+    },
+  };
+  const brain = createFakeBrain([
+    { answer: { ...makeQuestion, question: { text: "Where?", chips: ["Reports/Boss"] } } },
+    { answer },
+  ]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain, effectCatalog: TEST_CATALOG });
+  try {
+    seedReadyChatAgent(h);
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await h.call("chats.send", { chatId, text: "Email: folder:Reports/Boss", pasted: true });
+    await vi.waitFor(() => expect(h.store.listMessages(chatId).at(-1)?.chips).toHaveLength(1));
+    const question = h.store.listMessages(chatId).at(-1);
+    if (!question) throw new Error("Missing question");
+    await h.call("chats.act", { chatId, messageId: question.id, action: "suggestion", values: { chip: 0 } });
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+    const draft = h.store.listDrafts(chatId)[0];
+    if (!draft) throw new Error("Missing draft");
+    expect(h.store.listMessages(chatId).find((m) => m.fromChip)).toMatchObject({ chipFrom: "agent" });
+    expect(draft.fixedTouchIds).toEqual([]);
+    expect(draft.lists.asksFirst).toContain("upload");
+    await h.call("chats.act", { chatId, messageId: draft.messageId, action: "save_flow" });
+    const saved = h.store.getDraft(draft.id)?.saved;
+    if (!saved) throw new Error("Missing saved flow");
+    expect(h.store.listRules()).toEqual([]);
+    await expect(
+      h.call("flows.confirm", { flowId: saved.flowId, hash: saved.hash, onItsOwn: ["upload"] }),
+    ).rejects.toMatchObject({ code: "not_allowed", reason: "place_not_fixed" });
+  } finally {
+    await h.close();
+  }
+});
+
+test("B-13.T7 L1 unfixed place stays unfixed across two changes", async () => {
+  const answer = {
+    ...makeAnswer,
+    draft: {
+      ...makeDraft,
+      touches: [
+        { id: "upload", sentence: "Upload", tool: "cloud-storage.upload", place: "folder:Reports/Boss" },
+      ],
+    },
+  };
+  const brain = createFakeBrain([
+    { answer },
+    ...["First extra", "Second extra"].map((title) => ({
+      answer: {
+        intent: "improve_flow",
+        flow: "Invoice collector",
+        language: "en",
+        change: { addSteps: [{ title }] },
+      },
+    })),
+  ]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain, effectCatalog: TEST_CATALOG });
+  try {
+    seedReadyChatAgent(h);
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await h.call("chats.send", { chatId, text: "Email: folder:Reports/Boss", pasted: true });
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+    const first = h.store.listDrafts(chatId)[0];
+    if (!first) throw new Error("Missing draft");
+    await h.call("chats.act", { chatId, messageId: first.messageId, action: "save_flow" });
+    for (let n = 1; n <= 2; n++) {
+      await h.call("chats.send", { chatId, text: `Add extra step ${n}` });
+      await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(n + 1));
+      const draft = h.store.listDrafts(chatId).at(-1);
+      if (!draft) throw new Error("Missing change");
+      expect(draft.fixedTouchIds).not.toContain("upload");
+      await h.call("chats.act", { chatId, messageId: draft.messageId, action: "save_change" });
+    }
+    const saved = h.store.listDrafts(chatId).at(-1)?.saved;
+    if (!saved) throw new Error("Missing saved change");
+    await expect(
+      h.call("flows.confirm", { flowId: saved.flowId, hash: saved.hash, onItsOwn: ["upload"] }),
+    ).rejects.toMatchObject({ code: "not_allowed", reason: "place_not_fixed" });
+  } finally {
+    await h.close();
+  }
+});
+
+test("B-13.T7 L2 revoked rule makes a change card stale", async () => {
+  const { standingRule } = await import("../test-helpers/builders.ts");
+  const brain = createFakeBrain([
+    { answer: { intent: "improve_flow", flow: "Fill timesheet", language: "en", change: improveChange } },
+  ]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain, effectCatalog: TEST_CATALOG });
+  try {
+    seedReadyChatAgent(h);
+    seedSampleFlow(h.store, "example.fill-timesheet");
+    const flow = h.store.getFlow("example.fill-timesheet");
+    if (!flow) throw new Error("Missing flow");
+    h.store.putFlow({ ...flow, files: { ...flow.files, "flow.yaml": JSON.stringify(flow.manifest) } });
+    const rule = standingRule(h.store, { flowId: flow.id });
+    const { chatId } = (await h.call("chats.create", { subject: { kind: "improve", flowId: flow.id } })) as {
+      chatId: string;
+    };
+    await h.call("chats.send", { chatId, text: "Also email me a summary" });
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+    const draft = h.store.listDrafts(chatId)[0];
+    if (!draft) throw new Error("Missing draft");
+    await h.call("rules.revoke", { ruleId: rule.id });
+    const rules = h.store.listRules();
+    await expect(
+      h.call("chats.act", { chatId, messageId: draft.messageId, action: "save_change" }),
+    ).rejects.toMatchObject({ code: "conflict", reason: "card_stale" });
+    expect(h.store.listMessages(chatId).at(-1)?.line?.key).toBe("chat.changeStale");
+    expect(h.store.listRules()).toEqual(rules);
+    expect(h.store.getFlowHead(flow.id)?.headHash).toBe(flow.hash);
+  } finally {
+    await h.close();
+  }
+});

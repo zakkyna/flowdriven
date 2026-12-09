@@ -349,6 +349,7 @@ export type DraftRow = {
   lists: { onItsOwn: string[]; asksFirst: string[]; never: string[] };
   madeFrom?: { skillId: string; skillHash: string; skillName: string };
   fixedTouchIds?: string[];
+  activeRuleIds?: string[];
   newTouchIds?: string[];
   changes?: { sign: "+" | "-" | "~"; stepTitle?: string; touchId?: string }[];
   schedule?: {

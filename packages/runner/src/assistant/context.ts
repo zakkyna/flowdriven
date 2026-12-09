@@ -24,6 +24,7 @@ export type ContextInput = {
     outside: boolean;
     pasted?: boolean;
     fromChip?: boolean;
+    chipFrom?: "agent";
     sensitive?: boolean;
     line?: { key: string; params?: Record<string, string | number> };
     result?: unknown;
@@ -235,6 +236,7 @@ export function fixedPlaces(input: {
         message.role === "person" &&
         !message.outside &&
         !message.pasted &&
+        message.chipFrom !== "agent" &&
         !message.sensitive &&
         match.test(message.text ?? ""),
     );

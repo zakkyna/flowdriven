@@ -2252,6 +2252,10 @@ export function createChatHandlers({
                   lists: changeCard.lists,
                 });
                 if (!invalidDraft(files)) {
+                  const baseDraftId = flow.savedBy?.draftId;
+                  const baseFixed = baseDraftId
+                    ? (store.getDraft(baseDraftId)?.fixedTouchIds ?? [])
+                    : (manifest.touches ?? []).map((touch) => touch.id);
                   const draftId = newId("draft");
                   const cardId = newId("msg");
                   const outside = Boolean(
@@ -2278,7 +2282,7 @@ export function createChatHandlers({
                       ...(manifest.touches ?? [])
                         .filter(
                           (touch) =>
-                            touch.place !== undefined &&
+                            baseFixed.includes(touch.id) &&
                             !(intent.change?.replaceTouches ?? []).some((item) => item.id === touch.id) &&
                             !(intent.change?.removeTouches ?? []).includes(touch.id),
                         )
@@ -2289,6 +2293,11 @@ export function createChatHandlers({
                     ],
                     flowId: selected.id,
                     baseHash: selected.headHash,
+                    activeRuleIds: store
+                      .listRules()
+                      .filter((rule) => rule.flowId === selected.id && rule.state === "active")
+                      .map((rule) => rule.id)
+                      .sort(),
                     outside,
                     assumptions: [],
                   });
@@ -2911,7 +2920,16 @@ export function createChatHandlers({
         const head = store.getFlowHead(draft.flowId);
         if (!head || head.deletedAt)
           throw new RunnerError("not_found", "Flow deleted.", { reason: "flow_deleted" });
-        if (input.action === "save_change" && head.headHash !== draft.baseHash) {
+        const activeRuleIds = store
+          .listRules()
+          .filter((rule) => rule.flowId === draft.flowId && rule.state === "active")
+          .map((rule) => rule.id)
+          .sort();
+        if (
+          input.action === "save_change" &&
+          (head.headHash !== draft.baseHash ||
+            JSON.stringify(activeRuleIds) !== JSON.stringify(draft.activeRuleIds ?? []))
+        ) {
           store.putMessage({
             id: newId("msg"),
             chatId: chat.id,
@@ -4367,6 +4385,7 @@ export function createChatHandlers({
             role: "person",
             outside: false,
             fromChip: true,
+            ...("text" in chip.label ? { chipFrom: "agent" as const } : {}),
             ...("text" in chip.label
               ? { kind: "text" as const, text: chip.label.text }
               : { kind: "line" as const, line: chip.label, language: appLanguage(store, languages) }),
