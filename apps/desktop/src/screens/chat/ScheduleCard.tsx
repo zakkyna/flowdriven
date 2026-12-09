@@ -52,6 +52,11 @@ export function ScheduleCard({
           </Badge>
         </div>
       )}
+      {card.state === "answered" && card.answer && (
+        <Badge tone="ok" icon="check">
+          {card.answer.action === "set_schedule" ? t("chat.yesSetIt") : t("chat.no")}
+        </Badge>
+      )}
       {card.state === "open" && (
         <div className={styles.actions}>
           <Button variant="primary" disabled={acting} onClick={() => void act("set_schedule")}>

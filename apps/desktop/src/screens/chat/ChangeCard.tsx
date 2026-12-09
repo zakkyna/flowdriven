@@ -6,6 +6,7 @@ import { SafeText } from "../../text/SafeText";
 import { Button } from "../../ui/Button";
 import { Badge } from "../../ui/StatusBadge";
 import { useToast } from "../../ui/Toast";
+import { TouchList } from "./DraftCard";
 import styles from "./PlanCard.module.css";
 
 export function ChangeCard({
@@ -37,8 +38,6 @@ export function ChangeCard({
       setActing(false);
     }
   };
-  const saved =
-    card.draft.state === "saved" || (card.state === "answered" && card.answer?.action === "save_change");
   const seen = new Map<string, number>();
   return (
     <article className={styles.card}>
@@ -82,43 +81,32 @@ export function ChangeCard({
           </Badge>
         </div>
       )}
-      {(
-        [
-          ["common.doesOnItsOwn", card.draft.lists.onItsOwn],
-          ["common.asksYouFirst", card.draft.lists.asksFirst],
-          ["common.neverDoes", card.draft.lists.never],
-        ] as const
-      ).map(([heading, touches]) => (
-        <section key={heading}>
-          <h4>{t(heading)}</h4>
-          <ul>
-            {touches.map((touch) => (
-              <li key={touch.id}>
-                <SafeText
-                  text={
-                    touch.sentence ||
-                    (
-                      {
-                        send: t("chat.neverSend"),
-                        post: t("chat.neverPost"),
-                        pay: t("chat.neverPay"),
-                        delete: t("chat.neverDelete"),
-                        merge: t("chat.neverMerge"),
-                      } as Record<string, string>
-                    )[touch.effect] ||
-                    touch.id
-                  }
-                  links="text"
-                />
-                {card.state === "open" && flow && !flow.touches.some((old) => old.id === touch.id) && (
-                  <span>{t("status.new")}</span>
-                )}
-              </li>
-            ))}
-          </ul>
-        </section>
-      ))}
-      {saved && <p>{t("chat.draftSaved")}</p>}
+      <TouchList
+        heading="common.doesOnItsOwn"
+        touches={card.draft.lists.onItsOwn}
+        icon="check"
+        tone="ok"
+        isNew={(touch) => card.state === "open" && !!flow && !flow.touches.some((old) => old.id === touch.id)}
+      />
+      <TouchList
+        heading="common.asksYouFirst"
+        touches={card.draft.lists.asksFirst}
+        icon="hand"
+        tone="wait"
+        isNew={(touch) => card.state === "open" && !!flow && !flow.touches.some((old) => old.id === touch.id)}
+      />
+      <TouchList
+        heading="common.neverDoes"
+        touches={card.draft.lists.never}
+        icon="stop"
+        tone="bad"
+        isNew={(touch) => card.state === "open" && !!flow && !flow.touches.some((old) => old.id === touch.id)}
+      />
+      {card.state === "answered" && card.answer && (
+        <Badge tone="ok" icon="check">
+          {card.answer.action === "save_change" ? t("chat.saveChange") : t("common.cancel")}
+        </Badge>
+      )}
       {card.state === "open" && (
         <div className={styles.actions}>
           <Button variant="primary" disabled={acting} onClick={() => void act("save_change")}>

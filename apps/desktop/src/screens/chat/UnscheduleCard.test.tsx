@@ -91,7 +91,7 @@ test("B-17.T9 UnscheduleCard keep_schedule sends exactly one action in both lang
   );
 });
 
-test("B-17.T9 answered unschedule shows its answer and disables both actions", async () => {
+test("B-17.T9 answered unschedule shows its answer as a badge and hides both actions", async () => {
   await renderAppBoth(
     "#/chat/c1",
     {
@@ -125,12 +125,10 @@ test("B-17.T9 answered unschedule shows its answer and disables both actions", a
     },
     async ({ language }) => {
       const label = language === "id" ? "Ya, matikan" : "Yes, turn it off";
-      expect(await screen.findAllByText(label)).toHaveLength(2);
-      expect((screen.getByRole("button", { name: label }) as HTMLButtonElement).disabled).toBe(true);
-      expect(
-        (screen.getByRole("button", { name: language === "id" ? "Tidak" : "No" }) as HTMLButtonElement)
-          .disabled,
-      ).toBe(true);
+      const badge = await screen.findByText(label);
+      expect(badge.closest('[data-tone="ok"]')).not.toBeNull();
+      expect(screen.queryByRole("button", { name: label })).toBeNull();
+      expect(screen.queryByRole("button", { name: language === "id" ? "Tidak" : "No" })).toBeNull();
     },
   );
 });

@@ -86,6 +86,7 @@ export function Cards({
         chatId={chatId}
         messageId={message.id}
         improving={improving}
+        now={now}
         chips={showChips ? message.chips : undefined}
       />
     ) : card?.type === "confirm" ? (

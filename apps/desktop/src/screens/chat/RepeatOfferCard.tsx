@@ -3,6 +3,7 @@ import { type ReactElement, useState } from "react";
 import { useRunnerAction } from "../../runner/runner-context";
 import { useLanguage } from "../../shell/language";
 import { Button } from "../../ui/Button";
+import { Badge } from "../../ui/StatusBadge";
 import { useToast } from "../../ui/Toast";
 import styles from "./PlanCard.module.css";
 import { scheduleWords } from "./scheduleWords";
@@ -38,27 +39,29 @@ export function RepeatOfferCard({
           {t("chat.replacesSchedule", { schedule: scheduleWords(card.replaces, language) })}
         </p>
       )}
-      {card.answer && (
-        <p className={styles.intro}>
+      {card.state === "answered" && card.answer && (
+        <Badge tone="ok" icon="check">
           {card.answer.action === "every_time" ? t("chat.alwaysAfter") : t("chat.onlyOnce")}
-        </p>
+        </Badge>
       )}
-      <div className={styles.actions}>
-        <Button
-          variant="primary"
-          disabled={acting || card.state !== "open"}
-          onClick={() => void act("every_time")}
-        >
-          {t("chat.alwaysAfter")}
-        </Button>
-        <Button
-          variant="secondary"
-          disabled={acting || card.state !== "open"}
-          onClick={() => void act("only_this_time")}
-        >
-          {t("chat.onlyOnce")}
-        </Button>
-      </div>
+      {card.state === "open" && (
+        <div className={styles.actions}>
+          <Button
+            variant="primary"
+            disabled={acting || card.state !== "open"}
+            onClick={() => void act("every_time")}
+          >
+            {t("chat.alwaysAfter")}
+          </Button>
+          <Button
+            variant="secondary"
+            disabled={acting || card.state !== "open"}
+            onClick={() => void act("only_this_time")}
+          >
+            {t("chat.onlyOnce")}
+          </Button>
+        </div>
+      )}
     </article>
   );
 }

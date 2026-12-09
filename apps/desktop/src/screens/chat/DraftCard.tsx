@@ -60,6 +60,42 @@ function renderNeverSentence(touch: TouchView, t: (key: TranslationKey) => strin
   return neverEffectLabel(touch.effect, t) ?? touch.id;
 }
 
+export function TouchList({
+  heading,
+  touches,
+  icon,
+  tone,
+  isNew,
+}: {
+  heading: TranslationKey;
+  touches: readonly TouchView[];
+  icon: "check" | "hand" | "stop";
+  tone: "ok" | "wait" | "bad";
+  isNew?: (touch: TouchView) => boolean;
+}): ReactElement {
+  const { t } = useLanguage();
+  return (
+    <section className={styles.section}>
+      <h4 className={styles.sectionHeading}>
+        <ToneIcon icon={icon} tone={tone} size={14} />
+        <span>{t(heading)}</span>
+      </h4>
+      {touches.length ? (
+        <ul className={styles.list}>
+          {touches.map((touch) => (
+            <li key={touch.id} className={styles.listItem}>
+              <SafeText text={renderNeverSentence(touch, t)} links="text" />
+              {isNew?.(touch) && <span>{t("status.new")}</span>}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className={styles.emptyLine}>{t("chat.nothing")}</p>
+      )}
+    </section>
+  );
+}
+
 /**
  * Renders a `draft` card in the chat thread.
  */
@@ -79,8 +115,7 @@ export function DraftCard({
   const baseId = useId();
   const [acting, setActing] = useState(false);
 
-  const isSaved =
-    draft.state === "saved" || (card.state === "answered" && card.answer?.action === "save_flow");
+  const isSaved = card.state === "answered" && card.answer?.action === "save_flow";
   const isReplaced = draft.state === "replaced" || card.state === "replaced";
   const canAct = card.state === "open" && draft.state === "drafted" && !acting;
 
@@ -110,22 +145,19 @@ export function DraftCard({
   const headingIds = {
     does: `${baseId}-does`,
     needs: `${baseId}-needs`,
-    onOwn: `${baseId}-own`,
-    asks: `${baseId}-asks`,
-    never: `${baseId}-never`,
   };
   const seenSteps = new Map<string, number>();
   const seenAssumptions = new Map<string, number>();
 
   return (
-    <article className={styles.card}>
+    <article className={styles.card} title={draft.state === "saved" ? t("chat.draftSaved") : undefined}>
       <div className={styles.header}>
         <h3 className={styles.title}>
           <SafeText text={draft.name} links="text" />
         </h3>
         {isSaved && (
           <Badge tone="ok" icon="check">
-            {t("chat.draftSaved")}
+            {t("flows.saveFlow")}
           </Badge>
         )}
         {isReplaced && (
@@ -207,68 +239,25 @@ export function DraftCard({
         </ul>
       )}
 
-      <section className={styles.section} aria-labelledby={headingIds.onOwn}>
-        <h4 id={headingIds.onOwn} className={styles.sectionHeading}>
-          <ToneIcon icon="check" tone="ok" size={14} />
-          <span>{t("common.doesOnItsOwn")}</span>
-        </h4>
-        {draft.lists.onItsOwn.length > 0 ? (
-          <ul className={styles.list}>
-            {draft.lists.onItsOwn.map((touch) => (
-              <li key={touch.id} className={styles.listItem}>
-                <SafeText text={touch.sentence} links="text" />
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className={styles.emptyLine}>{t("chat.nothing")}</p>
-        )}
-      </section>
+      <TouchList heading="common.doesOnItsOwn" touches={draft.lists.onItsOwn} icon="check" tone="ok" />
+      <TouchList heading="common.asksYouFirst" touches={draft.lists.asksFirst} icon="hand" tone="wait" />
+      <TouchList heading="common.neverDoes" touches={orderedNever} icon="stop" tone="bad" />
 
-      <section className={styles.section} aria-labelledby={headingIds.asks}>
-        <h4 id={headingIds.asks} className={styles.sectionHeading}>
-          <ToneIcon icon="hand" tone="wait" size={14} />
-          <span>{t("common.asksYouFirst")}</span>
-        </h4>
-        {draft.lists.asksFirst.length > 0 ? (
-          <ul className={styles.list}>
-            {draft.lists.asksFirst.map((touch) => (
-              <li key={touch.id} className={styles.listItem}>
-                <SafeText text={touch.sentence} links="text" />
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className={styles.emptyLine}>{t("chat.nothing")}</p>
-        )}
-      </section>
-
-      <section className={styles.section} aria-labelledby={headingIds.never}>
-        <h4 id={headingIds.never} className={styles.sectionHeading}>
-          <ToneIcon icon="stop" tone="bad" size={14} />
-          <span>{t("common.neverDoes")}</span>
-        </h4>
-        {orderedNever.length > 0 ? (
-          <ul className={styles.list}>
-            {orderedNever.map((touch) => (
-              <li key={touch.id} className={styles.listItem}>
-                <SafeText text={renderNeverSentence(touch, t)} links="text" />
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className={styles.emptyLine}>{t("chat.nothing")}</p>
-        )}
-      </section>
-
-      <div className={styles.actions}>
-        <Button variant="primary" disabled={!canAct} onClick={() => void act("save_flow")}>
-          {t("flows.saveFlow")}
-        </Button>
-        <Button variant="secondary" disabled={!canAct} onClick={() => void act("change_draft")}>
+      {card.state === "answered" && card.answer?.action === "change_draft" && (
+        <Badge tone="ok" icon="check">
           {t("chat.changeSomething")}
-        </Button>
-      </div>
+        </Badge>
+      )}
+      {card.state === "open" && (
+        <div className={styles.actions}>
+          <Button variant="primary" disabled={!canAct} onClick={() => void act("save_flow")}>
+            {t("flows.saveFlow")}
+          </Button>
+          <Button variant="secondary" disabled={!canAct} onClick={() => void act("change_draft")}>
+            {t("chat.changeSomething")}
+          </Button>
+        </div>
+      )}
     </article>
   );
 }

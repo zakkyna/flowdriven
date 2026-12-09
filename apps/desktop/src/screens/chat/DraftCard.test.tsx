@@ -195,6 +195,7 @@ function seedDraftChat(
         card: {
           type: "draft",
           state: cardState,
+          ...(cardState === "answered" ? { answer: { action: "save_flow" as const, at: NOW } } : {}),
           draft,
         },
       },
@@ -304,13 +305,9 @@ test("TC-j22-07 saved, replaced, suffixed name, and outside draft states", async
   const savedCard = savedHeading.closest("article");
   expect(savedCard).not.toBeNull();
   if (savedCard) {
-    expect(within(savedCard).getByText("Saved")).toBeTruthy();
-    expect((within(savedCard).getByRole("button", { name: "Save flow" }) as HTMLButtonElement).disabled).toBe(
-      true,
-    );
-    expect(
-      (within(savedCard).getByRole("button", { name: "Change something" }) as HTMLButtonElement).disabled,
-    ).toBe(true);
+    expect(within(savedCard).getByText("Save flow").closest('[data-tone="ok"]')).not.toBeNull();
+    expect(within(savedCard).queryByRole("button", { name: "Save flow" })).toBeNull();
+    expect(within(savedCard).queryByRole("button", { name: "Change something" })).toBeNull();
   }
 
   const replacedHeading = screen.getByRole("heading", { level: 3, name: "Invoice collector" });
@@ -320,12 +317,8 @@ test("TC-j22-07 saved, replaced, suffixed name, and outside draft states", async
     expect(within(replacedCard).getByText("Replaced by a newer draft")).toBeTruthy();
     expect(replacedCard.querySelector('[data-outside-tag="true"]')).not.toBeNull();
     expect(within(replacedCard).getByText("Includes text from an email or web page")).toBeTruthy();
-    expect(
-      (within(replacedCard).getByRole("button", { name: "Save flow" }) as HTMLButtonElement).disabled,
-    ).toBe(true);
-    expect(
-      (within(replacedCard).getByRole("button", { name: "Change something" }) as HTMLButtonElement).disabled,
-    ).toBe(true);
+    expect(within(replacedCard).queryByRole("button", { name: "Save flow" })).toBeNull();
+    expect(within(replacedCard).queryByRole("button", { name: "Change something" })).toBeNull();
   }
 });
 
@@ -465,8 +458,8 @@ test("TC-j22-10 Save flow has no dialog, calls chats.act once, and posts run_off
     ]);
   });
 
-  expect(await screen.findByText("Saved")).toBeTruthy();
-  expect((screen.getByRole("button", { name: "Save flow" }) as HTMLButtonElement).disabled).toBe(true);
+  expect((await screen.findByText("Save flow")).closest('[data-tone="ok"]')).not.toBeNull();
+  expect(screen.queryByRole("button", { name: "Save flow" })).toBeNull();
   expect(await screen.findByText("Saved. It runs every Friday at 17:00. Run it now?")).toBeTruthy();
   expect(screen.getByRole("button", { name: "Run now" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Not now" })).toBeTruthy();

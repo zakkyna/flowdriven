@@ -3,6 +3,7 @@ import { type ReactElement, useState } from "react";
 import { useRunnerAction } from "../../runner/runner-context";
 import { useLanguage } from "../../shell/language";
 import { Button } from "../../ui/Button";
+import { Badge } from "../../ui/StatusBadge";
 import { useToast } from "../../ui/Toast";
 import styles from "./PlanCard.module.css";
 
@@ -34,11 +35,11 @@ export function ChooseCard({
   return (
     <article className={styles.card}>
       <p className={styles.intro}>{t("chat.choose")}</p>
-      {card.state === "answered" || chosen ? (
-        <p className={styles.intro}>
+      {card.state === "answered" || (card.state === "open" && chosen) ? (
+        <Badge tone="ok" icon="check">
           {card.options.find((option) => !chosen || option.value === chosen)?.label}
-        </p>
-      ) : (
+        </Badge>
+      ) : card.state === "open" ? (
         <div className={styles.actions}>
           {card.options.map((option) => (
             <Button
@@ -50,7 +51,7 @@ export function ChooseCard({
             </Button>
           ))}
         </div>
-      )}
+      ) : null}
     </article>
   );
 }

@@ -60,7 +60,8 @@ test("TC-j23-03 TC-j23-04 TC-j23-06 change card offers save", async () => {
   const before = client.state.flows.find((flow) => flow.summary.id === "example.fill-timesheet")?.hash;
   expect(await screen.findByText(/asks you first before sending/)).toBeTruthy();
   fireEvent.click(button);
-  expect(await screen.findByText("Saved")).toBeTruthy();
+  await waitFor(() => expect(screen.getByText("Save change").closest('[data-tone="ok"]')).not.toBeNull());
+  expect(screen.queryByRole("button", { name: "Save change" })).toBeNull();
   expect(await screen.findAllByText("Saved. The change applies from the next run.")).not.toHaveLength(0);
   await waitFor(() =>
     expect(client.state.flows.find((flow) => flow.summary.id === "example.fill-timesheet")?.hash).not.toBe(

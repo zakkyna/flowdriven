@@ -1067,6 +1067,9 @@ The register of decision 15 and `test-plan.md` section 1: an existing test whose
 | Existing file | What it pins today | The approved change | Task |
 |---|---|---|---|
 | `packages/sdk/src/skill/skill-file.test.ts` | Skill parsing failures have reason sentences | Failures also carry the specific code, retaining each reason (TC-SKL-02, FS-j29.E7) | B-15.T1 |
+| `apps/desktop/src/screens/chat/UnscheduleCard.test.tsx` (B-17.T9) | Answer text and disabled buttons | Answer badge and no buttons (B-17.T14, F-03.R5) | B-17.T14 |
+| `apps/desktop/src/screens/chat/DraftCard.test.tsx` (TC-j22-07, TC-j22-10) | Saved text and disabled buttons | Clicked action badge and no buttons, including replaced cards (B-17.T14, F-03.R5) | B-17.T14 |
+| `apps/desktop/src/screens/chat/ChangeCard.test.tsx` (TC-j23-06) | Saved text | Save change badge and no button (B-17.T14, F-03.R5) | B-17.T14 |
 | `apps/desktop/src/screens/chat/Composer.test.tsx` (TC-j20-65) | Unschedule placeholder has no buttons | Unschedule shows both actions (B-17.T9, FS-j20.P9) | B-17.T9 |
 | `apps/desktop/src/screens/chat/Thread.test.tsx` (B-17.T11) | Failed placeholder hides suggestions | Failed card shows one suggestion row and its failure words (B-17.T9) | B-17.T9 |
 | `packages/runner/src/assistant/crash.test.ts` (B-10.T11 (d)) | A completed chain continues once on restart | Record its actual end time inside the catch-up grace; all assertions remain (TC-START-19) | B-12.T13 |

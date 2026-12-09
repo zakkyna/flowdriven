@@ -3,6 +3,7 @@ import { type ReactElement, useState } from "react";
 import { useRunnerAction } from "../../runner/runner-context";
 import { useLanguage } from "../../shell/language";
 import { Button } from "../../ui/Button";
+import { Badge } from "../../ui/StatusBadge";
 import styles from "./Chat.module.css";
 
 export function StopCard({
@@ -39,6 +40,11 @@ export function StopCard({
             <li key={run.runId}>{run.flowName}</li>
           ))}
         </ul>
+      )}
+      {card.state === "answered" && card.answer && (
+        <Badge tone="ok" icon="check">
+          {card.answer.action === "stop_runs" ? t("common.stop") : t("chat.keepRunning")}
+        </Badge>
       )}
       {card.state === "open" && (
         <div className={styles.actions}>

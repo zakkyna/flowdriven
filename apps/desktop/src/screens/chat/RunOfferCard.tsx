@@ -3,6 +3,7 @@ import { type ReactElement, useState } from "react";
 import { useRunnerAction } from "../../runner/runner-context";
 import { useLanguage } from "../../shell/language";
 import { Button } from "../../ui/Button";
+import { Badge } from "../../ui/StatusBadge";
 import { useToast } from "../../ui/Toast";
 import { PermissionDialog } from "../settings/PermissionDialog";
 import styles from "./Chat.module.css";
@@ -63,19 +64,32 @@ export function RunOfferCard({
           <Button onClick={() => setPermissionOpen(true)}>{t("chat.turnOnPermission")}</Button>
         </div>
       )}
-      <div className={styles.actions}>
-        <Button variant="primary" disabled={disabled} onClick={() => void act("run_now")}>
-          {card.suggested ? t("chat.runItNow") : t("chat.runNow")}
-        </Button>
-        {card.suggested && (
-          <Button variant="secondary" disabled={disabled} onClick={() => void act("propose_schedule")}>
-            {scheduleWords(card.suggested, language)}
+      {card.state === "answered" && card.answer && (
+        <Badge tone="ok" icon="check">
+          {card.answer.action === "run_now"
+            ? card.suggested
+              ? t("chat.runItNow")
+              : t("chat.runNow")
+            : card.answer.action === "propose_schedule" && card.suggested
+              ? scheduleWords(card.suggested, language)
+              : t("chat.notNow")}
+        </Badge>
+      )}
+      {card.state === "open" && (
+        <div className={styles.actions}>
+          <Button variant="primary" disabled={disabled} onClick={() => void act("run_now")}>
+            {card.suggested ? t("chat.runItNow") : t("chat.runNow")}
           </Button>
-        )}
-        <Button variant="secondary" disabled={disabled} onClick={() => void act("not_now")}>
-          {t("chat.notNow")}
-        </Button>
-      </div>
+          {card.suggested && (
+            <Button variant="secondary" disabled={disabled} onClick={() => void act("propose_schedule")}>
+              {scheduleWords(card.suggested, language)}
+            </Button>
+          )}
+          <Button variant="secondary" disabled={disabled} onClick={() => void act("not_now")}>
+            {t("chat.notNow")}
+          </Button>
+        </div>
+      )}
       <PermissionDialog
         open={permissionOpen}
         onClose={() => setPermissionOpen(false)}

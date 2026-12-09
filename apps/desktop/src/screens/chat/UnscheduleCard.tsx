@@ -45,10 +45,10 @@ export function UnscheduleCard({
         />
       </div>
       <p className={styles.intro}>{scheduleWords(card.schedule, language)}</p>
-      {card.answer && (
-        <p className={styles.intro}>
+      {card.state === "answered" && card.answer && (
+        <Badge tone="ok" icon="check">
           {card.answer.action === "turn_off_schedule" ? t("chat.turnOffConfirm") : t("chat.no")}
-        </p>
+        </Badge>
       )}
       {outside && (
         <div data-outside-tag="true">
@@ -57,22 +57,24 @@ export function UnscheduleCard({
           </Badge>
         </div>
       )}
-      <div className={styles.actions}>
-        <Button
-          variant="primary"
-          disabled={acting || card.state !== "open"}
-          onClick={() => void act("turn_off_schedule")}
-        >
-          {t("chat.turnOffConfirm")}
-        </Button>
-        <Button
-          variant="secondary"
-          disabled={acting || card.state !== "open"}
-          onClick={() => void act("keep_schedule")}
-        >
-          {t("chat.no")}
-        </Button>
-      </div>
+      {card.state === "open" && (
+        <div className={styles.actions}>
+          <Button
+            variant="primary"
+            disabled={acting || card.state !== "open"}
+            onClick={() => void act("turn_off_schedule")}
+          >
+            {t("chat.turnOffConfirm")}
+          </Button>
+          <Button
+            variant="secondary"
+            disabled={acting || card.state !== "open"}
+            onClick={() => void act("keep_schedule")}
+          >
+            {t("chat.no")}
+          </Button>
+        </div>
+      )}
     </article>
   );
 }

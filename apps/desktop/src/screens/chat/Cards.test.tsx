@@ -1,3 +1,4 @@
+import { CardView, DraftView } from "@flowdriven/contracts";
 import type { FixtureRunnerClient } from "@flowdriven/fixtures";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
@@ -183,4 +184,131 @@ test("B-17.T9 every contract card type has a renderer case", async () => {
   for (const schema of CardView.options) {
     expect(source).toContain(`card?.type === "${schema.shape.type.value}"`);
   }
+});
+
+const t14Schedule = {
+  type: "daily",
+  time: "09:00",
+  whenItsTime: "ask",
+  needsAnswers: false,
+  canUseLast: false,
+} as const;
+const t14Draft = DraftView.parse({
+  id: "t14-draft",
+  kind: "change",
+  state: "drafted",
+  name: "T14 flow",
+  nameAdjusted: false,
+  steps: [],
+  inputs: [],
+  result: "chat",
+  schedule: t14Schedule,
+  lists: { onItsOwn: [], asksFirst: [], never: [] },
+  outside: false,
+  assumptions: [],
+});
+
+test.each([
+  [
+    { type: "schedule", flowId: "f", name: "T14 flow", schedule: t14Schedule },
+    "set_schedule",
+    "chat.yesSetIt",
+  ],
+  [
+    { type: "unschedule", flowId: "f", name: "T14 flow", schedule: t14Schedule },
+    "turn_off_schedule",
+    "chat.turnOffConfirm",
+  ],
+  [{ type: "choose", purpose: "flow", options: [{ value: "f", label: "T14 choice" }] }, "choose", null],
+  [
+    { type: "repeat_offer", flowId: "f", name: "T14 flow", afterFlowId: "g", afterName: "Other" },
+    "every_time",
+    "chat.alwaysAfter",
+  ],
+  [{ type: "stop", runs: [{ runId: "r", flowName: "T14 flow" }] }, "stop_runs", "common.stop"],
+  [{ type: "run_offer", flowId: "f", name: "T14 flow", schedule: t14Schedule }, "run_now", "chat.runNow"],
+  [{ type: "change", draft: t14Draft }, "save_change", "chat.saveChange"],
+  [{ type: "draft", draft: { ...t14Draft, kind: "new_flow" } }, "save_flow", "flows.saveFlow"],
+  [{ type: "turn_failed", forMessageId: "original", failure: "timeout" }, "retry_turn", "activity.tryAgain"],
+] as const)("B-17.T14 F-03.R5 answered %s shows its answer as a badge", async (card, action, key) => {
+  const { renderAppBoth } = await import("../../test/render");
+  const { t } = await import("../../i18n/t");
+  await renderAppBoth(
+    "#/chat/c1",
+    {
+      scenario: "story-v2",
+      setup(client) {
+        const chat = client.state.chats.find((item) => item.chat.id === "c1");
+        if (!chat) throw new Error("Missing chat");
+        chat.messages.push({
+          id: "t14",
+          seq: 999,
+          at: NOW,
+          role: "flowdriven",
+          kind: "card",
+          outside: false,
+          card: CardView.parse({ ...card, state: "answered", answer: { action, at: NOW } }),
+        });
+      },
+    },
+    async ({ language }) => {
+      const label = key ? t(key, {}, language) : "T14 choice";
+      const answer = await screen.findByText(label);
+      const article = answer.closest("article");
+      expect(article).not.toBeNull();
+      expect(answer.closest('[data-tone="ok"]')).not.toBeNull();
+      expect(article?.querySelector("button")).toBeNull();
+    },
+  );
+});
+
+test("B-17.T14 empty change lists show Nothing with icons", async () => {
+  renderApp("#/chat/c1", {
+    scenario: "story-v2",
+    setup(client) {
+      const chat = client.state.chats.find((item) => item.chat.id === "c1");
+      if (!chat) throw new Error("Missing chat");
+      chat.messages.push({
+        id: "t14",
+        seq: 999,
+        at: NOW,
+        role: "flowdriven",
+        kind: "card",
+        outside: false,
+        card: { type: "change", state: "open", draft: t14Draft },
+      });
+    },
+  });
+  const heading = await screen.findByText("Change to T14 flow:");
+  const card = heading.closest("article");
+  if (!card) throw new Error("Missing card");
+  expect(within(card).getAllByText("Nothing")).toHaveLength(3);
+  expect(card.querySelectorAll("h4 svg")).toHaveLength(3);
+});
+
+test("B-17.T14 failure availability formats a fixed date", async () => {
+  renderApp("#/chat/c1", {
+    scenario: "story-v2",
+    now: () => Date.parse("2026-11-20T03:00:00Z"),
+    setup(client) {
+      const chat = client.state.chats.find((item) => item.chat.id === "c1");
+      if (!chat) throw new Error("Missing chat");
+      chat.messages.push({
+        id: "t14",
+        seq: 999,
+        at: NOW,
+        role: "flowdriven",
+        kind: "card",
+        outside: false,
+        card: {
+          type: "turn_failed",
+          state: "open",
+          forMessageId: "original",
+          failure: "no_usage",
+          until: "2026-11-21T09:00:00.000Z",
+        },
+      });
+    },
+  });
+  expect(await screen.findByText("Available again: 21 Nov, 09:00.")).toBeTruthy();
 });
