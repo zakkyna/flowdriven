@@ -28,6 +28,10 @@
   border-radius: 50%;
   background: var(--current);
 }
+.speaker {
+  color: var(--text-muted);
+  font-size: var(--text-s);
+}
 .content {
   min-width: 0;
 }

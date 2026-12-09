@@ -97,7 +97,7 @@ export function Cards({
     ) : card?.type === "form" ? (
       <Form card={card} chatId={chatId} messageId={message.id} zone={zone} now={now} />
     ) : card?.type === "plan" || card?.type === "ask_run" ? (
-      <PlanCard card={card} chatId={chatId} messageId={message.id} />
+      <PlanCard card={card} chatId={chatId} messageId={message.id} outside={message.outside} />
     ) : card?.type === "runs" ? (
       <RunCardGroup runs={card.runs} agents={agents} />
     ) : card?.type === "stop" ? (

@@ -4,16 +4,29 @@ import { useRunnerAction, useRunnerQuery } from "../../runner/runner-context";
 import { useLanguage } from "../../shell/language";
 import { SafeText } from "../../text/SafeText";
 import { Button } from "../../ui/Button";
+import { Badge } from "../../ui/StatusBadge";
 import { useToast } from "../../ui/Toast";
 import { PermissionDialog } from "../settings/PermissionDialog";
 import styles from "./PlanCard.module.css";
 
-function ValueList({ values }: { values: readonly { label: string; text: string }[] }): ReactElement | null {
+function ValueList({
+  values,
+  outside,
+}: {
+  values: readonly { label: string; text: string }[];
+  outside: boolean;
+}): ReactElement | null {
   if (values.length === 0) return null;
   return (
     <div className={styles.values}>
       {values.map((value) => (
-        <SafeText key={`${value.label}:${value.text}`} text={`${value.label}: ${value.text}`} links="text" />
+        <SafeText
+          key={`${value.label}:${value.text}`}
+          text={`${value.label}: ${value.text}`}
+          outside={outside}
+          hideOutsideTag
+          links="text"
+        />
       ))}
     </div>
   );
@@ -26,10 +39,12 @@ export function PlanCard({
   card,
   chatId,
   messageId,
+  outside = false,
 }: {
   card: Extract<CardView, { type: "plan" | "ask_run" }>;
   chatId: string;
   messageId: string;
+  outside?: boolean;
 }): ReactElement {
   const { t } = useLanguage();
   const action = useRunnerAction();
@@ -68,7 +83,14 @@ export function PlanCard({
     return (
       <article className={styles.card}>
         <SafeText text={t("chat.askRun", { flow: displayName })} links="text" className={styles.intro} />
-        {!isDeleted && <ValueList values={card.values} />}
+        {!isDeleted && <ValueList values={card.values} outside={outside} />}
+        {outside && (
+          <div data-outside-tag="true">
+            <Badge tone="wait" icon="alert">
+              {t("text.outsideTag")}
+            </Badge>
+          </div>
+        )}
         {permissionOff && (
           <div role="alert" className={styles.permissionNotice}>
             <span>{t("chat.permissionOff")}</span>
@@ -128,11 +150,18 @@ export function PlanCard({
           return (
             <li key={itemKey} className={styles.item}>
               <SafeText text={lineText} links="text" />
-              {!isDeleted && <ValueList values={item.values} />}
+              {!isDeleted && <ValueList values={item.values} outside={outside} />}
             </li>
           );
         })}
       </ol>
+      {outside && (
+        <div data-outside-tag="true">
+          <Badge tone="wait" icon="alert">
+            {t("text.outsideTag")}
+          </Badge>
+        </div>
+      )}
       {permissionOff && (
         <div role="alert" className={styles.permissionNotice}>
           <span>{t("chat.permissionOff")}</span>

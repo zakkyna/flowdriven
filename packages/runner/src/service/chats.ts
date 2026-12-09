@@ -916,7 +916,7 @@ export function createChatHandlers({
       items: visibleItems,
       agent: chat.agent,
       model: chat.model,
-      outside,
+      outside: outside || items.some((item) => (item.outsideInputs?.length ?? 0) > 0),
       language,
     });
     const storedCard: StoredPlanCard = {

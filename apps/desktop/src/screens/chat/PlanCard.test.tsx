@@ -287,3 +287,62 @@ test("plan and ask_run cards follow the app language in English and Indonesian",
     },
   );
 });
+
+test("TC-SR5-22 outside cards mark their values", async () => {
+  await renderAppBoth(
+    "#/chat/c1",
+    {
+      scenario: "story-v2",
+      permission: "on",
+      setup(c) {
+        seedCard(c, "outside-plan", 100, makeChainPlan());
+        seedCard(c, "outside-ask", 101, {
+          type: "ask_run",
+          state: "open",
+          flowId: "example.build-apk",
+          name: "Build APK and upload it",
+          values: [
+            { label: "Customer", text: "ACME" },
+            { label: "Amount", text: "9,500" },
+          ],
+        });
+        seedCard(c, "inside-ask", 102, {
+          type: "ask_run",
+          state: "open",
+          flowId: "example.fill-timesheet",
+          name: "Fill timesheet",
+          values: [],
+        });
+        const chat = c.state.chats.find((item) => item.chat.id === "c1");
+        if (!chat) throw new Error("Missing chat");
+        for (const message of chat.messages)
+          if (message.id === "outside-plan" || message.id === "outside-ask") message.outside = true;
+      },
+    },
+    async ({ language, client }) => {
+      const intro = language === "id" ? "Saya jalankan berurutan:" : "I'll run these one after the other:";
+      const plan = (await screen.findByText(intro)).closest("article");
+      const ask = screen
+        .getByText(t("chat.askRun", { flow: "Build APK and upload it" }, language))
+        .closest("article");
+      const inside = screen
+        .getByText(t("chat.askRun", { flow: "Fill timesheet" }, language))
+        .closest("article");
+      if (!plan || !ask || !inside) throw new Error("Missing card");
+      for (const card of [plan, ask]) {
+        expect(within(card).getAllByText(t("text.outsideTag", {}, language))).toHaveLength(1);
+        expect(card.querySelector('[data-outside-tag="true"] svg')).toBeTruthy();
+      }
+      expect(within(inside).queryByText(t("text.outsideTag", {}, language))).toBeNull();
+      expect(within(ask).getByText("Customer: ACME")).toBeTruthy();
+      expect(within(ask).getByText("Amount: 9,500")).toBeTruthy();
+      fireEvent.click(within(ask).getByRole("button", { name: t("common.run", {}, language) }));
+      await waitFor(() =>
+        expect(client.calls).toContainEqual({
+          operation: "chats.act",
+          input: { chatId: "c1", messageId: "outside-ask", action: "run" },
+        }),
+      );
+    },
+  );
+});

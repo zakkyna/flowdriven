@@ -2,7 +2,7 @@ import type { Requirement, Value } from "@flowdriven/sdk";
 import type { Routed } from "./router/types.ts";
 import type { ApprovalState, CheckVerdict, ExitClass, RiskyAction, RunState, StepState } from "./states.ts";
 
-type Line = { key: string; params?: Record<string, string | number> };
+type Line = { key: string; params?: Record<string, string | number>; outside?: true };
 type StartSource =
   | "chat"
   | "flows"

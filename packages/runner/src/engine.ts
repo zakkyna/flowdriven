@@ -751,6 +751,7 @@ export function createEngine(input: EngineDeps): Engine {
           const line = lineForDecision({
             state: "another_way",
             title: a.summary,
+            outside: a.outside,
             kind: a.kind,
             resolvedVia: via,
             anotherWayText: text,
@@ -864,6 +865,7 @@ export function createEngine(input: EngineDeps): Engine {
           const line = lineForDecision({
             state: nextState,
             title: a.summary,
+            outside: a.outside,
             kind: a.kind,
             resolvedVia: via,
           });
@@ -892,6 +894,7 @@ export function createEngine(input: EngineDeps): Engine {
           const line = lineForDecision({
             state: "rejected",
             title: a.summary,
+            outside: a.outside,
             kind: a.kind,
             resolvedVia: via,
           });
@@ -944,6 +947,7 @@ export function createEngine(input: EngineDeps): Engine {
         const line = lineForDecision({
           state: "another_way",
           title: a.summary,
+          outside: a.outside,
           kind: a.kind,
           resolvedVia: via,
           anotherWayText: text,
@@ -970,6 +974,7 @@ export function createEngine(input: EngineDeps): Engine {
         const approvedLine = lineForDecision({
           state: "approved",
           title: a.summary,
+          outside: a.outside,
           kind: a.kind,
           resolvedVia: via,
         });
@@ -1029,6 +1034,7 @@ export function createEngine(input: EngineDeps): Engine {
         const rejectedLine = lineForDecision({
           state: "rejected",
           title: a.summary,
+          outside: a.outside,
           kind: a.kind,
           resolvedVia: via,
         });
@@ -1111,6 +1117,7 @@ export function createEngine(input: EngineDeps): Engine {
           const line = lineForDecision({
             state: "expired",
             title: approval.summary,
+            outside: approval.outside,
             kind: approval.kind,
             resolvedVia,
           });

@@ -484,6 +484,7 @@ export function createSettingsHandlers(
           const line = lineForDecision({
             state: "expired",
             title: approval.summary,
+            outside: approval.outside,
             kind: approval.kind,
             resolvedVia: "permission_off",
           });

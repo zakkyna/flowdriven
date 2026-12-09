@@ -7,7 +7,7 @@ import { flowWithRules } from "../test-helpers/builders.ts";
 import { fillTimesheetInputs } from "../test-helpers/fill-timesheet.ts";
 import { createServiceHarness } from "../test-helpers/service-harness.ts";
 import { cleanup, tempPath } from "../test-helpers/tmp.ts";
-import { pickAnswerLines } from "./answer.ts";
+import { pickAnswerLines, postRunResult } from "./answer.ts";
 
 afterEach(() => cleanup());
 
@@ -389,6 +389,45 @@ test("TC-RES-06 keeps report results with the run, posts reportInActivity for no
       expect(detail.answer).toBeUndefined();
       expect("answer" in detail).toBe(false);
     }
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-SR5-23 posted rejected decisions preserve outside provenance", async () => {
+  const h = await createServiceHarness(dirname(tempPath()));
+  try {
+    const { manifest, hash } = seedTimesheetFlow(h);
+    seedChat(h, "chat-outside");
+    for (const [id, outside] of [
+      ["run-outside", true],
+      ["run-inside", false],
+    ] as const) {
+      h.store.createRun({
+        id,
+        flowId: manifest.id,
+        flowHash: hash,
+        flowVersion: manifest.version,
+        state: "done",
+        project: ".",
+        inputs: {},
+        params: {},
+        requirements: [],
+        startedAt: h.clock.now().toISOString(),
+        agent: { agent: "claude-code", model: "claude-sonnet-5-5", choice: "chat" },
+        start: { source: "chat", chatId: "chat-outside" },
+      });
+      h.store.updateRun(id, {
+        decisionLines: [
+          { key: "report.youSaidNo", params: { title: id }, ...(outside ? { outside: true as const } : {}) },
+        ],
+      });
+      const run = h.store.getRun(id);
+      if (!run) throw new Error("Missing run");
+      postRunResult(h.store, run, manifest, { now: () => h.clock.now(), newId: () => `msg-${id}` });
+    }
+    const messages = h.store.listMessages("chat-outside");
+    expect(messages.map((message) => message.outside)).toEqual([true, false]);
   } finally {
     await h.close();
   }

@@ -1,6 +1,6 @@
 import { act, cleanup, screen } from "@testing-library/react";
 import { expect, test } from "vitest";
-import { renderApp } from "../../test/render";
+import { renderApp, renderAppBoth } from "../../test/render";
 
 test("B-17.T11 only the newest non-person message shows chips", async () => {
   const { client } = renderApp("#/chat/c-outside", {
@@ -160,4 +160,42 @@ test("B-17.T11 inputs_ask and turn_failed cards draw no second chip row", async 
   await screen.findByRole("log");
   expect(await screen.findByText("Failed")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Make a new flow" })).toBeNull();
+});
+
+test("TC-SR5-24 agent reply identifies its speaker", async () => {
+  await renderAppBoth(
+    "#/chat/c1",
+    {
+      scenario: "story-v2",
+      permission: "on",
+      setup(client) {
+        const chat = client.state.chats.find((item) => item.chat.id === "c1");
+        if (!chat) throw new Error("Missing chat");
+        chat.messages.push({
+          id: "speaker-test",
+          seq: 999,
+          at: "2026-12-01T00:00:00.000Z",
+          role: "agent",
+          kind: "reply",
+          text: "Done. Invoice sent to ACME.",
+          outside: false,
+        });
+        chat.messages.push({
+          id: "flowdriven-test",
+          seq: 1000,
+          at: "2026-12-01T00:00:00.000Z",
+          role: "flowdriven",
+          kind: "line",
+          line: { key: "chat.starting", params: { flow: "Send invoice" } },
+          outside: false,
+        });
+      },
+    },
+    async () => {
+      const reply = await screen.findByText("Done. Invoice sent to ACME.");
+      expect(reply.parentElement?.textContent).toBe("Claude CodeDone. Invoice sent to ACME.");
+      const line = screen.getByText("Starting Send invoice.");
+      expect(line.parentElement?.textContent).not.toContain("Claude Code");
+    },
+  );
 });

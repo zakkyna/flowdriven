@@ -7,6 +7,7 @@ import { decisionLines } from "./report-lines.ts";
 export type LineLike = {
   key: string;
   params?: Record<string, string | number>;
+  outside?: true;
 };
 
 export type TypedValueType =
@@ -250,7 +251,7 @@ export function postRunResult(
           at,
           role: "flowdriven",
           kind: "line",
-          outside: false,
+          outside: line.outside === true,
           language,
           line,
         });

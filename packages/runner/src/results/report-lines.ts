@@ -1,6 +1,7 @@
 import type { LineLike } from "./answer.ts";
 
 export type DecisionLineInput = {
+  outside?: boolean;
   state: string;
   title: string;
   kind?: string;
@@ -9,6 +10,7 @@ export type DecisionLineInput = {
 };
 
 export type DecisionRecord = {
+  outside?: boolean;
   state: string;
   title?: string;
   summary?: string;
@@ -21,16 +23,18 @@ export type DecisionRecord = {
 };
 
 export type RuleUseLineInput = {
+  outside?: boolean;
   title: string;
 };
 
 export type RuleUseRecord = {
+  outside?: boolean;
   title: string;
   at?: string;
 };
 
 /** Maps a resolved or stopped decision to its honest report Line, or undefined if not reportable. */
-export function lineForDecision(input: DecisionLineInput): LineLike | undefined {
+function bareDecision(input: DecisionLineInput): LineLike | undefined {
   switch (input.state) {
     case "approved":
       if (input.kind === "ask") return undefined;
@@ -58,9 +62,18 @@ export function lineForDecision(input: DecisionLineInput): LineLike | undefined 
   }
 }
 
+export function lineForDecision(input: DecisionLineInput): LineLike | undefined {
+  const line = bareDecision(input);
+  return line && input.outside ? { ...line, outside: true } : line;
+}
+
 /** Builds the honest report Line for a call that ran under a standing rule. */
 export function lineForRuleUse(input: RuleUseLineInput): LineLike {
-  return { key: "report.doneByRule", params: { title: input.title } };
+  return {
+    key: "report.doneByRule",
+    params: { title: input.title },
+    ...(input.outside ? { outside: true as const } : {}),
+  };
 }
 
 /** Builds honest decision and rule-use Lines sorted ascending by timestamp. */
@@ -73,6 +86,7 @@ export function decisionLines(
 
   for (const decision of decisions) {
     const line = lineForDecision({
+      outside: decision.outside,
       state: decision.state,
       title: decision.title ?? decision.summary ?? "",
       kind: decision.kind,
@@ -90,7 +104,7 @@ export function decisionLines(
     entries.push({
       order: order++,
       timeMs: Number.isFinite(parsed) ? parsed : 0,
-      line: lineForRuleUse({ title: use.title }),
+      line: lineForRuleUse({ title: use.title, outside: use.outside }),
     });
   }
 

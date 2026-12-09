@@ -1198,3 +1198,67 @@ test("B-10.T10(b) a chain plan remains open when its first start asks for a secr
     f.close();
   }
 });
+
+test("TC-SR5-22 a plan with an outside answer is marked", async () => {
+  const brain = createFakeBrain([
+    {
+      answer: {
+        intent: "run_chain",
+        flowIds: ["example.first", "example.second"],
+        values: {},
+        reply: "",
+        language: "en",
+      },
+    },
+    { answer: { intent: "fill_inputs", values: { customer: "ACME" }, reply: "", language: "en" } },
+  ]);
+  const f = await fixture(":memory:", brain);
+  try {
+    f.store.putHarnessState({
+      id: "claude-code",
+      state: "ready",
+      stateAt: "2026-11-23T00:00:00.000Z",
+      billing: "plan",
+    });
+    for (const id of ["example.first", "example.second"]) {
+      const { hash } = flowWithRules(f.store, [], {
+        id,
+        name: id,
+        inputs: [{ id: "customer", type: "text", label: "Customer", required: true, remember: true }],
+        steps: [{ id: "work", do: "worker", instructions: "Work", checks: [] }],
+      });
+      f.store.confirmFlow({
+        confirmation: {
+          flowId: id,
+          hash,
+          at: "2026-11-23T00:00:00.000Z",
+          by: "confirm_dialog",
+          onItsOwn: [],
+          pins: { skills: {}, folders: {} },
+        },
+        rules: [],
+      });
+      f.store.putRemembered({
+        flowId: id,
+        inputId: "customer",
+        kind: "remember",
+        value: { type: "text", value: "ACME" },
+        outside: id === "example.second",
+        savedAt: "2026-11-23T00:00:00.000Z",
+        runId: "old",
+      });
+    }
+    const { chatId } = await f.create();
+    await f.service.call("chats.send", { chatId, text: "Run first then second" });
+    await vi.waitFor(() =>
+      expect(f.store.listMessages(chatId).some((m) => m.card?.type === "inputs_ask")).toBe(true),
+    );
+    await f.service.call("chats.send", { chatId, text: "ACME", pasted: true });
+    await vi.waitFor(() =>
+      expect(f.store.listMessages(chatId).some((m) => m.card?.type === "plan")).toBe(true),
+    );
+    expect((await f.get(chatId)).messages.find((m) => m.card?.type === "plan")?.outside).toBe(true);
+  } finally {
+    f.close();
+  }
+});

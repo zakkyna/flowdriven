@@ -101,6 +101,7 @@ export default {
       stopRun: "Hentikan",
     },
     text: {
+      speakerAgent: "Agen",
       outsideTag: "Berisi teks dari email atau halaman web",
       linkNotOpened: "Tautan tidak dibuka.",
     },

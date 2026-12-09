@@ -252,3 +252,15 @@ test("TC-SR7-09 runs.report exposes honest decision lines for each resolution an
     await h.close();
   }
 });
+
+test("TC-SR5-23 decision and rule lines retain outside provenance", () => {
+  expect(
+    decisionLines(
+      [{ state: "rejected", title: "Send reply", outside: true }],
+      [{ title: "Send reply", outside: true }],
+    ),
+  ).toEqual([
+    { key: "report.youSaidNo", params: { title: "Send reply" }, outside: true },
+    { key: "report.doneByRule", params: { title: "Send reply" }, outside: true },
+  ]);
+});

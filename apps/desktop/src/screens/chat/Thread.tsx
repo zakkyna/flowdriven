@@ -1,11 +1,13 @@
 import type { Agent, ChatView } from "@flowdriven/contracts";
 import type { ReactElement } from "react";
+import { useLanguage } from "../../shell/language";
 import { SafeText } from "../../text/SafeText";
 import { Icon } from "../../ui/icons";
 import { Cards } from "./Cards";
 import styles from "./Chat.module.css";
 import { Lines } from "./Lines";
 import { MessageChips } from "./MessageChips";
+import { agentDisplayName } from "./ModelPicker";
 
 export function Thread({
   chat,
@@ -18,6 +20,7 @@ export function Thread({
   now?: () => number;
   zone?: string;
 }): ReactElement {
+  const { t } = useLanguage();
   let newestNonPerson = -1;
   for (let i = chat.messages.length - 1; i >= 0; i -= 1) {
     const message = chat.messages[i];
@@ -72,6 +75,11 @@ export function Thread({
               </span>
             )}
             <div className={person ? styles.bubble : styles.content}>
+              {message.role === "agent" && (
+                <div className={styles.speaker}>
+                  {chat.chat.agent ? agentDisplayName(chat.chat.agent, agents) : t("text.speakerAgent")}
+                </div>
+              )}
               {message.line ? (
                 <Lines
                   line={message.line}

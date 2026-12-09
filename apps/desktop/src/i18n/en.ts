@@ -101,6 +101,7 @@ const en = {
       stopRun: "Stop",
     },
     text: {
+      speakerAgent: "Agent",
       outsideTag: "Includes text from an email or web page",
       linkNotOpened: "The link was not opened.",
     },

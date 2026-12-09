@@ -8,6 +8,7 @@ import styles from "./SafeText.module.css";
 export type SafeTextProps = {
   text: string;
   outside?: boolean;
+  hideOutsideTag?: boolean;
   links?: "text" | "clickable";
   className?: string;
 };
@@ -126,7 +127,13 @@ async function requestOpenLink(url: string): Promise<boolean> {
   }
 }
 
-export function SafeText({ text, outside = false, links = "text", className }: SafeTextProps): ReactElement {
+export function SafeText({
+  text,
+  outside = false,
+  hideOutsideTag = false,
+  links = "text",
+  className,
+}: SafeTextProps): ReactElement {
   const { t } = useLanguage();
   const toast = useToast();
 
@@ -197,9 +204,11 @@ export function SafeText({ text, outside = false, links = "text", className }: S
 
   return (
     <div className={className ? `${styles.root} ${className}` : styles.root}>
-      <div className={styles.outsideTag} data-outside-tag="true">
-        {t("text.outsideTag")}
-      </div>
+      {!hideOutsideTag && (
+        <div className={styles.outsideTag} data-outside-tag="true">
+          {t("text.outsideTag")}
+        </div>
+      )}
       {body}
     </div>
   );
