@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, expect, test } from "vitest";
 import { openSqliteStore } from "../sqlite-store.ts";
 import type { Store, UsageEventRow } from "../storage.ts";
-import { createDispatcher, createHandlers } from "./handlers.ts";
+import { createDispatcher } from "./handlers.ts";
 import { createRunnerService, type RunnerService } from "./service.ts";
 import { summarizeUsage } from "./usage-summary.ts";
 
@@ -71,14 +71,6 @@ test("TC-AGT-11 retired harness card and usage summary retain usage and stored w
   await service.start().settled;
   const call = createDispatcher({
     v2: {},
-    legacy: createHandlers({
-      engine: service.engine,
-      store,
-      mode: "demo",
-      projectDir: dataDir,
-      now,
-      harnessIdOf: (id) => id,
-    }),
     audit: () => {},
   });
   await expect(call("harnesses.list", {})).rejects.toMatchObject({ code: "unavailable", reason: "retired" });

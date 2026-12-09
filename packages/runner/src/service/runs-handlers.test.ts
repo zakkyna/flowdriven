@@ -503,3 +503,41 @@ test("TC-RUL-27 runs.report and runs.status report doneByRule without the place 
     store.close();
   }
 });
+
+test("TC-RES-10 runs.export is a version 2 structured operation", async () => {
+  const store = await openSqliteStore(":memory:");
+  const service = createRunnerService({ store, dataDir: ".", mode: "demo" });
+  try {
+    const { demoFlow } = await import("../demo/demo-flow.ts");
+    const { manifest, files } = demoFlow();
+    const hash = `sha256:${"a".repeat(64)}`;
+    store.putFlow({
+      id: manifest.id,
+      hash,
+      version: manifest.version,
+      manifest,
+      files,
+      registeredAt: "2026-11-19T00:00:00.000Z",
+    });
+    store.createRun({
+      id: "run-export",
+      flowId: manifest.id,
+      flowHash: hash,
+      flowVersion: manifest.version,
+      flowName: manifest.name,
+      state: "done",
+      project: ".",
+      inputs: {},
+      params: {},
+      requirements: [],
+      startedAt: "2026-11-19T02:00:00.000Z",
+    });
+    const result = (await service.call("runs.export", { runId: "run-export" })) as Record<string, unknown>;
+    expect(result).toHaveProperty("summary");
+    expect(result).toHaveProperty("steps");
+    expect(result).not.toHaveProperty("markdown");
+  } finally {
+    service.stop();
+    store.close();
+  }
+});

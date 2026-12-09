@@ -2,6 +2,7 @@ import type { SettingsPatch } from "@flowdriven/contracts";
 import {
   ChatAct,
   type ErrorReason,
+  KeeperSettings,
   operations,
   RUNNER_ERROR_CODES as ROOT_ERROR_CODES,
   RunnerError,
@@ -11,18 +12,10 @@ import {
   type OperationName as V2Name,
   type OperationOutput as V2Output,
 } from "@flowdriven/contracts";
-import {
-  KeeperSettings,
-  operations as legacyOperations,
-  type OperationInput,
-  type OperationName,
-  type OperationOutput,
-} from "@flowdriven/contracts/v1";
 import { FlowManifest, hasHiddenText, type Value } from "@flowdriven/sdk";
 import type { Engine } from "../engine.ts";
 import { EngineError } from "../errors.ts";
 import type { Keeper } from "../keeper/types.ts";
-import { renderRunReport } from "../report.ts";
 import { lineForDecision } from "../results/report-lines.ts";
 import { needsAllow } from "../router/route.ts";
 import { canAlwaysAllow } from "../rules/always-allow.ts";
@@ -31,14 +24,12 @@ import { searchQuery } from "../search/query.ts";
 import type { SkillHash } from "../skills/pins.ts";
 import { setSchedule } from "../starts/schedules.ts";
 import type { createStartRule } from "../starts/start-rule.ts";
-import type { ApprovalRow, FlowRow, RunRow, Store } from "../storage.ts";
+import type { FlowRow, Store } from "../storage.ts";
 import type { TriggerService } from "../triggers/service.ts";
-import { createActivityHandler } from "./activity.ts";
 import type { createCapabilities } from "./capabilities.ts";
 import type { HarnessService } from "./claude-harness.ts";
 import { ALLOW_FIRST } from "./claude-harness.ts";
 import { readKeeperSettings } from "./keeper-wiring.ts";
-import { toApproval } from "./map-approval.ts";
 import { toDecision } from "./map-decision.ts";
 import { toFlowSummary } from "./map-flow.ts";
 import { type LocalChecks, toReadinessReport } from "./map-flow-v1.ts";
@@ -62,22 +53,17 @@ export type HandlerContext = {
   connectors?: () => { name: string; url: string; status: string }[];
   local?: (row: FlowRow) => LocalChecks;
 };
-export type Handlers = {
-  [N in OperationName]: (input: OperationInput<N>) => OperationOutput<N> | Promise<OperationOutput<N>>;
-};
 export type Caller = "window" | "tool" | "phone";
 export type V2Handlers = {
   [N in V2Name]: (input: V2Input<N>, context: { caller: Caller }) => V2Output<N> | Promise<V2Output<N>>;
 };
 export function createDispatcher({
   v2,
-  legacy,
   audit,
 }: {
   v2: Partial<Omit<V2Handlers, "approvals.list">> & {
     "approvals.list"?: (input: V2Input<"approvals.list">, context: { caller: Caller }) => unknown;
   };
-  legacy: Partial<Handlers> & Partial<Pick<V2Handlers, "activity.summary">>;
   audit: (kind: string, detail: Value) => void;
 }): (name: string, input: unknown, caller?: Caller) => Promise<unknown> {
   return async (name, input, caller = "window") => {
@@ -95,15 +81,9 @@ export function createDispatcher({
     }
     if ("retired" in operations[rootKey])
       throw new RunnerError("unavailable", "Operation retired.", { reason: "retired" });
-    const v2Handler = (v2[rootKey] ??
-      (rootKey === "activity.summary" ? legacy["activity.summary"] : undefined)) as
-      | ((input: unknown, context: { caller: Caller }) => unknown)
-      | undefined;
-    const legacyKey = name as OperationName;
-    const legacyHandler = legacy[legacyKey] as ((input: unknown) => unknown) | undefined;
-    const handler = v2Handler ?? (legacyHandler ? (input: unknown) => legacyHandler(input) : undefined);
+    const handler = v2[rootKey] as ((input: unknown, context: { caller: Caller }) => unknown) | undefined;
     if (!handler) throw new RunnerError("unavailable", "Operation unavailable.");
-    const schema = v2Handler ? operations[rootKey] : legacyOperations[legacyKey];
+    const schema = operations[rootKey];
     if (
       name === "chats.act" &&
       input &&
@@ -161,8 +141,7 @@ export function createDispatcher({
       throw new RunnerError("invalid_input", parsed.error.issues.at(0)?.message ?? "Invalid input.");
     try {
       const result = await handler(parsed.data, { caller });
-      if (name === "approvals.list" && caller !== "window" && v2Handler)
-        return restrictedApprovals.parse(result);
+      if (name === "approvals.list" && caller !== "window") return restrictedApprovals.parse(result);
       return schema.output.parse(result);
     } catch (error) {
       if (error instanceof RunnerError) throw error;
@@ -205,69 +184,6 @@ export function createScheduleHandlers(
     },
   };
 }
-export function createHandlers({
-  engine,
-  store,
-  now,
-  weekly,
-}: HandlerContext): Omit<
-  Handlers,
-  | "flows.build"
-  | "flows.update"
-  | "queue.list"
-  | "queue.move"
-  | "flows.list"
-  | "flows.get"
-  | "flows.import"
-  | "flows.run"
-  | "flows.capabilities"
-  | "flows.allowCapabilities"
-  | "flows.withdrawCapabilities"
-  | "runner.info"
-  | "settings.get"
-  | "settings.update"
-  | "harnesses.setConsent"
-  | "harnesses.list"
-  | "harnesses.rescan"
-  | "audit.list"
-  | "runs.list"
-  | "runs.status"
-  | "runs.report"
-  | "runs.resume"
-  | "approvals.answer"
-  | "approvals.resolve"
-  | "usage.summary"
-  | "readiness.check"
-  | "readiness.install"
-  | "triggers.list"
-  | "triggers.setEnabled"
-> &
-  Pick<V2Handlers, "activity.summary"> {
-  function run(id: string): RunRow {
-    const row = store.getRun(id);
-    if (!row) throw new RunnerError("not_found", `There is no run ${id}.`);
-    return row;
-  }
-  function approval(row: ApprovalRow) {
-    const r = run(row.runId);
-    const f = store.getFlow(r.flowId, r.flowHash);
-    if (!f) throw new Error("Flow not found.");
-    return toApproval(row, r, FlowManifest.parse(f.manifest));
-  }
-  return {
-    "activity.summary": createActivityHandler(store, engine),
-    "runs.export": ({ runId }) => {
-      run(runId);
-      return { markdown: renderRunReport(engine.getRun(runId)) };
-    },
-    "approvals.list": ({ state }) =>
-      [
-        ...engine.listApprovals({ state }).reverse().map(approval),
-        ...(weekly?.list() ?? []).filter((a) => !state || a.state === state),
-      ].sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
-  };
-}
-
 export function createKeptHandlers({
   store,
   triggers,

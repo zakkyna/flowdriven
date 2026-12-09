@@ -30,6 +30,7 @@ import { createChainDriver } from "../starts/chain.ts";
 import { createStartRule } from "../starts/start-rule.ts";
 import type { Store } from "../storage.ts";
 import type { TriggerDeps, TriggerService } from "../triggers/service.ts";
+import { createActivityHandler } from "./activity.ts";
 import { mapAgents } from "./agents.ts";
 import { createAuditHandler } from "./audit.ts";
 import { createCapabilities } from "./capabilities.ts";
@@ -44,7 +45,6 @@ import {
   type Caller,
   createDecisionHandlers,
   createDispatcher,
-  createHandlers,
   createKeptHandlers,
   createRuleHandlers,
   createScheduleHandlers,
@@ -375,7 +375,6 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
     harnessIdOf: (name) =>
       name === "Scripted harness" ? "scripted" : name.toLowerCase().replaceAll(/[^a-z0-9]+/g, "-"),
   };
-  const handlers = createHandlers(handlerContext);
   const keptHandlers = createKeptHandlers(handlerContext);
   const decisions = createDecisionHandlers(store, engine, weekly, (id) => options.clearNotice?.(id));
   let chatHandlers: ReturnType<typeof createChatHandlers> | undefined;
@@ -656,8 +655,10 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
         "approvals.resolveSimilar": decisions.resolveSimilar,
         "approvals.answer": decisions.answer,
         "audit.list": createAuditHandler(store),
+        "activity.summary": createActivityHandler(store, engine),
         "runs.list": runs.list,
         "runs.status": runs.status,
+        "runs.export": runs.export,
         "runs.resume": async ({ runId }) => {
           const original = store.getRun(runId);
           if (!original) throw new RunnerError("not_found", "Run not found.");
@@ -702,7 +703,6 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
           mode,
         }),
       },
-      legacy: handlers,
       audit: (kind, detail) => {
         try {
           store.appendAudit({ at: now().toISOString(), kind, detail });

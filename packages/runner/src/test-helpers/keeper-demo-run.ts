@@ -122,25 +122,12 @@ export async function runKeeperDemo(o: { releaseFile: string }): Promise<string[
         `usage ${step.stepId}: input ${u.input}, output ${u.output}, cache read ${u.cacheRead}, cache write ${u.cacheWrite}`,
       );
     }
-    const exported = await service.call("runs.export", { runId: a.run.id });
-    if (
-      typeof exported !== "object" ||
-      exported === null ||
-      !("markdown" in exported) ||
-      typeof exported.markdown !== "string"
-    )
-      throw new Error("Missing report");
-    // The step table of the report also has a row for step a; the usage row is the one under "## Usage".
-    const usageAt = exported.markdown.indexOf("\n## Usage\n");
-    const row =
-      usageAt < 0
-        ? undefined
-        : exported.markdown
-            .slice(usageAt)
-            .split("\n")
-            .find((line) => line.startsWith("| a |"));
-    if (!row) throw new Error("Missing usage row");
-    lines.push(row);
+    const usageStep = final.steps.find((step) => step.stepId === "a");
+    const u = usageStep?.usage;
+    if (!u) throw new Error("Missing step usage");
+    lines.push(
+      `| a | ${u.calls} | ${u.input} | ${u.output} | ${u.cacheRead} | ${u.cacheWrite} | ${u.turns} | ${u.wallSeconds} | ${u.queuedSeconds} |`,
+    );
     return lines;
   } finally {
     service.stop();

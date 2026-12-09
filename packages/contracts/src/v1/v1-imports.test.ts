@@ -8,8 +8,6 @@ const allowed: Record<string, string> = {
   "packages/runner/src/service/capabilities.ts": "Legacy contract or wire retained until its migration.",
   "packages/runner/src/service/claude-harness.test.ts": "Legacy contract coverage.",
   "packages/runner/src/service/claude-harness.ts": "Legacy contract or wire retained until its migration.",
-  "packages/runner/src/service/handlers.test.ts": "Legacy contract coverage.",
-  "packages/runner/src/service/handlers.ts": "Legacy contract or wire retained until its migration.",
   "packages/runner/src/service/keeper-wiring.test.ts": "Legacy contract coverage.",
   "packages/runner/src/service/keeper-wiring.ts": "Legacy contract or wire retained until its migration.",
   "packages/runner/src/service/map-approval.ts": "Legacy contract or wire retained until its migration.",

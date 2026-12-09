@@ -55,6 +55,20 @@ export default {
       doneByRule: "Dilakukan sesuai aturan Anda: {title}.",
       stoppedBeforeAnswer: "Dihentikan sebelum Anda menjawab: {title}. Tidak dilakukan.",
     },
+    export: {
+      resultDone: "Hasil: Selesai",
+      resultFailed: "Hasil: Gagal",
+      resultBlocked: "Hasil: Macet",
+      resultNeedsLogin: "Hasil: Menunggu login",
+      resultInterrupted: "Hasil: Berhenti tiba-tiba",
+      resultStopped: "Hasil: Dihentikan oleh Anda",
+      ended: "Berakhir",
+      failedBeforeFinishing: "Gagal sebelum selesai.",
+      stuckBeforeFinishing: "Macet sebelum selesai.",
+      waitingBeforeFinishing: "Menunggu Anda masuk sebelum selesai.",
+      interruptedBeforeFinishing: "Berhenti tiba-tiba sebelum selesai.",
+      stoppedBeforeFinishing: "Dihentikan sebelum selesai.",
+    },
     common: {
       anotherWay: "Cara lain",
       send: "Kirim",
@@ -104,6 +118,7 @@ export default {
       speakerAgent: "Agen",
       outsideTag: "Berisi teks dari email atau halaman web",
       linkNotOpened: "Tautan tidak dibuka.",
+      hiddenCharacter: "karakter tersembunyi",
     },
     time: {
       durationHours: "{n} jam",

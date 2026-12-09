@@ -8,7 +8,6 @@ import {
   RunDetail,
   RunSummary as RunSummaryV2,
 } from "@flowdriven/contracts";
-import { operations as legacyOperations } from "@flowdriven/contracts/v1";
 import { Requirement } from "@flowdriven/sdk";
 import { afterEach, expect, test, vi } from "vitest";
 import { createFixtureRunnerClient } from "../../../fixtures/src/client.ts";
@@ -17,7 +16,7 @@ import { openSqliteStore } from "../sqlite-store.ts";
 import type { Store } from "../storage.ts";
 import { confirmAndStart } from "../test-helpers/builders.ts";
 import { triggerFlow } from "../test-helpers/trigger-rig.ts";
-import { createDispatcher, type Handlers } from "./handlers.ts";
+import { createDispatcher } from "./handlers.ts";
 import { createRunnerService, DEMO_HASH, type RunnerService } from "./service.ts";
 
 const dirs: string[] = [];
@@ -260,8 +259,7 @@ test("an output that does not parse becomes Internal error and an audit entry", 
     },
   ]) {
     const dispatch = createDispatcher({
-      v2: {},
-      legacy: { "runner.info": fn } as unknown as Handlers,
+      v2: { "runner.info": fn as never },
       audit,
     });
     await expect(dispatch("runner.info", {})).rejects.toMatchObject({
@@ -371,7 +369,7 @@ test("TC-SR7-10 audits handler failures and rolls back handler transactions", as
       }),
     () => ({ mode: "wrong" }),
   ]) {
-    const dispatch = make({ v2: { "runner.info": handler }, legacy: {}, audit });
+    const dispatch = make({ v2: { "runner.info": handler }, audit });
     await expect(dispatch("runner.info", {})).rejects.toMatchObject({
       code: "unavailable",
       reason: "internal_error",
@@ -393,8 +391,11 @@ test("TC-ENG-25 retires build and update and preserves structured handler errors
     opts: unknown,
   ) => (name: string, input: unknown) => Promise<unknown>;
   const dispatch = make({
-    v2: { "runner.info": handler },
-    legacy: { "flows.build": handler, "flows.update": handler },
+    v2: {
+      "flows.build": handler,
+      "flows.update": handler,
+      "runner.info": handler,
+    },
     audit,
   });
   for (const name of ["flows.build", "flows.update"])
@@ -408,8 +409,7 @@ test("TC-ENG-25 retires build and update and preserves structured handler errors
   });
 });
 
-test("TC-ENG-25 selects version 2 before legacy and validates each map with its own schemas", async () => {
-  const legacy = vi.fn(() => ({ contractVersion: 1, mode: "demo" as const }));
+test("TC-ENG-25 dispatches only version 2 schemas", async () => {
   const v2 = vi.fn(() => ({
     contractVersion: 2,
     appVersion: "1.0.0",
@@ -417,16 +417,10 @@ test("TC-ENG-25 selects version 2 before legacy and validates each map with its 
     mode: "demo" as const,
   }));
   const audit = vi.fn();
-  const both = createDispatcher({ v2: { "runner.info": v2 }, legacy: { "runner.info": legacy }, audit });
-  await expect(both("runner.info", {})).resolves.toMatchObject({ contractVersion: 2 });
-  expect(legacy).not.toHaveBeenCalled();
-  const old = createDispatcher({ v2: {}, legacy: { "runner.info": legacy }, audit });
-  await expect(old("runner.info", {})).resolves.toEqual({ contractVersion: 1, mode: "demo" });
-  expect(legacyOperations["runner.info"].output.parse(await old("runner.info", {}))).toEqual({
-    contractVersion: 1,
-    mode: "demo",
-  });
-  await expect(old("agents.list", {})).rejects.toMatchObject({ code: "unavailable" });
+  const dispatch = createDispatcher({ v2: { "runner.info": v2 }, audit });
+  await expect(dispatch("runner.info", {})).resolves.toMatchObject({ contractVersion: 2 });
+  const missing = createDispatcher({ v2: {}, audit });
+  await expect(missing("runner.info", {})).rejects.toMatchObject({ code: "unavailable" });
 });
 
 test("TC-SR2-02 retired operations refuse all callers", async () => {
@@ -435,11 +429,10 @@ test("TC-SR2-02 retired operations refuse all callers", async () => {
     throw new Error("reached legacy handler");
   });
   const dispatch = createDispatcher({
-    v2: {},
-    legacy: {
-      "harnesses.setConsent": reached,
-      "flows.allowCapabilities": reached,
-      "flows.withdrawCapabilities": reached,
+    v2: {
+      "harnesses.setConsent": reached as never,
+      "flows.allowCapabilities": reached as never,
+      "flows.withdrawCapabilities": reached as never,
     },
     audit,
   });

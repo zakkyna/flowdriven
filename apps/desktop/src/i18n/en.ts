@@ -55,6 +55,20 @@ const en = {
       doneByRule: "Done by your rule: {title}.",
       stoppedBeforeAnswer: "Stopped before you answered: {title}. It was not done.",
     },
+    export: {
+      resultDone: "Result: Finished",
+      resultFailed: "Result: Failed",
+      resultBlocked: "Result: Stuck",
+      resultNeedsLogin: "Result: Waiting for sign-in",
+      resultInterrupted: "Result: Stopped unexpectedly",
+      resultStopped: "Result: Stopped by you",
+      ended: "Ended",
+      failedBeforeFinishing: "Failed before finishing.",
+      stuckBeforeFinishing: "Stuck before finishing.",
+      waitingBeforeFinishing: "Waiting for sign-in before finishing.",
+      interruptedBeforeFinishing: "Stopped unexpectedly before finishing.",
+      stoppedBeforeFinishing: "Stopped before finishing.",
+    },
     common: {
       anotherWay: "Another way",
       send: "Send",
@@ -104,6 +118,7 @@ const en = {
       speakerAgent: "Agent",
       outsideTag: "Includes text from an email or web page",
       linkNotOpened: "The link was not opened.",
+      hiddenCharacter: "hidden character",
     },
     time: {
       durationHours: "{n}h",
