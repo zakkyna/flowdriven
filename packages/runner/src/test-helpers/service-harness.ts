@@ -8,6 +8,7 @@ export async function createServiceHarness(
   testFolder: string,
   options: {
     dataDir?: string;
+    volumes?: ServiceOptions["volumes"];
     mode?: ServiceOptions["mode"];
     brain?: ServiceOptions["brain"];
     effectCatalog?: ServiceOptions["effectCatalog"];
@@ -56,6 +57,7 @@ export async function createServiceHarness(
         harness: options.harness,
         claudePath: options.claudePath,
         dataDir,
+        volumes: options.volumes,
         mode: options.mode ?? "demo",
         languages: options.languages ?? ["en", "id"],
         now: clock.now,

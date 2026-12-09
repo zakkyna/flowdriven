@@ -59,7 +59,7 @@ import {
 import type { RunView } from "../engine.ts";
 import { newFlowId } from "../flow-id.ts";
 import { flowState } from "../flow-state.ts";
-import { resolveExtraFolder } from "../folders/extra.ts";
+import { isExtraRef, resolveExtraFolder } from "../folders/extra.ts";
 import { buildAsk, buildForm, display } from "../inputs/ask.ts";
 import { fillInputs } from "../inputs/fill.ts";
 import { normalizeDecl } from "../inputs/parse.ts";
@@ -96,6 +96,7 @@ type ChatHandlerDeps = {
   skillHome: string;
   home: string;
   dataDir: string;
+  volumes?: string;
   skillFlowdrivenDir?: string;
   registry: ReturnType<typeof createAgentRegistry>;
   catalog: CatalogEntry[];
@@ -156,6 +157,7 @@ export function createChatHandlers({
   skillHome,
   home,
   dataDir,
+  volumes,
   skillFlowdrivenDir,
   registry,
   catalog,
@@ -188,8 +190,8 @@ export function createChatHandlers({
       );
       const pin = old && previous?.pins[requirement.id];
       if (pin) folders[requirement.id] = { path: pin.path, access: requirement.access };
-      else if (requirement.ref?.startsWith("~/")) {
-        const resolved = resolveExtraFolder(requirement.ref, { home, dataDir });
+      else if (requirement.ref && isExtraRef(requirement.ref)) {
+        const resolved = resolveExtraFolder(requirement.ref, { home, dataDir, volumes });
         if (!resolved.ok)
           throw new RunnerError("invalid_input", "Folder pin is invalid.", { reason: "pin_invalid" });
         folders[requirement.id] = { path: resolved.path, access: requirement.access };
@@ -205,7 +207,7 @@ export function createChatHandlers({
       ...touch,
       tool,
       ...(entry?.place?.kind === "folder" && touch.place
-        ? { place: readFolderPlace(touch.place, { home, dataDir }) }
+        ? { place: readFolderPlace(touch.place, { home, dataDir, volumes }) }
         : {}),
     };
   };

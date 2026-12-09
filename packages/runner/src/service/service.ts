@@ -510,6 +510,7 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
     skillLibrary: library,
     home: (options.env ?? process.env).HOME ?? homedir(),
     dataDir: options.dataDir,
+    volumes: options.volumes,
     skillHome: (options.env ?? process.env).HOME ?? "",
     skillFlowdrivenDir: options.skills?.flowdrivenDir,
     catalog: options.agents?.catalog ?? AGENT_CATALOG,

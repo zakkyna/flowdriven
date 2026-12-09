@@ -206,3 +206,47 @@ test("B-13.T8(c) a new folder is given to every existing step", () => {
     { do: "worker", uses: ["folder-reports"] },
   ]);
 });
+
+test("B-13.T14(b) drive folders become requirements and workers", () => {
+  const files = buildDraftFiles(
+    {
+      ...folderDraft,
+      touches: [
+        { id: "read", sentence: "Read", tool: "Glob", place: "folder:/Volumes/Disk/in" },
+        { id: "write", sentence: "Write", tool: "Write", place: "folder:/Volumes/Disk/out" },
+      ],
+    },
+    folderOptions,
+  );
+  const manifest = JSON.parse(files["flow.yaml"] ?? "");
+  expect(manifest.requirements).toMatchObject([
+    { ref: "/Volumes/Disk/in", access: "read" },
+    { ref: "/Volumes/Disk/out", access: "read_write" },
+  ]);
+  const ids = manifest.requirements.map((r: { id: string }) => r.id);
+  expect(manifest.steps).toMatchObject([
+    { do: "worker", uses: ids },
+    { do: "worker", uses: ids },
+  ]);
+  const changed = JSON.parse(
+    buildChangeFiles(
+      files,
+      manifest,
+      {
+        addTouches: [
+          { id: "reports", sentence: "Write reports", tool: "Write", place: "folder:/Volumes/Disk/reports" },
+        ],
+      },
+      folderOptions,
+    )["flow.yaml"] ?? "",
+  );
+  expect(changed.requirements).toMatchObject([
+    ...manifest.requirements,
+    { ref: "/Volumes/Disk/reports", access: "read_write" },
+  ]);
+  const all = changed.requirements.map((r: { id: string }) => r.id);
+  expect(changed.steps).toMatchObject([
+    { do: "worker", uses: all },
+    { do: "worker", uses: all },
+  ]);
+});

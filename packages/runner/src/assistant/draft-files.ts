@@ -20,7 +20,7 @@ export function buildDraftFiles(
     const effect = entry?.effect ?? "change";
     const kind = entry?.place?.kind ?? (effect === "run_command" ? "command" : undefined);
     let place: { kind: string; value: string; label: string } | undefined;
-    if (touch.place && kind && (kind !== "folder" || /^folder:~\/.+/.test(touch.place))) {
+    if (touch.place && kind && (kind !== "folder" || /^folder:(?:~\/|\/Volumes\/).+/.test(touch.place))) {
       const label = touch.place.includes(":") ? touch.place.slice(touch.place.indexOf(":") + 1) : touch.place;
       let value = touch.place.toLowerCase();
       if (kind === "account" || kind === "folder") {
@@ -164,7 +164,9 @@ export function buildChangeFiles(
       requirements[index] = { ...requirements[index], ...requirement };
   }
   const folderIds = requirements
-    .filter((item) => item.type === "path" && item.ref?.startsWith("~/"))
+    .filter(
+      (item) => item.type === "path" && (item.ref?.startsWith("~/") || item.ref?.startsWith("/Volumes/")),
+    )
     .map((item) => item.id);
   const rubrics: Record<string, string> = {};
   const steps = manifest.steps.filter((step) => !(change.removeSteps ?? []).includes(step.title ?? ""));
