@@ -207,7 +207,12 @@ export function createChatHandlers({
       ...touch,
       tool,
       ...(entry?.place?.kind === "folder" && touch.place
-        ? { place: readFolderPlace(touch.place, { home, dataDir, volumes }) }
+        ? {
+            place: (() => {
+              const result = readFolderPlace(touch.place, { home, dataDir, volumes });
+              return "place" in result ? result.place : null;
+            })(),
+          }
         : {}),
     };
   };
@@ -1948,6 +1953,57 @@ export function createChatHandlers({
               endedAt,
             },
           });
+          const skillTurn = message.turn as { skillId?: string; changeDraftId?: string } | undefined;
+          const skillDraft =
+            skillTurn?.skillId ||
+            (skillTurn?.changeDraftId && store.getDraft(skillTurn.changeDraftId)?.madeFrom);
+          const folderTouches = outcome.improveIntent?.change
+            ? [
+                ...(outcome.improveIntent.change.addTouches ?? []),
+                ...(outcome.improveIntent.change.replaceTouches ?? []),
+              ]
+            : !skillDraft
+              ? (outcome.makeIntent?.draft?.touches ?? [])
+              : [];
+          for (const touch of folderTouches) {
+            const tool = readTool(touch.tool, toolNames);
+            if (!touch.place || effectCatalog.find((entry) => entry.tool === tool)?.place?.kind !== "folder")
+              continue;
+            const result = readFolderPlace(touch.place, { home, dataDir, volumes });
+            if (!("refused" in result)) continue;
+            const keys = {
+              form: "chat.folderOutside",
+              outsideHome: "chat.folderOutside",
+              outsideDrive: "chat.folderOutside",
+              wide: "chat.folderWhole",
+              driveRoot: "chat.folderWhole",
+              hidden: "chat.folderHidden",
+              library: "chat.folderLibrary",
+              own: "chat.folderOwn",
+              backup: "chat.folderBackup",
+              notConnected: "chat.folderNoDrive",
+            } as const;
+            store.putMessage({
+              id: newId("msg"),
+              chatId,
+              seq: (store.listMessages(chatId).at(-1)?.seq ?? 0) + 1,
+              at: endedAt,
+              role: "flowdriven",
+              kind: "line",
+              outside: false,
+              language: outcome.language ?? current.language,
+              line: {
+                key: keys[result.refused],
+                params: { folder: touch.place.replace(/^folder:/, "").slice(0, 80) },
+              },
+            });
+            store.appendAudit({
+              at: endedAt,
+              kind: "chat_folder_refused",
+              detail: { reason: result.refused },
+            });
+            return;
+          }
           if (outcome.noteRun) {
             const liveRun = store.getRun(outcome.noteRun.runId);
             if (liveRun && isNoteEligibleState(liveRun.state)) {

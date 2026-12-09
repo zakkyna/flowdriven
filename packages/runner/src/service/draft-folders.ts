@@ -1,9 +1,9 @@
-import { isExtraRef, resolveExtraFolder } from "../folders/extra.ts";
+import { FOLDER_REASON, resolveExtraFolder } from "../folders/extra.ts";
 
 export function readFolderPlace(
   place: string,
   options: { home: string; dataDir: string; volumes?: string },
-): string | null {
+): { place: string } | { refused: keyof typeof FOLDER_REASON } {
   const value = place.replace(/^folder:/, "").replace(/\/$/, "");
   const relative = value.startsWith(`${options.home}/`)
     ? value.slice(options.home.length + 1)
@@ -13,5 +13,16 @@ export function readFolderPlace(
         ? value
         : "";
   const ref = value.startsWith("/Volumes/") ? value : `~/${relative}`;
-  return isExtraRef(ref) && resolveExtraFolder(ref, options).ok ? `folder:${ref}` : null;
+  const result = resolveExtraFolder(ref, options);
+  if (result.ok) return { place: `folder:${ref}` };
+  if (result.reason === FOLDER_REASON.form) {
+    if (value.split("/").some((part) => part.startsWith("."))) return { refused: "hidden" };
+    if (/^\/Volumes\/[^/]+$/.test(value)) return { refused: "driveRoot" };
+    if (value === "~" || value === options.home || value === "") return { refused: "wide" };
+    return { refused: "outsideHome" };
+  }
+  const refused = (Object.keys(FOLDER_REASON) as (keyof typeof FOLDER_REASON)[]).find(
+    (key) => FOLDER_REASON[key] === result.reason,
+  );
+  return { refused: refused ?? "form" };
 }

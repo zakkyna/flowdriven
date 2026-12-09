@@ -368,6 +368,15 @@ export default {
       changeSaved: "Tersimpan. Perubahan berlaku mulai proses berikutnya.",
       changeStale: "Flow ini berubah sejak saya membuat saran ini. Minta lagi.",
       tellMe: "Ceritakan apa yang harus dilakukan, dengan kata-kata Anda sendiri.",
+      folderOutside:
+        "FlowDriven hanya bisa memakai folder di folder home Anda atau di drive lain. {folder} tidak termasuk keduanya. Sebutkan folder lain.",
+      folderWhole:
+        "{folder} adalah satu drive penuh atau seluruh folder home Anda. Sebutkan folder di dalamnya.",
+      folderHidden: "{folder} adalah folder tersembunyi atau ada di dalamnya. Sebutkan folder lain.",
+      folderLibrary: "{folder} ada di dalam ~/Library, yang tidak dipakai FlowDriven. Sebutkan folder lain.",
+      folderOwn: "{folder} berisi data FlowDriven sendiri. Sebutkan folder lain.",
+      folderBackup: "{folder} adalah folder cadangan Time Machine. Sebutkan folder lain.",
+      folderNoDrive: "Drive untuk {folder} tidak terhubung. Hubungkan dulu, lalu minta lagi.",
       alreadyPart: "{step} sudah menjadi bagian dari {flow}.",
       whichFlow: "Flow yang mana?",
       whatToChange: "Apa yang ingin Anda ubah dari {flow}?",

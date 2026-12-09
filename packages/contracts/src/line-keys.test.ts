@@ -185,3 +185,13 @@ test("B-15.T2 skill draft lines are registered", () => {
   ])
     expect(LINE_KEYS).toContain(key);
 });
+
+test("B-13.T15 folder refusal lines are registered", () => {
+  expect(LINE_KEYS).toContain("chat.folderOutside");
+  expect(LINE_KEYS).toContain("chat.folderWhole");
+  expect(LINE_KEYS).toContain("chat.folderHidden");
+  expect(LINE_KEYS).toContain("chat.folderLibrary");
+  expect(LINE_KEYS).toContain("chat.folderOwn");
+  expect(LINE_KEYS).toContain("chat.folderBackup");
+  expect(LINE_KEYS).toContain("chat.folderNoDrive");
+});

@@ -12543,3 +12543,60 @@ test("B-13.T12(c) an existing rule cannot put an unfixed write on its own", asyn
     await h.close();
   }
 });
+
+test.each([false, true])("B-13.T15(b) make refuses folder with good folder present: %s", async (good) => {
+  const home = dirname(tempPath());
+  const touches = [
+    ...(good ? [{ id: "read-files", sentence: "Reads files", tool: "Glob", place: "~/In" }] : []),
+    { id: "write-note", sentence: "Writes a note", tool: "Write", place: "/tmp/out" },
+  ];
+  const brain = createFakeBrain([
+    {
+      answer: {
+        intent: "make_flow",
+        language: "en",
+        reply: "Secret reply",
+        draft: { ...draftInvoice, touches },
+      },
+    },
+  ]);
+  const h = await createServiceHarness(dirname(tempPath()), {
+    brain,
+    env: { HOME: home, PATH: "/usr/bin:/bin" },
+  });
+  try {
+    seedReadyChatAgent(h);
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await sendAndWait(h, chatId, "Make a flow");
+    expect(h.store.listMessages(chatId).at(-1)).toMatchObject({
+      role: "flowdriven",
+      line: { key: "chat.folderOutside", params: { folder: "/tmp/out" } },
+    });
+    expect(h.store.listDrafts(chatId)).toHaveLength(0);
+    expect(h.store.listMessages(chatId).some((m) => m.text === "Secret reply")).toBe(false);
+  } finally {
+    await h.close();
+  }
+});
+
+test("B-13.T15(b) improve refuses Library without a change card", async () => {
+  const { h, chatId, draft } = await folderPinDraft([
+    { addTouches: [{ id: "write-library", sentence: "Writes a note", tool: "Write", place: "~/Library/x" }] },
+  ]);
+  try {
+    await h.call("chats.act", { chatId, messageId: draft.messageId, action: "save_flow" });
+    const saved = h.store.getDraft(draft.id)?.saved;
+    if (!saved) throw new Error("Missing saved flow");
+    const improve = (await h.call("chats.create", {
+      subject: { kind: "improve", flowId: saved.flowId },
+    })) as { chatId: string };
+    await sendAndWait(h, improve.chatId, "Add a note");
+    expect(h.store.listMessages(improve.chatId).at(-1)).toMatchObject({
+      role: "flowdriven",
+      line: { key: "chat.folderLibrary", params: { folder: "~/Library/x" } },
+    });
+    expect(h.store.listDrafts(improve.chatId)).toHaveLength(0);
+  } finally {
+    await h.close();
+  }
+});

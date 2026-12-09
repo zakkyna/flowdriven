@@ -1073,6 +1073,8 @@ test.each([
   const { vi } = await import("vitest");
   let fault = false;
   const h = await createServiceHarness(dirname(tempPath()), {
+    // B-13.T15: the proposed Notes folder must be outside FlowDriven's data folder.
+    env: { HOME: dirname(tempPath()), PATH: "/usr/bin:/bin" },
     brain: createFakeBrain([
       { answer: { intent: "improve_flow", flow: "Fill timesheet", language: "en", change } },
     ]),
