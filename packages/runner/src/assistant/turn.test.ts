@@ -10840,6 +10840,7 @@ test("TC-j23-03 change card shows classified touches without saving", async () =
       id: "example.fill-timesheet",
       name: "Fill timesheet",
       version: "1.0.0",
+      requirements: [{ id: "timesheet-account", type: "account" }],
       steps: [
         {
           id: "work",
@@ -12039,6 +12040,147 @@ test.each([
       language,
       line: { key: "chat.skillFlowReady" },
     });
+  } finally {
+    await h.close();
+  }
+});
+
+test("B-13.T6 real weekday answer creates a Friday draft", async () => {
+  const brain = createFakeBrain([
+    {
+      answer: {
+        intent: "make_flow",
+        reply: "",
+        language: "en",
+        draft: {
+          name: "Invoice list",
+          summary: "List invoices",
+          steps: ["List PDF invoices", "Write their names"],
+          inputs: [],
+          result: { kind: "chat" },
+          schedule: { type: "weekly", day: "Friday", time: "16:00" },
+          touches: [],
+        },
+      },
+    },
+  ]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain });
+  try {
+    seedReadyChatAgent(h);
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await h.call("chats.send", {
+      chatId,
+      text: "Make me a flow: every Friday at 16:00, list the PDF invoices in my Downloads folder and write their names into a note in my Documents folder.",
+    });
+    await vi.waitFor(() =>
+      expect(
+        h.store.listMessages(chatId).some((m) => m.card?.type === "draft" || m.card?.type === "turn_failed"),
+      ).toBe(true),
+    );
+    expect(h.store.listMessages(chatId)).toContainEqual(
+      expect.objectContaining({ card: expect.objectContaining({ type: "draft" }) }),
+    );
+    expect(h.store.listDrafts(chatId)).toMatchObject([
+      { schedule: { type: "weekly", day: "fri", time: "16:00" } },
+    ]);
+  } finally {
+    await h.close();
+  }
+});
+
+test("B-13.T6 invalid draft returns not_understood without storing values", async () => {
+  const brain = createFakeBrain([
+    {
+      answer: {
+        intent: "make_flow",
+        reply: "",
+        language: "en",
+        draft: {
+          name: "Invoice list",
+          summary: "List invoices",
+          steps: ["List"],
+          inputs: [{ id: "private-marker", type: "invalid", label: "private-marker", required: true }],
+          result: { kind: "chat" },
+          schedule: { type: "manual" },
+          touches: [],
+        },
+      },
+    },
+  ]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain });
+  try {
+    seedReadyChatAgent(h);
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await h.call("chats.send", { chatId, text: "Make a flow" });
+    await vi.waitFor(() =>
+      expect(h.store.listMessages(chatId).some((m) => m.card?.type === "turn_failed")).toBe(true),
+    );
+    expect(h.store.listMessages(chatId)).toContainEqual(
+      expect.objectContaining({
+        card: expect.objectContaining({ type: "turn_failed", failure: "not_understood" }),
+      }),
+    );
+    expect(h.store.listDrafts(chatId)).toEqual([]);
+    const audit = h.store.listAudit().filter((a) => a.kind === "chat_turn_failed");
+    expect(JSON.stringify(audit)).not.toContain("private-marker");
+    expect(JSON.stringify(audit)).toContain("path");
+  } finally {
+    await h.close();
+  }
+});
+
+test("B-13.T6 invalid change draft returns not_understood", async () => {
+  const brain = createFakeBrain([
+    {
+      answer: {
+        intent: "improve_flow",
+        flow: "Fill timesheet",
+        language: "en",
+        change: { removeSteps: ["Fill timesheet"] },
+      },
+    },
+  ]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain });
+  try {
+    seedReadyChatAgent(h);
+    const { manifest } = seedConfirmedFlow(h, "example.fill-timesheet", "Fill timesheet", {
+      steps: [
+        {
+          id: "work",
+          title: "Fill timesheet",
+          do: "agent",
+          instructions: "Fill timesheet",
+          checks: [{ type: "user", required: true, summary: "Review" }],
+        },
+      ],
+    });
+    const flow = h.store.getFlow(manifest.id);
+    if (!flow) throw new Error("Missing flow");
+    h.store.putFlow({ ...flow, files: { ...flow.files, "flow.yaml": JSON.stringify(manifest) } });
+    const { chatId } = (await h.call("chats.create", {
+      subject: { kind: "improve", flowId: manifest.id },
+    })) as { chatId: string };
+    await h.call("chats.send", { chatId, text: "Remove the step" });
+    await vi.waitFor(() =>
+      expect(
+        h.store.listMessages(chatId).some((m) => m.card?.type === "turn_failed" || m.card?.type === "change"),
+      ).toBe(true),
+    );
+    expect(h.store.listMessages(chatId)).toContainEqual(
+      expect.objectContaining({
+        card: expect.objectContaining({ type: "turn_failed", failure: "not_understood" }),
+      }),
+    );
+    expect(h.store.listDrafts(chatId)).toEqual([]);
+    expect(h.store.listAudit().filter((a) => a.kind === "chat_turn_failed")).toMatchObject([
+      {
+        detail: {
+          issues: expect.arrayContaining([
+            expect.objectContaining({ code: expect.any(String), path: expect.any(String) }),
+          ]),
+        },
+      },
+    ]);
   } finally {
     await h.close();
   }

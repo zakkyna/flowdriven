@@ -287,8 +287,8 @@ export const INTENT_JSON_SCHEMA = {
       required: ["type"],
       properties: {
         type: { type: "string", enum: ["daily", "weekdays", "weekly", "after"] },
-        time: { type: "string" },
-        day: { type: "string" },
+        time: { type: "string", pattern: "^([01][0-9]|2[0-3]):[0-5][0-9]$" },
+        day: { type: "string", enum: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] },
         afterFlowId: { type: "string", minLength: 1, maxLength: 100 },
         whenItsTime: { type: "string", enum: ["ask", "last"] },
       },
@@ -387,8 +387,8 @@ export const INTENT_JSON_SCHEMA = {
           required: ["type"],
           properties: {
             type: { enum: ["manual", "daily", "weekdays", "weekly", "after"] },
-            time: { type: "string" },
-            day: { type: "string" },
+            time: { type: "string", pattern: "^([01][0-9]|2[0-3]):[0-5][0-9]$" },
+            day: { type: "string", enum: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] },
             afterFlowId: { type: "string" },
             whenItsTime: { enum: ["ask", "last"] },
           },
@@ -621,23 +621,72 @@ function parseFlowTargets(raw: Record<string, unknown>, allowValues: boolean): F
   return { ok: true, targets: normalized, valuesByFlow };
 }
 
+const WEEKDAYS: Record<string, string> = Object.fromEntries(
+  [
+    ["mon", "monday", "senin", "sen"],
+    ["tue", "tuesday", "selasa", "sel"],
+    ["wed", "wednesday", "rabu", "rab"],
+    ["thu", "thursday", "kamis", "kam"],
+    ["fri", "friday", "jumat", "jum'at", "jum"],
+    ["sat", "saturday", "sabtu", "sab"],
+    ["sun", "sunday", "minggu", "min", "ahad"],
+  ].flatMap(([code, ...names]) => [code, ...names].map((name) => [name, code])),
+);
+
+function readTime(value: string): string | undefined {
+  const match = /^(\d{1,2})(?:[:.](\d{2}))?\s*(am|pm)?$/i.exec(value.trim());
+  if (!match) return undefined;
+  let hour = Number(match[1]);
+  const minute = Number(match[2] ?? "0");
+  const period = match[3]?.toLowerCase();
+  if (minute > 59 || (period ? hour < 1 || hour > 12 : hour > 23)) return undefined;
+  if (period) hour = (hour % 12) + (period === "pm" ? 12 : 0);
+  return `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
+}
+
+function readSchedule(raw: Record<string, unknown>): Record<string, unknown> | undefined {
+  const day =
+    raw.day === undefined
+      ? undefined
+      : typeof raw.day === "string"
+        ? Object.hasOwn(WEEKDAYS, raw.day.trim().toLowerCase())
+          ? WEEKDAYS[raw.day.trim().toLowerCase()]
+          : undefined
+        : undefined;
+  const time =
+    raw.time === undefined ? undefined : typeof raw.time === "string" ? readTime(raw.time) : undefined;
+  if ((raw.day !== undefined && !day) || (raw.time !== undefined && !time)) return undefined;
+  return { ...raw, ...(day ? { day } : {}), ...(time ? { time } : {}) };
+}
+
+function normalizedDraft(draft: Draft): Draft {
+  return { ...draft, schedule: readSchedule(draft.schedule) ?? { type: "manual" } } as Draft;
+}
+
 function parseScheduleDraft(raw: unknown): ScheduleDraft | undefined {
   if (!isRecord(raw) || typeof raw.type !== "string" || !SCHEDULE_TYPES.has(raw.type)) {
     return undefined;
   }
-  const type = raw.type as ScheduleDraft["type"];
-  if (raw.time !== undefined && typeof raw.time !== "string") return undefined;
-  if (raw.day !== undefined && typeof raw.day !== "string") return undefined;
-  if (raw.afterFlowId !== undefined && !isNonEmptyString(raw.afterFlowId, 100)) return undefined;
-  if (raw.whenItsTime !== undefined && raw.whenItsTime !== "ask" && raw.whenItsTime !== "last") {
+  const normalized = readSchedule(raw);
+  if (!normalized) return undefined;
+  const type = normalized.type as ScheduleDraft["type"];
+  if (normalized.time !== undefined && typeof normalized.time !== "string") return undefined;
+  if (normalized.day !== undefined && typeof normalized.day !== "string") return undefined;
+  if (normalized.afterFlowId !== undefined && !isNonEmptyString(normalized.afterFlowId, 100))
+    return undefined;
+  if (
+    normalized.whenItsTime !== undefined &&
+    normalized.whenItsTime !== "ask" &&
+    normalized.whenItsTime !== "last"
+  ) {
     return undefined;
   }
   return {
     type,
-    ...(raw.time !== undefined ? { time: raw.time } : {}),
-    ...(raw.day !== undefined ? { day: raw.day } : {}),
-    ...(raw.afterFlowId !== undefined ? { afterFlowId: raw.afterFlowId } : {}),
-    ...(raw.whenItsTime !== undefined ? { whenItsTime: raw.whenItsTime } : {}),
+    ...(normalized.time !== undefined ? { time: normalized.time } : {}),
+    ...(normalized.day !== undefined ? { day: normalized.day } : {}),
+    ...(normalized.afterFlowId !== undefined ? { afterFlowId: normalized.afterFlowId } : {}),
+    ...(normalized.whenItsTime !== undefined ? { whenItsTime: normalized.whenItsTime } : {}),
   };
 }
 
@@ -765,7 +814,8 @@ export function parseIntentDetail(raw: unknown): ParseIntentDetailResult {
       return { ok: false, reason: "shape", field: "flowName" };
     }
     const schedule = data.schedule === undefined ? undefined : parseScheduleDraft(data.schedule);
-    if (data.schedule !== undefined && !schedule) return { ok: false, reason: "shape", field: "schedule" };
+    if (data.schedule !== undefined && !schedule && (!isRecord(data.schedule) || readSchedule(data.schedule)))
+      return { ok: false, reason: "shape", field: "schedule" };
     return {
       ok: true,
       intent: {
@@ -822,7 +872,7 @@ export function parseIntentDetail(raw: unknown): ParseIntentDetailResult {
         ...(data.question !== undefined
           ? { question: data.question as { text: string; chips: string[] } }
           : {}),
-        ...(data.draft !== undefined ? { draft: data.draft } : {}),
+        ...(data.draft !== undefined ? { draft: normalizedDraft(data.draft as Draft) } : {}),
         reply,
         language,
       },
@@ -854,7 +904,7 @@ export function parseIntentDetail(raw: unknown): ParseIntentDetailResult {
             ? { skillName: data.skill as string }
             : {}),
         ...(data.description !== undefined ? { description: data.description } : {}),
-        ...(data.draft !== undefined ? { draft: data.draft } : {}),
+        ...(data.draft !== undefined ? { draft: normalizedDraft(data.draft as Draft) } : {}),
         reply,
         language,
       },

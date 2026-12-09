@@ -2035,6 +2035,49 @@ export function createChatHandlers({
                   nothingRunningMessage(outcome.language ?? current.language),
                 ]
               : outcome.posted;
+          const invalidDraft = (files: Record<string, string>): boolean => {
+            const parsed = parseManifest(parseFlowYaml(files["flow.yaml"] ?? ""));
+            const issues = parsed.ok
+              ? validateManifest(parsed.manifest, { files: new Set(Object.keys(files)) }).filter(
+                  (issue) => issue.severity === "error",
+                )
+              : parsed.issues;
+            if (!issues.length) return false;
+            store.putMessage({
+              ...message,
+              turn: {
+                ...(message.turn as object),
+                state: "failed",
+                attempts: outcome.attempts,
+                failure: "not_understood",
+                endedAt,
+              },
+            });
+            posted.splice(
+              0,
+              posted.length,
+              turnFailedCardMessage({
+                forMessageId: messageId,
+                failure: "not_understood",
+                language: outcome.language ?? current.language,
+                agentName: agentDisplayName(current.agent),
+                chips: starterChips(),
+              }),
+            );
+            store.appendAudit({
+              at: endedAt,
+              kind: "chat_turn_failed",
+              detail: {
+                chatId,
+                messageId,
+                agent: current.agent,
+                model: current.model,
+                failure: "not_understood",
+                issues: issues.map(({ code, path }) => ({ code, path })),
+              },
+            });
+            return true;
+          };
           if (outcome.scheduleIntent) {
             const intent = outcome.scheduleIntent;
             const outside = Boolean(
@@ -2208,56 +2251,58 @@ export function createChatHandlers({
                   catalog: effectCatalog,
                   lists: changeCard.lists,
                 });
-                const draftId = newId("draft");
-                const cardId = newId("msg");
-                const outside = Boolean(
-                  (message.turn as { outsideInContext?: boolean } | undefined)?.outsideInContext,
-                );
-                store.putDraft({
-                  id: draftId,
-                  chatId,
-                  messageId: cardId,
-                  kind: "change",
-                  state: "drafted",
-                  createdAt: endedAt,
-                  updatedAt: endedAt,
-                  files,
-                  hash: contentHash(
-                    new Map(Object.entries(files).map(([name, value]) => [name, Buffer.from(value)])),
-                  ),
-                  name: selected.name,
-                  nameAdjusted: false,
-                  lists: changeCard.lists,
-                  newTouchIds: changeCard.newTouchIds,
-                  changes: changeCard.changes,
-                  fixedTouchIds: [
-                    ...(manifest.touches ?? [])
-                      .filter(
-                        (touch) =>
-                          touch.place !== undefined &&
-                          !(intent.change?.replaceTouches ?? []).some((item) => item.id === touch.id) &&
-                          !(intent.change?.removeTouches ?? []).includes(touch.id),
-                      )
-                      .map((touch) => touch.id),
-                    ...[...(intent.change.addTouches ?? []), ...(intent.change.replaceTouches ?? [])]
-                      .filter((touch) => touch.place && fixed.includes(touch.place))
-                      .map((touch) => touch.id),
-                  ],
-                  flowId: selected.id,
-                  baseHash: selected.headHash,
-                  outside,
-                  assumptions: [],
-                });
-                store.putMessage({
-                  id: cardId,
-                  chatId,
-                  seq: (store.listMessages(chatId).at(-1)?.seq ?? 0) + 1,
-                  at: endedAt,
-                  role: "flowdriven",
-                  kind: "card",
-                  outside,
-                  card: { type: "change", state: "open", draftId } as MessageRow["card"],
-                });
+                if (!invalidDraft(files)) {
+                  const draftId = newId("draft");
+                  const cardId = newId("msg");
+                  const outside = Boolean(
+                    (message.turn as { outsideInContext?: boolean } | undefined)?.outsideInContext,
+                  );
+                  store.putDraft({
+                    id: draftId,
+                    chatId,
+                    messageId: cardId,
+                    kind: "change",
+                    state: "drafted",
+                    createdAt: endedAt,
+                    updatedAt: endedAt,
+                    files,
+                    hash: contentHash(
+                      new Map(Object.entries(files).map(([name, value]) => [name, Buffer.from(value)])),
+                    ),
+                    name: selected.name,
+                    nameAdjusted: false,
+                    lists: changeCard.lists,
+                    newTouchIds: changeCard.newTouchIds,
+                    changes: changeCard.changes,
+                    fixedTouchIds: [
+                      ...(manifest.touches ?? [])
+                        .filter(
+                          (touch) =>
+                            touch.place !== undefined &&
+                            !(intent.change?.replaceTouches ?? []).some((item) => item.id === touch.id) &&
+                            !(intent.change?.removeTouches ?? []).includes(touch.id),
+                        )
+                        .map((touch) => touch.id),
+                      ...[...(intent.change.addTouches ?? []), ...(intent.change.replaceTouches ?? [])]
+                        .filter((touch) => touch.place && fixed.includes(touch.place))
+                        .map((touch) => touch.id),
+                    ],
+                    flowId: selected.id,
+                    baseHash: selected.headHash,
+                    outside,
+                    assumptions: [],
+                  });
+                  store.putMessage({
+                    id: cardId,
+                    chatId,
+                    seq: (store.listMessages(chatId).at(-1)?.seq ?? 0) + 1,
+                    at: endedAt,
+                    role: "flowdriven",
+                    kind: "card",
+                    outside,
+                    card: { type: "change", state: "open", draftId } as MessageRow["card"],
+                  });
+                }
               }
             }
           }
@@ -2334,63 +2379,63 @@ export function createChatHandlers({
               manifest.steps = manifest.steps.map((step) => ({ ...step, uses: [madeFrom.skillName] }));
               files["flow.yaml"] = JSON.stringify(manifest);
             }
-            const parsed = parseManifest(parseFlowYaml(files["flow.yaml"] ?? ""));
-            if (!parsed.ok) throw new Error("Invalid draft manifest");
-            const draftId = newId("draft");
-            const cardId = newId("msg");
-            for (const old of store.listDrafts(chatId).filter((item) => item.state === "drafted")) {
-              store.putDraft({ ...old, state: "replaced", updatedAt: endedAt });
-              const previous = store.getMessage(old.messageId);
-              if (previous?.card)
-                store.putMessage({ ...previous, card: { ...previous.card, state: "replaced" } });
+            if (!invalidDraft(files)) {
+              const draftId = newId("draft");
+              const cardId = newId("msg");
+              for (const old of store.listDrafts(chatId).filter((item) => item.state === "drafted")) {
+                store.putDraft({ ...old, state: "replaced", updatedAt: endedAt });
+                const previous = store.getMessage(old.messageId);
+                if (previous?.card)
+                  store.putMessage({ ...previous, card: { ...previous.card, state: "replaced" } });
+              }
+              const schedule =
+                card.schedule.type !== "manual" ? ScheduleSpec.safeParse(card.schedule) : undefined;
+              store.putDraft({
+                id: draftId,
+                chatId,
+                messageId: cardId,
+                kind: "new_flow",
+                state: "drafted",
+                createdAt: endedAt,
+                updatedAt: endedAt,
+                files,
+                hash: contentHash(
+                  new Map(Object.entries(files).map(([name, value]) => [name, Buffer.from(value)])),
+                ),
+                name: card.name,
+                ...(madeFrom ? { madeFrom } : {}),
+                nameAdjusted: card.nameAdjusted,
+                lists: card.lists,
+                fixedTouchIds: draft.touches
+                  .filter((touch) => touch.place && fixed.includes(touch.place))
+                  .map((touch) => touch.id),
+                ...(schedule?.success && schedule.data.type !== "manual"
+                  ? { schedule: { ...schedule.data, whenItsTime: schedule.data.whenItsTime ?? "ask" } }
+                  : {}),
+                outside: Boolean(madeFrom ? sourceSkill?.otherOutside : sourceSkill?.outsideInContext),
+                assumptions: card.assumptions ?? [],
+              });
+              if (madeFrom) {
+                for (const post of posted.splice(0))
+                  store.putMessage({
+                    id: newId("msg"),
+                    chatId,
+                    seq: (store.listMessages(chatId).at(-1)?.seq ?? 0) + 1,
+                    at: endedAt,
+                    ...post,
+                  });
+              }
+              store.putMessage({
+                id: cardId,
+                chatId,
+                seq: (store.listMessages(chatId).at(-1)?.seq ?? 0) + 1,
+                at: endedAt,
+                role: "flowdriven",
+                kind: "card",
+                outside: Boolean(madeFrom ? sourceSkill?.otherOutside : sourceSkill?.outsideInContext),
+                card: { type: "draft", state: "open", draftId } as MessageRow["card"],
+              });
             }
-            const schedule =
-              card.schedule.type !== "manual" ? ScheduleSpec.safeParse(card.schedule) : undefined;
-            store.putDraft({
-              id: draftId,
-              chatId,
-              messageId: cardId,
-              kind: "new_flow",
-              state: "drafted",
-              createdAt: endedAt,
-              updatedAt: endedAt,
-              files,
-              hash: contentHash(
-                new Map(Object.entries(files).map(([name, value]) => [name, Buffer.from(value)])),
-              ),
-              name: card.name,
-              ...(madeFrom ? { madeFrom } : {}),
-              nameAdjusted: card.nameAdjusted,
-              lists: card.lists,
-              fixedTouchIds: draft.touches
-                .filter((touch) => touch.place && fixed.includes(touch.place))
-                .map((touch) => touch.id),
-              ...(schedule?.success && schedule.data.type !== "manual"
-                ? { schedule: { ...schedule.data, whenItsTime: schedule.data.whenItsTime ?? "ask" } }
-                : {}),
-              outside: Boolean(madeFrom ? sourceSkill?.otherOutside : sourceSkill?.outsideInContext),
-              assumptions: card.assumptions ?? [],
-            });
-            if (madeFrom) {
-              for (const post of posted.splice(0))
-                store.putMessage({
-                  id: newId("msg"),
-                  chatId,
-                  seq: (store.listMessages(chatId).at(-1)?.seq ?? 0) + 1,
-                  at: endedAt,
-                  ...post,
-                });
-            }
-            store.putMessage({
-              id: cardId,
-              chatId,
-              seq: (store.listMessages(chatId).at(-1)?.seq ?? 0) + 1,
-              at: endedAt,
-              role: "flowdriven",
-              kind: "card",
-              outside: Boolean(madeFrom ? sourceSkill?.otherOutside : sourceSkill?.outsideInContext),
-              card: { type: "draft", state: "open", draftId } as MessageRow["card"],
-            });
           }
           let seq = store.listMessages(chatId).at(-1)?.seq ?? 0;
           for (const post of [...posted, ...inputPosts]) {

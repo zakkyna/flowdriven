@@ -575,3 +575,52 @@ test("TC-j23-03 TC-j23-23 TC-j23-26 improve accepts one structured outcome", () 
     }).ok,
   ).toBe(false);
 });
+
+test.each([
+  ["Friday", "16:00", "fri", "16:00"],
+  ["fri", "9:05", "fri", "09:05"],
+  ["FRI", "16.30", "fri", "16:30"],
+  ["Jumat", "4pm", "fri", "16:00"],
+  ["jum'at", "4:30 pm", "fri", "16:30"],
+  ["Senin", "16", "mon", "16:00"],
+])("B-13.T6 reads weekday %s and time %s", (day, time, expectedDay, expectedTime) => {
+  const schedule = { type: "weekly", day, time };
+  const draft = {
+    name: "Invoice",
+    summary: "List",
+    steps: ["List"],
+    inputs: [],
+    result: { kind: "chat" },
+    schedule,
+    touches: [],
+  };
+  expect(parseIntent({ intent: "make_flow", reply: "", language: "en", draft })).toMatchObject({
+    ok: true,
+    intent: { draft: { schedule: { day: expectedDay, time: expectedTime } } },
+  });
+  expect(parseIntent({ intent: "schedule", reply: "", language: "id", schedule })).toMatchObject({
+    ok: true,
+    intent: { schedule: { day: expectedDay, time: expectedTime } },
+  });
+});
+
+test("B-13.T6 unreadable weekday is treated as no schedule", () => {
+  const result = parseIntent({
+    intent: "schedule",
+    reply: "",
+    language: "en",
+    schedule: { type: "weekly", day: "noday", time: "16:00" },
+  });
+  expect(result).toMatchObject({ ok: true, intent: { intent: "schedule" } });
+  if (result.ok && result.intent.intent === "schedule") expect(result.intent.schedule).toBeUndefined();
+});
+
+test("B-13.T6 answer schemas specify weekday codes and 24-hour time", () => {
+  for (const schema of [
+    INTENT_JSON_SCHEMA.properties.schedule,
+    INTENT_JSON_SCHEMA.properties.draft.properties.schedule,
+  ]) {
+    expect(schema.properties.day).toMatchObject({ enum: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] });
+    expect(schema.properties.time).toMatchObject({ pattern: "^([01][0-9]|2[0-3]):[0-5][0-9]$" });
+  }
+});
