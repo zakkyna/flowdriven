@@ -1899,6 +1899,9 @@ export function createChatHandlers({
               : outcome.posted;
           if (outcome.scheduleIntent) {
             const intent = outcome.scheduleIntent;
+            const outside = Boolean(
+              (message.turn as { outsideInContext?: boolean } | undefined)?.outsideInContext,
+            );
             const target =
               intent.flowIds[0] ??
               store.listFlowHeads().find((head) => head.name.toLowerCase() === intent.flowName?.toLowerCase())
@@ -1924,7 +1927,12 @@ export function createChatHandlers({
                         flowId: target,
                         name,
                         confirmedHash: hash,
-                        schedule: scheduleView(spec.data, target),
+                        schedule: scheduleView(
+                          outside && spec.data.type !== "manual"
+                            ? { ...spec.data, whenItsTime: "ask" }
+                            : spec.data,
+                          target,
+                        ),
                         ...(currentSchedule.type !== "manual" ? { replaces: currentSchedule } : {}),
                       })
                     : undefined;
@@ -1932,7 +1940,7 @@ export function createChatHandlers({
                 posted.push({
                   role: "flowdriven",
                   kind: "card",
-                  outside: false,
+                  outside,
                   language: outcome.language ?? current.language,
                   card,
                 });

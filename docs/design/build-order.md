@@ -873,6 +873,8 @@ A case moves only when its code, its file or the screen it checks belongs to ano
 
 | Case | First stated step | Now | Reason |
 |---|---|---|---|
+| j23-06 (flow page clause) | B-17.T8 | B-18.T3 | The flow page owns the rendered updated step and status; T8 checks the saved flow and toast. |
+| j23-24 (failed improve message and retry) | B-14.T1 | B-17.T8 | The runner records the failure; the chat renderer draws the message and retry action. |
 | j23-28 (deleted-flow words and empty button row) | B-14.T2 | B-17.T8 | The runner returns flow_deleted; the renderer draws the words and derives the button row. |
 | j23-20, j23-25 (save of an earlier card) | B-14.T1 | B-14.T2 | T1 checks agent readiness and limits; T2 implements and tests saving a change without an agent. |
 | j23-03, j23-04 (heading, change lines and button clauses) | B-14.T1 | B-17.T8 | The renderer draws these clauses; T1 asserts the structured change and list data. |

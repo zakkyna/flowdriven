@@ -3,6 +3,7 @@ import type { ReactElement } from "react";
 import { useLanguage } from "../../shell/language";
 import { SafeText } from "../../text/SafeText";
 import { AgentNeededCard } from "./AgentNeededCard";
+import { ChangeCard } from "./ChangeCard";
 import styles from "./Chat.module.css";
 import { ConfirmCard } from "./ConfirmCard";
 import { DecisionCard } from "./DecisionCard";
@@ -14,8 +15,10 @@ import { MessageChips } from "./MessageChips";
 import { PlanCard } from "./PlanCard";
 import { RunCardGroup } from "./RunCard";
 import { RunOfferCard } from "./RunOfferCard";
+import { ScheduleCard } from "./ScheduleCard";
 import { StatusCard } from "./StatusCard";
 import { StopCard } from "./StopCard";
+import { TurnFailedCard } from "./TurnFailedCard";
 
 function UnhandledCard({ card }: { card: CardView }): ReactElement | null {
   const { t } = useLanguage();
@@ -65,6 +68,7 @@ export function Cards({
   chatLanguage,
   agents,
   showChips = false,
+  improving = false,
 }: {
   message: MessageView;
   chatId: string;
@@ -73,6 +77,7 @@ export function Cards({
   chatLanguage: string;
   agents?: readonly Agent[];
   showChips?: boolean;
+  improving?: boolean;
 }): ReactElement | null {
   const card = message.card;
   const header =
@@ -110,6 +115,12 @@ export function Cards({
       <DecisionCard card={card} now={now} zone={zone} />
     ) : card?.type === "draft" ? (
       <DraftCard card={card} chatId={chatId} messageId={message.id} />
+    ) : card?.type === "change" ? (
+      <ChangeCard card={card} chatId={chatId} messageId={message.id} />
+    ) : card?.type === "schedule" ? (
+      <ScheduleCard card={card} chatId={chatId} messageId={message.id} outside={message.outside} />
+    ) : card?.type === "turn_failed" && card.failure === "not_understood" && improving ? (
+      <TurnFailedCard card={card} chatId={chatId} messageId={message.id} />
     ) : card?.type === "confirm" ? (
       <ConfirmCard card={card} chatId={chatId} messageId={message.id} />
     ) : card?.type === "run_offer" ? (

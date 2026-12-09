@@ -42,6 +42,7 @@ export function Thread({
               chatLanguage={chat.chat.language}
               agents={agents}
               showChips={showChips}
+              improving={chat.chat.subject?.kind === "improve"}
               now={now}
               zone={zone}
             />

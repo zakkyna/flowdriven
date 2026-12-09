@@ -510,6 +510,41 @@ export function createFixtureRunnerClient(
         });
         return { card, posted: [offerMessageId] };
       }
+      if (input.action === "save_change" && card.type === "change") {
+        const f = flow(card.draft.flowId ?? "");
+        f.hash = `sha256:${(Number.parseInt(f.hash.slice(-8), 16) + 1).toString(16).padStart(64, "0")}`;
+        f.confirmed = { hash: f.hash, at: now() };
+        f.summary.state = "confirmed";
+        for (const [index, step] of card.draft.steps.entries()) {
+          if (!f.steps.some((existing) => existing.title === step.title))
+            f.steps.push({
+              id: `change-${index}`,
+              title: step.title,
+              kind: "worker",
+              asksFirst: step.asksFirst,
+              judgedOnly: true,
+            });
+        }
+        for (const touch of card.draft.lists.asksFirst) {
+          if (!f.touches.some((existing) => existing.id === touch.id)) f.touches.push(touch);
+          if (!f.lists.asksFirst.includes(touch.id)) f.lists.asksFirst.push(touch.id);
+        }
+        card.draft.state = "saved";
+        card.state = "answered";
+        card.answer = { action: "save_change", at: now() };
+        const id = `message-fixture-${++state.counters.message}`;
+        chat.messages.push({
+          id,
+          seq: Math.max(-1, ...chat.messages.map((m) => m.seq)) + 1,
+          at: now(),
+          role: "flowdriven",
+          kind: "line",
+          outside: false,
+          language: chat.chat.language,
+          line: { key: "chat.changeSaved" },
+        });
+        return { card, posted: [id] };
+      }
       const starts: import("@flowdriven/contracts").StartOutcome[] = [];
       if (input.action === "confirm_flow" && card.type === "confirm")
         handlers["flows.confirm"]?.(

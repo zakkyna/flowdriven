@@ -11545,3 +11545,28 @@ test("TC-j23-15 two schedules set none and turning off asks first", async () => 
     await h.close();
   }
 });
+
+test.each([true, false])("TC-SR5-25 schedule outside=%s preserves safety", async (outside) => {
+  const brain = createFakeBrain([
+    {
+      answer: {
+        intent: "schedule",
+        flowIds: ["example.fill-timesheet"],
+        schedule: { type: "daily", time: "07:00", whenItsTime: "last" },
+        reply: "",
+        language: "en",
+      },
+    },
+  ]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain });
+  try {
+    seedReadyChatAgent(h);
+    seedConfirmedFlow(h, "example.fill-timesheet", "Fill timesheet");
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await sendAndWait(h, chatId, "schedule daily at 07:00 using last answers", outside);
+    const message = h.store.listMessages(chatId).find((m) => m.card?.type === "schedule");
+    expect(message).toMatchObject({ outside, card: { schedule: { whenItsTime: outside ? "ask" : "last" } } });
+  } finally {
+    await h.close();
+  }
+});

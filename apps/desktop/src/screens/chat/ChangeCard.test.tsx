@@ -1,0 +1,244 @@
+import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { expect, test } from "vitest";
+import { t } from "../../i18n/t";
+import { renderApp, renderAppBoth } from "../../test/render";
+
+test("TC-j23-03 TC-j23-04 TC-j23-06 change card offers save", async () => {
+  const { client } = renderApp("#/chat/c1", {
+    scenario: "story-v2",
+    setup(client) {
+      const chat = client.state.chats.find((item) => item.chat.id === "c1");
+      if (!chat) throw new Error("Missing chat");
+      chat.messages.push({
+        id: "change-test",
+        seq: 999,
+        at: "2026-11-20T03:00:00.000Z",
+        role: "flowdriven",
+        kind: "card",
+        outside: false,
+        card: {
+          type: "change",
+          state: "open",
+          draft: {
+            id: "draft-test",
+            kind: "change",
+            state: "drafted",
+            name: "Fill timesheet",
+            nameAdjusted: false,
+            flowId: "example.fill-timesheet",
+            steps: [{ title: "Email me a summary", asksFirst: true }],
+            inputs: [],
+            result: "chat",
+            schedule: { type: "manual", whenItsTime: "ask", needsAnswers: false, canUseLast: false },
+            lists: {
+              onItsOwn: [],
+              asksFirst: [
+                {
+                  id: "email-summary",
+                  sentence: "Emails you a summary",
+                  effect: "send",
+                  fixedPlace: true,
+                  alwaysAsks: true,
+                  declared: "asks_first",
+                  list: "asks_first",
+                },
+              ],
+              never: [],
+            },
+            outside: false,
+            assumptions: [],
+            changes: [{ sign: "+", text: "Email me a summary" }],
+          },
+        },
+      });
+    },
+  });
+  const button = await screen.findByRole("button", { name: "Save change" });
+  expect(screen.getByText("Change to Fill timesheet:")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
+  expect(screen.getByText("Emails you a summary")).toBeTruthy();
+  const before = client.state.flows.find((flow) => flow.summary.id === "example.fill-timesheet")?.hash;
+  expect(await screen.findByText(/asks you first before sending/)).toBeTruthy();
+  fireEvent.click(button);
+  expect(await screen.findByText("Saved")).toBeTruthy();
+  expect(await screen.findAllByText("Saved. The change applies from the next run.")).not.toHaveLength(0);
+  await waitFor(() =>
+    expect(client.state.flows.find((flow) => flow.summary.id === "example.fill-timesheet")?.hash).not.toBe(
+      before,
+    ),
+  );
+  expect(
+    client.state.flows.find((flow) => flow.summary.id === "example.fill-timesheet")?.lists.asksFirst,
+  ).toContain("email-summary");
+  expect(client.state.flows.find((flow) => flow.summary.id === "example.fill-timesheet")?.summary.state).toBe(
+    "confirmed",
+  );
+  expect(client.calls.filter((call) => call.operation === "chats.act")).toHaveLength(1);
+});
+
+test("TC-j23-28 deleted flow has no actions", async () => {
+  renderApp("#/chat/c1", {
+    scenario: "story-v2",
+    setup(client) {
+      const chat = client.state.chats.find((item) => item.chat.id === "c1");
+      if (!chat) throw new Error("Missing chat");
+      chat.messages.push({
+        id: "deleted-change",
+        seq: 999,
+        at: "2026-11-20T03:00:00.000Z",
+        role: "flowdriven",
+        kind: "card",
+        outside: false,
+        card: {
+          type: "change",
+          state: "flow_deleted",
+          draft: {
+            id: "draft-deleted",
+            kind: "change",
+            state: "drafted",
+            name: "Fill timesheet",
+            nameAdjusted: false,
+            steps: [],
+            inputs: [],
+            result: "chat",
+            schedule: { type: "manual", whenItsTime: "ask", needsAnswers: false, canUseLast: false },
+            lists: { onItsOwn: [], asksFirst: [], never: [] },
+            outside: false,
+            assumptions: [],
+            changes: [],
+          },
+        },
+      });
+    },
+  });
+  expect(await screen.findByText("Change to a deleted flow:")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Save change" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+});
+
+test("TC-j23-24 failed improve turn offers retry", async () => {
+  const { client } = renderApp("#/chat/c1", {
+    scenario: "story-v2",
+    setup(client) {
+      const chat = client.state.chats.find((item) => item.chat.id === "c1");
+      if (!chat) throw new Error("Missing chat");
+      chat.chat.subject = { kind: "improve", flowId: "example.fill-timesheet" };
+      chat.messages.push({
+        id: "failed-change",
+        seq: 999,
+        at: "2026-11-20T03:00:00.000Z",
+        role: "flowdriven",
+        kind: "card",
+        outside: false,
+        card: { type: "turn_failed", state: "open", forMessageId: "original", failure: "not_understood" },
+      });
+    },
+  });
+  expect(await screen.findByText("I could not make that change.")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await waitFor(() =>
+    expect(client.calls.filter((call) => call.operation === "chats.act")).toEqual([
+      { operation: "chats.act", input: { chatId: "c1", messageId: "failed-change", action: "retry_turn" } },
+    ]),
+  );
+});
+
+test("ChangeCard uses both languages", async () => {
+  await renderAppBoth(
+    "#/chat/c1",
+    {
+      scenario: "story-v2",
+      setup(client) {
+        const chat = client.state.chats.find((item) => item.chat.id === "c1");
+        if (!chat) throw new Error("Missing chat");
+        chat.messages.push({
+          id: "change-test",
+          seq: 999,
+          at: "2026-11-20T03:00:00.000Z",
+          role: "flowdriven",
+          kind: "card",
+          outside: false,
+          card: {
+            type: "change",
+            state: "open",
+            draft: {
+              id: "draft-test",
+              kind: "change",
+              state: "drafted",
+              name: "Fill timesheet",
+              nameAdjusted: false,
+              flowId: "example.fill-timesheet",
+              steps: [{ title: "Email me a summary", asksFirst: true }],
+              inputs: [],
+              result: "chat",
+              schedule: { type: "manual", whenItsTime: "ask", needsAnswers: false, canUseLast: false },
+              lists: { onItsOwn: [], asksFirst: [], never: [] },
+              outside: false,
+              assumptions: [],
+              changes: [{ sign: "+", text: "Email me a summary" }],
+            },
+          },
+        });
+      },
+    },
+    async ({ language }) => {
+      expect(await screen.findByRole("button", { name: t("chat.saveChange", {}, language) })).toBeTruthy();
+    },
+  );
+});
+
+test.each(["post", "pay", "delete", "merge", "change"] as const)(
+  "TC-j23-04 new %s touch asks first",
+  async (effect) => {
+    renderApp("#/chat/c1", {
+      scenario: "story-v2",
+      setup(client) {
+        const chat = client.state.chats.find((item) => item.chat.id === "c1");
+        if (!chat) throw new Error("Missing chat");
+        chat.messages.push({
+          id: "touch-change",
+          seq: 999,
+          at: "2026-11-20T03:00:00.000Z",
+          role: "flowdriven",
+          kind: "card",
+          outside: false,
+          card: {
+            type: "change",
+            state: "open",
+            draft: {
+              id: "draft-touch",
+              kind: "change",
+              state: "drafted",
+              name: "Fill timesheet",
+              nameAdjusted: false,
+              flowId: "example.fill-timesheet",
+              steps: [],
+              inputs: [],
+              result: "chat",
+              schedule: { type: "manual", whenItsTime: "ask", needsAnswers: false, canUseLast: false },
+              lists: {
+                onItsOwn: [],
+                asksFirst: [
+                  {
+                    id: "new-touch",
+                    sentence: "Perform the action",
+                    effect,
+                    fixedPlace: false,
+                    alwaysAsks: true,
+                    declared: "asks_first",
+                    list: "asks_first",
+                  },
+                ],
+                never: [],
+              },
+              outside: false,
+              assumptions: [],
+              changes: [{ sign: "+", text: "Perform the action" }],
+            },
+          },
+        });
+      },
+    });
+    expect(await screen.findByText("+ Perform the action (asks you first)")).toBeTruthy();
+  },
+);
