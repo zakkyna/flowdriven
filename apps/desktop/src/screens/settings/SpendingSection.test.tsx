@@ -248,3 +248,9 @@ test("Spending limit section and dialog render in Bahasa Indonesia", async () =>
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(await screen.findByText("Batas dinaikkan menjadi $25.")).toBeTruthy();
 });
+
+test("TC-j25-07 spending route opens the limit dialog without saving", async () => {
+  const { client } = renderApp("#/settings/spending", { scenario: "story-v2" });
+  expect(await screen.findByLabelText("Monthly limit ($)")).toBeTruthy();
+  expect(client.calls.some((call) => call.operation === "settings.update")).toBe(false);
+});

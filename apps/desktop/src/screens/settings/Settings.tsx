@@ -10,7 +10,7 @@ import { PermissionSection } from "./PermissionSection";
 import styles from "./SettingsPage.module.css";
 import { SpendingSection } from "./SpendingSection";
 
-export function Settings(): ReactElement {
+export function Settings({ section }: { section?: "spending" } = {}): ReactElement {
   const { t } = useLanguage();
   const baseId = useId();
   const settingsQuery = useRunnerQuery("settings.get", {});
@@ -55,7 +55,7 @@ export function Settings(): ReactElement {
           </section>
           <section className={styles.section} aria-labelledby={`${baseId}-spending-limit`}>
             <h2 id={`${baseId}-spending-limit`}>{t("settings.spendingLimit")}</h2>
-            <SpendingSection settings={settingsQuery.data} />
+            <SpendingSection settings={settingsQuery.data} openInitially={section === "spending"} />
           </section>
           <section className={styles.section} aria-labelledby={`${baseId}-notifications`}>
             <h2 id={`${baseId}-notifications`}>{t("settings.notifications")}</h2>

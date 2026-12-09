@@ -9,15 +9,23 @@ import { useToast } from "../../ui/Toast";
 import { defaultRaisedLimit, formatLimitAmount, formatLimitCents, parseLimit } from "./limit";
 import styles from "./SpendingSection.module.css";
 
-export function SpendingSection({ settings: settingsProp }: { settings?: Settings }): ReactElement {
+export function SpendingSection({
+  settings: settingsProp,
+  openInitially = false,
+}: {
+  settings?: Settings;
+  openInitially?: boolean;
+}): ReactElement {
   const { language, t } = useLanguage();
   const action = useRunnerAction();
   const toast = useToast();
   const settingsQuery = useRunnerQuery("settings.get", {}, { skip: settingsProp !== undefined });
   const settings = settingsProp ?? settingsQuery.data;
 
-  const [open, setOpen] = useState(false);
-  const [text, setText] = useState("");
+  const [open, setOpen] = useState(openInitially);
+  const [text, setText] = useState(() =>
+    openInitially && settingsProp ? String(defaultRaisedLimit(settingsProp.spendingLimit)) : "",
+  );
   const [saving, setSaving] = useState(false);
   const mountedRef = useRef(true);
   const inputId = useId();

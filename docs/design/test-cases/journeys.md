@@ -2539,15 +2539,15 @@ Shared test support: "Harness H" and the other shared fakes (clock, zone, store,
 - Build step: B-05
 - Fails first because: the engine continues a run after the first approval.
 
-### TC-j24-07 The Approve toast counts what is left
+### TC-j24-07 The Approve toast does not count what is left
 - Layer: L2
 - File: apps/desktop/src/screens/activity/DecisionCard.test.tsx (new)
 - Given: three pending decisions of one step in the fixture client.
 - When: the person clicks "Approve" on the first, then on the second, then on the third.
-- Then: the toasts read, in order, "Approved. 2 more need you.", "Approved. 1 more needs you." and "Approved. The run continues."; no dialog appears for any of them.
+- Then: each of the three toasts reads "Approved. The run continues." (V1 does not count what is left, FS-j24.E12 (b)); no dialog appears for any of them; the run stays at "Needs you" until the third is approved (FS-j24.A4).
 - Traces: FS-j24.S3, FS-j24.A4, F-13
 - Build step: B-19
-- Fails first because: the toast has no remaining count.
+- Fails first because: the decision card has no Approve toast.
 
 ### TC-j24-08 Reject skips the action, the run goes on and the report says so
 - Layer: L3

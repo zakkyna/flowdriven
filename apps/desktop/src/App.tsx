@@ -9,6 +9,7 @@ import {
 import { type Route, routeToHash, useRoute } from "./nav/route";
 import { StartRoute } from "./nav/start-route";
 import { VersionGate } from "./runner/version-gate";
+import { ActivityScreen } from "./screens/activity/ActivityScreen";
 import { ChatScreen } from "./screens/chat/ChatScreen";
 import { FlowPage } from "./screens/flows/FlowPage";
 import { FlowsList } from "./screens/flows/FlowsList";
@@ -175,6 +176,8 @@ function AppContent({ now, zone, secondaryItems, moreStorage }: AppProps): React
           <StartRoute>
             {route.screen === "chat" && route.chatId ? (
               <ChatScreen chatId={route.chatId} now={now} zone={zone} />
+            ) : route.screen === "activity" ? (
+              <ActivityScreen now={now} zone={zone} />
             ) : route.screen === "flows" ? (
               <FlowsList zone={zone} />
             ) : route.screen === "flow" ? (
@@ -182,7 +185,7 @@ function AppContent({ now, zone, secondaryItems, moreStorage }: AppProps): React
             ) : route.screen === "skills" ? (
               <SkillsScreen zone={zone} />
             ) : route.screen === "settings" ? (
-              <Settings />
+              <Settings section={route.section} />
             ) : route.screen === "welcome" ? (
               <Welcome />
             ) : (

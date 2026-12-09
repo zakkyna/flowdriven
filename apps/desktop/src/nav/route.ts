@@ -15,7 +15,7 @@ export type Route =
   | { screen: "run"; runId: string }
   | { screen: "readiness"; flowId?: string }
   | { screen: "harnesses" }
-  | { screen: "settings" }
+  | { screen: "settings"; section?: "spending" }
   | { screen: "not_found"; hash: string };
 export function parseRoute(hash: string): Route {
   if (hash === "" || hash === "#/") return { screen: "start" };
@@ -40,6 +40,7 @@ export function parseRoute(hash: string): Route {
         return { screen };
     }
     if (parts.length === 2 && id) {
+      if (screen === "settings" && id === "spending") return { screen: "settings", section: "spending" };
       if (screen === "chat") return { screen: "chat", chatId: id };
       if (screen === "flows") return { screen: "flow", flowId: id };
       if (screen === "activity") return { screen: "activity_run", runId: id };
@@ -57,6 +58,8 @@ export function routeToHash(route: Route): string {
   switch (route.screen) {
     case "start":
       return "#/";
+    case "settings":
+      return route.section === "spending" ? "#/settings/spending" : "#/settings";
     case "not_found":
       return route.hash;
     case "chat":

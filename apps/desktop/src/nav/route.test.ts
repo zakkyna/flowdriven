@@ -96,3 +96,8 @@ test("TC-UI-30 parses and round-trips the nine new routes while keeping old rout
     expect(routeToHash(expected), hash).toBe(hash);
   }
 });
+
+test("TC-j25-07 spending settings route round trips", () => {
+  expect(parseRoute("#/settings/spending")).toEqual({ screen: "settings", section: "spending" });
+  expect(routeToHash({ screen: "settings", section: "spending" })).toBe("#/settings/spending");
+});

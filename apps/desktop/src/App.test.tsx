@@ -31,6 +31,12 @@ test("TC-UI-30 and TC-j21-01 render the new routes and Welcome screen, no old-ro
       )[0];
       expect(window.location.hash).toBe(`#/chat/${newest?.chat.id}`);
     } else expect(window.location.hash, hash).toBe(hash);
+    if (hash === "#/activity") {
+      await waitFor(() =>
+        expect(view.client.calls).toContainEqual({ operation: "activity.summary", input: { filter: "all" } }),
+      );
+      expect(await screen.findByRole("heading", { name: "Needs you" })).toBeTruthy();
+    }
     if (hash === "#/flows") {
       await waitFor(() => expect(view.client.calls).toContainEqual({ operation: "flows.list", input: {} }));
       expect(screen.getByRole("button", { name: "Make a new flow" })).toBeTruthy();

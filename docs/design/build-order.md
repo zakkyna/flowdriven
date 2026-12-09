@@ -1076,6 +1076,7 @@ The register of decision 15 and `test-plan.md` section 1: an existing test whose
 
 | Existing file | What it pins today | The approved change | Task |
 |---|---|---|---|
+| `apps/desktop/src/App.test.tsx` (TC-UI-30) | Activity renders its placeholder heading | Activity renders its sections and reads activity.summary while preserving route and focus checks (TC-j25-01) | B-19.T4 |
 | `packages/runner/src/claude/policy-folders.test.ts` | Granted folders have a path and access | Also require the pinned marker while retaining path and access checks (B-13.T11(b), SR-1) | B-13.T11 |
 | `packages/runner/src/claude/policy-item-folder.test.ts` | Per-item folder has its path and access | Also require the pinned marker while retaining every scope and command assertion (B-13.T11(b), SR-1) | B-13.T11 |
 | `packages/runner/src/rules/standing.test.ts` (TC-j23-09) | Folder rules use requirement ids | Use distinct pinned paths for folder rules; keep all rule retention and revocation assertions (B-13.T10) | B-13.T10 |

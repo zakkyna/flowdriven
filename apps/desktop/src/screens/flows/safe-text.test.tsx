@@ -44,3 +44,21 @@ test("TC-UI-11 rail search renders the same literal name", async () => {
     },
   );
 });
+
+test("TC-UI-11 Activity rows render flow names as literal text", async () => {
+  await renderAppBoth(
+    "#/activity",
+    {
+      scenario: "story-v2",
+      setup(client) {
+        const run = client.state.runs.find((item) => item.state === "done");
+        if (!run) throw new Error("Missing finished run");
+        run.flowName = "<b>Weekly</b> report";
+      },
+    },
+    async ({ container }) => {
+      expect(await screen.findByText("<b>Weekly</b> report")).toBeTruthy();
+      expect(container.querySelector("b")).toBeNull();
+    },
+  );
+});
