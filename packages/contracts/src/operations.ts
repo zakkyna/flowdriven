@@ -651,8 +651,8 @@ export const operations = {
   "skills.makeFlow": {
     input: SkillIdInput,
     output: z.strictObject({ chatId: Id }),
-    errors: ["invalid_input", "not_found"],
-    reasons: ["skill_not_found"],
+    errors: ["invalid_input", "not_found", "not_allowed"],
+    reasons: ["skill_not_found", "permission_off"],
     reads: [],
     writes: ["chats"],
     mcp: "no",

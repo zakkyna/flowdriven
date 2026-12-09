@@ -27,6 +27,11 @@ const persons =
     .sort();
 const entries = () => Object.entries(operations);
 
+test("TC-j29-19 skill draft refusal contract", () => {
+  expect(operations["skills.makeFlow"].errors).toEqual(["invalid_input", "not_found", "not_allowed"]);
+  expect(operations["skills.makeFlow"].reasons).toEqual(["skill_not_found", "permission_off"]);
+});
+
 test("TC-CON-02 active and retired operation names", () => {
   expect(
     entries()

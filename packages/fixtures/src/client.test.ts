@@ -4,6 +4,18 @@ import { createFixtureRunnerClient } from "./client";
 
 afterEach(() => vi.useRealTimers());
 
+test("TC-j29-19 permission off refuses skill drafts without creating a chat", async () => {
+  const client = createFixtureRunnerClient({ scenario: "story-v2", permission: "off" });
+  const skill = client.state.skills[0];
+  if (!skill) throw new Error("Missing skill");
+  const chats = structuredClone(client.state.chats);
+  await expect(client.call("skills.makeFlow", { skillId: skill.id })).rejects.toMatchObject({
+    code: "not_allowed",
+    reason: "permission_off",
+  });
+  expect(client.state.chats).toEqual(chats);
+});
+
 test("TC-j01 fixture first-launch setup advances through its visible phases", async () => {
   vi.useFakeTimers();
   const client = createFixtureRunnerClient({ scenario: "first_launch" });

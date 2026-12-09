@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vitest";
+import { FlowDetail } from "./flow";
 import {
   Check,
   CheckType,
@@ -11,6 +12,15 @@ import {
   Step,
   StepDo,
 } from "./index";
+
+test("TC-j29-18 skill changes retain their code and name", () => {
+  const changes = [{ sign: "~", text: "timesheet-skill", code: "skill_changed", skill: "timesheet-skill" }];
+  expect(FlowDetail.shape.changes.parse(changes)).toEqual(changes);
+  expect(FlowDetail.shape.changes.parse([{ sign: "+", text: "Added" }])).toEqual([
+    { sign: "+", text: "Added" },
+  ]);
+  expect(FlowDetail.shape.changes.safeParse([{ sign: "~", text: "x", code: "other" }]).success).toBe(false);
+});
 
 const step = {
   id: "read-design",

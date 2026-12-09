@@ -1069,6 +1069,8 @@ export function createFixtureRunnerClient(
     },
     "skills.list": () => state.skills,
     "skills.makeFlow": ({ skillId }) => {
+      if (state.settings.agentPermission === "off")
+        throw new RunnerError("not_allowed", "Permission is off.", { reason: "permission_off" });
       const skill = find(state.skills, (s) => s.id === skillId);
       const result = handlers["chats.create"]?.({});
       if (!result) throw new RunnerError("unavailable", "Chat unavailable.");

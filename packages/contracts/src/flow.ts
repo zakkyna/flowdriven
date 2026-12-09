@@ -383,7 +383,16 @@ export const FlowDetail = z.strictObject({
   pinsNeeded: z.array(
     z.strictObject({ requirementId: Id, label: z.string(), access: z.enum(["read", "read_write"]) }),
   ),
-  changes: z.array(z.strictObject({ sign: z.enum(["+", "-", "~"]), text: z.string() })).optional(),
+  changes: z
+    .array(
+      z.strictObject({
+        sign: z.enum(["+", "-", "~"]),
+        text: z.string(),
+        code: z.literal("skill_changed").optional(),
+        skill: z.string().optional(),
+      }),
+    )
+    .optional(),
   recentRuns: z.array(RunSummary).max(5),
   manifest: FlowManifest,
 });
