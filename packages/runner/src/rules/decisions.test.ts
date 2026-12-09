@@ -2077,7 +2077,7 @@ test("TC-j24-39 decision audit and report record every path without secrets or r
           kind: "decision_expired",
           detail: expect.objectContaining({ approvalId: a3.id, runId: r3.id, why: "stop" }),
         }),
-        expect.objectContaining({ kind: "run_stopped", detail: expect.objectContaining({ runId: r3.id }) }),
+        expect.objectContaining({ kind: "run_stopped", runId: r3.id }),
       ]),
     );
     expect(await service.call("runs.report", { runId: r3.id })).toMatchObject({
@@ -2870,7 +2870,7 @@ test.each([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13] as const)(
             expect.objectContaining({
               kind: "run_stopped",
               runId: row.runId,
-              detail: { runId: row.runId, by: "permission_off" },
+              detail: { by: "permission_off" },
             }),
           ]);
           const all = (await service.call("audit.list", {})) as Array<{
@@ -2896,7 +2896,7 @@ test.each([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13] as const)(
             expect.objectContaining({
               kind: "run_stopped",
               runId: row.runId,
-              detail: { runId: row.runId, by: "permission_off" },
+              detail: { by: "permission_off" },
             }),
           ]);
         }

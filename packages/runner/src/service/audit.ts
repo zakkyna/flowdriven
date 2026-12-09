@@ -1,4 +1,5 @@
 import { AuditRecord, type OperationInput } from "@flowdriven/contracts";
+import { FlowManifest } from "@flowdriven/sdk";
 import type { Store } from "../storage.ts";
 
 function detailOf(value: unknown): Record<string, string | number | boolean | null | string[]> {
@@ -27,5 +28,34 @@ function detailOf(value: unknown): Record<string, string | number | boolean | nu
 }
 export function createAuditHandler(store: Store) {
   return (input: OperationInput<"audit.list">) =>
-    store.listAuditRecords(input).map((row) => AuditRecord.parse({ ...row, detail: detailOf(row.detail) }));
+    store.listAuditRecords(input).map((row) => {
+      if (row.kind === "start_requested") {
+        const detail = row.detail as Record<string, unknown>;
+        const flowId = typeof detail.flowId === "string" ? detail.flowId : undefined;
+        const startId = typeof detail.startId === "string" ? detail.startId : undefined;
+        const start = startId ? store.listStarts().find((item) => item.id === startId) : undefined;
+        const flow = flowId ? FlowManifest.safeParse(store.getFlow(flowId)?.manifest) : undefined;
+        return AuditRecord.parse({
+          ...row,
+          detail: {
+            ...(typeof detail.source === "string" ? { source: detail.source } : {}),
+            ...(typeof detail.outcome === "string" ? { outcome: detail.outcome } : {}),
+            ...(typeof detail.reason === "string" ? { reason: detail.reason } : {}),
+            ...(flow?.success ? { flowName: flow.data.name } : {}),
+            ...(detail.source === "schedule" && start?.slotAt ? { slotAt: start.slotAt } : {}),
+          },
+        });
+      }
+      if (row.kind === "run_stopped" || row.kind === "run_resumed") {
+        const detail = row.detail as Record<string, unknown>;
+        return AuditRecord.parse({
+          ...row,
+          detail: {
+            ...(typeof detail.outcome === "string" ? { outcome: detail.outcome } : {}),
+            ...(typeof detail.by === "string" ? { by: detail.by } : {}),
+          },
+        });
+      }
+      return AuditRecord.parse({ ...row, detail: detailOf(row.detail) });
+    });
 }

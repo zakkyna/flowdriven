@@ -318,10 +318,18 @@ test("TC-j31-35 run agent, model and chat_agent_changed audit are recorded", asy
       { runId: schedRunId, agent: { agent: "claude-code", model: "claude-sonnet-5-5", choice: "main" } },
     ]);
     expect(await f.service.call("audit.list", { runId: chatRunId })).toMatchObject([
-      { kind: "start_requested", runId: chatRunId, detail: { runId: chatRunId } },
+      {
+        kind: "start_requested",
+        runId: chatRunId,
+        detail: { source: "chat", outcome: "started", flowName: "Fill timesheet" },
+      },
     ]);
     expect(await f.service.call("audit.list", { runId: schedRunId })).toMatchObject([
-      { kind: "start_requested", runId: schedRunId, detail: { runId: schedRunId } },
+      {
+        kind: "start_requested",
+        runId: schedRunId,
+        detail: { source: "schedule", outcome: "started", flowName: "Fill timesheet" },
+      },
     ]);
     expect(await f.service.call("audit.list", {})).toContainEqual(
       expect.objectContaining({

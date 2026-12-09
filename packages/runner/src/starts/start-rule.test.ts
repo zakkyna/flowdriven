@@ -1078,13 +1078,11 @@ test("flows.start starts a confirmed flow, supports again, refuses permission_of
       expect.objectContaining({
         kind: "start_requested",
         runId: started.runId,
-        detail: expect.objectContaining({
-          flowId: manifest.id,
+        detail: {
           source: "flows",
           outcome: "started",
-          startId: started.startId,
-          runId: started.runId,
-        }),
+          flowName: "Build APK",
+        },
       }),
     );
 
