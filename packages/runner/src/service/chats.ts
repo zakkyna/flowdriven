@@ -2294,6 +2294,44 @@ export function createChatHandlers({
                     ...(intent.change.replaceTouches ?? []),
                   ].flatMap((touch) => (touch.place ? [touch.place] : [])),
                 });
+                const baseDraftId = flow.savedBy?.draftId;
+                const baseFixed = baseDraftId
+                  ? (store.getDraft(baseDraftId)?.fixedTouchIds ?? [])
+                  : (manifest.touches ?? []).map((touch) => touch.id);
+                const fixedTouchIds = [
+                  ...(manifest.touches ?? [])
+                    .filter(
+                      (touch) =>
+                        baseFixed.includes(touch.id) &&
+                        !(intent.change?.replaceTouches ?? []).some((item) => item.id === touch.id) &&
+                        !(intent.change?.removeTouches ?? []).includes(touch.id),
+                    )
+                    .map((touch) => touch.id),
+                  ...[...(intent.change.addTouches ?? []), ...(intent.change.replaceTouches ?? [])]
+                    .filter((touch) => {
+                      if (touch.place && fixed.includes(touch.place)) return true;
+                      const previous = (manifest.touches ?? []).find((item) => item.id === touch.id);
+                      const entry = effectCatalog.find((item) => item.tool === touch.tool);
+                      const effect = entry?.effect ?? "change";
+                      const kind = entry?.place?.kind ?? (effect === "run_command" ? "command" : undefined);
+                      let value = touch.place?.toLowerCase();
+                      if (value && (kind === "account" || kind === "folder")) {
+                        value = value.replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+                        if (!/^[a-z]/.test(value)) value = `place-${value}`;
+                      }
+                      return (
+                        (intent.change?.replaceTouches ?? []).some((item) => item.id === touch.id) &&
+                        baseFixed.includes(touch.id) &&
+                        previous?.effect === effect &&
+                        previous.place?.kind === kind &&
+                        (kind === "folder"
+                          ? typeof touch.place === "string" &&
+                            previous.place?.label === touch.place.replace(/^folder:/, "")
+                          : previous.place?.value === value)
+                      );
+                    })
+                    .map((touch) => touch.id),
+                ];
                 const changeCard = buildChangeCard(
                   {
                     steps: manifest.steps,
@@ -2312,15 +2350,26 @@ export function createChatHandlers({
                   intent.change,
                   { catalog: effectCatalog, fixedPlaces: fixed },
                 );
+                const touchEffects = new Map([
+                  ...(manifest.touches ?? []).map((touch) => [touch.id, touch.effect] as const),
+                  ...[...(intent.change.replaceTouches ?? []), ...(intent.change.addTouches ?? [])].map(
+                    (touch) =>
+                      [
+                        touch.id,
+                        effectCatalog.find((entry) => entry.tool === touch.tool)?.effect ?? "change",
+                      ] as const,
+                  ),
+                ]);
+                changeCard.lists.onItsOwn = changeCard.lists.onItsOwn.filter((id) => {
+                  if (touchEffects.get(id) === "read" || fixedTouchIds.includes(id)) return true;
+                  changeCard.lists.asksFirst.push(id);
+                  return false;
+                });
                 const files = buildChangeFiles(flow.files, manifest, intent.change, {
                   catalog: effectCatalog,
                   lists: changeCard.lists,
                 });
                 if (!invalidDraft(files)) {
-                  const baseDraftId = flow.savedBy?.draftId;
-                  const baseFixed = baseDraftId
-                    ? (store.getDraft(baseDraftId)?.fixedTouchIds ?? [])
-                    : (manifest.touches ?? []).map((touch) => touch.id);
                   const draftId = newId("draft");
                   const cardId = newId("msg");
                   const outside = Boolean(
@@ -2343,19 +2392,7 @@ export function createChatHandlers({
                     lists: changeCard.lists,
                     newTouchIds: changeCard.newTouchIds,
                     changes: changeCard.changes,
-                    fixedTouchIds: [
-                      ...(manifest.touches ?? [])
-                        .filter(
-                          (touch) =>
-                            baseFixed.includes(touch.id) &&
-                            !(intent.change?.replaceTouches ?? []).some((item) => item.id === touch.id) &&
-                            !(intent.change?.removeTouches ?? []).includes(touch.id),
-                        )
-                        .map((touch) => touch.id),
-                      ...[...(intent.change.addTouches ?? []), ...(intent.change.replaceTouches ?? [])]
-                        .filter((touch) => touch.place && fixed.includes(touch.place))
-                        .map((touch) => touch.id),
-                    ],
+                    fixedTouchIds,
                     flowId: selected.id,
                     baseHash: selected.headHash,
                     activeRuleIds: store

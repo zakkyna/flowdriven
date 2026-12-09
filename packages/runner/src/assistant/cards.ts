@@ -558,7 +558,9 @@ export function buildChangeCard(
       previous &&
       previous.effect === effect &&
       previous.place?.kind === kind &&
-      previous.place?.value === value;
+      (kind === "folder"
+        ? typeof touch.place === "string" && previous.place?.label === touch.place.replace(/^folder:/, "")
+        : previous.place?.value === value);
     if (same && previous.rule === "not_allowed") {
       declaredNever.push(touch.id);
     } else if (same) {

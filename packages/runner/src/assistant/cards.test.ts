@@ -455,3 +455,35 @@ test("TC-j23-04 standing rules do not fix a newly moved touch", async () => {
   );
   expect(ended.lists.asksFirst).toEqual(["log-hours"]);
 });
+
+test("B-13.T12(a) replaced folder touch compares folder labels, not requirement ids", async () => {
+  const { buildChangeCard } = await import("./cards.ts");
+  const { TEST_CATALOG } = await import("../test-helpers/test-catalog.ts");
+  const base = {
+    steps: [],
+    touches: [
+      {
+        id: "write",
+        sentence: "Write",
+        effect: "local_write",
+        place: { kind: "folder", value: "old-id", label: "~/Out" },
+        covers: ["Write"],
+      },
+    ],
+    rules: [
+      {
+        touchId: "write",
+        effect: "local_write",
+        place: { kind: "folder", value: "old-id" },
+        state: "active",
+      },
+    ],
+  };
+  const card = buildChangeCard(
+    base,
+    { replaceTouches: [{ id: "write", sentence: "Write sizes", tool: "Write", place: "folder:~/Out" }] },
+    { catalog: TEST_CATALOG, fixedPlaces: [] },
+  );
+  expect(card.lists.onItsOwn).toContain("write");
+  expect(card.lists.asksFirst).not.toContain("write");
+});

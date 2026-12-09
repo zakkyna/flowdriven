@@ -12481,3 +12481,65 @@ test("B-13.T10(b,c) changes preserve pins and rule placement, and confirmation e
     await h.close();
   }
 });
+
+test.each([
+  ["same", "folder:~/Out", true],
+  ["moved", "folder:~/Other", false],
+])("B-13.T12(a,b,c) %s replaced write is saveable with the shown rule", async (_name, place, staysFixed) => {
+  const { h, chatId, draft } = await folderPinDraft([
+    { replaceTouches: [{ id: "write-note", sentence: "Writes file sizes", tool: "Write", place }] },
+  ]);
+  try {
+    await h.call("chats.act", { chatId, messageId: draft.messageId, action: "save_flow" });
+    const rule = h.store.listRules().find((r) => r.touchId === "write-note");
+    if (!rule) throw new Error("Missing rule");
+    const saved = h.store.getDraft(draft.id)?.saved;
+    if (!saved) throw new Error("Missing saved flow");
+    const improve = (await h.call("chats.create", {
+      subject: { kind: "improve", flowId: saved.flowId },
+    })) as { chatId: string };
+    await h.call("chats.send", { chatId: improve.chatId, text: "Also add the file sizes" });
+    await vi.waitFor(() => expect(h.store.listDrafts(improve.chatId)).toHaveLength(1));
+    const change = h.store.listDrafts(improve.chatId).at(-1);
+    if (!change) throw new Error("Missing change");
+    expect(change.fixedTouchIds?.includes("write-note")).toBe(staysFixed);
+    expect(change.lists[staysFixed ? "onItsOwn" : "asksFirst"]).toContain("write-note");
+    const manifest = JSON.parse(change.files["flow.yaml"] ?? "{}");
+    for (const id of change.lists.onItsOwn) {
+      const touch = manifest.touches.find((item: { id: string }) => item.id === id);
+      if (touch.effect !== "read") expect(change.fixedTouchIds).toContain(id);
+    }
+    await h.call("chats.act", { chatId: improve.chatId, messageId: change.messageId, action: "save_change" });
+    expect(h.store.getDraft(change.id)?.saved).toBeDefined();
+    const updated = h.store.listRules().find((r) => r.id === rule.id);
+    expect(updated?.state).toBe(staysFixed ? "active" : "revoked");
+    if (!staysFixed) expect(updated?.revokedBy).toBe("flow_changed");
+    expect(h.store.listRules()).toHaveLength(1);
+  } finally {
+    await h.close();
+  }
+});
+
+test("B-13.T12(c) an existing rule cannot put an unfixed write on its own", async () => {
+  const { h, chatId, draft } = await folderPinDraft([{ addSteps: [{ title: "Check sizes" }] }]);
+  try {
+    await h.call("chats.act", { chatId, messageId: draft.messageId, action: "save_flow" });
+    const savedDraft = h.store.getDraft(draft.id);
+    if (!savedDraft?.saved) throw new Error("Missing saved draft");
+    h.store.putDraft({ ...savedDraft, fixedTouchIds: ["read-files"] });
+    const improve = (await h.call("chats.create", {
+      subject: { kind: "improve", flowId: savedDraft.saved.flowId },
+    })) as { chatId: string };
+    await h.call("chats.send", { chatId: improve.chatId, text: "Check sizes" });
+    await vi.waitFor(() => expect(h.store.listDrafts(improve.chatId)).toHaveLength(1));
+    const change = h.store.listDrafts(improve.chatId)[0];
+    if (!change) throw new Error("Missing change");
+    expect(change.fixedTouchIds).not.toContain("write-note");
+    expect(change.lists.onItsOwn).not.toContain("write-note");
+    expect(change.lists.asksFirst).toContain("write-note");
+    await h.call("chats.act", { chatId: improve.chatId, messageId: change.messageId, action: "save_change" });
+    expect(h.store.getDraft(change.id)?.saved).toBeDefined();
+  } finally {
+    await h.close();
+  }
+});
