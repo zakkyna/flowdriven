@@ -39,7 +39,7 @@ test("a granted folder becomes a folder of the call with its access, and an --ad
   const p = buildPolicy({ ...t.input, requirements: [projectReq, t.req] });
   expect(p.folders).toEqual([
     { path: t.project, write: false },
-    { path: join(t.home, "work"), write: true },
+    { path: join(t.home, "work"), write: true, pinned: true },
   ]);
   expect(p.addDirs).toEqual([join(t.home, "work")]);
 });
@@ -174,7 +174,7 @@ test("TC-SR2-09 buildPolicy refuses pins overlapping the data or control folder 
     requirements: [normalReq],
     grantedFolders: { sources: { path: sources, access: "read_write" } },
   });
-  expect(policy.folders).toEqual([{ path: sources, write: true }]);
+  expect(policy.folders).toEqual([{ path: sources, write: true, pinned: true }]);
   for (const folder of policy.folders) {
     const folderFold = fold(folder.path);
     expect(isInside(fold(data), folderFold)).toBe(false);
@@ -182,4 +182,9 @@ test("TC-SR2-09 buildPolicy refuses pins overlapping the data or control folder 
     expect(isInside(fold(control), folderFold)).toBe(false);
     expect(isInside(folderFold, fold(control))).toBe(false);
   }
+});
+
+test("B-13.T11 marks a granted folder as pinned", () => {
+  const t = setup();
+  expect(buildPolicy(t.input).folders[0]).toMatchObject({ path: join(t.home, "work"), pinned: true });
 });

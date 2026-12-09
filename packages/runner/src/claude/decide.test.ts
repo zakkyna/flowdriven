@@ -1679,3 +1679,158 @@ test("TC-SR1-12 T12 address catalog fields reject misspelled keys", () => {
   expect(result).toMatchObject({ outcome: "hold", held: { fixedPlace: false } });
   expect("held" in result && result.held?.place).toBeUndefined();
 });
+
+test("B-13.T11 pinned folders allow declared reads outside the project", () => {
+  const place = { kind: "folder" as const, value: outside, label: "Out" };
+  const touch = {
+    touchId: "write",
+    effect: "local_write" as const,
+    matcher: "folder" as const,
+    place,
+    fixedPlace: true,
+    list: "on_its_own" as const,
+    covers: ["Write"],
+  };
+  const p: Policy = {
+    ...policy,
+    projectRoot: project,
+    folders: [{ path: outside, write: true, pinned: true }],
+    touches: [touch],
+  };
+  expect(decide(p, call("Read", { file_path: join(outside, "secret") }))).toMatchObject({
+    outcome: "run",
+    by: "read",
+  });
+  expect(
+    decide(
+      { ...p, touches: [{ ...touch, list: "never" as const }] },
+      call("Read", { file_path: join(outside, "secret") }),
+    ),
+  ).toMatchObject({ outcome: "hold" });
+  expect(decide(p, call("Read", { file_path: join(root, "other") }))).toMatchObject({
+    outcome: "refuse",
+    reason: DENY.outside,
+  });
+});
+
+test("B-13.T11(b) pinned read and write use a path rule", () => {
+  const input = join(root, "in");
+  const output = join(root, "out");
+  mkdirSync(input);
+  mkdirSync(output);
+  const readPlace = { kind: "folder" as const, value: input, label: "In" };
+  const writePlace = { kind: "folder" as const, value: output, label: "Out" };
+  const read = {
+    touchId: "read",
+    effect: "read" as const,
+    matcher: "folder" as const,
+    place: readPlace,
+    fixedPlace: true,
+    list: "on_its_own" as const,
+    covers: [],
+  };
+  const write = {
+    touchId: "write",
+    effect: "local_write" as const,
+    matcher: "folder" as const,
+    place: writePlace,
+    fixedPlace: true,
+    list: "on_its_own" as const,
+    covers: [],
+  };
+  const rule = {
+    id: "r",
+    flowId: "flow",
+    touchId: "write",
+    effect: "local_write" as const,
+    place: writePlace,
+    state: "active" as const,
+    createdAt: "2026-11-22",
+    createdBy: "confirm" as const,
+    sentence: "Write",
+    uses: 0,
+  };
+  const p = {
+    ...policy,
+    projectRoot: project,
+    flowId: "flow",
+    folders: [
+      { path: input, write: false, pinned: true as const },
+      { path: output, write: true, pinned: true as const },
+    ],
+    touches: [read, write],
+    rules: [rule],
+  };
+  expect(decide(p, call("Glob", { path: input, pattern: "*.pdf" }))).toMatchObject({
+    outcome: "run",
+    by: "read",
+  });
+  expect(decide(p, call("Write", { file_path: join(output, "list.md") }))).toMatchObject({
+    outcome: "run",
+    by: "rule",
+    ruleId: "r",
+  });
+  expect(
+    decide(
+      { ...p, rules: [{ ...rule, place: { ...writePlace, value: "out" } }] },
+      call("Write", { file_path: join(output, "list.md") }),
+    ),
+  ).toMatchObject({ outcome: "hold" });
+  expect(
+    decide(
+      {
+        ...p,
+        folders: [
+          { path: input, write: false },
+          { path: output, write: true },
+        ],
+      },
+      call("Glob", { path: input, pattern: "*.pdf" }),
+    ),
+  ).toMatchObject({ outcome: "refuse", reason: DENY.outside });
+});
+
+test("B-13.T11(c) never folder holds all read tools even with a write touch", () => {
+  const place = { kind: "folder" as const, value: notes, label: "Notes" };
+  const write = {
+    touchId: "write",
+    effect: "local_write" as const,
+    matcher: "folder" as const,
+    place,
+    fixedPlace: true,
+    list: "on_its_own" as const,
+    covers: [],
+  };
+  const never = { ...write, touchId: "never", effect: "read" as const, list: "never" as const };
+  for (const [name, input] of [
+    ["Read", { file_path: join(notes, "a") }],
+    ["Glob", { path: notes, pattern: "*" }],
+    ["Grep", { path: notes, pattern: "a" }],
+  ] as const) {
+    expect(decide({ ...policy, touches: [write] }, call(name, input))).toMatchObject({
+      outcome: "run",
+      by: "read",
+    });
+    expect(decide({ ...policy, touches: [write, never] }, call(name, input))).toMatchObject({
+      outcome: "hold",
+      held: { touchId: "never" },
+    });
+  }
+});
+
+test("B-13.T11(c) a never touch of another effect still excludes reads", () => {
+  const place = { kind: "folder" as const, value: notes, label: "Notes" };
+  const write = {
+    touchId: "write",
+    effect: "local_write" as const,
+    matcher: "folder" as const,
+    place,
+    fixedPlace: true,
+    list: "on_its_own" as const,
+    covers: [],
+  };
+  const never = { ...write, touchId: "never", effect: "change" as const, list: "never" as const };
+  expect(
+    decide({ ...policy, touches: [write, never] }, call("Read", { file_path: join(notes, "a") })),
+  ).toMatchObject({ outcome: "hold", held: { touchId: "never" } });
+});

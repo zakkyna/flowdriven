@@ -21,7 +21,7 @@ import type { ConnectorFact } from "./connector-scan.ts";
 import { hasParentPart, isInside, resolveDeep } from "./paths.ts";
 import { visible } from "./text.ts";
 
-export type Folder = { path: string; write: boolean };
+export type Folder = { path: string; write: boolean; pinned?: true };
 export type CompiledTouch = {
   touchId: string;
   effect: Effect;
@@ -347,8 +347,10 @@ export function buildPolicy(input: {
       }
       grantedPaths.set(requirement.id, path);
       const existing = policy.folders.find((item) => item.path === path);
-      if (existing) existing.write ||= requirement.access === "read_write";
-      else policy.folders.push({ path, write: requirement.access === "read_write" });
+      if (existing) {
+        existing.write ||= requirement.access === "read_write";
+        existing.pinned = true;
+      } else policy.folders.push({ path, write: requirement.access === "read_write", pinned: true });
       continue;
     }
     if (!isProjectRef(ref)) throw failure();

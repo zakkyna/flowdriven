@@ -145,7 +145,12 @@ function decideLegacy(
   if (resolved === undefined) return deny(DENY.badPath, target);
   if (policy.touches !== undefined) {
     if (protectedPath(raw) || protectedPath(resolved)) return deny(DENY.protectedPath, target);
-    if (policy.projectRoot && !isInside(policy.projectRoot, resolved)) return deny(DENY.outside, target);
+    if (
+      policy.projectRoot &&
+      !isInside(policy.projectRoot, resolved) &&
+      !policy.folders.some((folder) => folder.pinned && isInside(folder.path, resolved))
+    )
+      return deny(DENY.outside, target);
     if (search && typeof input[patternKey] === "string") {
       const glob = input[patternKey] as string;
       if (
@@ -447,7 +452,8 @@ export function decide(
     const resolved = resolveDeep(path);
     const matches = policy.touches.filter(
       (item) =>
-        item.effect === effect &&
+        (item.effect === effect ||
+          (effect === "read" && (item.effect === "local_write" || item.list === "never"))) &&
         item.place?.kind === "folder" &&
         resolved !== undefined &&
         isInside(item.place.value, resolved),
