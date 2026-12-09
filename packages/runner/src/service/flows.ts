@@ -3,6 +3,7 @@ import { type FlowsConfirmInput, type FlowsConfirmOutput, RunnerError } from "@f
 import { FlowManifest } from "@flowdriven/sdk";
 import { isInside, resolveDeep } from "../claude/paths.ts";
 import { fold } from "../folders/extra.ts";
+import { pinnedPlace } from "../rules/folder-place.ts";
 import { pinsFor, type SkillHash } from "../skills/pins.ts";
 import type { RuleInput, Store, WaitingQuestion } from "../storage.ts";
 import { toFlowDetail } from "./map-flow.ts";
@@ -112,6 +113,9 @@ export function createFlowHandlers(
             throw new RunnerError("invalid_input", "Folder pin is invalid.", { reason: "pin_invalid" });
         }
       }
+      const folderPins = Object.fromEntries(
+        folders.map((r) => [r.id, { path: input.pins?.[r.id] ?? "", access: r.access }]),
+      );
       const at = now().toISOString();
       const ruleInputs: RuleInput[] = selected.flatMap((t) =>
         t.effect === "read" || !t.place
@@ -121,7 +125,7 @@ export function createFlowHandlers(
                 flowId: input.flowId,
                 touchId: t.id,
                 effect: t.effect,
-                place: t.place,
+                place: pinnedPlace(t.place, folderPins),
                 sentence: t.sentence,
                 createdAt: at,
                 createdBy: "confirm" as const,
@@ -138,10 +142,11 @@ export function createFlowHandlers(
           .listRules()
           .filter((r) => r.flowId === input.flowId && r.state === "active")) {
           const touch = touches.find((t) => t.id === existing.touchId);
+          const place = touch?.place && pinnedPlace(touch.place, folderPins);
           const same =
             touch?.effect === existing.effect &&
-            touch.place?.kind === existing.place.kind &&
-            touch.place?.value === existing.place.value;
+            place?.kind === existing.place.kind &&
+            place?.value === existing.place.value;
           if (same && input.onItsOwn.includes(existing.touchId)) rules.kept.push(existing.id);
           else {
             const by = same ? "moved_to_asks_first" : "flow_changed";

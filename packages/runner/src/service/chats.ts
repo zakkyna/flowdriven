@@ -10,7 +10,12 @@ import {
   type RunnerTopic,
   ScheduleSpec,
 } from "@flowdriven/contracts";
-import { hasErrors, parseManifest, validateManifest } from "@flowdriven/sdk";
+import {
+  hasErrors,
+  FlowManifest as importManifestSchema,
+  parseManifest,
+  validateManifest,
+} from "@flowdriven/sdk";
 import { contentHash, parseFlowYaml } from "@flowdriven/sdk/node";
 import { AGENT_CATALOG, type CatalogEntry } from "../agents/catalog.ts";
 import type { createAgentRegistry } from "../agents/registry.ts";
@@ -54,6 +59,7 @@ import {
 import type { RunView } from "../engine.ts";
 import { newFlowId } from "../flow-id.ts";
 import { flowState } from "../flow-state.ts";
+import { resolveExtraFolder } from "../folders/extra.ts";
 import { buildAsk, buildForm, display } from "../inputs/ask.ts";
 import { fillInputs } from "../inputs/fill.ts";
 import { normalizeDecl } from "../inputs/parse.ts";
@@ -61,6 +67,7 @@ import { canUseLast, isValueOutside } from "../inputs/remember.ts";
 import type { ParseInputDecl, TypedValue } from "../inputs/types.ts";
 import { reportLines } from "../report.ts";
 import { EFFECTS } from "../rules/effects.ts";
+import { unpinnedPlace } from "../rules/folder-place.ts";
 import type { createSkillLibrary } from "../skills/library.ts";
 import { liveSkillHash } from "../skills/pins.ts";
 import { readSkillFolder, skillSource } from "../skills/skill-folder.ts";
@@ -166,6 +173,30 @@ export function createChatHandlers({
   waitingOf,
   getRunView,
 }: ChatHandlerDeps) {
+  const folderPins = (
+    manifest: import("@flowdriven/sdk").FlowManifest,
+    previous?: {
+      manifest: import("@flowdriven/sdk").FlowManifest;
+      pins: import("../storage.ts").ConsentPins["folders"];
+    },
+  ): import("../storage.ts").ConsentPins["folders"] => {
+    const folders: import("../storage.ts").ConsentPins["folders"] = {};
+    for (const requirement of manifest.requirements) {
+      if (requirement.type !== "path") continue;
+      const old = previous?.manifest.requirements.find(
+        (item) => item.type === "path" && item.id === requirement.id && item.ref === requirement.ref,
+      );
+      const pin = old && previous?.pins[requirement.id];
+      if (pin) folders[requirement.id] = { path: pin.path, access: requirement.access };
+      else if (requirement.ref?.startsWith("~/")) {
+        const resolved = resolveExtraFolder(requirement.ref, { home, dataDir });
+        if (!resolved.ok)
+          throw new RunnerError("invalid_input", "Folder pin is invalid.", { reason: "pin_invalid" });
+        folders[requirement.id] = { path: resolved.path, access: requirement.access };
+      }
+    }
+    return folders;
+  };
   const toolNames = effectCatalog.map((entry) => entry.tool);
   const readTouch = <T extends { tool: string; place?: string | null }>(touch: T): T => {
     const tool = readTool(touch.tool, toolNames);
@@ -2267,7 +2298,16 @@ export function createChatHandlers({
                   {
                     steps: manifest.steps,
                     touches: manifest.touches ?? [],
-                    rules: store.listRules().filter((rule) => rule.flowId === selected.id),
+                    rules: store
+                      .listRules()
+                      .filter((rule) => rule.flowId === selected.id)
+                      .map((rule) => ({
+                        ...rule,
+                        place: unpinnedPlace(
+                          rule.place,
+                          store.getConfirmation(selected.id)?.pins.folders ?? {},
+                        ),
+                      })),
                   },
                   intent.change,
                   { catalog: effectCatalog, fixedPlaces: fixed },
@@ -3000,9 +3040,14 @@ export function createChatHandlers({
           if (hash !== draft.hash)
             throw new RunnerError("conflict", "Draft changed.", { reason: "card_stale" });
           const previous = store.getConfirmation(draft.flowId as string);
-          const pins = Object.fromEntries(
-            Object.entries(previous?.pins.folders ?? {}).map(([id, pin]) => [id, pin.path]),
+          const base = previous && store.getFlow(draft.flowId as string, previous.hash);
+          const folders = folderPins(
+            parsed.manifest,
+            base && previous
+              ? { manifest: importManifestSchema.parse(base.manifest), pins: previous.pins.folders }
+              : undefined,
           );
+          const pins = Object.fromEntries(Object.entries(folders).map(([id, pin]) => [id, pin.path]));
           const saved = store.addVersion(draft.flowId as string, draft.files, {
             savedBy: { kind: "save_change", draftId },
           });
@@ -3212,7 +3257,7 @@ export function createChatHandlers({
             });
             return { replaced: true as const };
           }
-          const saved = store.saveFlow(draftId);
+          const saved = store.saveFlow(draftId, { folders: folderPins(parsed.manifest) });
           const flow = store.getFlow(saved.flowId, saved.hash);
           if (!flow) throw new RunnerError("not_found", "Saved flow missing.");
           const id = newId("msg");

@@ -12359,3 +12359,125 @@ test("B-13.T9(e) a make turn recognizes home folders and file tools", async () =
     await h.close();
   }
 });
+
+async function folderPinDraft(changes: object[] = []) {
+  const home = dirname(tempPath());
+  const dataDir = dirname(tempPath());
+  const brain = createFakeBrain([
+    {
+      answer: {
+        intent: "make_flow",
+        language: "en",
+        reply: "Draft",
+        draft: {
+          ...draftInvoice,
+          name: "List files",
+          steps: ["List files", "Report"],
+          schedule: { type: "manual" },
+          touches: [
+            { id: "read-files", sentence: "Reads files", tool: "Glob", place: "folder:~/In" },
+            { id: "write-note", sentence: "Writes a note", tool: "Write", place: "folder:~/Out" },
+          ],
+        },
+      },
+    },
+    ...changes.map((change) => ({
+      answer: { intent: "improve_flow", flow: "List files", language: "en", change },
+    })),
+  ]);
+  const h = await createServiceHarness(dataDir, { brain, env: { HOME: home, PATH: "/usr/bin:/bin" } });
+  seedReadyChatAgent(h);
+  const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+  await sendAndWait(h, chatId, "List the files in ~/In and write their names into a note in ~/Out");
+  await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+  const draft = h.store.listDrafts(chatId)[0];
+  if (!draft) throw new Error("Missing draft");
+  return { h, home, chatId, draft };
+}
+
+test("B-13.T10(a) Save pins both folders and uses the pinned write path", async () => {
+  const { h, home, chatId, draft } = await folderPinDraft();
+  try {
+    await h.call("chats.act", { chatId, messageId: draft.messageId, action: "save_flow" });
+    const saved = h.store.getDraft(draft.id)?.saved;
+    if (!saved) throw new Error("Missing saved flow");
+    const manifest = JSON.parse(draft.files["flow.yaml"] ?? "{}");
+    const input = manifest.requirements.find((r: { ref: string }) => r.ref === "~/In").id;
+    const output = manifest.requirements.find((r: { ref: string }) => r.ref === "~/Out").id;
+    expect(h.store.getConfirmation(saved.flowId)?.pins.folders).toEqual({
+      [input]: { path: join(realpathSync(home), "In"), access: "read" },
+      [output]: { path: join(realpathSync(home), "Out"), access: "read_write" },
+    });
+    expect(h.store.listRules().find((r) => r.touchId === "write-note")?.place.value).toBe(
+      join(realpathSync(home), "Out"),
+    );
+  } finally {
+    await h.close();
+  }
+});
+
+test("B-13.T10(a) Save refuses a folder replaced by an outside link", async () => {
+  const { h, home, chatId, draft } = await folderPinDraft();
+  try {
+    symlinkSync(dirname(tempPath()), join(home, "Out"));
+    await expect(
+      h.call("chats.act", { chatId, messageId: draft.messageId, action: "save_flow" }),
+    ).rejects.toMatchObject({ code: "invalid_input", reason: "pin_invalid" });
+    expect(h.store.listFlowHeads()).toEqual([]);
+  } finally {
+    await h.close();
+  }
+});
+
+test("B-13.T10(b,c) changes preserve pins and rule placement, and confirmation ends the rule", async () => {
+  const { h, home, chatId, draft } = await folderPinDraft([
+    { addSteps: [{ title: "Check the list" }] },
+    {
+      addTouches: [
+        { id: "write-report", sentence: "Writes a report", tool: "Write", place: "folder:~/Reports" },
+      ],
+    },
+  ]);
+  try {
+    await h.call("chats.act", { chatId, messageId: draft.messageId, action: "save_flow" });
+    const first = h.store.getDraft(draft.id)?.saved;
+    if (!first) throw new Error("Missing saved flow");
+    const originalPins = h.store.getConfirmation(first.flowId)?.pins.folders;
+    const detail = (await h.call("flows.get", { flowId: first.flowId })) as {
+      touches: { id: string; list: string; byRule?: string }[];
+    };
+    expect(detail.touches.find((t) => t.id === "write-note")).toMatchObject({
+      list: "on_its_own",
+      byRule: expect.any(String),
+    });
+    for (const [index, text] of ["Add Check the list", "Write a report in ~/Reports"].entries()) {
+      await h.call("chats.send", { chatId, text });
+      await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(index + 2));
+      const change = h.store.listDrafts(chatId).at(-1);
+      if (!change) throw new Error("Missing change");
+      expect(change.lists.onItsOwn).toContain("write-note");
+      await h.call("chats.act", { chatId, messageId: change.messageId, action: "save_change" });
+    }
+    const last = h.store.listDrafts(chatId).at(-1)?.saved;
+    if (!last) throw new Error("Missing saved change");
+    const pins = h.store.getConfirmation(first.flowId)?.pins.folders;
+    expect(pins).toMatchObject(originalPins ?? {});
+    expect(Object.values(pins ?? {})).toContainEqual({
+      path: join(realpathSync(home), "Reports"),
+      access: "read_write",
+    });
+    const result = (await h.call("flows.confirm", {
+      flowId: last.flowId,
+      hash: last.hash,
+      onItsOwn: h.store
+        .listDrafts(chatId)
+        .at(-1)
+        ?.lists.onItsOwn.filter((id) => id !== "write-note"),
+      pins: Object.fromEntries(Object.entries(pins ?? {}).map(([id, pin]) => [id, pin.path])),
+    })) as { rules: { ended: string[] } };
+    expect(result.rules.ended).toHaveLength(1);
+    expect(h.store.listRules().find((r) => r.touchId === "write-note")?.state).toBe("revoked");
+  } finally {
+    await h.close();
+  }
+});

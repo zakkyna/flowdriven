@@ -5,6 +5,7 @@ import { contentHash, parseFlowYaml } from "@flowdriven/sdk/node";
 import { EngineError } from "./errors.ts";
 import { newFlowId } from "./flow-id.ts";
 import { type MigrationOptions, migrate } from "./migrate.ts";
+import { pinnedPlace } from "./rules/folder-place.ts";
 import { searchTextOf } from "./search/text.ts";
 import type {
   ApprovalRow,
@@ -576,7 +577,7 @@ export async function openSqliteStore(
     deleteSchedule(flowId) {
       execute("DELETE FROM schedules WHERE flow_id = ?", flowId);
     },
-    saveFlow(draftId) {
+    saveFlow(draftId, pins = { folders: {} }) {
       return store.transaction(() => {
         const draft = store.getDraft(draftId);
         if (!draft) throw new EngineError("not_found", "Draft not found.");
@@ -635,7 +636,7 @@ export async function openSqliteStore(
           onItsOwn: draft.lists.onItsOwn,
           pins: {
             skills: draft.madeFrom ? { [draft.madeFrom.skillName]: draft.madeFrom.skillHash } : {},
-            folders: {},
+            folders: pins.folders,
           },
           chatId: draft.chatId,
           draftId,
@@ -647,7 +648,7 @@ export async function openSqliteStore(
             flowId,
             touchId: touch.id,
             effect: touch.effect,
-            place: touch.place,
+            place: pinnedPlace(touch.place, pins.folders),
             sentence: touch.sentence,
             createdAt: at,
             createdBy: "confirm",

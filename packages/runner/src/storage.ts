@@ -527,7 +527,10 @@ export interface Store {
   getSchedule(flowId: string): ScheduleRow | undefined;
   listSchedules(): ScheduleRow[];
   deleteSchedule(flowId: string): void;
-  saveFlow(draftId: string): { flowId: string; hash: string; at: string };
+  saveFlow(
+    draftId: string,
+    pins?: Pick<ConsentPins, "folders">,
+  ): { flowId: string; hash: string; at: string };
   getConfirmation(id: string): Confirmation | undefined;
   putConfirmation(row: Confirmation): void;
   deleteConfirmation(flowId: string): void;

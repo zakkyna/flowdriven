@@ -2,6 +2,7 @@ import { FlowDetail, FlowSummary, ScheduleSpec } from "@flowdriven/contracts";
 import { FlowManifest as SdkManifest, type Trigger } from "@flowdriven/sdk";
 import { flowState } from "../flow-state.ts";
 import { canUseLast } from "../inputs/remember.ts";
+import { pinnedPlace } from "../rules/folder-place.ts";
 import { placeTouches } from "../rules/standing.ts";
 import { changedPins, type SkillHash } from "../skills/pins.ts";
 import { nextSlot } from "../starts/schedules.ts";
@@ -140,12 +141,13 @@ export function toFlowDetail(
   });
   const lists = { onItsOwn: [] as string[], asksFirst: [] as string[], never: [] as string[] };
   const views = touches.map((touch) => {
+    const place = touch.place && pinnedPlace(touch.place, confirmation?.pins.folders ?? {});
     const rule = active.find(
       (r) =>
         r.touchId === touch.id &&
         r.effect === touch.effect &&
-        r.place.kind === touch.place?.kind &&
-        r.place.value === touch.place.value,
+        r.place.kind === place?.kind &&
+        r.place.value === place.value,
     );
     const alwaysAsks = ["send", "post", "pay", "delete", "merge"].includes(touch.effect);
     const list =

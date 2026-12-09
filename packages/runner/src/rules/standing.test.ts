@@ -1063,7 +1063,7 @@ test.each([
   ],
   ["remove", { removeTouches: ["log-hours"] }, ["log-hours"]],
 ])("TC-j23-09 save retains only matching rules: %s", async (_name, change, ended) => {
-  const { dirname } = await import("node:path");
+  const { dirname, join } = await import("node:path");
   const { createServiceHarness } = await import("../test-helpers/service-harness.ts");
   const { flowWithRules } = await import("../test-helpers/builders.ts");
   const { demoFlow } = await import("../demo/demo-flow.ts");
@@ -1139,8 +1139,8 @@ test.each([
         pins: {
           skills: {},
           folders: {
-            reports: { path: process.cwd(), access: "read_write" },
-            notes: { path: process.cwd(), access: "read_write" },
+            reports: { path: join(process.cwd(), "reports"), access: "read_write" },
+            notes: { path: join(process.cwd(), "notes"), access: "read_write" },
           },
         },
       },
@@ -1148,7 +1148,9 @@ test.each([
         flowId: manifest.id,
         touchId: t.id,
         effect: t.effect,
-        place: t.place,
+        // B-13.T10: folder rules store the confirmed path.
+        place:
+          t.place.kind === "folder" ? { ...t.place, value: join(process.cwd(), t.place.value) } : t.place,
         sentence: t.sentence,
         createdAt: h.clock.now().toISOString(),
         createdBy: "confirm" as const,
