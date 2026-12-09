@@ -344,6 +344,8 @@ export default {
     chat: {
       confirmedRunNow: "Sudah dikonfirmasi. Jalankan sekarang?",
       flowSaved: "Tersimpan. Berjalan {schedule}. Jalankan sekarang?",
+      skillFlowReady: "{flow} siap. Jalankan sekarang, atau atur jadwal.",
+      skillChangedReread: "Skill berubah sejak saya membacanya. Saya akan membacanya lagi.",
       flowReady: "{flow} siap. Jalankan sekarang?",
       saveFirst: "Simpan {flow} terlebih dahulu, lalu saya dapat menjalankannya.",
       draftReplaced: "Draf ini diganti. Gunakan yang terbaru.",

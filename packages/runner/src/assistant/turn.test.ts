@@ -11577,3 +11577,469 @@ test.each([true, false])("TC-SR5-25 schedule outside=%s preserves safety", async
     await h.close();
   }
 });
+
+test("TC-j29-08 saving a skill draft records its origin and skill pin", async () => {
+  const brain = createFakeBrain([
+    {
+      answer: {
+        intent: "make_flow_from_skill",
+        language: "en",
+        reply: "Draft ready",
+        draft: {
+          name: "Check timesheet",
+          summary: "Check workdays",
+          steps: ["Read entries"],
+          inputs: [],
+          result: { kind: "chat" },
+          schedule: { type: "manual" },
+          touches: [],
+        },
+      },
+    },
+  ]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain, mode: "live" });
+  try {
+    seedReadyChatAgent(h);
+    const dir = join(h.dataDir, ".claude/skills/timesheet-skill");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, "SKILL.md"),
+      "---\nname: timesheet-skill\ndescription: Check timesheets\n---\nCheck workdays",
+    );
+    const { chatId } = (await h.call("skills.makeFlow", { skillId: "timesheet-skill" })) as {
+      chatId: string;
+    };
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+    const draft = h.store.listDrafts(chatId)[0];
+    if (!draft?.madeFrom) throw new Error("Missing skill draft");
+    await h.call("chats.act", { chatId, messageId: draft.messageId, action: "save_flow" });
+    const head = h.store.listFlowHeads()[0];
+    expect(head?.origin).toMatchObject({ kind: "skill", skillId: draft.madeFrom.skillId });
+    expect(h.store.getConfirmation(head?.id ?? "")?.pins.skills).toEqual({
+      "timesheet-skill": draft.madeFrom.skillHash,
+    });
+    expect(await h.call("flows.list", {})).toMatchObject([
+      { name: "Check timesheet", state: "confirmed", schedule: { type: "manual" } },
+    ]);
+    expect(await h.call("skills.list", {})).toMatchObject([
+      { usedBy: [{ flowId: head?.id, name: "Check timesheet" }] },
+    ]);
+    expect(h.store.listRules()).toEqual([]);
+    expect(h.store.listMessages(chatId).find((m) => m.card?.type === "run_offer")).toMatchObject({
+      line: { key: "chat.skillFlowReady", params: { flow: "Check timesheet" } },
+      card: { suggested: { type: "weekly", day: "fri", time: "16:00" } },
+    });
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-j29-11 a changed skill is read again before saving", async () => {
+  const answer = {
+    intent: "make_flow_from_skill",
+    language: "en",
+    reply: "Draft ready",
+    draft: {
+      name: "Check timesheet",
+      summary: "Check workdays",
+      steps: ["Read entries"],
+      inputs: [],
+      result: { kind: "chat" },
+      schedule: { type: "manual" },
+      touches: [],
+    },
+  };
+  const brain = createFakeBrain([{ answer, times: 2 }]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain, mode: "live" });
+  try {
+    seedReadyChatAgent(h);
+    const dir = join(h.dataDir, ".claude/skills/timesheet-skill");
+    mkdirSync(dir, { recursive: true });
+    const path = join(dir, "SKILL.md");
+    writeFileSync(path, "---\nname: timesheet-skill\ndescription: Check timesheets\n---\nFirst text");
+    const { chatId } = (await h.call("skills.makeFlow", { skillId: "timesheet-skill" })) as {
+      chatId: string;
+    };
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+    const draft = h.store.listDrafts(chatId)[0];
+    if (!draft) throw new Error("Missing skill draft");
+    writeFileSync(path, "---\nname: timesheet-skill\ndescription: Check timesheets\n---\nChanged text");
+    await h.call("chats.act", { chatId, messageId: draft.messageId, action: "save_flow" });
+    expect(h.store.listFlowHeads()).toEqual([]);
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(2));
+    expect(
+      h.store.listMessages(chatId).some((message) => message.line?.key === "chat.skillChangedReread"),
+    ).toBe(true);
+    expect(brain.calls[1]?.text).toContain("Changed text");
+    const updated = h.store.listDrafts(chatId).find((item) => item.state === "drafted");
+    if (!updated?.madeFrom) throw new Error("Missing refreshed draft");
+    expect(updated.madeFrom.skillHash).not.toBe(draft.madeFrom?.skillHash);
+    await h.call("chats.act", { chatId, messageId: updated.messageId, action: "save_flow" });
+    expect(h.store.getConfirmation(h.store.listFlowHeads()[0]?.id ?? "")?.pins.skills).toEqual({
+      "timesheet-skill": updated.madeFrom.skillHash,
+    });
+  } finally {
+    await h.close();
+  }
+});
+
+async function skillSaveFixture(afterWrite?: (table: string) => void, dataDir?: string) {
+  const answer = {
+    intent: "make_flow_from_skill",
+    language: "en",
+    reply: "Draft ready",
+    draft: {
+      name: "Check timesheet",
+      summary: "Check workdays",
+      steps: ["Read entries"],
+      inputs: [],
+      result: { kind: "chat" },
+      schedule: { type: "manual" },
+      touches: [],
+    },
+  };
+  const brain = createFakeBrain([{ answer }, { answer: { ...answer, intent: "make_flow" }, times: 2 }]);
+  const h = await createServiceHarness(dirname(tempPath()), {
+    brain,
+    mode: "live",
+    afterWrite,
+    ...(dataDir ? { dataDir } : {}),
+  });
+  seedReadyChatAgent(h);
+  const dir = join(h.dataDir, ".claude/skills/timesheet-skill");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(
+    join(dir, "SKILL.md"),
+    "---\nname: timesheet-skill\ndescription: Check timesheets\n---\nSKILL-BODY-MARKER-2",
+  );
+  const make = async () => {
+    const { chatId } = (await h.call("skills.makeFlow", { skillId: "timesheet-skill" })) as {
+      chatId: string;
+    };
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+    const draft = h.store.listDrafts(chatId)[0];
+    if (!draft) throw new Error("Missing skill draft");
+    return { chatId, draft };
+  };
+  return { h, brain, make };
+}
+
+test("TC-j29-10 skill drafts choose the next free name", async () => {
+  const { h, make } = await skillSaveFixture();
+  try {
+    const first = seedConfirmedFlow(h, "local.check-timesheet", "Check timesheet");
+    const { chatId, draft } = await make();
+    expect(draft.name).toBe("Check timesheet 2");
+    await h.call("chats.act", { chatId, messageId: draft.messageId, action: "save_flow" });
+    expect(h.store.listFlowHeads()).toHaveLength(2);
+    expect(h.store.getFlowHead("local.check-timesheet")?.headHash).toBe(first.hash);
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-j29-17 skill schedule offer requires confirmation", async () => {
+  const { h, make } = await skillSaveFixture();
+  try {
+    const { chatId, draft } = await make();
+    await h.call("chats.act", { chatId, messageId: draft.messageId, action: "save_flow" });
+    const offer = h.store.listMessages(chatId).find((m) => m.card?.type === "run_offer");
+    expect(offer?.card).toMatchObject({ suggested: { type: "weekly", day: "fri", time: "16:00" } });
+    await h.call("chats.act", { chatId, messageId: offer?.id, action: "propose_schedule" });
+    expect(h.store.listSchedules()).toEqual([]);
+    const card = h.store.listMessages(chatId).find((m) => m.card?.type === "schedule");
+    await h.call("chats.act", { chatId, messageId: card?.id, action: "set_schedule" });
+    expect(h.store.listSchedules()).toMatchObject([
+      { type: "weekly", day: "fri", time: "16:00", whenItsTime: "ask" },
+    ]);
+    expect(h.store.listRuns()).toEqual([]);
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-j29-21 skill save audit records both hashes without the skill body", async () => {
+  const { h, make } = await skillSaveFixture();
+  try {
+    const { chatId, draft } = await make();
+    await h.call("chats.act", { chatId, messageId: draft.messageId, action: "save_flow" });
+    const record = h.store.listAudit().find((entry) => entry.kind === "flow_saved");
+    expect(record?.detail).toMatchObject({
+      hash: draft.hash,
+      skillId: draft.madeFrom?.skillId,
+      skillHash: draft.madeFrom?.skillHash,
+    });
+    expect(JSON.stringify(h.store.listAudit())).not.toContain("SKILL-BODY-MARKER-2");
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-j29-22 skill save ready line keeps the app language", async () => {
+  const { h, make } = await skillSaveFixture();
+  try {
+    h.store.putSetting("language", "id");
+    const { chatId, draft } = await make();
+    await h.call("chats.act", { chatId, messageId: draft.messageId, action: "save_flow" });
+    const offer = h.store.listMessages(chatId).find((m) => m.card?.type === "run_offer");
+    expect(offer).toMatchObject({
+      language: "id",
+      line: { key: "chat.skillFlowReady", params: { flow: draft.name } },
+    });
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-j29-20 skill save rolls back each write", async () => {
+  let fault = "";
+  const { h, make } = await skillSaveFixture((table) => {
+    if (table === fault) throw new Error(`store fault: ${table}`);
+  });
+  try {
+    const { chatId, draft } = await make();
+    for (const table of ["flows", "confirmations", "messages"]) {
+      fault = table;
+      await expect(
+        h.call("chats.act", { chatId, messageId: draft.messageId, action: "save_flow" }),
+      ).rejects.toMatchObject({ code: "unavailable" });
+      fault = "";
+      expect(h.store.listFlowHeads()).toEqual([]);
+      expect(h.store.getConfirmation("local.check-timesheet")).toBeUndefined();
+      expect(h.store.getDraft(draft.id)?.state).toBe("drafted");
+      expect(await h.call("skills.list", {})).toMatchObject([{ usedBy: [] }]);
+      const reopened = await openSqliteStore(join(h.dataDir, "flowdriven.sqlite"));
+      try {
+        expect(reopened.listFlowHeads()).toEqual([]);
+        expect(reopened.getConfirmation("local.check-timesheet")).toBeUndefined();
+        expect(reopened.getDraft(draft.id)?.state).toBe("drafted");
+      } finally {
+        reopened.close();
+      }
+    }
+    await h.call("chats.act", { chatId, messageId: draft.messageId, action: "save_flow" });
+    const head = h.store.listFlowHeads()[0];
+    expect(h.store.getConfirmation(head?.id ?? "")?.pins.skills).toEqual({
+      "timesheet-skill": draft.madeFrom?.skillHash,
+    });
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-j29-27 a skill draft survives runner restart and saves its pin", async () => {
+  const dataDir = dirname(tempPath());
+  const { h, make } = await skillSaveFixture(undefined, dataDir);
+  const { chatId, draft } = await make();
+  await h.close();
+  const store = await openSqliteStore(join(dataDir, "flowdriven.sqlite"));
+  const service = createRunnerService({
+    store,
+    dataDir,
+    mode: "demo",
+    languages: ["en", "id"],
+    env: { HOME: dataDir, PATH: "/usr/bin:/bin" },
+    now: h.clock.now,
+    newId: h.newId,
+  });
+  try {
+    await service.start().settled;
+    expect(store.getDraft(draft.id)).toMatchObject({ state: "drafted", madeFrom: draft.madeFrom });
+    expect(
+      ((await service.call("chats.get", { chatId })) as ChatView).messages.some(
+        (m) => m.card?.type === "draft",
+      ),
+    ).toBe(true);
+    await service.call("chats.act", { chatId, messageId: draft.messageId, action: "save_flow" });
+    expect(store.getConfirmation(store.listFlowHeads()[0]?.id ?? "")?.pins.skills).toEqual({
+      "timesheet-skill": draft.madeFrom?.skillHash,
+    });
+  } finally {
+    service.stop();
+    store.close();
+  }
+});
+
+test("TC-j29-28 a skill draft replacement keeps the skill pin", async () => {
+  const { h, brain, make } = await skillSaveFixture();
+  try {
+    const { chatId, draft } = await make();
+    const revised = createFakeBrain([
+      {
+        answer: {
+          intent: "make_flow",
+          language: "en",
+          reply: "Draft ready",
+          draft: {
+            name: "Check timesheet",
+            summary: "Check workdays",
+            steps: ["Read entries"],
+            inputs: [
+              { id: "days", type: "number", label: "Days to look back", required: false, default: 14 },
+            ],
+            result: { kind: "chat" },
+            schedule: { type: "manual" },
+            touches: [],
+          },
+        },
+      },
+    ]);
+    Object.assign(brain, { chat: revised.chat });
+    await h.call("chats.act", {
+      chatId,
+      messageId: draft.messageId,
+      action: "change_draft",
+      values: { text: "look back 14 days" },
+    });
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(2));
+    expect(h.store.getDraft(draft.id)?.state).toBe("replaced");
+    await expect(
+      h.call("chats.act", { chatId, messageId: draft.messageId, action: "save_flow" }),
+    ).rejects.toMatchObject({ code: "conflict" });
+    const newer = h.store.listDrafts(chatId).find((row) => row.state === "drafted");
+    if (!newer) throw new Error("Missing replacement");
+    expect(JSON.parse(newer.files["flow.yaml"] ?? "{}").inputs).toContainEqual(
+      expect.objectContaining({ id: "days", default: 14 }),
+    );
+    await h.call("chats.act", { chatId, messageId: newer.messageId, action: "save_flow" });
+    const head = h.store.listFlowHeads()[0];
+    expect(h.store.getConfirmation(head?.id ?? "")?.pins.skills).toEqual({
+      "timesheet-skill": draft.madeFrom?.skillHash,
+    });
+    const offer = h.store.listMessages(chatId).find((m) => m.card?.type === "run_offer");
+    if (!offer) throw new Error("Missing run offer");
+    await h.call("chats.act", { chatId, messageId: offer.id, action: "run_now" });
+    expect(h.store.listStarts()).toContainEqual(
+      expect.objectContaining({ flowId: head?.id, source: "chat", outcome: "started" }),
+    );
+    expect(h.store.listQuestions().filter((q) => q.kind === "confirm")).toEqual([]);
+  } finally {
+    await h.close();
+  }
+});
+
+test.each([false, true])(
+  "TC-j29-18 save change carries the previous skill pin, edited=%s",
+  async (edited) => {
+    const { contentHash } = await import("@flowdriven/sdk/node");
+    const { savedSkillFlow } = await import("../test-helpers/builders.ts");
+    const brain = createFakeBrain([
+      { answer: { intent: "improve_flow", flow: "Check timesheet", language: "en", change: improveChange } },
+    ]);
+    const h = await createServiceHarness(dirname(tempPath()), { brain, effectCatalog: TEST_CATALOG });
+    try {
+      seedReadyChatAgent(h);
+      const dir = join(h.dataDir, ".claude/skills/timesheet-skill");
+      mkdirSync(dir, { recursive: true });
+      const file = join(dir, "SKILL.md");
+      const text = "---\nname: timesheet-skill\ndescription: Example\n---\nFirst";
+      writeFileSync(file, text);
+      const pin = contentHash(new Map([["SKILL.md", Buffer.from(text)]]));
+      const flow = savedSkillFlow(h.store, pin);
+      const row = h.store.getFlow(flow.manifest.id);
+      if (!row) throw new Error("Missing flow");
+      h.store.putFlow({ ...row, files: { ...row.files, "flow.yaml": JSON.stringify(flow.manifest) } });
+      const { chatId } = (await h.call("chats.create", {
+        subject: { kind: "improve", flowId: flow.manifest.id },
+      })) as { chatId: string };
+      await h.call("chats.send", { chatId, text: "Also email me a summary" });
+      await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+      const draft = h.store.listDrafts(chatId)[0];
+      if (!draft) throw new Error("Missing draft");
+      if (edited) writeFileSync(file, `${text} changed`);
+      await h.call("chats.act", { chatId, messageId: draft.messageId, action: "save_change" });
+      expect(h.store.getConfirmation(flow.manifest.id)?.pins.skills).toEqual({ "timesheet-skill": pin });
+      const detail = await h.call("flows.get", { flowId: flow.manifest.id });
+      expect(detail).toMatchObject(
+        edited
+          ? { summary: { state: "changed" }, changes: [{ code: "skill_changed", skill: "timesheet-skill" }] }
+          : { summary: { state: "confirmed" } },
+      );
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test("TC-j29-27 an interrupted skill turn recovers with Try again", async () => {
+  const dataDir = dirname(tempPath());
+  const brain = createFakeBrain([
+    { answer: { intent: "answer", reply: "never", language: "en" }, hold: new Promise<void>(() => {}) },
+  ]);
+  const h = await createServiceHarness(dataDir, { dataDir, brain, mode: "live" });
+  seedReadyChatAgent(h);
+  const dir = join(dataDir, ".claude/skills/timesheet-skill");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "SKILL.md"), "---\nname: timesheet-skill\ndescription: Example\n---\nBody");
+  const { chatId } = (await h.call("skills.makeFlow", { skillId: "timesheet-skill" })) as { chatId: string };
+  await vi.waitFor(() => expect(brain.calls).toHaveLength(1));
+  await h.close();
+  const store = await openSqliteStore(join(dataDir, "flowdriven.sqlite"));
+  const service = createRunnerService({
+    store,
+    dataDir,
+    mode: "demo",
+    languages: ["en", "id"],
+    env: { HOME: dataDir, PATH: "/usr/bin:/bin" },
+    now: h.clock.now,
+    newId: h.newId,
+  });
+  try {
+    await service.start().settled;
+    expect(
+      store
+        .listMessages(chatId)
+        .some(
+          (m) => m.card?.type === "turn_failed" && "failure" in m.card && m.card.failure === "interrupted",
+        ),
+    ).toBe(true);
+    expect(store.listDrafts(chatId)).toEqual([]);
+    expect(store.listFlowHeads()).toEqual([]);
+  } finally {
+    service.stop();
+    store.close();
+  }
+});
+
+test.each([
+  ["id", "buat flow dari skill timesheet-skill"],
+  ["en", "make a flow from the timesheet-skill skill"],
+] as const)("TC-j29-22 typed %s follows the typed language", async (language, text) => {
+  const { h, brain } = await skillSaveFixture();
+  try {
+    h.store.putSetting("language", "id");
+    const typed = createFakeBrain([
+      { answer: { intent: "make_flow_from_skill", skill: "timesheet-skill", language, reply: "" } },
+      {
+        answer: {
+          intent: "make_flow_from_skill",
+          language,
+          reply: "Draft ready",
+          draft: {
+            name: "Check timesheet",
+            summary: "Check workdays",
+            steps: ["Read entries"],
+            inputs: [],
+            result: { kind: "chat" },
+            schedule: { type: "manual" },
+            touches: [],
+          },
+        },
+      },
+    ]);
+    Object.assign(brain, { chat: typed.chat });
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await h.call("chats.send", { chatId, text });
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+    expect(h.store.getChat(chatId)?.language).toBe(language);
+    const draft = h.store.listDrafts(chatId)[0];
+    if (!draft) throw new Error("Missing draft");
+    await h.call("chats.act", { chatId, messageId: draft.messageId, action: "save_flow" });
+    expect(h.store.listMessages(chatId).find((m) => m.card?.type === "run_offer")).toMatchObject({
+      language,
+      line: { key: "chat.skillFlowReady" },
+    });
+  } finally {
+    await h.close();
+  }
+});

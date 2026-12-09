@@ -344,6 +344,8 @@ const en = {
     chat: {
       confirmedRunNow: "Confirmed. Run it now?",
       flowSaved: "Saved. It runs {schedule}. Run it now?",
+      skillFlowReady: "{flow} is ready. Run it now, or put it on a schedule.",
+      skillChangedReread: "The skill changed since I read it. I'll read it again.",
       flowReady: "{flow} is ready. Run it now?",
       saveFirst: "Save {flow} first, then I can run it.",
       draftReplaced: "This draft was replaced. Use the newest one.",

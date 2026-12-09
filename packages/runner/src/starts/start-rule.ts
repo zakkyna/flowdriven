@@ -9,6 +9,7 @@ import { normalizeDecl } from "../inputs/parse.ts";
 import { canUseLast } from "../inputs/remember.ts";
 import type { ParseInputDecl, TypedValue } from "../inputs/types.ts";
 import { runLinkage, toRunSummary } from "../service/map-run.ts";
+import type { SkillHash } from "../skills/pins.ts";
 import type { ChatRow, MessageRow, StartRow, Store, WaitingQuestion } from "../storage.ts";
 import { GRACE_MS } from "../triggers/constants.ts";
 import { findOpenQuestion, postAlreadyWaiting, touchQuestionChat } from "./proactive.ts";
@@ -74,6 +75,7 @@ export type StartDecision =
 
 export type StartRuleDeps = {
   store: Store;
+  skillHash?: SkillHash;
   engine: Engine;
   projectDir: string;
   now: () => Date;
@@ -326,11 +328,11 @@ export function createStartRule(deps: StartRuleDeps) {
       manifestTrigger = undefined;
       const at = now().toISOString();
       const key =
-        flowState(store, flowId) !== "confirmed" &&
+        flowState(store, flowId, deps.skillHash) !== "confirmed" &&
         context.chainId !== undefined &&
         context.chainIndex !== undefined
           ? `confirm:chain:${context.chainId}:${context.chainIndex}`
-          : context.questionId && flowState(store, flowId) !== "confirmed"
+          : context.questionId && flowState(store, flowId, deps.skillHash) !== "confirmed"
             ? undefined
             : deriveStartKey(source, context);
       const requestMeta = buildRequest(context);
@@ -435,7 +437,7 @@ export function createStartRule(deps: StartRuleDeps) {
         const flowName = manifest.name ?? flowId;
         const decls = (manifest.inputs ?? []) as readonly ParseInputDecl[];
         const permission = store.getSetting("agentPermission") === "on" ? "on" : "off";
-        const state = flowState(store, flowId);
+        const state = flowState(store, flowId, deps.skillHash);
 
         const given: Record<string, unknown> = {};
         const fromRunGivenIds = new Set<string>();

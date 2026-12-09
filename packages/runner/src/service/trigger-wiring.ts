@@ -15,6 +15,7 @@ import { triggerSummary } from "./map-flow.ts";
 
 export function wireTriggers(o: {
   store: Store;
+  skillHash?: TriggerDeps["skillHash"];
   engine: Engine;
   starts: ReturnType<typeof createStartRule>;
   now: () => Date;
@@ -51,6 +52,7 @@ export function wireTriggers(o: {
     });
   return createTriggerService({
     store: o.store,
+    skillHash: o.skillHash,
     now: o.now,
     projectDir: o.projectDir,
     home: o.home,

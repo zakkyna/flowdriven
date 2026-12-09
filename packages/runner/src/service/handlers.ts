@@ -28,6 +28,7 @@ import { needsAllow } from "../router/route.ts";
 import { canAlwaysAllow } from "../rules/always-allow.ts";
 import { restrictedApprovals } from "../rules/decisions.ts";
 import { searchQuery } from "../search/query.ts";
+import type { SkillHash } from "../skills/pins.ts";
 import { setSchedule } from "../starts/schedules.ts";
 import type { createStartRule } from "../starts/start-rule.ts";
 import type { ApprovalRow, FlowRow, RunRow, Store } from "../storage.ts";
@@ -198,13 +199,14 @@ export function createScheduleHandlers(
   now: () => Date,
   zone: () => string,
   starts: ReturnType<typeof createStartRule>,
+  skillHash?: SkillHash,
 ) {
   return {
     set: (input: V2Input<"flows.setSchedule">) => {
-      setSchedule({ store, now }, { ...input, by: "window" });
+      setSchedule({ store, now, skillHash }, { ...input, by: "window" });
       const flow = store.getFlow(input.flowId);
       if (!flow) throw new RunnerError("not_found", "Flow not found.");
-      return { schedule: toFlowSummary(flow, store, now(), zone()).schedule };
+      return { schedule: toFlowSummary(flow, store, now(), zone(), skillHash).schedule };
     },
     tryNext: (input: V2Input<"flows.tryNextRun">) => {
       if (!store.getFlow(input.flowId) || store.getFlowHead(input.flowId)?.deletedAt)

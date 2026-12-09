@@ -12,6 +12,7 @@ import {
 import type { StartOptions } from "../engine.ts";
 import { EngineError } from "../errors.ts";
 import { flowState } from "../flow-state.ts";
+import type { SkillHash } from "../skills/pins.ts";
 import { nextSlot as nextPersonSlot } from "../starts/schedules.ts";
 import type { StartContext, StartOutcome, StartSource } from "../starts/start-rule.ts";
 import type { FlowRow, Store, TriggerOutcome, TriggerRow } from "../storage.ts";
@@ -65,6 +66,7 @@ export const PAUSE_REASON = {
 } as const;
 export type TriggerDeps = {
   store: Store;
+  skillHash?: SkillHash;
   now: () => Date;
   dayOf: (date: Date) => string;
   zone?: () => string;
@@ -333,7 +335,7 @@ export function createTriggerService(deps: TriggerDeps): TriggerService {
       return record(row, "refused", "permission_off");
     }
     const now = deps.now();
-    if (row.hash !== flow.hash && flowState(store, flow.id) !== "confirmed") {
+    if (row.hash !== flow.hash && flowState(store, flow.id, deps.skillHash) !== "confirmed") {
       if (!store.claimKey(flow.id, row.index, key, now.toISOString())) return row;
       onClaim?.();
       const outcome = requestWithTrigger();

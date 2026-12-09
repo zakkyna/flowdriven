@@ -261,3 +261,40 @@ export async function confirmAndStart(
   }
   return RunDetail.parse(await service.call("runs.status", { runId: started.runId }));
 }
+
+export function savedSkillFlow(store: Store, skillHash: string) {
+  const flow = flowWithRules(store, [], {
+    id: "example.check-timesheet",
+    name: "Check timesheet",
+    inputs: [],
+    requirements: [
+      { id: "timesheet-skill", type: "skill", ref: "claude-code:timesheet-skill", required: true },
+    ],
+    steps: [
+      {
+        id: "work",
+        do: "worker",
+        instructions: "Work.",
+        checks: [{ type: "contains", pattern: "done" }],
+        uses: ["timesheet-skill"],
+      },
+    ],
+  });
+  const head = store.getFlowHead(flow.manifest.id);
+  if (!head) throw new Error("Missing flow head");
+  store.putFlowHead({
+    ...head,
+    origin: { kind: "skill", chatId: "chat-1", draftId: "draft-1", skillId: "claude-code:timesheet-skill" },
+  });
+  store.putConfirmation({
+    flowId: flow.manifest.id,
+    hash: flow.hash,
+    at: "2026-11-23T00:00:00.000Z",
+    by: "save_flow",
+    onItsOwn: [],
+    pins: { skills: { "timesheet-skill": skillHash }, folders: {} },
+    chatId: "chat-1",
+    draftId: "draft-1",
+  });
+  return flow;
+}

@@ -3,6 +3,7 @@ import { type FlowsConfirmInput, type FlowsConfirmOutput, RunnerError } from "@f
 import { FlowManifest } from "@flowdriven/sdk";
 import { isInside, resolveDeep } from "../claude/paths.ts";
 import { fold } from "../folders/extra.ts";
+import { pinsFor, type SkillHash } from "../skills/pins.ts";
 import type { RuleInput, Store, WaitingQuestion } from "../storage.ts";
 import { toFlowDetail } from "./map-flow.ts";
 
@@ -48,6 +49,7 @@ export function createFlowHandlers(
     pending: WaitingQuestion["pendingStart"],
     given?: WaitingQuestion["given"],
   ) => void,
+  skillHash: SkillHash = () => undefined,
 ) {
   return {
     confirm(
@@ -184,7 +186,14 @@ export function createFlowHandlers(
           by,
           onItsOwn: input.onItsOwn,
           pins: {
-            skills: {},
+            skills:
+              by === "save_change"
+                ? Object.fromEntries(
+                    manifest.requirements
+                      .filter((r) => r.type === "skill" && previous?.pins.skills[r.id])
+                      .map((r) => [r.id, previous?.pins.skills[r.id] ?? ""]),
+                  )
+                : pinsFor(manifest, skillHash),
             folders: Object.fromEntries(
               folders.map((r) => [r.id, { path: input.pins?.[r.id] ?? "", access: r.access }]),
             ),
@@ -222,7 +231,7 @@ export function createFlowHandlers(
               ended: rules.ended,
             },
           });
-        return { flow: toFlowDetail(row, store), rules };
+        return { flow: toFlowDetail(row, store, now(), undefined, skillHash), rules };
       });
       for (const item of pending) onConfirmed?.(input.flowId, input.hash, item.pending, item.given);
       return result;

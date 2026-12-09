@@ -1066,6 +1066,7 @@ The register of decision 15 and `test-plan.md` section 1: an existing test whose
 
 | Existing file | What it pins today | The approved change | Task |
 |---|---|---|---|
+| `packages/contracts/src/line-keys.test.ts` | Registered chat keys include flow save lines | Also require the skill save and reread lines (TC-j29-08, TC-j29-11, FS-j29.A7, FS-j29.A10) | B-15.T3 |
 | `packages/sdk/src/skill/skill-file.test.ts` | Skill parsing failures have reason sentences | Failures also carry the specific code, retaining each reason (TC-SKL-02, FS-j29.E7) | B-15.T1 |
 | `apps/desktop/src/screens/chat/UnscheduleCard.test.tsx` (B-17.T9) | Answer text and disabled buttons | Answer badge and no buttons (B-17.T14, F-03.R5) | B-17.T14 |
 | `apps/desktop/src/screens/chat/DraftCard.test.tsx` (TC-j22-07, TC-j22-10) | Saved text and disabled buttons | Clicked action badge and no buttons, including replaced cards (B-17.T14, F-03.R5) | B-17.T14 |

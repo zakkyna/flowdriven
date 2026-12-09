@@ -42,6 +42,7 @@ import { FlowManifest } from "@flowdriven/sdk";
 import { EngineError } from "../errors.ts";
 import { flowState } from "../flow-state.ts";
 import { canUseLast } from "../inputs/remember.ts";
+import type { SkillHash } from "../skills/pins.ts";
 import type { ScheduleRow, Store } from "../storage.ts";
 
 function scheduleText(schedule: ScheduleSpec | ScheduleRow | undefined): string {
@@ -52,14 +53,14 @@ function scheduleText(schedule: ScheduleSpec | ScheduleRow | undefined): string 
 }
 
 export function setSchedule(
-  deps: { store: Store; now: () => Date },
+  deps: { store: Store; now: () => Date; skillHash?: SkillHash },
   input: { flowId: string; hash: string; schedule: ScheduleSpec; by: ScheduleRow["setBy"] },
 ): void {
   const { store, now } = deps;
   const { flowId, hash, schedule, by } = input;
   const flow = store.getFlow(flowId);
   if (!flow || store.getFlowHead(flowId)?.deletedAt) throw new EngineError("not_found", "Flow not found.");
-  if (flowState(store, flowId) !== "confirmed")
+  if (flowState(store, flowId, deps.skillHash) !== "confirmed")
     throw new EngineError("not_allowed", "Confirm this flow first.", "flow_not_confirmed");
   if (store.getConfirmation(flowId)?.hash !== hash)
     throw new EngineError("conflict", "Flow changed.", "hash_mismatch");

@@ -11,7 +11,7 @@ import { afterEach, expect, expectTypeOf, test, vi } from "vitest";
 import { AGENT_CATALOG } from "../agents/catalog.ts";
 import { digestCall } from "../connectors/grants.ts";
 import { scriptedHarness } from "../scripted-harness.ts";
-import { flowWithRules, seedSampleFlow } from "../test-helpers/builders.ts";
+import { flowWithRules, savedSkillFlow, seedSampleFlow } from "../test-helpers/builders.ts";
 import { createFakeBrain } from "../test-helpers/fake-brain.ts";
 import { FAKE_CLAUDE_PATH, makeFakeHome, readFakeCalls } from "../test-helpers/fake-claude-script.ts";
 import { fillTimesheetInputs } from "../test-helpers/fill-timesheet.ts";
@@ -3041,6 +3041,67 @@ test("TC-SR7-06 every source and each refusal or question has exactly one audit"
         }),
       ]);
     }
+  } finally {
+    await h.close();
+  }
+});
+
+test.each(["TC-j29-18", "TC-SR3-08"])("%s a changed skill blocks scheduled and manual starts", async () => {
+  const { h } = await b12Fixture();
+  try {
+    const dir = join(h.dataDir, ".claude/skills/timesheet-skill");
+    mkdirSync(dir, { recursive: true });
+    const file = join(dir, "SKILL.md");
+    const original = "---\nname: timesheet-skill\ndescription: Timesheet\n---\nOriginal";
+    const { writeFileSync } = await import("node:fs");
+    const { contentHash } = await import("@flowdriven/sdk/node");
+    writeFileSync(file, original);
+    const flow = savedSkillFlow(h.store, contentHash(new Map([["SKILL.md", Buffer.from(original)]])));
+    writeFileSync(file, `${original} changed`);
+    const detail = await h.call("flows.get", { flowId: flow.manifest.id });
+    expect(detail).toMatchObject({
+      summary: { state: "changed" },
+      changes: [{ sign: "~", text: "timesheet-skill", code: "skill_changed", skill: "timesheet-skill" }],
+    });
+    expect(
+      h.service.starts.request(flow.manifest.id, "schedule", { slotAt: h.clock.now().toISOString() }).outcome,
+    ).toBe("needs_confirmation");
+    expect(
+      ((await h.call("flows.start", { flowId: flow.manifest.id, source: "flows" })) as { outcome: string })
+        .outcome,
+    ).toBe("needs_confirmation");
+    const { prepareSkillStep, SKILL_STOP } = await import("../claude/skill-step.ts");
+    const requirement = flow.manifest.requirements.find((req) => req.type === "skill");
+    if (!requirement) throw new Error("Missing skill requirement");
+    expect(
+      prepareSkillStep({
+        requirement,
+        pin: contentHash(new Map([["SKILL.md", Buffer.from(original)]])),
+        home: h.dataDir,
+        flowFiles: {},
+        copyRoot: join(h.dataDir, "copies"),
+        id: "test",
+      }),
+    ).toEqual({ ok: false, block: SKILL_STOP.changed("timesheet-skill") });
+    expect(h.store.listRuns()).toEqual([]);
+    expect(h.store.listAudit()).toContainEqual(
+      expect.objectContaining({
+        kind: "start_requested",
+        detail: expect.objectContaining({ outcome: "needs_confirmation" }),
+      }),
+    );
+    await h.call("flows.confirm", { flowId: flow.manifest.id, hash: flow.hash, onItsOwn: [] });
+    expect(
+      ((await h.call("flows.get", { flowId: flow.manifest.id })) as { summary: { state: string } }).summary
+        .state,
+    ).toBe("confirmed");
+    expect(h.store.getConfirmation(flow.manifest.id)?.pins.skills["timesheet-skill"]).toBe(
+      contentHash(new Map([["SKILL.md", Buffer.from(`${original} changed`)]])),
+    );
+    expect(
+      ((await h.call("flows.start", { flowId: flow.manifest.id, source: "flows" })) as { outcome: string })
+        .outcome,
+    ).toBe("started");
   } finally {
     await h.close();
   }

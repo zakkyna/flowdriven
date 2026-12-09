@@ -139,7 +139,13 @@ test("TC-STR-09 registers the waiting chat chip label", () => {
 });
 
 test("TC-j22-09 and TC-j22-15 register Save flow lines", () => {
-  for (const key of ["chat.flowSaved", "chat.flowReady", "chat.draftReplaced"])
+  for (const key of [
+    "chat.flowSaved",
+    "chat.flowReady",
+    "chat.skillFlowReady",
+    "chat.skillChangedReread",
+    "chat.draftReplaced",
+  ])
     expect(LINE_KEYS).toContain(key);
   expect(Line.parse({ key: "chat.flowReady", params: { flow: "Invoice collector" } })).toEqual({
     key: "chat.flowReady",

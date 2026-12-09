@@ -381,7 +381,13 @@ export function createHarnessService(options: {
     },
     skillPin: (runId, id) => {
       const run = options.store.getRun(runId);
-      const consent = run && options.store.getCapabilityConsent(run.flowId);
+      const flow = run && options.store.getFlow(run.flowId, run.flowHash);
+      const manifest = flow && FlowManifest.safeParse(flow.manifest);
+      const consent =
+        run &&
+        (manifest?.success && manifest.data.format === "flowdriven-flow/1.2"
+          ? options.store.getConfirmation(run.flowId)
+          : options.store.getCapabilityConsent(run.flowId));
       return run && consent?.hash === run.flowHash ? consent.pins?.skills[id] : undefined;
     },
     flowFiles: (runId) => {
@@ -455,7 +461,11 @@ export function createHarnessService(options: {
         cache?.inventory.skills.filter((skill) => skill.scope === "user").map((skill) => skill.name),
       ),
     readiness(manifest, ctx) {
-      const consent = ctx && options.store.getCapabilityConsent(ctx.flowId);
+      const consent =
+        ctx &&
+        (manifest.format === "flowdriven-flow/1.2"
+          ? options.store.getConfirmation(ctx.flowId)
+          : options.store.getCapabilityConsent(ctx.flowId));
       const sameHash = ctx !== undefined && consent?.hash === ctx.hash;
       const used = new Set(
         manifest.steps.flatMap((step) =>

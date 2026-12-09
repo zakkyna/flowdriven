@@ -3,6 +3,7 @@ import { FlowManifest as SdkManifest, type Trigger } from "@flowdriven/sdk";
 import { flowState } from "../flow-state.ts";
 import { canUseLast } from "../inputs/remember.ts";
 import { placeTouches } from "../rules/standing.ts";
+import { changedPins, type SkillHash } from "../skills/pins.ts";
 import { nextSlot } from "../starts/schedules.ts";
 import type { FlowRow, Store } from "../storage.ts";
 import { toFlowManifest } from "./map-flow-v1.ts";
@@ -37,6 +38,7 @@ export function toFlowSummary(
   store: Store,
   now = new Date(),
   zone = Intl.DateTimeFormat().resolvedOptions().timeZone,
+  skillHash?: SkillHash,
 ): FlowSummary {
   const manifest = SdkManifest.parse(row.manifest);
   const head = store.getFlowHead(row.id);
@@ -66,7 +68,7 @@ export function toFlowSummary(
     id: row.id,
     name: head?.name ?? manifest.name,
     summary: head?.summary ?? manifest.summary,
-    state: flowState(store, row.id),
+    state: flowState(store, row.id, skillHash),
     live: hasPending ? "needs_you" : runs.some((r) => r.state === "running") ? "running" : null,
     steps: manifest.steps.map((s) => ({ id: s.id, title: s.title ?? s.id })),
     schedule: schedule
@@ -111,6 +113,7 @@ export function toFlowDetail(
   store: Store,
   now = new Date(),
   zone = Intl.DateTimeFormat().resolvedOptions().timeZone,
+  skillHash?: SkillHash,
 ): FlowDetail {
   const manifest = SdkManifest.parse(row.manifest);
   const confirmation = store.getConfirmation(row.id);
@@ -185,7 +188,13 @@ export function toFlowDetail(
   });
   const previous =
     confirmation && confirmation.hash !== row.hash ? store.getFlow(row.id, confirmation.hash) : undefined;
-  const changes: { sign: "+" | "-" | "~"; text: string }[] = [];
+  const changes: { sign: "+" | "-" | "~"; text: string; code?: "skill_changed"; skill?: string }[] = [];
+  if (confirmation && skillHash)
+    for (const req of changedPins(confirmation, manifest, skillHash)) {
+      const ref = req.ref ?? req.id;
+      const name = ref.includes(":") ? ref.slice(ref.indexOf(":") + 1) : ref;
+      changes.push({ sign: "~", text: name, code: "skill_changed", skill: name });
+    }
   if (previous) {
     const oldManifest = SdkManifest.parse(previous.manifest);
     const oldTouches = "touches" in oldManifest ? (oldManifest.touches ?? []) : [];
@@ -208,7 +217,7 @@ export function toFlowDetail(
   }
   const legacyManifest = toFlowManifest({ ...manifest, format: "flowdriven-flow/1.1", inputs: [] });
   return FlowDetail.parse({
-    summary: toFlowSummary(row, store, now, zone),
+    summary: toFlowSummary(row, store, now, zone, skillHash),
     description: manifest.description,
     hash: row.hash,
     ...(confirmation ? { confirmed: { hash: confirmation.hash, at: confirmation.at } } : {}),
@@ -246,7 +255,7 @@ export function toFlowDetail(
         label: r.ref ?? r.id,
         access: r.type === "path" ? r.access : "read",
       })),
-    ...(previous ? { changes } : {}),
+    ...(previous || changes.length ? { changes } : {}),
     recentRuns: store
       .listRuns({ flowId: row.id })
       .sort((a, b) => b.startedAt.localeCompare(a.startedAt))

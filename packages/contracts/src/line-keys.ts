@@ -31,6 +31,8 @@ export const LINE_KEYS = [
   "chat.confirmedRunNow",
   "chat.flowSaved",
   "chat.flowReady",
+  "chat.skillFlowReady",
+  "chat.skillChangedReread",
   "chat.saveFirst",
   "chat.draftReplaced",
   "chat.scheduleDone",

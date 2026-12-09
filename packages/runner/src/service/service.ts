@@ -23,6 +23,7 @@ import { KeeperAbortError } from "../keeper/keeper.ts";
 import type { Probes, Slot } from "../keeper/types.ts";
 import { routeAll } from "../router/route.ts";
 import { createSkillLibrary, type SkillScanner } from "../skills/library.ts";
+import { liveSkillHash } from "../skills/pins.ts";
 import { bundledSkill, readSkillFolder, skillSource } from "../skills/skill-folder.ts";
 import { createChainDriver } from "../starts/chain.ts";
 import { createStartRule } from "../starts/start-rule.ts";
@@ -158,6 +159,11 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
     scan: options.skills?.scan,
     now,
   });
+  const skillHash = (ref: string) =>
+    liveSkillHash(ref, {
+      home: (options.env ?? process.env).HOME ?? "",
+      flowdrivenDir: options.skills?.flowdrivenDir,
+    });
   const skillHandlers = createSkillHandlers(library);
   const projectDir = join(options.dataDir, mode === "demo" ? "demo-project" : "project");
   const newId =
@@ -262,6 +268,7 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
   });
   const starts = createStartRule({
     store,
+    skillHash,
     engine,
     projectDir,
     now,
@@ -275,6 +282,7 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
   });
   triggers = wireTriggers({
     store,
+    skillHash,
     engine,
     starts,
     now,
@@ -380,7 +388,7 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
     name === "Scripted harness" ? "scripted" : name.toLowerCase().replaceAll(/[^a-z0-9]+/g, "-"),
   );
   const zone = () => options.zone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const flowReads = createFlowReadHandlers(store, engine, now, zone);
+  const flowReads = createFlowReadHandlers(store, engine, now, zone, skillHash);
   const chatClaudeAdapter =
     !hs && options.harness?.id !== "claude-code"
       ? createClaudeAdapter({
@@ -508,7 +516,7 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
     clearNotice: (id) => options.clearNotice?.(id),
     startRequest: starts.request,
     stopRun,
-    confirmFlow: createFlowHandlers(store, now, options.dataDir).confirm,
+    confirmFlow: createFlowHandlers(store, now, options.dataDir, undefined, skillHash).confirm,
     waitingOf: engine.waitingOf,
     getRunView: engine.getRun,
   });
@@ -605,11 +613,12 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
         "flows.get": flowReads.get,
         "flows.import": flowReads.import,
         "flows.setSchedule": (input) => {
-          const result = createScheduleHandlers(store, now, zone, starts).set(input);
+          const result = createScheduleHandlers(store, now, zone, starts, skillHash).set(input);
           options.markChanged?.("flows");
           return result;
         },
-        "flows.tryNextRun": (input) => createScheduleHandlers(store, now, zone, starts).tryNext(input),
+        "flows.tryNextRun": (input) =>
+          createScheduleHandlers(store, now, zone, starts, skillHash).tryNext(input),
         "flows.start": (input, { caller }) => {
           const source = caller === "tool" ? "tool" : caller === "phone" ? "phone" : input.source;
           const context =
@@ -617,9 +626,15 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
           return starts.request(input.flowId, source, context);
         },
         "flows.confirm": (input) =>
-          createFlowHandlers(store, now, options.dataDir, (flowId, _hash, pending, given) => {
-            chainDriver?.continueConfirmed(flowId, pending, given);
-          }).confirm(input),
+          createFlowHandlers(
+            store,
+            now,
+            options.dataDir,
+            (flowId, _hash, pending, given) => {
+              chainDriver?.continueConfirmed(flowId, pending, given);
+            },
+            skillHash,
+          ).confirm(input),
         "flows.delete": (input) => {
           const result = createFlowDeleteHandler(store, engine, now, (id) => options.clearNotice?.(id))(
             input,

@@ -623,7 +623,9 @@ export async function openSqliteStore(
           headHash: hash,
           createdAt: at,
           updatedAt: at,
-          origin: { kind: "chat", chatId: draft.chatId, draftId },
+          origin: draft.madeFrom
+            ? { kind: "skill", chatId: draft.chatId, draftId, skillId: draft.madeFrom.skillId }
+            : { kind: "chat", chatId: draft.chatId, draftId },
         });
         store.putConfirmation({
           flowId,
@@ -631,7 +633,10 @@ export async function openSqliteStore(
           at,
           by: "save_flow",
           onItsOwn: draft.lists.onItsOwn,
-          pins: { skills: {}, folders: {} },
+          pins: {
+            skills: draft.madeFrom ? { [draft.madeFrom.skillName]: draft.madeFrom.skillHash } : {},
+            folders: {},
+          },
           chatId: draft.chatId,
           draftId,
         });
@@ -666,7 +671,17 @@ export async function openSqliteStore(
         store.appendAudit({
           at,
           kind: "flow_saved",
-          detail: { flowId, hash, draftId, name: draft.name, chatId: draft.chatId, ...draft.lists },
+          detail: {
+            flowId,
+            hash,
+            draftId,
+            name: draft.name,
+            chatId: draft.chatId,
+            ...draft.lists,
+            ...(draft.madeFrom
+              ? { skillId: draft.madeFrom.skillId, skillHash: draft.madeFrom.skillHash }
+              : {}),
+          },
         });
         return saved;
       });

@@ -61,6 +61,7 @@ import type { ParseInputDecl, TypedValue } from "../inputs/types.ts";
 import { reportLines } from "../report.ts";
 import { EFFECTS } from "../rules/effects.ts";
 import type { createSkillLibrary } from "../skills/library.ts";
+import { liveSkillHash } from "../skills/pins.ts";
 import { readSkillFolder, skillSource } from "../skills/skill-folder.ts";
 import type { StoredPlanCard, StoredPlanItem } from "../starts/chain.ts";
 import {
@@ -159,6 +160,8 @@ export function createChatHandlers({
   waitingOf,
   getRunView,
 }: ChatHandlerDeps) {
+  const skillHash = (ref: string) =>
+    liveSkillHash(ref, { home: skillHome, flowdrivenDir: skillFlowdrivenDir });
   const turns = createTurns({ brain, now, every, startRequest, stopRun });
   const scheduleView = (spec: ScheduleSpec, flowId: string) => {
     const flow = store.getFlow(flowId);
@@ -459,7 +462,7 @@ export function createChatHandlers({
             return {
               flowId: item.flowId,
               name: item.name,
-              flowState: head && !head.deletedAt ? flowState(store, item.flowId) : item.flowState,
+              flowState: head && !head.deletedAt ? flowState(store, item.flowId, skillHash) : item.flowState,
               values: item.values,
             };
           }),
@@ -927,7 +930,7 @@ export function createChatHandlers({
     const items: StoredPlanItem[] = evaluated.map((entry) => ({
       flowId: entry.flow.id,
       name: entry.manifest.name,
-      flowState: flowState(store, entry.flow.id),
+      flowState: flowState(store, entry.flow.id, skillHash),
       values: displayValuesFor(entry.inputs, entry.result.values),
       typedValues: typedValuesWithoutSecrets(entry.inputs, entry.result.values),
       outsideInputs: entry.outsideInputs,
@@ -1317,7 +1320,7 @@ export function createChatHandlers({
         intent.intent === "run" &&
         directStart &&
         startRequest &&
-        (flowState(store, flow.id) !== "confirmed" ||
+        (flowState(store, flow.id, skillHash) !== "confirmed" ||
           findOpenQuestion(store, flow.id) !== undefined ||
           (!result.missing.length && !result.invalid.length))
       ) {
@@ -1776,7 +1779,7 @@ export function createChatHandlers({
                   manifest?.inputs
                     ?.map((item) => item.id)
                     .filter((item): item is string => typeof item === "string") ?? [],
-                state: flowState(store, flow.id),
+                state: flowState(store, flow.id, skillHash),
                 ...(deletedAt ? { deletedAt } : {}),
               };
             }),
@@ -2266,6 +2269,7 @@ export function createChatHandlers({
                   skillName?: string;
                   outsideInContext?: boolean;
                   otherOutside?: boolean;
+                  changeDraftId?: string;
                 }
               | undefined;
             const madeFrom =
@@ -2275,7 +2279,9 @@ export function createChatHandlers({
                     skillHash: sourceSkill.skillHash,
                     skillName: sourceSkill.skillName,
                   }
-                : undefined;
+                : sourceSkill?.changeDraftId
+                  ? store.getDraft(sourceSkill.changeDraftId)?.madeFrom
+                  : undefined;
             const rawDraft = outcome.makeIntent.draft;
             const messages = store.listMessages(chatId).filter((item) => item.seq <= message.seq);
             const fixed = fixedPlaces({
@@ -2974,6 +2980,42 @@ export function createChatHandlers({
           markChanged?.("chats");
           throw new RunnerError("conflict", "Draft replaced.", { reason: "card_replaced" });
         }
+        if (draft.madeFrom && skillHash(draft.madeFrom.skillId) !== draft.madeFrom.skillHash) {
+          const skillId = draft.madeFrom.skillId;
+          const target = store
+            .listMessages(chat.id)
+            .find((m) => (m.turn as { skillId?: string } | undefined)?.skillId === draft.madeFrom?.skillId);
+          if (!target) throw new RunnerError("not_found", "Skill turn not found.");
+          const id = newId("msg");
+          store.transaction(() => {
+            store.putMessage({
+              id,
+              chatId: chat.id,
+              seq: (store.listMessages(chat.id).at(-1)?.seq ?? 0) + 1,
+              at: now().toISOString(),
+              role: "flowdriven",
+              kind: "line",
+              outside: false,
+              language: chat.language,
+              line: { key: "chat.skillChangedReread" },
+            });
+            store.putMessage({
+              ...target,
+              turn: {
+                ...resetTurnForRetry(target.turn, {
+                  agent: chat.agent,
+                  model: chat.model,
+                  queuedAt: now().toISOString(),
+                }),
+                skillId,
+                skillDraft: true,
+              },
+            });
+          });
+          enqueueMessageTurn(chat.id, target.id);
+          markChanged?.("chats");
+          return { card: CardView.parse(toMessageView(cardMsg).card), posted: [id] };
+        }
         const result = store.transaction(() => {
           const fresh = store.getDraft(draftId);
           if (!fresh) throw new RunnerError("not_found", "Draft not found.");
@@ -3091,13 +3133,25 @@ export function createChatHandlers({
             kind: "card",
             outside: false,
             language: chat.language,
-            line: fresh.schedule
-              ? { key: "chat.flowSaved" }
-              : { key: "chat.flowReady", params: { flow: fresh.name } },
+            line: fresh.madeFrom
+              ? { key: "chat.skillFlowReady", params: { flow: fresh.name } }
+              : fresh.schedule
+                ? { key: "chat.flowSaved" }
+                : { key: "chat.flowReady", params: { flow: fresh.name } },
             card: runOfferCard({
               flowId: saved.flowId,
               name: fresh.name,
-              schedule: toFlowSummary(flow, store, now(), zone?.()).schedule,
+              ...(fresh.madeFrom
+                ? {
+                    suggested: {
+                      type: "weekly" as const,
+                      day: "fri" as const,
+                      time: "16:00",
+                      whenItsTime: "ask" as const,
+                    },
+                  }
+                : {}),
+              schedule: toFlowSummary(flow, store, now(), zone?.(), skillHash).schedule,
             }),
           });
           return { saved, posted: [id] };
@@ -3185,7 +3239,7 @@ export function createChatHandlers({
                   ? { type: "after", afterFlowId: card.afterFlowId }
                   : { type: "manual" };
             setSchedule(
-              { store, now },
+              { store, now, skillHash },
               {
                 flowId: card.flowId,
                 hash: confirmedHash,
@@ -4122,6 +4176,8 @@ export function createChatHandlers({
         };
       }
       if (input.action === "change_draft" && cardMsg.card?.type === "draft") {
+        const changeDraftId =
+          "draftId" in cardMsg.card && typeof cardMsg.card.draftId === "string" ? cardMsg.card.draftId : "";
         const action = ChatAct.parse({
           action: input.action,
           ...(input.values === undefined ? {} : { values: input.values }),
@@ -4160,11 +4216,14 @@ export function createChatHandlers({
             ...(need
               ? {}
               : {
-                  turn: resetTurnForRetry(undefined, {
-                    agent: current.agent,
-                    model: current.model,
-                    queuedAt: at,
-                  }),
+                  turn: {
+                    ...resetTurnForRetry(undefined, {
+                      agent: current.agent,
+                      model: current.model,
+                      queuedAt: at,
+                    }),
+                    changeDraftId,
+                  },
                 }),
           });
           if (need)
