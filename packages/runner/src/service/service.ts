@@ -16,6 +16,7 @@ import { controlRoot } from "../claude/control.ts";
 import { visible } from "../claude/text.ts";
 import { demoFlow } from "../demo/demo-flow.ts";
 import { createEngine, type Engine } from "../engine.ts";
+import { EngineError } from "../errors.ts";
 import { resolveExtraFolder } from "../folders/extra.ts";
 import type { HarnessAdapter } from "../harness.ts";
 import { defaultWeightMb } from "../keeper/gate.ts";
@@ -53,6 +54,7 @@ import {
 } from "./handlers.ts";
 import { createKeepAwake } from "./keep-awake.ts";
 import { type Every, wireKeeper } from "./keeper-wiring.ts";
+import { toRunSummary } from "./map-run.ts";
 import { createNotifier, observeStore } from "./notify-wiring.ts";
 import { commandReadiness } from "./readiness-commands.ts";
 import { nativeHostPath } from "./readiness-web.ts";
@@ -221,6 +223,8 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
     now,
     newId,
     dayOf,
+    agentCheck: (agentId) => registry.checkSignIn(agentId),
+    permissionCheck: () => store.getSetting("agentPermission") === "on",
     clearNotice: (id) => options.clearNotice?.(id),
     harness: mode === "live" ? wired.harness : harness,
     harnessForRun: (run) => {
@@ -654,6 +658,29 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
         "audit.list": createAuditHandler(store),
         "runs.list": runs.list,
         "runs.status": runs.status,
+        "runs.resume": async ({ runId }) => {
+          const original = store.getRun(runId);
+          if (!original) throw new RunnerError("not_found", "Run not found.");
+          if (store.getSetting("agentPermission") !== "on")
+            throw new RunnerError("not_allowed", "Permission is off.", { reason: "permission_off" });
+          if (store.getFlowHead(original.flowId)?.deletedAt)
+            throw new RunnerError("not_allowed", "Flow was deleted.", { reason: "flow_deleted" });
+          try {
+            const begun = engine.beginResume(runId);
+            const result = await (begun.ready ??
+              Promise.resolve({ outcome: "resumed" as const, run: begun.run }));
+            const row = result.run;
+            const hash = store.getFlowHead(row.flowId)?.headHash ?? store.getFlow(row.flowId)?.hash;
+            return {
+              outcome: result.outcome,
+              run: toRunSummary(row, row.flowName ?? row.flowId, undefined, undefined, undefined, hash),
+            };
+          } catch (error) {
+            if (error instanceof EngineError && error.reason === "flow_deleted")
+              throw new RunnerError("not_allowed", "Flow was deleted.", { reason: "flow_deleted" });
+            throw error;
+          }
+        },
         "runs.report": runs.report,
         "runs.stop": (input) => stopRun(input.runId),
         "settings.get": settings.get,

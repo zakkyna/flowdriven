@@ -707,6 +707,7 @@ test("B-10.T11 (e) recovery keeps a later run behind a waiting decision", async 
   const harness = scriptedHarness({ steps: { work: { text: "ok" } } });
   const h = await openService(dataDir, { clock, newId, harness });
   try {
+    h.store.putSetting("agentPermission", "on"); // TC-j25-16: recovery runs only with permission.
     const flow = seedConfirmedFlow(h, clock, "example.recovery-order", "Recovery order");
     const base = {
       flowId: flow.manifest.id,

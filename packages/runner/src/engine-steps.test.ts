@@ -225,6 +225,42 @@ test("TC-j24-08 a user check holds the run and either decision completes it", as
     }
   }
 });
+
+test("TC-SR3-04 the recorded version survives approval and retry after a new head", async () => {
+  const original = makeFlow([worker({ instructions: "Original instructions", checks: [{ type: "user" }] })]);
+  const c = await setup(original, { steps: { a: { text: "ok" } } });
+  stores.push(c.store);
+  const run = await c.engine.startRun(original.id, { project: "/tmp" });
+  expect(run.state).toBe("waiting_approval");
+  const approval = c.store.listApprovals({ runId: run.id, state: "pending" })[0];
+  if (!approval) throw new Error("Missing decision");
+  const newer = makeFlow([worker({ instructions: "Changed instructions", checks: [{ type: "user" }] })]);
+  const hash = `sha256:${"1".repeat(64)}`;
+  c.engine.registerFlow(newer, hash);
+  expect(await c.engine.decide(approval.id, "approve")).toMatchObject({
+    state: "done",
+    flowHash: run.flowHash,
+  });
+  expect(
+    toRunDetail(
+      c.engine.getRun(run.id),
+      () => "scripted",
+      () => undefined,
+      true,
+      hash,
+    ),
+  ).toMatchObject({ flowHash: run.flowHash, versionChanged: true });
+  const step = c.store.getStep(run.id, "a");
+  if (!step) throw new Error("Missing step");
+  c.store.createRun({ ...run, id: "retry-old", state: "failed" });
+  c.store.upsertStep({ ...step, runId: "retry-old", state: "failed" });
+  const retried = await c.engine.resumeRun("retry-old");
+  expect(retried.flowHash).toBe(run.flowHash);
+  expect(c.harness.calls.map((call) => call.instructions)).toEqual([
+    "Original instructions",
+    "Original instructions",
+  ]);
+});
 test("TC-RUL-04 a sign-off remains answerable after 25 hours", async () => {
   const c = await ready([worker({ checks: [{ type: "user" }] })], { steps: { a: {} } });
   const run = await c.start();

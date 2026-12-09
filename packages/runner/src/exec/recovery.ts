@@ -14,13 +14,67 @@ export function createRecovery(ctx: {
   flowFor: (run: RunRow) => FlowManifest;
 }) {
   const { store, now } = ctx.deps;
-  function beginResume(id: string): Begun {
+  function resumable(id: string): RunRow {
     ctx.assertRunning();
     ctx.sweep();
     const run = store.getRun(id);
     if (!run) throw new EngineError("not_found", "Run not found.");
     if (!["blocked", "failed", "interrupted", "needs_login"].includes(run.state))
-      throw new EngineError("not_allowed", "This run cannot be resumed.");
+      throw new EngineError("not_allowed", "This run cannot be resumed.", "not_resumable");
+    if (store.getSetting("agentPermission") === "off" || ctx.deps.permissionCheck?.() === false)
+      throw new EngineError("not_allowed", "Permission is off.", "permission_off");
+    if (store.getFlowHead(run.flowId)?.deletedAt)
+      throw new EngineError("not_found", "Flow was deleted.", "flow_deleted");
+    return run;
+  }
+  function beginResume(id: string, checked = false, automatic = false): Begun {
+    const run = resumable(id);
+    const audit = (outcome: "resumed" | "still_stuck") => {
+      if (!automatic)
+        store.appendAudit({
+          at: now().toISOString(),
+          kind: "run_resumed",
+          runId: id,
+          detail: { runId: id, outcome },
+        });
+    };
+    const stuck = (current = run): Begun => {
+      audit("still_stuck");
+      return {
+        run: current,
+        settled: Promise.resolve(current),
+        ready: Promise.resolve({ outcome: "still_stuck", run: current }),
+      };
+    };
+    if (!checked && run.cause?.code === "agent_signed_out" && ctx.deps.agentCheck) {
+      const ready = ctx.deps.agentCheck(run.agent?.agent ?? "claude-code").then((status) => {
+        if (status === "signed_out") return stuck(resumable(id));
+        return beginResume(id, true, automatic);
+      });
+      const settled = ready.then((begun) => begun.settled);
+      const result = ready.then(
+        async (begun) => begun.ready ?? { outcome: "resumed" as const, run: begun.run },
+      );
+      void settled.catch(() => {});
+      void result.catch(() => {});
+      return {
+        run,
+        ready: result,
+        settled,
+      };
+    }
+    if (
+      !checked &&
+      run.cause?.code === "site_sign_in" &&
+      ctx.deps.siteCheck?.(String(run.cause.params?.site ?? "")) === "signed_out"
+    )
+      return stuck();
+    if (
+      !checked &&
+      run.cause?.code === "requirement_missing" &&
+      ctx.deps.readiness?.(ctx.flowFor(run), { flowId: run.flowId, hash: run.flowHash }).ready === false
+    )
+      return stuck();
     try {
       ctx.flowFor(run);
       const waitingEarlier = store
@@ -47,7 +101,9 @@ export function createRecovery(ctx: {
       });
       const updated = store.getRun(id);
       if (!updated) throw new EngineError("not_found", "Run not found.");
-      return ctx.enqueue(updated, () => ctx.checkAndWalk(updated));
+      audit("resumed");
+      const begun = ctx.enqueue(updated, () => ctx.checkAndWalk(updated));
+      return { ...begun, ready: Promise.resolve({ outcome: "resumed", run: updated }) };
     } catch (error) {
       const blocked = ctx.blockError(id, error);
       return { run: blocked, settled: Promise.resolve(blocked) };
@@ -99,7 +155,8 @@ export function createRecovery(ctx: {
           });
           store.appendAudit({ at: now().toISOString(), kind: "run_interrupted", runId: run.id, detail: {} });
         });
-        if (safe) resumed.push(beginResume(run.id));
+        if (safe && store.getSetting("agentPermission") !== "off" && ctx.deps.permissionCheck?.() !== false)
+          resumed.push(beginResume(run.id, false, true));
         else {
           const updated = store.getRun(run.id);
           if (updated) leftInterrupted.push(updated);

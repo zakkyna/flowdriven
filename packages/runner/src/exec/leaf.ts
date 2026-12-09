@@ -9,6 +9,7 @@ import {
 } from "@flowdriven/sdk";
 import { defaultCommandRunner } from "../checks/command.ts";
 import { runChecks } from "../checks/run-checks.ts";
+import { STOP } from "../claude/browser-post.ts";
 import { visible } from "../claude/text.ts";
 import { callGrant } from "../connectors/grants.ts";
 import type { ResolvedDeps } from "../engine.ts";
@@ -466,6 +467,18 @@ export async function runLeaf(
         });
         return "halt";
       }
+      const challenge = result.block === STOP.challenge;
+      if (challenge) {
+        const web = run.requirements.find(
+          (requirement) => requirement.type === "web" && step.uses.includes(requirement.id),
+        );
+        const sites =
+          web?.type === "web"
+            ? [...new Set((web.url_patterns ?? []).map((pattern) => pattern.split("/")[2]))]
+            : [];
+        const site = sites.length === 1 ? sites[0] : undefined;
+        result = { ...result, exit: "auth", block: undefined, site: site ?? "site" };
+      }
       if (result.block !== undefined) {
         Object.assign(attempt, { endedAt: now().toISOString(), exit: "failed" });
         if (result.noteLine) row.noteLine = result.noteLine;
@@ -488,7 +501,7 @@ export async function runLeaf(
               : { code: "agent_signed_out" as const, params: { agent: run.agent?.agent ?? "claude-code" } };
           const at = now().toISOString();
           row.state = "failed";
-          row.note = "The harness needs you to sign in.";
+          row.note = challenge ? STOP.challenge : "The harness needs you to sign in.";
           save();
           store.updateRun(run.id, {
             state: "needs_login",

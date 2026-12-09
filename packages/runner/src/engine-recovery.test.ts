@@ -347,3 +347,49 @@ test("TC-SR8-06 a used grant alone protects its step", async () => {
   });
   expect(harness.calls).toEqual([]);
 });
+
+test("TC-j25-16 recovery resumes only the idempotent interrupted run", async () => {
+  const manifest = flow([worker("a", true)]);
+  const c = await setup(manifest, { steps: { a: { exit: "quota" } } });
+  stores.push(c.store);
+  const one = await c.engine.startRun(manifest.id, { project: "/tmp" });
+  const row = c.store.getStep(one.id, "a");
+  if (!row) throw new Error("missing step");
+  c.store.updateRun(one.id, { state: "running" });
+  c.store.upsertStep({ ...row, state: "running" });
+  const unsafe = { ...flow([worker("a")]), id: "local.unsafe" };
+  c.engine.registerFlow(unsafe, one.flowHash);
+  const other = { ...one, id: "other", flowId: unsafe.id, state: "running" as const };
+  c.store.createRun(other);
+  c.store.upsertStep({ ...row, runId: other.id, state: "running" });
+  const waitingFlow = { ...manifest, id: "local.waiting" };
+  c.engine.registerFlow(waitingFlow, one.flowHash);
+  c.store.createRun({ ...one, id: "waiting", flowId: waitingFlow.id, state: "waiting_approval" });
+  c.store.createApproval({
+    id: "pending",
+    kind: "risky_action",
+    runId: "waiting",
+    stepId: "a",
+    itemKey: "",
+    summary: "Send",
+    payload: "Send",
+    approves: [],
+    onExpiry: "fail",
+    createdAt: one.startedAt,
+    expiresAt: one.startedAt,
+    state: "pending",
+  });
+  const harness = scriptedHarness({ steps: { a: { text: "ok" } } });
+  const restarted = createEngine({ store: c.store, harness, now: c.clock.now });
+  await restarted.recoverAfterCrash();
+  expect(c.store.getRun(one.id)?.state).toBe("done");
+  expect(c.store.listAudit(one.id).filter((entry) => entry.kind === "run_resumed")).toHaveLength(0);
+  expect(c.store.getRun(other.id)?.state).toBe("interrupted");
+  expect(harness.calls.map((call) => call.runId)).toEqual([one.id]);
+  for (const id of [one.id, other.id])
+    expect(c.store.listAudit(id).filter((entry) => entry.kind === "run_interrupted")).toHaveLength(1);
+  expect(c.store.getApproval("pending")?.state).toBe("pending");
+  expect((await restarted.resumeRun(other.id)).state).toBe("done");
+  expect(c.store.listAudit(other.id).filter((entry) => entry.kind === "run_resumed")).toHaveLength(1);
+  expect(harness.calls.map((call) => call.runId)).toEqual([one.id, other.id]);
+});

@@ -50,6 +50,9 @@ export type EngineDeps = {
     m: FlowManifest,
     ctx?: { flowId: string; hash: string },
   ) => { ready: boolean; reason?: string };
+  siteCheck?: (site: string) => "signed_in" | "signed_out" | "unknown";
+  agentCheck?: (agentId: string) => Promise<"signed_in" | "signed_out">;
+  permissionCheck?: () => boolean;
   runCommand?: CommandRunner;
   keepAwake?: (pid: number) => void;
   clearNotice?: (id: string) => void;
@@ -83,7 +86,11 @@ export type RunView = {
   waiting?: ReturnType<Engine["waitingOf"]>;
   usage?: UsageEventRow[];
 };
-export type Begun = { run: RunRow; settled: Promise<RunRow> };
+export type Begun = {
+  run: RunRow;
+  settled: Promise<RunRow>;
+  ready?: Promise<{ outcome: "resumed" | "still_stuck"; run: RunRow }>;
+};
 export interface Engine {
   beginStart(flowId: string, options: StartOptions): Begun;
   beginAnswer(approvalId: string, answer: { picks: string[] }): Begun;
@@ -232,7 +239,19 @@ export function createEngine(input: EngineDeps): Engine {
       });
     });
   }
-  function sweep(_flowId?: string) {}
+  function sweep(flowId?: string) {
+    for (const run of store.listRuns({ flowId, state: "needs_login" })) {
+      if (!run.needsLoginSince || now().getTime() - Date.parse(run.needsLoginSince) < 12 * 60 * 60 * 1000)
+        continue;
+      store.updateRun(run.id, { state: "blocked" });
+      store.appendAudit({
+        at: now().toISOString(),
+        kind: "run_blocked",
+        runId: run.id,
+        detail: { runId: run.id, state: "blocked", ...(run.cause ? { cause: run.cause } : {}) },
+      });
+    }
+  }
   function blockError(runId: string, error: unknown): RunRow {
     if (store.getRun(runId)?.state === "stopped") return runById(runId);
     const message = (error instanceof Error ? error.message : String(error)).slice(0, 200);
@@ -1175,15 +1194,9 @@ export function createEngine(input: EngineDeps): Engine {
     },
     ...recovery,
     beginResume(runId) {
-      const run = store.getRun(runId);
-      if (run && store.getFlowHead(run.flowId)?.deletedAt)
-        throw new EngineError("not_found", "Flow not found.", "flow_deleted");
       return recovery.beginResume(runId);
     },
     async resumeRun(runId) {
-      const run = store.getRun(runId);
-      if (run && store.getFlowHead(run.flowId)?.deletedAt)
-        throw new EngineError("not_found", "Flow not found.", "flow_deleted");
       return recovery.resumeRun(runId);
     },
     async startRun(flowId, options) {
@@ -1196,6 +1209,7 @@ export function createEngine(input: EngineDeps): Engine {
       return beginDecide(id, decision).settled;
     },
     async sweepExpired() {
+      sweep();
       const flows = new Set(
         store
           .listApprovals({ state: "pending" })

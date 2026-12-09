@@ -12,6 +12,7 @@ import {
   writeFakeScript,
 } from "../test-helpers/fake-claude-script.ts";
 import { FAKE_CODEX_PATH, writeFakeCodexScript } from "../test-helpers/fake-codex-script.ts";
+import { createAgentRegistry } from "./registry.ts";
 
 async function fixture(installed = false) {
   const home = makeFakeHome();
@@ -48,6 +49,28 @@ async function fixture(installed = false) {
     },
   };
 }
+
+test("TC-ENG-05 checking sign-in runs only the known agent status command", async () => {
+  const f = await fixture(true);
+  const registry = createAgentRegistry({
+    store: f.store,
+    cwd: f.home,
+    env: { HOME: f.home, PATH: `${f.bin}:${process.env.PATH}` },
+    now: () => new Date(),
+    claudePath: join(f.bin, "claude"),
+    extraDirs: [],
+  });
+  try {
+    await registry.list();
+    writeFakeScript(f.home, { auth: { loggedIn: false } });
+    const before = readFakeCalls(f.home).length;
+    expect(await registry.checkSignIn("claude-code")).toBe("signed_out");
+    expect(readFakeCalls(f.home).slice(before)).toHaveLength(1);
+  } finally {
+    registry.stop();
+    f.close();
+  }
+});
 
 test("TC-j01-05 detection does not install or change permission", async () => {
   const f = await fixture();

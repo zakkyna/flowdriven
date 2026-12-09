@@ -42,7 +42,6 @@ import { toApproval } from "./map-approval.ts";
 import { toDecision } from "./map-decision.ts";
 import { toFlowSummary } from "./map-flow.ts";
 import { type LocalChecks, toReadinessReport } from "./map-flow-v1.ts";
-import { runTrigger, toRunSummary } from "./map-run-v1.ts";
 import { toTriggerStatus } from "./map-trigger.ts";
 import { readSettings } from "./settings.ts";
 import type { createWeekly } from "./weekly-limit.ts";
@@ -234,6 +233,7 @@ export function createHandlers({
   | "runs.list"
   | "runs.status"
   | "runs.report"
+  | "runs.resume"
   | "approvals.answer"
   | "approvals.resolve"
   | "usage.summary"
@@ -248,17 +248,6 @@ export function createHandlers({
     if (!row) throw new RunnerError("not_found", `There is no run ${id}.`);
     return row;
   }
-  const flowNameOf = (id: string) => {
-    const manifest = store.getFlow(id)?.manifest;
-    if (!manifest || typeof manifest !== "object" || Array.isArray(manifest)) return undefined;
-    const name = "name" in manifest ? manifest.name : undefined;
-    return typeof name === "string" ? name : undefined;
-  };
-  function flowName(row: RunRow): string {
-    const f = store.getFlow(row.flowId, row.flowHash);
-    if (!f) throw new Error("Flow not found.");
-    return FlowManifest.parse(f.manifest).name;
-  }
   function approval(row: ApprovalRow) {
     const r = run(row.runId);
     const f = store.getFlow(r.flowId, r.flowHash);
@@ -270,17 +259,6 @@ export function createHandlers({
     "runs.export": ({ runId }) => {
       run(runId);
       return { markdown: renderRunReport(engine.getRun(runId)) };
-    },
-    "runs.resume": ({ runId }) => {
-      run(runId);
-      const begun = engine.beginResume(runId);
-      return toRunSummary(
-        begun.run,
-        flowName(begun.run),
-        undefined,
-        undefined,
-        runTrigger(begun.run, flowNameOf),
-      );
     },
     "approvals.list": ({ state }) =>
       [

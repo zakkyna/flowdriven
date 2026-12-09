@@ -8,7 +8,7 @@ import {
   RunDetail,
   RunSummary as RunSummaryV2,
 } from "@flowdriven/contracts";
-import { RunSummary } from "@flowdriven/contracts/v1";
+import { operations as legacyOperations } from "@flowdriven/contracts/v1";
 import { Requirement } from "@flowdriven/sdk";
 import { afterEach, expect, test, vi } from "vitest";
 import { createFixtureRunnerClient } from "../../../fixtures/src/client.ts";
@@ -179,7 +179,9 @@ test("live mode blocks a run when Claude Code is not found, and resume checks ag
   // TC-j21-25: an unavailable agent tells the person how to set it up.
   expect(blocked.blockedReason).toBe("Set up Claude Code in Settings.");
   expect(blocked.cause).toMatchObject({ code: "agent_not_set_up" });
-  expect(RunSummary.parse(await s.call("runs.resume", { runId: started.id })).id).toBe(started.id);
+  const resumed = operations["runs.resume"].output.parse(await s.call("runs.resume", { runId: started.id }));
+  expect(resumed.outcome).toBe("resumed"); // TC-ENG-06
+  expect(RunSummaryV2.parse(resumed.run).id).toBe(started.id);
   await until(async () =>
     ((await s.call("runs.status", { runId: started.id })) as { state: string }).state === "blocked"
       ? true
@@ -198,6 +200,7 @@ test("live mode blocks a run when Claude Code is not found, and resume checks ag
   await expect(demo.service.call("runs.resume", { runId: done.id })).rejects.toMatchObject({
     code: "not_allowed",
     message: "This run cannot be resumed.",
+    reason: "not_resumable", // TC-ENG-06
   });
 });
 test("the six not-built operations answer unavailable with their sentences", async () => {
@@ -419,6 +422,10 @@ test("TC-ENG-25 selects version 2 before legacy and validates each map with its 
   expect(legacy).not.toHaveBeenCalled();
   const old = createDispatcher({ v2: {}, legacy: { "runner.info": legacy }, audit });
   await expect(old("runner.info", {})).resolves.toEqual({ contractVersion: 1, mode: "demo" });
+  expect(legacyOperations["runner.info"].output.parse(await old("runner.info", {}))).toEqual({
+    contractVersion: 1,
+    mode: "demo",
+  });
   await expect(old("agents.list", {})).rejects.toMatchObject({ code: "unavailable" });
 });
 
@@ -837,4 +844,50 @@ test("TC-SR2-19 retired operations refuse before parsing or writing", async () =
   expect(writes).not.toHaveBeenCalled();
   expect(snapshot()).toEqual(before);
   expect(store.listFlows()).toHaveLength(1);
+});
+
+test("TC-j12-38 permission off refuses resume without changing the run", async () => {
+  const { service, store } = await setup();
+  const started = await run(service, store);
+  await pending(service, "ask");
+  for (const state of ["interrupted", "blocked", "needs_login"] as const) {
+    store.updateRun(started.id, { state });
+    store.putSetting("agentPermission", "off");
+    await expect(service.call("runs.resume", { runId: started.id })).rejects.toMatchObject({
+      code: "not_allowed",
+      reason: "permission_off",
+    });
+    expect(store.getRun(started.id)?.state).toBe(state);
+  }
+  store.updateRun(started.id, { state: "blocked", cause: { code: "stuck_repeating" } });
+  await expect(service.call("runs.resume", { runId: started.id })).rejects.toMatchObject({
+    code: "not_allowed",
+    reason: "permission_off",
+  });
+  expect(store.getRun(started.id)).toMatchObject({ state: "blocked", cause: { code: "stuck_repeating" } });
+});
+
+test("TC-ENG-06 resume refuses a deleted flow without changing the run", async () => {
+  const { service, store } = await setup();
+  const started = await run(service, store);
+  await pending(service, "ask");
+  store.updateRun(started.id, { state: "interrupted" });
+  const flow = store.getFlow(started.flowId, started.flowHash);
+  if (!flow) throw new Error("Missing flow");
+  store.putFlowHead({
+    id: flow.id,
+    name: "Test",
+    summary: "Test",
+    headHash: flow.hash,
+    createdAt: flow.registeredAt,
+    updatedAt: flow.registeredAt,
+    origin: { kind: "import" },
+    deletedAt: fixed().toISOString(),
+  });
+  const before = store.getRun(started.id);
+  await expect(service.call("runs.resume", { runId: started.id })).rejects.toMatchObject({
+    code: "not_allowed",
+    reason: "flow_deleted",
+  });
+  expect(store.getRun(started.id)).toEqual(before);
 });

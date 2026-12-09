@@ -276,6 +276,13 @@ export function createAgentRegistry(options: RegistryOptions) {
       };
     });
   return {
+    async checkSignIn(id: string): Promise<"signed_in" | "signed_out"> {
+      const entry = catalog.find((candidate) => candidate.id === id);
+      if (!entry) return "signed_out";
+      const path = known.get(entry.id)?.path ?? find(entry, opts(entry));
+      if (!path) return "signed_out";
+      return (await signInStatus(entry, path, opts(entry))).state === "ready" ? "signed_in" : "signed_out";
+    },
     async list() {
       if (!loaded) await refresh(true);
       else if (options.now().getTime() - refreshedAt >= 60000) void refresh(false);

@@ -1,8 +1,9 @@
 import { chmodSync, existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { ChatView } from "@flowdriven/contracts";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { AGENT_CATALOG } from "../agents/catalog.ts";
+import { createClaudeAdapter } from "../claude/adapter.ts";
 import { openSqliteStore } from "../sqlite-store.ts";
 import { AGENT_PROFILES } from "../test-helpers/agent-profiles.ts";
 import { seedSampleFlow } from "../test-helpers/builders.ts";
@@ -11,6 +12,7 @@ import {
   FAKE_HELP,
   makeFakeHome,
   readFakeCalls,
+  writeFakeScript,
 } from "../test-helpers/fake-claude-script.ts";
 import {
   FAKE_CODEX_PATH,
@@ -487,6 +489,85 @@ test("TC-j31-18 permission off allows agent listing but refuses chats.send witho
     expect(readFakeCodexCalls(f.home)).toHaveLength(codexCallsBefore);
     expect(await f.service.call("runs.list", {})).toEqual([]);
     expect(f.store.listStarts()).toEqual([]);
+  } finally {
+    f.close();
+  }
+});
+
+test("TC-j31-31 retry keeps the recorded agent and model after a restart", async () => {
+  const f = await fixture();
+  try {
+    const chat = await f.create();
+    await f.service.call("chats.setAgent", {
+      chatId: chat.chatId,
+      agent: "claude-code",
+      model: "claude-opus-5-5",
+    });
+    f.addPersonMessage(chat.chatId);
+    const otherChat = await f.create();
+    await f.service.call("chats.setAgent", {
+      chatId: otherChat.chatId,
+      agent: "codex",
+      model: "gpt-6.1-sol",
+    });
+    const { parseManifest } = await import("@flowdriven/sdk");
+    const { scriptedHarness } = await import("../scripted-harness.ts");
+    const parsed = parseManifest({
+      format: "flowdriven-flow/1.1",
+      id: "local.retry-agent",
+      name: "Retry",
+      kind: "build",
+      steps: [{ id: "a", do: "worker", instructions: "Work", checks: [{ type: "contains", pattern: "ok" }] }],
+    });
+    if (!parsed.ok) throw new Error(JSON.stringify(parsed.issues));
+    const harness = scriptedHarness({ steps: { a: [{ exit: "quota" }, { text: "ok" }] } });
+    const first = createRunnerService({ store: f.store, dataDir: f.home, mode: "demo", harness });
+    first.engine.registerFlow(parsed.manifest, `sha256:${"0".repeat(64)}`);
+    const run = await first.engine.startRun(parsed.manifest.id, {
+      project: f.home,
+      agent: { agent: "claude-code", model: "claude-opus-5-5", choice: "chat" },
+      start: { source: "chat", chatId: chat.chatId },
+    });
+    f.store.updateRun(run.id, { state: "interrupted" });
+    first.stop();
+    await f.service.call("chats.setAgent", {
+      chatId: chat.chatId,
+      agent: "claude-code",
+      model: "claude-sonnet-5-5",
+    });
+    f.store.putSetting("agentPermission", "on");
+    writeFakeScript(f.home, { plays: [{ when: "", actions: [{ do: "result", result: "ok" }] }] });
+    let adapterId = 0;
+    const adapter = createClaudeAdapter({
+      claudePath: () => FAKE_CLAUDE_PATH,
+      env: () => ({ HOME: f.home, PATH: process.env.PATH }),
+      controlRoot: join(f.home, "control"),
+      audit: (kind, runId, detail) =>
+        f.store.appendAudit({ at: new Date().toISOString(), kind, runId, detail }),
+      newId: (prefix) => `${prefix}-${++adapterId}`,
+    });
+    const before = readFakeCalls(f.home).length;
+    const second = createRunnerService({ store: f.store, dataDir: f.home, mode: "demo", harness: adapter });
+    try {
+      expect((await f.get(chat.chatId)).chat).toMatchObject({
+        agent: "claude-code",
+        model: "claude-sonnet-5-5",
+      });
+      expect((await f.get(otherChat.chatId)).chat).toMatchObject({ agent: "codex", model: "gpt-6.1-sol" });
+      expect(await second.call("runs.resume", { runId: run.id })).toMatchObject({
+        outcome: "resumed",
+        run: { agent: "claude-code", model: "claude-opus-5-5" },
+      });
+      await vi.waitFor(() => expect(f.store.getRun(run.id)?.state).toBe("done"));
+      const calls = readFakeCalls(f.home)
+        .slice(before)
+        .filter((call) => call.kind === "call");
+      expect(calls).toHaveLength(1);
+      const args = calls[0]?.args ?? [];
+      expect(args[args.indexOf("--model") + 1]).toBe("claude-opus-5-5");
+    } finally {
+      second.stop();
+    }
   } finally {
     f.close();
   }
