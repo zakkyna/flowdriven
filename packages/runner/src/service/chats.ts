@@ -523,10 +523,21 @@ export function createChatHandlers({
         const parsed = CardView.safeParse(visible);
         if (parsed.success) card = parsed.data;
       } else if (row.card.type === "choose") {
-        const { pendingValues: _pendingValues, ...visible } = row.card as typeof row.card & {
+        const {
+          pendingValues: _pendingValues,
+          chosen,
+          ...visible
+        } = row.card as typeof row.card & {
           pendingValues?: unknown;
+          chosen?: string;
+          options: { value: string; label: string }[];
         };
-        const parsed = CardView.safeParse(visible);
+        const parsed = CardView.safeParse({
+          ...visible,
+          ...(visible.state === "answered" && chosen
+            ? { options: visible.options.filter((option) => option.value === chosen) }
+            : {}),
+        });
         if (parsed.success) card = parsed.data;
       } else {
         const head =
@@ -3448,7 +3459,12 @@ export function createChatHandlers({
           if (!startOutcome) return undefined;
           if (startOutcome.outcome === "started") {
             const at = now().toISOString();
-            const card = { ...raw, state: "answered" as const, answer: { action: action.action, at } };
+            const card = {
+              ...raw,
+              state: "answered" as const,
+              answer: { action: action.action, at },
+              ...(action.action === "choose" ? { chosen: action.values.option } : {}),
+            };
             store.putMessage({ ...cardMsg, card });
             if (question) {
               store.putQuestion({

@@ -1064,6 +1064,8 @@ The register of decision 15 and `test-plan.md` section 1: an existing test whose
 
 | Existing file | What it pins today | The approved change | Task |
 |---|---|---|---|
+| `apps/desktop/src/screens/chat/Composer.test.tsx` (TC-j20-65) | Unschedule placeholder has no buttons | Unschedule shows both actions (B-17.T9, FS-j20.P9) | B-17.T9 |
+| `apps/desktop/src/screens/chat/Thread.test.tsx` (B-17.T11) | Failed placeholder hides suggestions | Failed card shows one suggestion row and its failure words (B-17.T9) | B-17.T9 |
 | `packages/runner/src/assistant/crash.test.ts` (B-10.T11 (d)) | A completed chain continues once on restart | Record its actual end time inside the catch-up grace; all assertions remain (TC-START-19) | B-12.T13 |
 | `packages/runner/src/assistant/turn.test.ts` (TC-j23-28) | Deleted change card was expected to carry an empty buttons array | The runner card has no buttons field and reports flow_deleted; the renderer owns its empty button row (TC-j23-28, FS-j23.E11) | B-14.T2 |
 | `packages/runner/src/assistant/turn.test.ts` (TC-AST-12) | Concurrent chats under the machine's default memory reserve | Set a zero reserve in the test so its concurrency assertions do not depend on the machine's default reserve (TC-AST-12); assertions remain unchanged | B-14.T1 |

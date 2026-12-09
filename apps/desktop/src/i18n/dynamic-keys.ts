@@ -2,6 +2,13 @@ import { STATUS_KEYS } from "./status";
 
 export const dynamicKeys = [
   ...STATUS_KEYS,
+  "chat.turnNotUnderstood",
+  "chat.turnAgentFailed",
+  "chat.turnNoUsage",
+  "chat.turnSpendingLimit",
+  "chat.turnTimeout",
+  "chat.turnInterrupted",
+
   "chat.agentSignedOut",
   "chat.runFlow",
   "chat.runFlowThen",

@@ -158,8 +158,8 @@ test("B-17.T11 inputs_ask and turn_failed cards draw no second chip row", async 
   });
 
   await screen.findByRole("log");
-  expect(await screen.findByText("Failed")).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "Make a new flow" })).toBeNull();
+  expect(await screen.findByText(/I did not understand that/)).toBeTruthy();
+  expect(screen.getAllByRole("button", { name: "Make a new flow" })).toHaveLength(1);
 });
 
 test("TC-SR5-24 agent reply identifies its speaker", async () => {

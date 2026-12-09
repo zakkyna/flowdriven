@@ -1,10 +1,9 @@
-import type { Agent, CardView, MessageView } from "@flowdriven/contracts";
+import type { Agent, MessageView } from "@flowdriven/contracts";
 import type { ReactElement } from "react";
-import { useLanguage } from "../../shell/language";
 import { SafeText } from "../../text/SafeText";
 import { AgentNeededCard } from "./AgentNeededCard";
 import { ChangeCard } from "./ChangeCard";
-import styles from "./Chat.module.css";
+import { ChooseCard } from "./ChooseCard";
 import { ConfirmCard } from "./ConfirmCard";
 import { DecisionCard } from "./DecisionCard";
 import { DraftCard } from "./DraftCard";
@@ -13,52 +12,14 @@ import { InputsForm } from "./InputsForm";
 import { Lines } from "./Lines";
 import { MessageChips } from "./MessageChips";
 import { PlanCard } from "./PlanCard";
+import { RepeatOfferCard } from "./RepeatOfferCard";
 import { RunCardGroup } from "./RunCard";
 import { RunOfferCard } from "./RunOfferCard";
 import { ScheduleCard } from "./ScheduleCard";
 import { StatusCard } from "./StatusCard";
 import { StopCard } from "./StopCard";
 import { TurnFailedCard } from "./TurnFailedCard";
-
-function UnhandledCard({ card }: { card: CardView }): ReactElement | null {
-  const { t } = useLanguage();
-  if (card.type === "choose") {
-    return (
-      <div className={styles.card}>
-        <p>{t("chat.choose")}</p>
-        <ul>
-          {card.options.map((option) => (
-            <li key={option.value}>{option.label}</li>
-          ))}
-        </ul>
-      </div>
-    );
-  }
-  if (card.type === "turn_failed") {
-    return (
-      <div className={styles.card}>
-        <p>{t("status.failed")}</p>
-        {card.agentName && <p>{card.agentName}</p>}
-      </div>
-    );
-  }
-  if ("name" in card) {
-    return (
-      <div className={styles.card}>
-        <p>{card.name}</p>
-        {card.type === "repeat_offer" && <p>{card.afterName}</p>}
-      </div>
-    );
-  }
-  if ("draft" in card) {
-    return (
-      <div className={styles.card}>
-        <p>{card.draft.name}</p>
-      </div>
-    );
-  }
-  return null;
-}
+import { UnscheduleCard } from "./UnscheduleCard";
 
 export function Cards({
   message,
@@ -119,14 +80,24 @@ export function Cards({
       <ChangeCard card={card} chatId={chatId} messageId={message.id} />
     ) : card?.type === "schedule" ? (
       <ScheduleCard card={card} chatId={chatId} messageId={message.id} outside={message.outside} />
-    ) : card?.type === "turn_failed" && card.failure === "not_understood" && improving ? (
-      <TurnFailedCard card={card} chatId={chatId} messageId={message.id} />
+    ) : card?.type === "turn_failed" ? (
+      <TurnFailedCard
+        card={card}
+        chatId={chatId}
+        messageId={message.id}
+        improving={improving}
+        chips={showChips ? message.chips : undefined}
+      />
     ) : card?.type === "confirm" ? (
       <ConfirmCard card={card} chatId={chatId} messageId={message.id} />
     ) : card?.type === "run_offer" ? (
       <RunOfferCard card={card} chatId={chatId} messageId={message.id} />
-    ) : card ? (
-      <UnhandledCard card={card} />
+    ) : card?.type === "unschedule" ? (
+      <UnscheduleCard card={card} chatId={chatId} messageId={message.id} outside={message.outside} />
+    ) : card?.type === "choose" ? (
+      <ChooseCard card={card} chatId={chatId} messageId={message.id} />
+    ) : card?.type === "repeat_offer" ? (
+      <RepeatOfferCard card={card} chatId={chatId} messageId={message.id} />
     ) : null;
 
   const chips =

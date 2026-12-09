@@ -577,6 +577,15 @@ export function createFixtureRunnerClient(
                 : { type: "manual" as const };
         handlers["flows.setSchedule"]?.({ flowId: card.flowId, hash: f.hash, schedule });
       }
+      if (card.type === "choose" && input.action === "choose") {
+        const option =
+          input.values && typeof input.values === "object" && "option" in input.values
+            ? input.values.option
+            : undefined;
+        if (!card.options.some((item) => item.value === option))
+          throw new RunnerError("invalid_input", "Unknown option.", { reason: "unknown_action" });
+        card.options = card.options.filter((item) => item.value === option);
+      }
       card.state = "answered";
       card.answer = { action: CardAction.parse(input.action), at: now() };
       return { card, posted: [], ...(starts.length ? { starts } : {}) };

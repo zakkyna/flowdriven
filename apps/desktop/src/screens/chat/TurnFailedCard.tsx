@@ -1,18 +1,23 @@
-import type { CardView } from "@flowdriven/contracts";
+import type { CardView, ChipView } from "@flowdriven/contracts";
 import { type ReactElement, useState } from "react";
 import { useRunnerAction } from "../../runner/runner-context";
 import { useLanguage } from "../../shell/language";
 import { Button } from "../../ui/Button";
 import { useToast } from "../../ui/Toast";
+import { MessageChips } from "./MessageChips";
 import styles from "./PlanCard.module.css";
 export function TurnFailedCard({
   card,
   chatId,
   messageId,
+  improving = false,
+  chips,
 }: {
   card: Extract<CardView, { type: "turn_failed" }>;
   chatId: string;
   messageId: string;
+  improving?: boolean;
+  chips?: readonly ChipView[];
 }): ReactElement {
   const { t } = useLanguage();
   const action = useRunnerAction();
@@ -28,16 +33,31 @@ export function TurnFailedCard({
       setActing(false);
     }
   };
+  const failureKey = {
+    not_understood: "chat.turnNotUnderstood",
+    agent_failed: "chat.turnAgentFailed",
+    no_usage: "chat.turnNoUsage",
+    spending_limit: "chat.turnSpendingLimit",
+    timeout: "chat.turnTimeout",
+    interrupted: "chat.turnInterrupted",
+  } as const;
   return (
     <article className={styles.card}>
-      <p className={styles.intro}>{t("chat.couldNotMakeChange")}</p>
-      {card.state === "open" && (
+      <p className={styles.intro}>
+        {improving && card.failure === "not_understood"
+          ? t("chat.couldNotMakeChange")
+          : t(failureKey[card.failure], { agent: card.agentName ?? "Agent" })}
+      </p>
+      {card.until && <p className={styles.intro}>{t("chat.turnUntil", { until: card.until })}</p>}
+      {card.answer && <p className={styles.intro}>{t("activity.tryAgain")}</p>}
+      {
         <div className={styles.actions}>
-          <Button onClick={() => void retry()} disabled={acting}>
+          <Button onClick={() => void retry()} disabled={acting || card.state !== "open"}>
             {t("activity.tryAgain")}
           </Button>
         </div>
-      )}
+      }
+      {card.state === "open" && chips && <MessageChips chatId={chatId} messageId={messageId} chips={chips} />}
     </article>
   );
 }

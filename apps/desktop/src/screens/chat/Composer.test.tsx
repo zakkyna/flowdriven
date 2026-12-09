@@ -288,9 +288,16 @@ test("TC-j20-65 notes, stop, status, and unhandled cards work in both languages"
         "#/activity/run-supplier-running",
         "#/activity/run-problem",
       ]);
-      const unhandled = screen.getByText("Fill timesheet schedule").closest("div");
+      const unhandled = screen.getByText(/Fill timesheet schedule/).closest("article");
       expect(unhandled).toBeTruthy();
-      expect(within(unhandled as HTMLElement).queryAllByRole("button")).toEqual([]);
+      expect(
+        within(unhandled as HTMLElement).getByRole("button", {
+          name: t("chat.turnOffConfirm", {}, language),
+        }),
+      ).toBeTruthy();
+      expect(
+        within(unhandled as HTMLElement).getByRole("button", { name: t("chat.no", {}, language) }),
+      ).toBeTruthy();
     },
   );
 });

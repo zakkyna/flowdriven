@@ -175,3 +175,12 @@ test("TC-SR2-17 confirm card keeps confirm_flow action code in en, id, and swapp
     ]);
   });
 });
+
+test("B-17.T9 every contract card type has a renderer case", async () => {
+  const { CardView } = await import("@flowdriven/contracts");
+  const { readFileSync } = await import("node:fs");
+  const source = readFileSync("apps/desktop/src/screens/chat/Cards.tsx", "utf8");
+  for (const schema of CardView.options) {
+    expect(source).toContain(`card?.type === "${schema.shape.type.value}"`);
+  }
+});

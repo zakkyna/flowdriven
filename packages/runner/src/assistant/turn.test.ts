@@ -2184,6 +2184,13 @@ test("TC-AST-20 ambiguous and unknown names offer choices", async () => {
       values: { option: "example.fill-timesheet-2" },
     });
     expect(h.store.getMessage(firstChoose.id)?.card?.state).toBe("answered");
+    expect(
+      ((await h.call("chats.get", { chatId })) as ChatView).messages.find((m) => m.id === firstChoose.id)
+        ?.card,
+    ).toMatchObject({
+      state: "answered",
+      options: [{ value: "example.fill-timesheet-2", label: "Fill timesheet 2" }],
+    });
     expect(h.store.listRuns()).toMatchObject([
       { flowId: "example.fill-timesheet-2", start: { source: "chat", chatId } },
     ]);
