@@ -21,6 +21,7 @@ import {
 import { afterEach, expect, test, vi } from "vitest";
 import { AGENT_CATALOG } from "../agents/catalog.ts";
 import { digestCall } from "../connectors/grants.ts";
+import { EFFECTS } from "../rules/effects.ts";
 import { recordRuleUse } from "../rules/standing.ts";
 import { scriptedHarness } from "../scripted-harness.ts";
 import { createRunnerService } from "../service/service.ts";
@@ -45,7 +46,7 @@ import { createServiceHarness } from "../test-helpers/service-harness.ts";
 import { TEST_CATALOG } from "../test-helpers/test-catalog.ts";
 import { cleanup, tempPath } from "../test-helpers/tmp.ts";
 import * as contextModule from "./context.ts";
-import { INTENT_JSON_SCHEMA, INTENTS } from "./intents.ts";
+import { INTENTS, intentJsonSchema } from "./intents.ts";
 import { canDirectStart, isClearRunRequest } from "./turn.ts";
 
 afterEach(() => cleanup());
@@ -907,7 +908,9 @@ test("TC-j20-06 chat turn runs one call with no tools, JSON schema, chat agent a
     expect(call.args[call.args.indexOf("--tools") + 1]).toBe("");
     expect(call.args[call.args.indexOf("--model") + 1]).toBe("claude-sonnet-5-5");
     expect(call.args[call.args.indexOf("--settings") + 1]).toBe('{"disableAllHooks":true}');
-    expect(JSON.parse(call.args[call.args.indexOf("--json-schema") + 1] ?? "{}")).toEqual(INTENT_JSON_SCHEMA);
+    expect(JSON.parse(call.args[call.args.indexOf("--json-schema") + 1] ?? "{}")).toEqual(
+      intentJsonSchema(EFFECTS.map((entry) => entry.tool)),
+    );
     for (const refused of [
       "--dangerously-skip-permissions",
       "--allowedTools",
@@ -12299,6 +12302,59 @@ test("B-13.T7 L2 revoked rule makes a change card stale", async () => {
     expect(h.store.listMessages(chatId).at(-1)?.line?.key).toBe("chat.changeStale");
     expect(h.store.listRules()).toEqual(rules);
     expect(h.store.getFlowHead(flow.id)?.headHash).toBe(flow.hash);
+  } finally {
+    await h.close();
+  }
+});
+
+test("B-13.T9(e) a make turn recognizes home folders and file tools", async () => {
+  const home = dirname(tempPath());
+  const brain = createFakeBrain([
+    {
+      answer: {
+        intent: "make_flow",
+        language: "en",
+        reply: "Draft",
+        draft: {
+          ...draftInvoice,
+          name: "List files",
+          steps: ["List files", "Report"],
+          schedule: { type: "manual" },
+          touches: [
+            { id: "read-files", sentence: "Reads files", tool: "glob", place: `${home}/In` },
+            { id: "write-note", sentence: "Writes a note", tool: "Write", place: "folder:~/Out" },
+          ],
+        },
+      },
+    },
+  ]);
+  const h = await createServiceHarness(home, { brain, env: { HOME: home, PATH: "/usr/bin:/bin" } });
+  try {
+    seedReadyChatAgent(h);
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await sendAndWait(h, chatId, "List the files in ~/In and write their names into a note in ~/Out");
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+    const draft = h.store.listDrafts(chatId)[0];
+    expect(draft?.lists.onItsOwn).toEqual(expect.arrayContaining(["read-files", "write-note"]));
+    const view = (await h.call("chats.get", { chatId })) as ChatView;
+    const card = view.messages.find((message) => message.card?.type === "draft")?.card;
+    if (card?.type !== "draft") throw new Error("Missing draft card");
+    expect(card.draft.lists.onItsOwn.map((touch) => touch.id)).toEqual(
+      expect.arrayContaining(["read-files", "write-note"]),
+    );
+    expect(draft?.fixedTouchIds).toContain("write-note");
+    const manifest = JSON.parse(draft?.files["flow.yaml"] ?? "{}");
+    expect(manifest.requirements).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ ref: "~/In", access: "read" }),
+        expect.objectContaining({ ref: "~/Out", access: "read_write" }),
+      ]),
+    );
+    expect(manifest.steps[0]).toMatchObject({
+      do: "worker",
+      uses: expect.arrayContaining(manifest.requirements.map((r: { id: string }) => r.id)),
+    });
+    expect(brain.calls[0]?.schema).toEqual(intentJsonSchema(EFFECTS.map((entry) => entry.tool)));
   } finally {
     await h.close();
   }

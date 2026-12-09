@@ -503,6 +503,8 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
     registry,
     brain,
     skillLibrary: library,
+    home: (options.env ?? process.env).HOME ?? homedir(),
+    dataDir: options.dataDir,
     skillHome: (options.env ?? process.env).HOME ?? "",
     skillFlowdrivenDir: options.skills?.flowdrivenDir,
     catalog: options.agents?.catalog ?? AGENT_CATALOG,

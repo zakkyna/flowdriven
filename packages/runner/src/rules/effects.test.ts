@@ -33,3 +33,15 @@ test("the catalog classifies Gmail tools and unknown tools conservatively", () =
   expect(effectOf("unknown")).toEqual({ tool: "unknown", effect: "change", place: undefined });
   expect(new Set(EFFECTS.map((entry) => entry.tool)).size).toBe(EFFECTS.length);
 });
+
+test("B-13.T9(a) file tools have unique catalog entries", () => {
+  for (const [tool, effect, fromInput] of [
+    ["Read", "read", "file_path"],
+    ["Glob", "read", "path"],
+    ["Grep", "read", "path"],
+    ["Write", "local_write", "file_path"],
+    ["Edit", "local_write", "file_path"],
+  ] as const)
+    expect(effectOf(tool)).toMatchObject({ effect, place: { kind: "folder", fromInput } });
+  expect(new Set(EFFECTS.map((entry) => entry.tool)).size).toBe(EFFECTS.length);
+});

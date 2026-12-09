@@ -34,9 +34,10 @@ import {
 import { buildContext, fixedPlaces, renderPrompt } from "../assistant/context.ts";
 import { buildChangeFiles, buildDraftFiles } from "../assistant/draft-files.ts";
 import {
-  INTENT_JSON_SCHEMA,
+  intentJsonSchema,
   isNoteEligibleState,
   type ParsedIntent,
+  readTool,
   selectInputQuestion,
 } from "../assistant/intents.ts";
 import {
@@ -74,6 +75,7 @@ import {
 } from "../starts/proactive.ts";
 import { setSchedule } from "../starts/schedules.ts";
 import type { ChatRow, MessageRow, Store, StoredAgentRow } from "../storage.ts";
+import { readFolderPlace } from "./draft-folders.ts";
 import { checkConfirmable } from "./flows.ts";
 import { toDecision } from "./map-decision.ts";
 import { toFlowDetail, toFlowSummary } from "./map-flow.ts";
@@ -85,6 +87,8 @@ type ChatHandlerDeps = {
   brain?: Brain;
   skillLibrary: ReturnType<typeof createSkillLibrary>;
   skillHome: string;
+  home: string;
+  dataDir: string;
   skillFlowdrivenDir?: string;
   registry: ReturnType<typeof createAgentRegistry>;
   catalog: CatalogEntry[];
@@ -143,6 +147,8 @@ export function createChatHandlers({
   brain,
   skillLibrary,
   skillHome,
+  home,
+  dataDir,
   skillFlowdrivenDir,
   registry,
   catalog,
@@ -160,6 +166,18 @@ export function createChatHandlers({
   waitingOf,
   getRunView,
 }: ChatHandlerDeps) {
+  const toolNames = effectCatalog.map((entry) => entry.tool);
+  const readTouch = <T extends { tool: string; place?: string | null }>(touch: T): T => {
+    const tool = readTool(touch.tool, toolNames);
+    const entry = effectCatalog.find((item) => item.tool === tool);
+    return {
+      ...touch,
+      tool,
+      ...(entry?.place?.kind === "folder" && touch.place
+        ? { place: readFolderPlace(touch.place, { home, dataDir }) }
+        : {}),
+    };
+  };
   const skillHash = (ref: string) =>
     liveSkillHash(ref, { home: skillHome, flowdrivenDir: skillFlowdrivenDir });
   const turns = createTurns({ brain, now, every, startRequest, stopRun });
@@ -1750,7 +1768,7 @@ export function createChatHandlers({
             agent: currentChat.agent,
             model: currentChat.model,
             tools: [],
-            schema: INTENT_JSON_SCHEMA,
+            schema: intentJsonSchema(toolNames),
             text: renderPrompt(context, appLanguage(store, languages)),
             parts: context.parts,
           },
@@ -2129,6 +2147,12 @@ export function createChatHandlers({
           }
           if (outcome.improveIntent) {
             const intent = outcome.improveIntent;
+            if (intent.change) {
+              if (intent.change.addTouches)
+                intent.change.addTouches = intent.change.addTouches.map(readTouch);
+              if (intent.change.replaceTouches)
+                intent.change.replaceTouches = intent.change.replaceTouches.map(readTouch);
+            }
             const heads = store.listFlowHeads().filter((head) => !head.deletedAt);
             const query = (intent.flowName ?? "").trim().toLocaleLowerCase();
             const exact = heads.find((head) => head.name.toLocaleLowerCase() === query);
@@ -2233,6 +2257,7 @@ export function createChatHandlers({
                 const fixed = fixedPlaces({
                   messages: store.listMessages(chatId).filter((item) => item.seq <= message.seq),
                   knownAccounts: [],
+                  home,
                   places: [
                     ...(intent.change.addTouches ?? []),
                     ...(intent.change.replaceTouches ?? []),
@@ -2336,11 +2361,15 @@ export function createChatHandlers({
                 : sourceSkill?.changeDraftId
                   ? store.getDraft(sourceSkill.changeDraftId)?.madeFrom
                   : undefined;
-            const rawDraft = outcome.makeIntent.draft;
+            const rawDraft = {
+              ...outcome.makeIntent.draft,
+              touches: outcome.makeIntent.draft.touches.map(readTouch),
+            };
             const messages = store.listMessages(chatId).filter((item) => item.seq <= message.seq);
             const fixed = fixedPlaces({
               messages,
               knownAccounts: [],
+              home,
               places: rawDraft.touches.flatMap((touch) => (touch.place ? [touch.place] : [])),
             });
             const draft = madeFrom

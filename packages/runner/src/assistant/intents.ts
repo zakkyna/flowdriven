@@ -413,6 +413,57 @@ export const INTENT_JSON_SCHEMA = {
   },
 } as const;
 
+export function intentJsonSchema(toolNames: readonly string[]) {
+  const tool = { type: "string" as const, enum: [...new Set([...toolNames, "other"])] };
+  const schema = structuredClone(INTENT_JSON_SCHEMA);
+  return {
+    ...schema,
+    properties: {
+      ...schema.properties,
+      draft: {
+        ...schema.properties.draft,
+        properties: {
+          ...schema.properties.draft.properties,
+          touches: {
+            ...schema.properties.draft.properties.touches,
+            items: {
+              ...schema.properties.draft.properties.touches.items,
+              properties: { ...schema.properties.draft.properties.touches.items.properties, tool },
+            },
+          },
+        },
+      },
+      change: {
+        ...schema.properties.change,
+        properties: {
+          ...schema.properties.change.properties,
+          addTouches: {
+            ...schema.properties.change.properties.addTouches,
+            items: {
+              ...schema.properties.change.properties.addTouches.items,
+              properties: { ...schema.properties.change.properties.addTouches.items.properties, tool },
+            },
+          },
+          replaceTouches: {
+            ...schema.properties.change.properties.replaceTouches,
+            items: {
+              ...schema.properties.change.properties.replaceTouches.items,
+              properties: { ...schema.properties.change.properties.replaceTouches.items.properties, tool },
+            },
+          },
+        },
+      },
+    },
+  };
+}
+
+export function readTool(name: string, toolNames: readonly string[]): string {
+  if (toolNames.includes(name)) return name;
+  const fold = (value: string) => value.toLowerCase().replace(/[ ._-]/g, "");
+  const matches = toolNames.filter((tool) => fold(tool) === fold(name));
+  return matches.length === 1 ? (matches[0] ?? name) : name;
+}
+
 const INTENT_SET = new Set<string>(INTENTS);
 const LANGUAGE_RE = /^[a-z]{2,3}(?:-[A-Z]{2})?$/;
 const SCHEDULE_TYPES = new Set(["daily", "weekdays", "weekly", "after"]);

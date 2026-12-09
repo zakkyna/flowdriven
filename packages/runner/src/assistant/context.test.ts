@@ -298,7 +298,7 @@ test("B-10.T7(a)(b) renderPrompt starts with standing instruction, sections in o
     "- stop: the newest message asks to stop running flows. Give `flowId` for one flow, or nothing for all.",
     "- status: asks what is running or what needs the person.",
     "- schedule / unschedule: asks to run a flow at set times, or to end that. Give `flowId` and `schedule`.",
-    "- make_flow: asks for a new flow. Give `description`. Ask at most one question, then return a draft with stated assumptions. For each required input give a short `ask` and an `example` in the chat language. improve_flow: asks to change a flow. Give `flow` and a structured `change` with addSteps, removeSteps, addTouches, replaceTouches or removeTouches, or `cannot` with a reason. make_flow_from_skill: asks to make a flow from a skill.",
+    "- make_flow: asks for a new flow. Give `description`. Ask at most one question, then return a draft with stated assumptions. For each required input give a short `ask` and an `example` in the chat language. For local files use Read, Glob or Grep to read and Write or Edit to write as `tool`, and the folder as `~/path` for `place`; folders outside the home folder cannot be used. improve_flow: asks to change a flow. Give `flow` and a structured `change` with addSteps, removeSteps, addTouches, replaceTouches or removeTouches, or `cannot` with a reason. make_flow_from_skill: asks to make a flow from a skill.",
     '`values` maps input ids to text. Take only what the person gave for this request and keep their own words ("today", "2 hours", "9:30"); for a choice use one of its labels. Write numbers and yes/no as text. Leave out every input they did not give: FlowDriven fills in the rest or asks. Never make up a value.',
     "Use only flow ids from the list. When no flow fits, use answer and say so.",
   ].join("\n");
@@ -579,4 +579,22 @@ test("TC-SR5-07 fixes places only from the person's own words or known accounts"
 test("TC-j22-05 draft prompt asks for required input questions and examples", () => {
   const prompt = renderPrompt(buildContext(base()), "en");
   expect(prompt).toMatch(/required input.*ask.*example.*language/i);
+});
+
+test("B-13.T9(d) only the named folder fixes its place", async () => {
+  const { fixedPlaces } = await import("./context.ts");
+  const place = "folder:~/Documents";
+  const fixed = (text: string, pasted = false) =>
+    fixedPlaces({
+      messages: [{ role: "person", text, outside: false, pasted }],
+      places: [place],
+      knownAccounts: [],
+      home: "/home/person",
+    });
+  expect(fixed("my Documents folder")).toEqual([place]);
+  expect(fixed("~/Documents")).toEqual([place]);
+  expect(fixed("/home/person/Documents")).toEqual([place]);
+  expect(fixed("~/Documents/Private")).toEqual([]);
+  expect(fixed("/Volumes/x/Documents")).toEqual([]);
+  expect(fixed("my Documents folder", true)).toEqual([]);
 });

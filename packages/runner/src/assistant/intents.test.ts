@@ -624,3 +624,17 @@ test("B-13.T6 answer schemas specify weekday codes and 24-hour time", () => {
     expect(schema.properties.time).toMatchObject({ pattern: "^([01][0-9]|2[0-3]):[0-5][0-9]$" });
   }
 });
+
+test("B-13.T9(b) tool enum and name reading", async () => {
+  const { intentJsonSchema, readTool } = await import("./intents.ts");
+  const schema = intentJsonSchema(["Glob", "Write"]);
+  const expected = ["Glob", "Write", "other"];
+  expect(schema.properties.draft.properties.touches.items.properties.tool.enum).toEqual(expected);
+  expect(schema.properties.change.properties.addTouches.items.properties.tool.enum).toEqual(expected);
+  expect(schema.properties.change.properties.replaceTouches.items.properties.tool.enum).toEqual(expected);
+  expect([readTool("glob", expected), readTool("Write ", expected), readTool("files", expected)]).toEqual([
+    "Glob",
+    "Write",
+    "files",
+  ]);
+});

@@ -25,6 +25,13 @@ const prefix = "mcp__claude_ai_Gmail__";
 const account = { kind: "account", value: "gmail" } as const;
 const address: NonNullable<EffectEntry["place"]> = { kind: "address", fromInput: ["to", "cc", "bcc"] };
 export const EFFECTS: EffectEntry[] = [
+  ...["Read", "Glob", "Grep", "Write", "Edit"].map(
+    (tool): EffectEntry => ({
+      tool,
+      effect: ["Write", "Edit"].includes(tool) ? "local_write" : "read",
+      place: { kind: "folder", fromInput: ["Glob", "Grep"].includes(tool) ? "path" : "file_path" },
+    }),
+  ),
   ...["search_threads", "get_thread", "get_message", "list_labels", "list_drafts", "get_draft"].map(
     (tool) => ({ tool: prefix + tool, effect: "read" as const, place: account }),
   ),

@@ -16,6 +16,5 @@ TEST_CATALOG.push(
   { tool: "social.post", effect: "post", place: undefined },
   { tool: "payments.pay", effect: "pay", place: undefined },
   { tool: "git.merge", effect: "merge", place: undefined },
-  { tool: "Write", effect: "local_write", place: { kind: "folder", fromInput: "file_path" } },
   { tool: "Bash", effect: "run_command", place: undefined },
 );
