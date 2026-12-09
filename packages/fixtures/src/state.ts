@@ -28,6 +28,7 @@ export function buildState(scenario: Scenario = "story-v2") {
   }
   return {
     ...story,
+    readiness: {} as Record<string, import("@flowdriven/contracts").ReadinessReport>,
     decisions: structuredClone(story.decisions),
     rules: structuredClone(story.rules),
     audit: [] as AuditRecord[],

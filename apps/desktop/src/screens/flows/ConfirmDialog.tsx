@@ -155,7 +155,7 @@ function ConfirmDialogBody({
               </h3>
               <ul className={styles.list}>
                 {flow.changes.map((change) => {
-                  const label = `${change.sign} ${change.text}`;
+                  const label = `${change.sign} ${change.code === "skill_changed" && change.skill ? t("flows.skillChanged", { skill: change.skill }) : change.text}`;
                   const count = (seenChanges.get(label) ?? 0) + 1;
                   seenChanges.set(label, count);
                   return (

@@ -524,6 +524,10 @@ export default {
       startedAfter: "Berjalan sendiri setelah {flow} selesai.",
     },
     flows: {
+      skillChanged: "Skill {skill} berubah",
+      flowRunning: "Flow ini sedang berjalan. Hentikan terlebih dahulu.",
+      aiAgent: "Agen AI",
+      moreActions: "Tindakan lainnya",
       empty: "Belum ada flow",
       earlierRunWaits: "Proses sebelumnya masih menunggu Anda.",
       seeWaiting: "Lihat yang menunggu",

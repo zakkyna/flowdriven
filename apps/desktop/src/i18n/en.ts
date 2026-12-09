@@ -524,6 +524,10 @@ const en = {
       startedAfter: "Started by itself after {flow} finished.",
     },
     flows: {
+      skillChanged: "The skill {skill} changed",
+      flowRunning: "This flow is running. Stop it first.",
+      aiAgent: "AI agent",
+      moreActions: "More actions",
       empty: "No flows yet",
       earlierRunWaits: "The earlier run still waits for you.",
       seeWaiting: "See what's waiting",

@@ -276,3 +276,12 @@ test("TC-j21-41 rail search in an empty app finds nothing", async () => {
   expect(await within(dialog).findByText('Nothing found for "anything".')).toBeTruthy();
   expect(within(dialog).queryByRole("option")).toBeNull();
 });
+
+test("TC-j21-37 Improve with chat creates a chat for this flow", async () => {
+  const { client } = renderApp("#/flows/example.fill-timesheet", { scenario: "story-v2" });
+  fireEvent.click(await screen.findByRole("button", { name: "Improve with chat" }));
+  await waitFor(() => expect(window.location.hash).toMatch(/^#\/chat\//));
+  expect(client.calls.filter((call) => call.operation === "chats.create")).toEqual([
+    { operation: "chats.create", input: { subject: { kind: "improve", flowId: "example.fill-timesheet" } } },
+  ]);
+});

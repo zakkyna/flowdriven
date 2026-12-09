@@ -15,7 +15,7 @@ test("TC-UI-30 and TC-j21-01 render the new routes and Welcome screen, no old-ro
     ["#/chat", "Chats"],
     ["#/chat/chat-1", "Chats"],
     ["#/flows", "Flows"],
-    ["#/flows/example.fill-timesheet", "Flows"],
+    ["#/flows/example.fill-timesheet", "Fill timesheet"],
     ["#/activity", "Activity"],
     ["#/activity/run-1", "Activity"],
     ["#/skills", "Skills"],

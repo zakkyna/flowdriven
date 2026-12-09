@@ -242,6 +242,26 @@ export function createFixtureRunnerClient(
           chips: [{ kind: "suggestion", index: 0, label: { key: "chat.exampleMake" } }],
         });
       }
+      if (subject?.kind === "improve") {
+        const selected = flow(subject.flowId);
+        chat.chat.subject = subject;
+        chat.messages.push({
+          id: `message-fixture-${++state.counters.message}`,
+          seq: Math.max(-1, ...chat.messages.map((m) => m.seq)) + 1,
+          at: now(),
+          role: "flowdriven",
+          kind: "line",
+          line: { key: "chat.whatToChange", params: { flow: selected.summary.name } },
+          language: chat.chat.language,
+          outside: false,
+          chips: [
+            { kind: "suggestion", index: 0, label: { key: "chat.improveSummary" } },
+            ...(selected.summary.schedule.type === "weekdays" && selected.summary.schedule.time === "17:00"
+              ? []
+              : [{ kind: "suggestion" as const, index: 1, label: { key: "chat.improveWeekday" } }]),
+          ],
+        });
+      }
       return { chatId: chat.chat.id, reused };
     },
     "chats.send": (input) => {
@@ -1449,6 +1469,7 @@ export function createFixtureRunnerClient(
         .slice(0, input.limit ?? 200),
     "readiness.check": ({ flowId }) => {
       const f = flow(flowId);
+      if (state.readiness[flowId]) return state.readiness[flowId];
       const items = f.manifest.requirements.map((requirement) => ({
         requirementId: requirement.id,
         name: requirement.ref,
