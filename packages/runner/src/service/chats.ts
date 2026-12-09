@@ -977,6 +977,65 @@ export function createChatHandlers({
       };
     });
 
+  const stopWaitingChains = (chatId: string, at: string, only?: Set<string>): string[] => {
+    const posted: string[] = [];
+    for (const question of store.listQuestions()) {
+      const chainId = question.pendingStart.request.chainId;
+      if (
+        (question.chatId !== chatId && question.pendingStart.request.chatId !== chatId) ||
+        question.state !== "open" ||
+        typeof chainId !== "string" ||
+        (only && !only.has(chainId))
+      )
+        continue;
+      const plan = store.getMessage(chainId);
+      if (!plan || plan.chatId !== chatId || plan.card?.type !== "plan") continue;
+      const planCard = plan.card as StoredPlanCard;
+      if (planCard.stoppedRunId) continue;
+      const priorRun =
+        typeof question.pendingStart.request.afterRunId === "string"
+          ? question.pendingStart.request.afterRunId
+          : chainId;
+      store.putMessage({ ...plan, card: { ...planCard, stoppedRunId: priorRun } as StoredPlanCard });
+      store.putQuestion({ ...question, state: "cancelled", updatedAt: at });
+      const old = store.getMessage(question.messageId);
+      if (old?.card) store.putMessage({ ...old, card: { ...old.card, state: "cancelled" } });
+      const chat = store.getChat(chatId);
+      if (!chat) continue;
+      const index =
+        typeof question.pendingStart.request.chainIndex === "number"
+          ? question.pendingStart.request.chainIndex
+          : 0;
+      for (const line of [
+        { key: "chat.questionCancelled" },
+        {
+          key: "chat.chainStopped",
+          params: {
+            names: planCard.items
+              .slice(index)
+              .map((item) => item.name)
+              .join(", "),
+          },
+        },
+      ]) {
+        const id = newId("msg");
+        store.putMessage({
+          id,
+          chatId,
+          seq: (store.listMessages(chatId).at(-1)?.seq ?? 0) + 1,
+          at,
+          role: "flowdriven",
+          kind: "line",
+          outside: false,
+          language: chat.language,
+          line,
+        });
+        posted.push(id);
+      }
+    }
+    return posted;
+  };
+
   const inputTurn = (
     chatId: string,
     messageId: string,
@@ -998,6 +1057,16 @@ export function createChatHandlers({
             intent.intent === "fill_inputs" ? intent.flowId : undefined,
           );
     if (intent.intent === "fill_inputs" && intent.cancel && open) {
+      if (outside)
+        return [
+          {
+            role: "flowdriven" as const,
+            kind: "line" as const,
+            outside: false,
+            language,
+            line: { key: "chat.needsTheseDetails" },
+          },
+        ];
       store.putQuestion({ ...open, state: "cancelled", updatedAt: now().toISOString() });
       if (open.proactive) clearedNotices?.push(questionNoticeId(open.id));
       const prior = store.getMessage(open.messageId);
@@ -1803,6 +1872,24 @@ export function createChatHandlers({
               clearedNotices,
             ),
           );
+          if (
+            outcome.intent === "stop" &&
+            outcome.posted.some((post) => post.line?.key === "chat.nothingRunning") &&
+            store
+              .listQuestions()
+              .some(
+                (question) =>
+                  question.state === "open" &&
+                  question.pendingStart.request.chatId === chatId &&
+                  typeof question.pendingStart.request.chainId === "string",
+              )
+          ) {
+            outcome.posted = outcome.posted.map((post) =>
+              post.line?.key === "chat.nothingRunning"
+                ? { ...post, line: { key: "chat.useTheButtons" } }
+                : post,
+            );
+          }
           const posted =
             outcome.noteRun && !noteAdded
               ? [
@@ -2913,6 +3000,7 @@ export function createChatHandlers({
         const posted: string[] = [];
         store.transaction(() => {
           store.putMessage({ ...cardMsg, card });
+          posted.push(...stopWaitingChains(chat.id, at, chainIds));
           for (const chainId of chainIds) {
             const runs = liveRuns.filter((run) => run.start?.chainId === chainId);
             const latest = runs.sort((a, b) => (b.start?.chainIndex ?? 0) - (a.start?.chainIndex ?? 0))[0];
@@ -2944,7 +3032,7 @@ export function createChatHandlers({
           for (const run of liveRuns) {
             stopRun?.(run.id);
           }
-          if (liveRuns.length === 0) {
+          if (liveRuns.length === 0 && posted.length === 0) {
             const id = newId("msg");
             store.putMessage({
               id,
@@ -3359,6 +3447,15 @@ export function createChatHandlers({
           throw new RunnerError("conflict", "Question already answered.", { reason: "question_answered" });
         if (action.action === "cancel_question" && cardMsg.card) {
           const at = now().toISOString();
+          const chainId = question.pendingStart.request.chainId;
+          if (typeof chainId === "string") {
+            const posted = store.transaction(() => stopWaitingChains(chat.id, at, new Set([chainId])));
+            if (posted.length) {
+              if (question.proactive) clearNotice?.(questionNoticeId(question.id));
+              markChanged?.("chats");
+              return { card: CardView.parse(store.getMessage(cardMsg.id)?.card), posted };
+            }
+          }
           const id = newId("msg");
           const card = { ...cardMsg.card, state: "cancelled" as const };
           store.transaction(() => {

@@ -6,6 +6,7 @@ import { toFlowSummary } from "../service/map-flow.ts";
 import { runLinkage, toRunSummary } from "../service/map-run.ts";
 import type { RunState } from "../states.ts";
 import type { ChatRow, MessageRow, RunRow, Store, WaitingQuestion } from "../storage.ts";
+import { CATCH_UP_GRACE_MS } from "../triggers/constants.ts";
 import type { StartAgent, StartContext, StartOutcome, StartSource } from "./start-rule.ts";
 
 export type StoredPlanItem = {
@@ -121,7 +122,7 @@ export function createChainDriver(deps: ChainDriverDeps) {
     markChanged?.("chats");
   }
 
-  function handleEndState(runId: string, state: RunState): void {
+  function handleEndState(runId: string, state: RunState, startup = false): void {
     if (!CHAIN_END_STATES.has(state)) return;
     const run = store.getRun(runId);
     if (!run || run.state !== state) return;
@@ -227,6 +228,11 @@ export function createChainDriver(deps: ChainDriverDeps) {
       if (!nextItem) return;
       const key = `chain:${chainId}:${nextIndex}`;
       if (store.listStarts().some((row) => row.flowId === nextItem.flowId && row.key === key)) return;
+      const endedAt = run.endedAt ? Date.parse(run.endedAt) : Number.NaN;
+      if (startup && (!Number.isFinite(endedAt) || now().getTime() - endedAt > CATCH_UP_GRACE_MS)) {
+        postStopped();
+        return;
+      }
 
       const startedAgent: StartAgent = planMsg.card.startedAgent ?? {
         agent: planMsg.card.agent,
@@ -245,8 +251,33 @@ export function createChainDriver(deps: ChainDriverDeps) {
             ...(nextItem.outsideInputs !== undefined ? { outsideInputs: nextItem.outsideInputs } : {}),
             agent: startedAgent,
           });
+          if ((result.outcome === "asked" || result.outcome === "needs_confirmation") && result.reused) {
+            const question = store
+              .listQuestions()
+              .find((item) => item.id === result.questionId && item.state === "open");
+            if (question && question.pendingStart.request.chainId === undefined) {
+              store.putQuestion({
+                ...question,
+                pendingStart: {
+                  ...question.pendingStart,
+                  request: {
+                    ...question.pendingStart.request,
+                    chatId,
+                    chainId,
+                    chainIndex: nextIndex,
+                    afterRunId: run.id,
+                  },
+                },
+              });
+            }
+          }
           if (result.outcome === "refused") postStopped();
-          if (result.outcome === "asked" && !result.reused) {
+          if (
+            (result.outcome === "asked" && !result.reused) ||
+            ((result.outcome === "asked" || result.outcome === "needs_confirmation") &&
+              result.reused &&
+              result.chatId !== chatId)
+          ) {
             store.putMessage({
               id: newId("msg"),
               chatId,
@@ -271,8 +302,14 @@ export function createChainDriver(deps: ChainDriverDeps) {
 
       const nextRun = store.getRun(outcome.runId);
       if (!nextRun) return;
+      if (!nextRun.start?.chainId && nextRun.start) {
+        store.updateRun(nextRun.id, {
+          start: { ...nextRun.start, chatId, chainId, chainIndex: nextIndex },
+        });
+      }
       const firstName = run.flowName ?? items[chainIndex]?.name ?? run.flowId;
       postChainNext(chat, planMsg.card, chainId, nextIndex, nextRun, firstName, at);
+      if (CHAIN_END_STATES.has(nextRun.state)) handleEndState(nextRun.id, nextRun.state);
       return;
     }
 
@@ -441,6 +478,9 @@ export function createChainDriver(deps: ChainDriverDeps) {
     continueConfirmed,
     onRunState(runId: string, state: RunState): void {
       handleEndState(runId, state);
+    },
+    onStartupDone(runId: string): void {
+      handleEndState(runId, "done", true);
     },
     onInterrupted(runId: string): void {
       handleEndState(runId, "interrupted");

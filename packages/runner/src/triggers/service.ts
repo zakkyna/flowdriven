@@ -737,7 +737,7 @@ export function createTriggerService(deps: TriggerDeps): TriggerService {
               if (
                 store
                   .listStarts()
-                  .some((start) => start.flowId === row.flowId && start.key === `after:${run.id}`)
+                  .some((start) => start.flowId === row.flowId && start.request.afterRunId === run.id)
               )
                 continue;
               let depth = 1;

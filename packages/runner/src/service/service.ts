@@ -671,7 +671,7 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
             if (!reported.has(run.id)) chainDriver?.onInterrupted(run.id);
           }
           for (const run of store.listRuns({ state: "done" })) {
-            chainDriver?.onRunState(run.id, "done");
+            chainDriver?.onStartupDone(run.id);
           }
         }
         return recovery;

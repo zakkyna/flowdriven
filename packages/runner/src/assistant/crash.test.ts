@@ -681,6 +681,8 @@ test("B-10.T11 (d) restart advances a done chain exactly once", async () => {
     startedAt: clock.now().toISOString(),
     start: { source: "chat", chatId, chainId: "restart-plan", chainIndex: 0 },
   });
+  // TC-START-19: the completed run ended within the catch-up window.
+  h1.store.updateRun("restart-first", { endedAt: clock.now().toISOString() });
   h1.service.stop();
   h1.store.close();
   const h2 = await openService(dataDir, {
@@ -756,5 +758,87 @@ test("B-10.T11 (e) recovery keeps a later run behind a waiting decision", async 
     }
   } finally {
     h.service.stop();
+  }
+});
+
+test.each([
+  { minutes: 180, expected: 0 },
+  { minutes: 10, expected: 1 },
+])("TC-START-19 restart after $minutes minutes", async ({ minutes, expected }) => {
+  const dataDir = dirname(tempPath());
+  const clock = createClock("2026-11-19T10:00:00.000Z", "UTC");
+  const newId = createIdGenerator();
+  const h1 = await openService(dataDir, { clock, newId });
+  seedReadyChatAgent(h1, clock);
+  const first = seedConfirmedFlow(h1, clock, "example.restart-first", "First");
+  const next = seedConfirmedFlow(h1, clock, "example.restart-next", "Next");
+  const { chatId } = (await h1.call("chats.create", {})) as { chatId: string };
+  h1.store.putMessage({
+    id: "restart-plan",
+    chatId,
+    seq: 1,
+    at: clock.now().toISOString(),
+    role: "flowdriven",
+    kind: "card",
+    outside: false,
+    language: "en",
+    card: {
+      type: "plan",
+      state: "answered",
+      mode: "chain",
+      agent: "claude-code",
+      model: "claude-sonnet-5-5",
+      items: [first, next].map((f) => ({
+        flowId: f.manifest.id,
+        name: f.manifest.name,
+        flowState: "confirmed",
+        values: [],
+      })),
+    } as unknown as NonNullable<import("../storage.ts").MessageRow["card"]>,
+  });
+  h1.store.createRun({
+    id: "restart-first",
+    flowId: first.manifest.id,
+    flowHash: first.hash,
+    flowVersion: "1",
+    state: "done",
+    project: "/tmp",
+    inputs: {},
+    params: {},
+    requirements: [],
+    startedAt: clock.now().toISOString(),
+    start: { source: "chat", chatId, chainId: "restart-plan", chainIndex: 0 },
+  });
+  h1.store.updateRun("restart-first", { endedAt: clock.now().toISOString() });
+  clock.advance(minutes * 60 * 1000);
+  h1.service.stop();
+  h1.store.close();
+  const h2 = await openService(dataDir, {
+    clock,
+    newId,
+    harness: scriptedHarness({ steps: { work: { text: "ok" } } }),
+  });
+  try {
+    expect(h2.store.listStarts().filter((row) => row.key === "chain:restart-plan:1")).toHaveLength(expected);
+    expect(h2.store.listMessages(chatId).filter((m) => m.line?.key === "chat.chainStopped")).toHaveLength(
+      1 - expected,
+    );
+  } finally {
+    h2.service.stop();
+    h2.store.close();
+  }
+  const h3 = await openService(dataDir, {
+    clock,
+    newId,
+    harness: scriptedHarness({ steps: { work: { text: "ok" } } }),
+  });
+  try {
+    expect(h3.store.listStarts().filter((row) => row.key === "chain:restart-plan:1")).toHaveLength(expected);
+    expect(h3.store.listMessages(chatId).filter((m) => m.line?.key === "chat.chainStopped")).toHaveLength(
+      1 - expected,
+    );
+  } finally {
+    h3.service.stop();
+    h3.store.close();
   }
 });

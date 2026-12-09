@@ -2212,8 +2212,8 @@ Rule coverage: SR-1 TC-SR1-01 to 49; SR-2 TC-SR2-01 to 20; SR-3 TC-SR3-01 to 12;
 - Layer: L3
 - File: packages/runner/src/assistant/turn.test.ts
 - Given: a chain A then B from one chat; A is `done`; B waits on an inputs question; no run of the chain is live.
-- When: the person asks to stop (the `stop` intent, and in a second case the Stop card).
-- Then: the plan is marked stopped; B's question is closed with `chat.questionCancelled`; the chat gets `chat.chainStopped`, not `chat.nothingRunning`; a later answer to the closed question starts nothing.
+- When: case 1: the person types a stop (the `stop` intent), then clicks Cancel on B's question card (`cancel_question`); case 2: the person clicks Stop (`stop_runs`) on a Stop card that was made while A was running.
+- Then: case 1: the typed stop changes nothing by itself (typed stops are always cards, T-03) and gets `chat.useTheButtons`, not `chat.nothingRunning`; the click on Cancel closes B's question with `chat.questionCancelled`, marks the plan stopped and posts `chat.chainStopped`. Case 2: the plan is marked stopped, B's question is closed with `chat.questionCancelled` and the chat gets `chat.chainStopped`. In both cases a later answer to the closed question starts nothing.
 - Traces: SR-8, START
 - Build step: B-12
 - Fails first because: Stop skips a plan that has no live run.

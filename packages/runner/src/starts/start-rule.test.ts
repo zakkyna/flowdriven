@@ -22,6 +22,73 @@ import { createStartRule, decideStart, type StartOutcome, type StartSource } fro
 
 afterEach(() => cleanup());
 
+test.each([true, false])("TC-START-16 reuse the upstream start in either order: %s", async (chainFirst) => {
+  const { h, flow } = await b12Fixture();
+  try {
+    seedSampleFlow(h.store, "example.fill-timesheet");
+    const upstream = h.service.starts.request(flow.manifest.id, "flows", {});
+    if (upstream.outcome !== "started") throw new Error("Expected upstream run");
+    const chain = { afterRunId: upstream.runId, chainId: "chain", chainIndex: 1 };
+    const after = { afterRunId: upstream.runId };
+    const first = h.service.starts.request("example.fill-timesheet", "after", chainFirst ? chain : after);
+    const second = h.service.starts.request("example.fill-timesheet", "after", chainFirst ? after : chain);
+    expect(second.startId).toBe(first.startId);
+    expect(
+      h.store
+        .listStarts()
+        .filter(
+          (row) => row.flowId === "example.fill-timesheet" && row.request.afterRunId === upstream.runId,
+        ),
+    ).toHaveLength(1);
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-START-17 refused answer can be retried and a successful answer is reused", async () => {
+  const { h } = await b12Fixture();
+  try {
+    seedSampleFlow(h.store, "example.fill-timesheet");
+    const asked = h.service.starts.request("example.fill-timesheet", "chat", {});
+    if (asked.outcome !== "asked") throw new Error("Expected question");
+    const context = {
+      questionId: asked.questionId,
+      chatId: asked.chatId,
+      inputs: {
+        duration: { type: "duration" as const, value: 120 },
+        did: { type: "longtext" as const, value: "work" },
+      },
+    };
+    h.store.putSetting("agentPermission", "off");
+    expect(h.service.starts.request("example.fill-timesheet", "chat", context).outcome).toBe("refused");
+    h.store.putSetting("agentPermission", "on");
+    const started = h.service.starts.request("example.fill-timesheet", "chat", context);
+    expect(started.outcome).toBe("started");
+    expect(h.service.starts.request("example.fill-timesheet", "chat", context)).toEqual(started);
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-START-17 an incomplete answer can be completed later", async () => {
+  const { h } = await b12Fixture();
+  try {
+    seedSampleFlow(h.store, "example.fill-timesheet");
+    const asked = h.service.starts.request("example.fill-timesheet", "chat", {});
+    if (asked.outcome !== "asked") throw new Error("Expected question");
+    const context = { questionId: asked.questionId, chatId: asked.chatId };
+    expect(h.service.starts.request("example.fill-timesheet", "chat", context).outcome).toBe("asked");
+    const started = h.service.starts.request("example.fill-timesheet", "chat", {
+      ...context,
+      inputs: { duration: { type: "duration", value: 120 }, did: { type: "longtext", value: "work" } },
+    });
+    expect(started.outcome).toBe("started");
+    expect(h.service.starts.request("example.fill-timesheet", "chat", context)).toEqual(started);
+  } finally {
+    await h.close();
+  }
+});
+
 function maskClaudeRunArgs(args: string[]): string[] {
   const out = [...args];
   for (const flag of ["--model", "--session-id", "--settings"]) {

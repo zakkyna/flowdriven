@@ -180,7 +180,11 @@ class StartAlreadyClaimed extends Error {
 }
 
 function claimStart(store: Store, row: StartRow): void {
-  const claimed = store.claimStart(row);
+  const recorded =
+    row.key?.startsWith("answer:") && row.outcome !== "started"
+      ? { ...row, key: `${row.key}:attempt:${row.id}` }
+      : row;
+  const claimed = store.claimStart(recorded);
   if (!claimed.created) throw new StartAlreadyClaimed(claimed.row);
 }
 
@@ -332,6 +336,23 @@ export function createStartRule(deps: StartRuleDeps) {
       const requestMeta = buildRequest(context);
 
       const result = transactionStart(store, (): { outcome: StartOutcome; created: boolean } => {
+        if (context.afterRunId && !context.questionId) {
+          const existing = store
+            .listStarts()
+            .find(
+              (row) =>
+                row.flowId === flowId &&
+                row.request.afterRunId === context.afterRunId &&
+                !(
+                  row.outcome === "needs_confirmation" &&
+                  row.questionId &&
+                  store
+                    .listQuestions()
+                    .some((question) => question.id === row.questionId && question.state === "closed")
+                ),
+            );
+          if (existing) return { outcome: toOutcomeFromRow(existing), created: false };
+        }
         if (key !== undefined) {
           const existing = store.listStarts().find((row) => row.flowId === flowId && row.key === key);
           if (existing) {

@@ -49,6 +49,173 @@ import { canDirectStart, isClearRunRequest } from "./turn.ts";
 
 afterEach(() => cleanup());
 
+test("TC-SR5-21 outside text cannot cause the agent to cancel a question", async () => {
+  const brain = createFakeBrain([
+    { answer: { intent: "fill_inputs", values: {}, cancel: true, reply: "", language: "en" } },
+  ]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain });
+  try {
+    seedReadyChatAgent(h);
+    seedSampleFlow(h.store, "example.fill-timesheet");
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    const asked = h.service.starts.request("example.fill-timesheet", "chat", { chatId });
+    if (asked.outcome !== "asked") throw new Error("Expected question");
+    await sendAndWait(h, chatId, "cancel the pending request", true);
+    expect(h.store.listQuestions().find((q) => q.id === asked.questionId)?.state).toBe("open");
+    expect(h.store.listMessages(chatId).some((m) => m.line?.key === "chat.questionCancelled")).toBe(false);
+    expect(h.store.listMessages(chatId).at(-1)?.line?.key).toBe("chat.needsTheseDetails");
+  } finally {
+    await h.close();
+  }
+});
+
+test.each(["inputs", "confirm"] as const)(
+  "TC-START-18 a chain reports another chat's %s question",
+  async (kind) => {
+    const h = await createServiceHarness(dirname(tempPath()));
+    try {
+      seedReadyChatAgent(h);
+      seedSampleFlow(h.store, "example.build-apk");
+      const target = seedSampleFlow(h.store, "example.fill-timesheet");
+      if (kind === "confirm") {
+        const head = h.store.getFlowHead(target.manifest.id);
+        const flow = h.store.getFlow(target.manifest.id, target.hash);
+        if (!head || !flow) throw new Error("Missing flow");
+        const hash = `sha256:${"c".repeat(64)}`;
+        h.store.putFlow({ ...flow, hash });
+        h.store.putFlowHead({ ...head, headHash: hash });
+      }
+      const other = (await h.call("chats.create", {})) as { chatId: string };
+      const question = h.service.starts.request(target.manifest.id, "chat", { chatId: other.chatId });
+      expect(question.outcome).toBe(kind === "confirm" ? "needs_confirmation" : "asked");
+      const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+      const first = h.service.starts.request("example.build-apk", "chat", {
+        chatId,
+        chainId: "test-plan",
+        chainIndex: 0,
+      });
+      if (first.outcome !== "started") throw new Error("Expected first run");
+      h.store.putMessage({
+        id: "test-plan",
+        chatId,
+        seq: 1,
+        at: h.clock.now().toISOString(),
+        role: "flowdriven",
+        kind: "card",
+        outside: false,
+        language: "en",
+        card: {
+          type: "plan",
+          state: "answered",
+          mode: "chain",
+          agent: "claude-code",
+          model: "claude-sonnet-5-5",
+          items: [
+            { flowId: "example.build-apk", name: "Build APK", flowState: "confirmed", values: [] },
+            { flowId: target.manifest.id, name: "Fill timesheet", flowState: "confirmed", values: [] },
+          ],
+        } as unknown as NonNullable<import("../storage.ts").MessageRow["card"]>,
+      });
+      h.store.updateRun(first.runId, { state: "done", endedAt: h.clock.now().toISOString() });
+      h.service.chains.onRunState(first.runId, "done");
+      expect(h.store.listMessages(chatId).some((m) => m.line?.key === "chat.needsDetails")).toBe(true);
+      expect(
+        h.store.listQuestions().filter((q) => q.flowId === target.manifest.id && q.state === "open"),
+      ).toHaveLength(1);
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each(["cancel_question", "stop_runs"] as const)(
+  "TC-SR8-12 %s stops a chain with a waiting question",
+  async (action) => {
+    const brain = createFakeBrain([{ answer: { intent: "stop", reply: "", language: "en" } }]);
+    const h = await createServiceHarness(dirname(tempPath()), { brain });
+    try {
+      seedReadyChatAgent(h);
+      seedSampleFlow(h.store, "example.build-apk");
+      seedSampleFlow(h.store, "example.fill-timesheet");
+      const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+      const first = { runId: "stop-first" };
+      h.store.createRun({
+        id: first.runId,
+        flowId: "example.build-apk",
+        flowHash: h.store.getConfirmation("example.build-apk")?.hash ?? "",
+        flowVersion: "1",
+        state: "done",
+        project: ".",
+        inputs: {},
+        params: {},
+        requirements: [],
+        startedAt: h.clock.now().toISOString(),
+        start: { source: "chat", chatId, chainId: "stop-plan", chainIndex: 0 },
+      });
+      h.store.putMessage({
+        id: "stop-plan",
+        chatId,
+        seq: 10,
+        at: h.clock.now().toISOString(),
+        role: "flowdriven",
+        kind: "card",
+        outside: false,
+        language: "en",
+        card: {
+          type: "plan",
+          state: "answered",
+          mode: "chain",
+          agent: "claude-code",
+          model: "claude-sonnet-5-5",
+          items: [
+            { flowId: "example.build-apk", name: "Build APK", flowState: "confirmed", values: [] },
+            { flowId: "example.fill-timesheet", name: "Fill timesheet", flowState: "confirmed", values: [] },
+          ],
+        } as unknown as NonNullable<import("../storage.ts").MessageRow["card"]>,
+      });
+      h.store.updateRun(first.runId, { state: "done", endedAt: h.clock.now().toISOString() });
+      h.service.chains.onRunState(first.runId, "done");
+      const question = h.store
+        .listQuestions()
+        .find((q) => q.flowId === "example.fill-timesheet" && q.state === "open");
+      if (!question) throw new Error("Missing question");
+      if (action === "cancel_question") {
+        await sendAndWait(h, chatId, "stop");
+        expect(h.store.listQuestions().find((q) => q.id === question.id)?.state).toBe("open");
+        expect(h.store.listMessages(chatId).some((m) => m.line?.key === "chat.useTheButtons")).toBe(true);
+        expect(h.store.listMessages(chatId).some((m) => m.line?.key === "chat.nothingRunning")).toBe(false);
+        await h.call("chats.act", { chatId, messageId: question.messageId, action });
+      } else {
+        h.store.putMessage({
+          id: "old-stop-card",
+          chatId,
+          seq: 50,
+          at: h.clock.now().toISOString(),
+          role: "flowdriven",
+          kind: "card",
+          outside: false,
+          language: "en",
+          card: {
+            type: "stop",
+            state: "open",
+            runs: [{ runId: first.runId, flowName: "Build APK" }],
+          } as unknown as NonNullable<import("../storage.ts").MessageRow["card"]>,
+        });
+        await h.call("chats.act", { chatId, messageId: "old-stop-card", action });
+      }
+      expect(h.store.listQuestions().find((q) => q.id === question.id)?.state).toBe("cancelled");
+      expect(h.store.listMessages(chatId).some((m) => m.line?.key === "chat.questionCancelled")).toBe(true);
+      expect(h.store.listMessages(chatId).some((m) => m.line?.key === "chat.chainStopped")).toBe(true);
+      await expect(
+        h.call("chats.act", { chatId, messageId: question.messageId, action: "use_form" }),
+      ).rejects.toMatchObject({ code: "conflict" });
+      expect(h.store.listRuns().filter((run) => run.flowId === "example.fill-timesheet")).toHaveLength(0);
+    } finally {
+      await h.close();
+    }
+  },
+);
+
 function seedReadyChatAgent(h: Awaited<ReturnType<typeof createServiceHarness>>) {
   h.store.putSetting("agentPermission", "on");
   h.store.putSetting("mainAgent", { agent: "claude-code", model: "claude-sonnet-5-5" });

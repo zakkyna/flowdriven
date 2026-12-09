@@ -1062,6 +1062,7 @@ The register of decision 15 and `test-plan.md` section 1: an existing test whose
 
 | Existing file | What it pins today | The approved change | Task |
 |---|---|---|---|
+| `packages/runner/src/assistant/crash.test.ts` (B-10.T11 (d)) | A completed chain continues once on restart | Record its actual end time inside the catch-up grace; all assertions remain (TC-START-19) | B-12.T13 |
 | `packages/runner/src/assistant/turn.test.ts` (TC-j23-28) | Deleted change card was expected to carry an empty buttons array | The runner card has no buttons field and reports flow_deleted; the renderer owns its empty button row (TC-j23-28, FS-j23.E11) | B-14.T2 |
 | `packages/runner/src/assistant/turn.test.ts` (TC-AST-12) | Concurrent chats under the machine's default memory reserve | Set a zero reserve in the test so its concurrency assertions do not depend on the machine's default reserve (TC-AST-12); assertions remain unchanged | B-14.T1 |
 | `packages/runner/src/assistant/context.test.ts` (B-10.T7) | Prompt requests a text change | Prompt requests the structured change or refusal (TC-j23-03, TC-j23-26) | B-14.T1 |
