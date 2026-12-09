@@ -322,11 +322,16 @@ export function createChatHandlers({
             draft.flowId && draft.baseHash ? store.getFlow(draft.flowId, draft.baseHash) : undefined;
           const baseTouches =
             (base?.manifest as { touches?: { id: string; sentence: string }[] } | undefined)?.touches ?? [];
+          const head = draft.flowId ? store.getFlowHead(draft.flowId) : undefined;
+          const deleted = draft.kind === "change" && (!head || !!head.deletedAt);
           const stale =
-            draft.flowId !== undefined && draft.baseHash !== store.getFlowHead(draft.flowId)?.headHash;
+            draft.kind === "change" &&
+            row.card.state === "open" &&
+            !deleted &&
+            draft.baseHash !== head?.headHash;
           card = {
             type: row.card.type,
-            state: stale ? "stale" : row.card.state,
+            state: deleted ? "flow_deleted" : stale ? "stale" : row.card.state,
             draft: {
               id: draft.id,
               kind: draft.kind,
@@ -2467,6 +2472,8 @@ export function createChatHandlers({
         (input.action !== "change_plan" || cardMsg.card?.type !== "plan") &&
         (input.action !== "change_draft" || cardMsg.card?.type !== "draft") &&
         (input.action !== "save_flow" || cardMsg.card?.type !== "draft") &&
+        (input.action !== "save_change" || cardMsg.card?.type !== "change") &&
+        (input.action !== "cancel_change" || cardMsg.card?.type !== "change") &&
         (input.action !== "confirm_flow" || cardMsg.card?.type !== "confirm") &&
         (input.action !== "choose" || cardMsg.card?.type !== "choose") &&
         (input.action !== "submit_form" || cardMsg.card?.type !== "form") &&
@@ -2485,6 +2492,111 @@ export function createChatHandlers({
           !("suggested" in cardMsg.card))
       ) {
         throw new RunnerError("invalid_input", "Unknown action.", { reason: "unknown_action" });
+      }
+      if (
+        (input.action === "save_change" || input.action === "cancel_change") &&
+        cardMsg.card?.type === "change" &&
+        "draftId" in cardMsg.card
+      ) {
+        const draftId = cardMsg.card.draftId;
+        if (typeof draftId !== "string") throw new RunnerError("not_found", "Draft not found.");
+        const draft = store.getDraft(draftId);
+        if (!draft || !draft.flowId) throw new RunnerError("not_found", "Draft not found.");
+        if (draft.state !== "drafted" || cardMsg.card.state !== "open")
+          throw new RunnerError("conflict", "Card already answered.", { reason: "card_answered" });
+        const head = store.getFlowHead(draft.flowId);
+        if (!head || head.deletedAt)
+          throw new RunnerError("not_found", "Flow deleted.", { reason: "flow_deleted" });
+        if (input.action === "save_change" && head.headHash !== draft.baseHash) {
+          store.putMessage({
+            id: newId("msg"),
+            chatId: chat.id,
+            seq: (store.listMessages(chat.id).at(-1)?.seq ?? 0) + 1,
+            at: now().toISOString(),
+            role: "flowdriven",
+            kind: "line",
+            outside: false,
+            language: chat.language,
+            line: { key: "chat.changeStale" },
+          });
+          markChanged?.("chats");
+          throw new RunnerError("conflict", "Flow changed.", { reason: "card_stale" });
+        }
+        const posted = store.transaction(() => {
+          const at = now().toISOString();
+          if (input.action === "cancel_change") {
+            store.putDraft({ ...draft, state: "cancelled", updatedAt: at });
+            store.putMessage({ ...cardMsg, card: { ...cardMsg.card, type: "change", state: "cancelled" } });
+            return [] as string[];
+          }
+          const source = draft.files["flow.yaml"];
+          if (!source) throw new RunnerError("invalid_input", "Flow manifest missing.");
+          let parsed: ReturnType<typeof parseManifest>;
+          try {
+            parsed = parseManifest(parseFlowYaml(source));
+          } catch {
+            throw new RunnerError("invalid_input", "Invalid flow manifest.");
+          }
+          if (
+            !parsed.ok ||
+            hasErrors(validateManifest(parsed.manifest, { files: new Set(Object.keys(draft.files)) }))
+          )
+            throw new RunnerError("invalid_input", "Invalid flow manifest.");
+          checkConfirmable(parsed.manifest, draft.lists.onItsOwn, draft.fixedTouchIds ?? []);
+          const hash = contentHash(
+            new Map(Object.entries(draft.files).map(([path, value]) => [path, Buffer.from(value)])),
+          );
+          if (hash !== draft.hash)
+            throw new RunnerError("conflict", "Draft changed.", { reason: "card_stale" });
+          const previous = store.getConfirmation(draft.flowId as string);
+          const pins = Object.fromEntries(
+            Object.entries(previous?.pins.folders ?? {}).map(([id, pin]) => [id, pin.path]),
+          );
+          const saved = store.addVersion(draft.flowId as string, draft.files, {
+            savedBy: { kind: "save_change", draftId },
+          });
+          confirmFlow(
+            { flowId: saved.id, hash: saved.hash, onItsOwn: draft.lists.onItsOwn, pins },
+            "save_change",
+          );
+          store.putDraft({
+            ...draft,
+            state: "saved",
+            updatedAt: at,
+            saved: { flowId: saved.id, hash: saved.hash, at },
+          });
+          store.putMessage({
+            ...cardMsg,
+            card: {
+              ...cardMsg.card,
+              type: "change",
+              state: "answered",
+              answer: { action: "save_change", at },
+            },
+          });
+          const id = newId("msg");
+          store.putMessage({
+            id,
+            chatId: chat.id,
+            seq: (store.listMessages(chat.id).at(-1)?.seq ?? 0) + 1,
+            at,
+            role: "flowdriven",
+            kind: "line",
+            outside: false,
+            language: chat.language,
+            line: { key: "chat.changeSaved" },
+          });
+          return [id];
+        });
+        const updated = store.getMessage(cardMsg.id);
+        if (!updated) throw new RunnerError("not_found", "Card not found.");
+        markChanged?.("chats");
+        if (input.action === "save_change") {
+          markChanged?.("flows");
+          markChanged?.("rules");
+          markChanged?.("activity");
+        }
+        return { card: CardView.parse(toMessageView(updated).card), posted };
       }
       if (input.action === "save_flow" && cardMsg.card?.type === "draft" && "draftId" in cardMsg.card) {
         const draftId = cardMsg.card.draftId;

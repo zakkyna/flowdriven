@@ -2451,7 +2451,7 @@ Shared test support: "Harness H" and the other shared fakes (clock, zone, store,
 - File: packages/runner/src/assistant/turn.test.ts
 - Given: the change card of TC-j23-03; then `flows.delete {flowId: "example.fill-timesheet"}`.
 - When: `chats.get` and `chats.act save_change` on that card are called.
-- Then: the card is returned with `state: "flow_deleted"`, `flowName` "a deleted flow" and `buttons` equal to `[]`; `save_change` fails with `not_found`; no flow is created.
+- Then: the change card is returned with `state: "flow_deleted"`; `save_change` fails with `not_found` (reason `flow_deleted`); no flow, version, confirmation or rule is written. The renderer half (the card says "a deleted flow" and has no buttons) is asserted in `ChangeCard.test.tsx` (B-17.T8).
 - Traces: FS-j23.E11, F-11
 - Build step: B-14
 - Fails first because: cards do not follow the flow's deletion.

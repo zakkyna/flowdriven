@@ -120,7 +120,7 @@ export function createDispatcher({
       input &&
       typeof input === "object" &&
       "action" in input &&
-      input.action === "save_flow"
+      (input.action === "save_flow" || input.action === "save_change")
     ) {
       const action = { action: input.action, ...("values" in input ? { values: input.values } : {}) };
       if (!ChatAct.safeParse(action).success) throw new RunnerError("invalid_input", "Invalid action.");

@@ -1034,3 +1034,183 @@ test("TC-SR5-10 rule-covered change from outside text runs, records doneByRule w
     rmSync(home, { recursive: true, force: true });
   }
 });
+
+test.each([
+  ["unrelated", { addSteps: [{ title: "Extra" }] }, []],
+  [
+    "place",
+    {
+      replaceTouches: [
+        { id: "log-hours", sentence: "Logs hours", tool: "timesheet.log_entry", place: "timesheet-other" },
+      ],
+    },
+    ["log-hours"],
+  ],
+  [
+    "effect",
+    {
+      replaceTouches: [{ id: "save-report", sentence: "Sends report", tool: "test.send", place: "Reports" }],
+    },
+    ["save-report"],
+  ],
+  [
+    "rename",
+    {
+      removeTouches: ["note-file"],
+      addTouches: [{ id: "notes-file", sentence: "Writes notes", tool: "Write", place: "Notes" }],
+    },
+    ["note-file"],
+  ],
+  ["remove", { removeTouches: ["log-hours"] }, ["log-hours"]],
+])("TC-j23-09 save retains only matching rules: %s", async (_name, change, ended) => {
+  const { dirname } = await import("node:path");
+  const { createServiceHarness } = await import("../test-helpers/service-harness.ts");
+  const { flowWithRules } = await import("../test-helpers/builders.ts");
+  const { demoFlow } = await import("../demo/demo-flow.ts");
+  const { createFakeBrain } = await import("../test-helpers/fake-brain.ts");
+  const { TEST_CATALOG } = await import("../test-helpers/test-catalog.ts");
+  const { tempPath, cleanup } = await import("../test-helpers/tmp.ts");
+  const { vi } = await import("vitest");
+  let fault = false;
+  const h = await createServiceHarness(dirname(tempPath()), {
+    brain: createFakeBrain([
+      { answer: { intent: "improve_flow", flow: "Fill timesheet", language: "en", change } },
+    ]),
+    effectCatalog: TEST_CATALOG,
+    afterWrite: (table) => {
+      if (fault && table === "standing_rules") throw new Error("injected fault");
+    },
+  });
+  try {
+    h.store.putSetting("agentPermission", "on");
+    h.store.putSetting("mainAgent", { agent: "claude-code", model: "claude-sonnet-5-5" });
+    h.store.putHarnessState({
+      id: "claude-code",
+      state: "ready",
+      stateAt: h.clock.now().toISOString(),
+      billing: "plan",
+    });
+    const touches = [
+      {
+        id: "log-hours",
+        sentence: "Logs hours",
+        effect: "change" as const,
+        rule: "runs_alone" as const,
+        covers: ["timesheet.log_entry"],
+        place: { kind: "account" as const, value: "timesheet-account", label: "Timesheet" },
+      },
+      {
+        id: "save-report",
+        sentence: "Saves report",
+        effect: "change" as const,
+        rule: "runs_alone" as const,
+        covers: ["cloud-storage.upload"],
+        place: { kind: "folder" as const, value: "reports", label: "Reports" },
+      },
+      {
+        id: "note-file",
+        sentence: "Writes notes",
+        effect: "local_write" as const,
+        rule: "runs_alone" as const,
+        covers: ["Write"],
+        place: { kind: "folder" as const, value: "notes", label: "Notes" },
+      },
+    ];
+    const { manifest, hash } = flowWithRules(h.store, touches, {
+      id: "example.fill-timesheet",
+      name: "Fill timesheet",
+      requirements: [
+        ...demoFlow().manifest.requirements,
+        { id: "timesheet-account", type: "account" },
+        { id: "reports", type: "path", access: "read_write" },
+        { id: "notes", type: "path", access: "read_write" },
+      ],
+    });
+    const flow = h.store.getFlow(manifest.id);
+    if (!flow) throw new Error("Missing flow");
+    h.store.putFlow({ ...flow, files: { ...flow.files, "flow.yaml": JSON.stringify(manifest) } });
+    h.store.confirmFlow({
+      confirmation: {
+        flowId: manifest.id,
+        hash,
+        at: h.clock.now().toISOString(),
+        by: "confirm_dialog",
+        onItsOwn: touches.map((t) => t.id),
+        pins: {
+          skills: {},
+          folders: {
+            reports: { path: process.cwd(), access: "read_write" },
+            notes: { path: process.cwd(), access: "read_write" },
+          },
+        },
+      },
+      rules: touches.map((t) => ({
+        flowId: manifest.id,
+        touchId: t.id,
+        effect: t.effect,
+        place: t.place,
+        sentence: t.sentence,
+        createdAt: h.clock.now().toISOString(),
+        createdBy: "confirm" as const,
+      })),
+    });
+    const { chatId } = (await h.call("chats.create", {
+      subject: { kind: "improve", flowId: manifest.id },
+    })) as { chatId: string };
+    await h.call("chats.send", { chatId, text: "Change this flow" });
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+    const draft = h.store.listDrafts(chatId)[0];
+    if (!draft) throw new Error("Missing draft");
+    const action = { chatId, messageId: draft.messageId, action: "save_change" };
+    const before = h.store.listRules();
+    const endedIds: readonly string[] = ended;
+    if (_name === "place") {
+      fault = true;
+      await expect(h.call("chats.act", action)).rejects.toThrow();
+      fault = false;
+      expect(h.store.getFlowHead(manifest.id)?.headHash).toBe(hash);
+      expect(h.store.getConfirmation(manifest.id)?.hash).toBe(hash);
+      expect(h.store.listRules()).toEqual(before);
+      expect(h.store.getDraft(draft.id)?.state).toBe("drafted");
+    }
+    await h.call("chats.act", action);
+    const changed = h.store.listAudit().filter((entry) => entry.kind === "flow_changed");
+    expect(changed).toHaveLength(1);
+    expect(changed[0]?.detail).toMatchObject({
+      oldHash: hash,
+      newHash: draft.hash,
+      kept: before.filter((rule) => !endedIds.includes(rule.touchId)).map((rule) => rule.id),
+      ended: before.filter((rule) => endedIds.includes(rule.touchId)).map((rule) => rule.id),
+      keptSentences: before.filter((rule) => !endedIds.includes(rule.touchId)).map((rule) => rule.sentence),
+      endedSentences: before.filter((rule) => endedIds.includes(rule.touchId)).map((rule) => rule.sentence),
+    });
+    for (const rule of h.store.listRules()) {
+      expect(rule.state).toBe(endedIds.includes(rule.touchId) ? "revoked" : "active");
+      if (endedIds.includes(rule.touchId)) {
+        expect(rule.revokedBy).toBe("flow_changed");
+        const audits = h.store
+          .listAudit()
+          .filter(
+            (entry) =>
+              entry.kind === "rule_revoked" &&
+              typeof entry.detail === "object" &&
+              entry.detail !== null &&
+              !Array.isArray(entry.detail) &&
+              entry.detail.ruleId === rule.id,
+          );
+        expect(audits).toHaveLength(1);
+        expect(audits[0]?.detail).toMatchObject({
+          ruleId: rule.id,
+          touchId: rule.touchId,
+          effect: rule.effect,
+          placeKind: rule.place.kind,
+        });
+        expect(JSON.stringify(audits)).not.toContain(rule.place.value);
+        expect(JSON.stringify(audits)).not.toContain(rule.sentence);
+      }
+    }
+  } finally {
+    await h.close();
+    cleanup();
+  }
+});

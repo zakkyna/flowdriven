@@ -50,7 +50,10 @@ export function createFlowHandlers(
   ) => void,
 ) {
   return {
-    confirm(input: FlowsConfirmInput): FlowsConfirmOutput {
+    confirm(
+      input: FlowsConfirmInput,
+      by: "confirm_dialog" | "save_change" = "confirm_dialog",
+    ): FlowsConfirmOutput {
       const head = store.getFlowHead(input.flowId);
       const row = store.getFlow(input.flowId, input.hash);
       if (head?.deletedAt)
@@ -63,7 +66,10 @@ export function createFlowHandlers(
         throw new RunnerError("conflict", "Flow changed.", { reason: "hash_mismatch" });
       if (!row) throw new RunnerError("not_found", "Flow version not found.");
       const manifest = FlowManifest.parse(row.manifest);
-      const draftId = row.savedBy?.kind === "save_flow" ? row.savedBy.draftId : undefined;
+      const draftId =
+        row.savedBy?.kind === "save_flow" || row.savedBy?.kind === "save_change"
+          ? row.savedBy.draftId
+          : undefined;
       const saveAudit =
         draftId && !store.getDraft(draftId)
           ? store
@@ -125,6 +131,7 @@ export function createFlowHandlers(
       const result = store.transaction(() => {
         const previous = store.getConfirmation(input.flowId);
         const rules = { created: [] as string[], kept: [] as string[], ended: [] as string[] };
+        const sentences = new Map(store.listRules().map((rule) => [rule.id, rule.sentence]));
         for (const existing of store
           .listRules()
           .filter((r) => r.flowId === input.flowId && r.state === "active")) {
@@ -174,7 +181,7 @@ export function createFlowHandlers(
           flowId: input.flowId,
           hash: input.hash,
           at,
-          by: "confirm_dialog",
+          by,
           onItsOwn: input.onItsOwn,
           pins: {
             skills: {},
@@ -198,7 +205,7 @@ export function createFlowHandlers(
         store.appendAudit({
           at,
           kind: "flow_confirmed",
-          detail: { flowId: input.flowId, hash: input.hash, onItsOwn: input.onItsOwn, by: "confirm_dialog" },
+          detail: { flowId: input.flowId, hash: input.hash, onItsOwn: input.onItsOwn, by },
         });
         if (previous && previous.hash !== input.hash)
           store.appendAudit({
@@ -206,6 +213,9 @@ export function createFlowHandlers(
             kind: "flow_changed",
             detail: {
               flowId: input.flowId,
+              name: manifest.name,
+              keptSentences: rules.kept.map((id) => sentences.get(id) ?? ""),
+              endedSentences: rules.ended.map((id) => sentences.get(id) ?? ""),
               oldHash: previous.hash,
               newHash: input.hash,
               kept: rules.kept,

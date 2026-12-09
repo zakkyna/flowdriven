@@ -1,4 +1,4 @@
-import { parseManifest } from "@flowdriven/sdk";
+import { FlowManifest, parseManifest } from "@flowdriven/sdk";
 import { afterEach, expect, test } from "vitest";
 import { callGrant, digestCall } from "./connectors/grants.ts";
 import type { ApprovalRow, Store } from "./storage.ts";
@@ -353,4 +353,60 @@ test("TC-SR1-27 reusing a pending hold writes no duplicate audit", async () => {
   expect(run.state).toBe("waiting_approval");
   expect(store.listApprovals({ runId: run.id })).toHaveLength(1);
   expect(store.listAudit(run.id).filter((row) => row.kind === "call_held")).toEqual([]);
+});
+
+test("TC-j23-07 a held run retains the version it started with", async () => {
+  const c = await ready();
+  const step = manifest.steps[0];
+  if (!step) throw new Error("Missing step");
+  const next = {
+    ...manifest,
+    version: "1.1.0",
+    steps: [{ ...step, id: "new-step", title: "New step" }],
+  };
+  c.engine.registerFlow(next, `sha256:${"1".repeat(64)}`);
+  expect(c.store.getRun(c.run.id)?.flowHash).toBe(c.run.flowHash);
+  expect(
+    FlowManifest.parse(c.store.getFlow(c.run.flowId, c.run.flowHash)?.manifest).steps.map((item) => item.id),
+  ).toEqual(["send"]);
+  expect(FlowManifest.parse(c.store.getFlow(c.run.flowId)?.manifest).steps.map((item) => item.id)).toEqual([
+    "new-step",
+  ]);
+  c.store.putFlowHead({
+    id: manifest.id,
+    name: manifest.name,
+    summary: "",
+    headHash: `sha256:${"1".repeat(64)}`,
+    createdAt: c.run.startedAt,
+    updatedAt: c.run.startedAt,
+    origin: { kind: "demo" },
+  });
+  c.store.createRun({ ...c.run, id: "run-queued", state: "queued" });
+  c.store.createRun({
+    ...c.run,
+    id: "run-new",
+    state: "done",
+    flowHash: `sha256:${"1".repeat(64)}`,
+    flowVersion: next.version,
+  });
+  const { createRunnerService } = await import("./service/service.ts");
+  const service = createRunnerService({ store: c.store, dataDir: ".", mode: "demo", now: c.clock.now });
+  try {
+    expect(await service.call("runs.status", { runId: c.run.id })).toMatchObject({
+      flowHash: c.run.flowHash,
+      versionChanged: true,
+    });
+    expect(await service.call("runs.status", { runId: "run-queued" })).toMatchObject({
+      flowHash: c.run.flowHash,
+      versionChanged: true,
+    });
+    expect(await service.call("runs.status", { runId: "run-new" })).toMatchObject({
+      flowHash: `sha256:${"1".repeat(64)}`,
+      versionChanged: false,
+    });
+    await c.engine.decide(c.approval.id, "approve");
+    expect(c.store.getRun(c.run.id)?.flowHash).toBe(c.run.flowHash);
+  } finally {
+    service.stop();
+  }
 });

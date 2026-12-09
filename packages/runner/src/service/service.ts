@@ -598,9 +598,10 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
             input.source === "again" && caller === "window" ? { fromRunId: input.fromRunId } : {};
           return starts.request(input.flowId, source, context);
         },
-        "flows.confirm": createFlowHandlers(store, now, options.dataDir, (flowId, _hash, pending, given) => {
-          chainDriver?.continueConfirmed(flowId, pending, given);
-        }).confirm,
+        "flows.confirm": (input) =>
+          createFlowHandlers(store, now, options.dataDir, (flowId, _hash, pending, given) => {
+            chainDriver?.continueConfirmed(flowId, pending, given);
+          }).confirm(input),
         "flows.delete": (input) => {
           const result = createFlowDeleteHandler(store, engine, now, (id) => options.clearNotice?.(id))(
             input,

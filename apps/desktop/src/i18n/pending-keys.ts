@@ -1,4 +1,5 @@
 export const pendingKeys = [
+  // chat.changeSaved and chat.changeStale are registered Line keys.
   // chat.alreadyPart and chat.whichFlow are registered Line keys.
   // inputs.lastTime and chat.confirmedRunNow are registered Line keys, so they are not pending.
   // chat.flowSaved, chat.flowReady, chat.saveFirst and chat.draftReplaced are registered Line keys.

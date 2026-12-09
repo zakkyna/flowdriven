@@ -159,3 +159,8 @@ test("TC-j23-08 and TC-j23-23 register improve lines", () => {
   expect(LINE_KEYS).toContain("chat.alreadyPart");
   expect(LINE_KEYS).toContain("chat.whichFlow");
 });
+
+test("TC-j23-05 TC-j23-18 change lines are registered", () => {
+  expect(LINE_KEYS).toContain("chat.changeSaved");
+  expect(LINE_KEYS).toContain("chat.changeStale");
+});
