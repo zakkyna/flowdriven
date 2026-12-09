@@ -1224,7 +1224,10 @@ export function createFixtureRunnerClient(
         .sort((a, b) => b.startedAt.localeCompare(a.startedAt))
         .slice(0, input.limit ?? 200)
         .map((r) => RunSummary.strip().parse(r)),
-    "runs.status": ({ runId }) => run(runId),
+    "runs.status": ({ runId }) => {
+      const current = run(runId);
+      return { ...current, canRunAgain: state.flows.some((flow) => flow.summary.id === current.flowId) };
+    },
     "runs.report": ({ runId }) => {
       const r = run(runId);
       return r.report

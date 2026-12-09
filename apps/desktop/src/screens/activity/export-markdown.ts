@@ -54,7 +54,7 @@ export function buildExportMarkdown(parts: ExportParts, { zone, language }: Expo
       `${t("export.ended", undefined, language)}: ${moment(parts.endedAt, zone, language).slice(-5)}`,
     );
   lines.push("## Summary");
-  const decisionLines = drawDecisionLines(parts.decisionLines, parts.language).map((line, index) => {
+  const decisionLines = drawDecisionLines(parts.decisionLines, language).map((line, index) => {
     const title = parts.decisionLines[index]?.params?.title;
     const restored =
       typeof title === "string" && title.endsWith("?")

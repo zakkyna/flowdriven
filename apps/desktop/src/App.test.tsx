@@ -17,7 +17,7 @@ test("TC-UI-30 and TC-j21-01 render the new routes and Welcome screen, no old-ro
     ["#/flows", "Flows"],
     ["#/flows/example.fill-timesheet", "Fill timesheet"],
     ["#/activity", "Activity"],
-    ["#/activity/run-1", "Activity"],
+    ["#/activity/run-apk-done", "Build APK and upload it"],
     ["#/skills", "Skills"],
     ["#/settings", "Settings"],
     ["#/welcome", "Welcome to FlowDriven"],
@@ -31,6 +31,15 @@ test("TC-UI-30 and TC-j21-01 render the new routes and Welcome screen, no old-ro
       )[0];
       expect(window.location.hash).toBe(`#/chat/${newest?.chat.id}`);
     } else expect(window.location.hash, hash).toBe(hash);
+    if (hash === "#/activity/run-apk-done") {
+      await waitFor(() =>
+        expect(view.client.calls).toContainEqual({
+          operation: "runs.status",
+          input: { runId: "run-apk-done" },
+        }),
+      );
+      expect(screen.getByRole("link", { name: "Back to Activity" })).toBeTruthy();
+    }
     if (hash === "#/activity") {
       await waitFor(() =>
         expect(view.client.calls).toContainEqual({ operation: "activity.summary", input: { filter: "all" } }),
