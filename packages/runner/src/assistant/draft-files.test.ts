@@ -1,7 +1,7 @@
 import { parseManifest, validateManifest } from "@flowdriven/sdk";
 import { expect, test } from "vitest";
 import { TEST_CATALOG } from "../test-helpers/test-catalog.ts";
-import { buildDraftFiles } from "./draft-files.ts";
+import { buildChangeFiles, buildDraftFiles } from "./draft-files.ts";
 
 test("TC-j22-05 draft files keep the declared input, touch and place", () => {
   const files = buildDraftFiles(
@@ -72,4 +72,137 @@ test("TC-j22-05 drafted light steps have required checks and validate", () => {
       (issue) => issue.severity === "error",
     ),
   ).toEqual([]);
+});
+
+const folderCatalog = [
+  { tool: "Glob", effect: "read", place: { kind: "folder" } },
+  { tool: "Write", effect: "local_write", place: { kind: "folder" } },
+] as const;
+const folderOptions = {
+  flowId: "local.folders",
+  catalog: folderCatalog,
+  lists: { onItsOwn: [], asksFirst: [], never: [] },
+};
+const folderDraft = {
+  name: "Folders",
+  summary: "Collect files",
+  steps: ["Collect", "Report"],
+  inputs: [],
+  result: { kind: "chat" },
+  schedule: { type: "manual" },
+  touches: [
+    { id: "read", sentence: "Read files", tool: "Glob", place: "folder:~/In" },
+    { id: "write", sentence: "Write notes", tool: "Write", place: "folder:~/Out/Notes" },
+  ],
+};
+
+test("B-13.T8(a) home folders become valid requirements and places", () => {
+  const files = buildDraftFiles(folderDraft, folderOptions);
+  const parsed = parseManifest(JSON.parse(files["flow.yaml"] ?? ""));
+  expect(parsed.ok).toBe(true);
+  if (!parsed.ok) return;
+  expect(parsed.manifest.requirements).toMatchObject([
+    { id: "folder-in", type: "path", ref: "~/In", access: "read" },
+    { id: "folder-out-notes", type: "path", ref: "~/Out/Notes", access: "read_write" },
+  ]);
+  expect(parsed.manifest.format).toBe("flowdriven-flow/1.2");
+  if (parsed.manifest.format !== "flowdriven-flow/1.2") return;
+  expect(parsed.manifest.touches).toMatchObject([
+    { place: { kind: "folder", value: "folder-in", label: "~/In" } },
+    { place: { kind: "folder", value: "folder-out-notes", label: "~/Out/Notes" } },
+  ]);
+  expect(
+    validateManifest(parsed.manifest, { files: new Set(Object.keys(files)) }).filter(
+      (issue) => issue.severity === "error",
+    ),
+  ).toEqual([]);
+});
+
+test("B-13.T8(a) other folder places are omitted", () => {
+  const files = buildDraftFiles(
+    {
+      ...folderDraft,
+      touches: [
+        { id: "one", sentence: "Write", tool: "Write", place: "folder:/elsewhere" },
+        { id: "two", sentence: "Write", tool: "Write", place: "folder:Invoices" },
+      ],
+    },
+    { ...folderOptions, lists: { onItsOwn: ["one", "two"], asksFirst: [], never: [] } },
+  );
+  const manifest = JSON.parse(files["flow.yaml"] ?? "");
+  expect(manifest.touches.map((touch: { rule: string }) => touch.rule)).toEqual(["asks_first", "asks_first"]);
+  expect(manifest.requirements).toEqual([]);
+  expect(manifest.touches.every((touch: { place?: unknown }) => touch.place === undefined)).toBe(true);
+});
+
+test("B-13.T8(a) colliding folder slugs stay distinct and writes upgrade access", () => {
+  const files = buildDraftFiles(
+    {
+      ...folderDraft,
+      touches: [
+        { id: "one", sentence: "Read", tool: "Glob", place: "folder:~/A B" },
+        { id: "two", sentence: "Read", tool: "Glob", place: "folder:~/A-B" },
+        { id: "three", sentence: "Write", tool: "Write", place: "folder:~/A B" },
+      ],
+    },
+    folderOptions,
+  );
+  const manifest = JSON.parse(files["flow.yaml"] ?? "");
+  expect(manifest.requirements).toMatchObject([
+    { id: "folder-a-b", access: "read_write" },
+    { id: "folder-a-b-2", access: "read" },
+  ]);
+  expect(manifest.touches.map((touch: { place: { value: string } }) => touch.place.value)).toEqual([
+    "folder-a-b",
+    "folder-a-b-2",
+    "folder-a-b",
+  ]);
+});
+
+test("B-13.T8(b) folder drafts use workers and other drafts retain agents", () => {
+  const manifest = JSON.parse(buildDraftFiles(folderDraft, folderOptions)["flow.yaml"] ?? "");
+  expect(manifest.steps).toMatchObject([
+    { do: "worker", uses: ["folder-in", "folder-out-notes"] },
+    { do: "worker", uses: ["folder-in", "folder-out-notes"] },
+  ]);
+  const plain = JSON.parse(
+    buildDraftFiles({ ...folderDraft, touches: [] }, folderOptions)["flow.yaml"] ?? "",
+  );
+  expect(plain.steps.every((step: { do: string }) => step.do === "agent")).toBe(true);
+});
+
+test("B-13.T8(c) added steps precede the final sign-off and have a rubric", () => {
+  const base = buildDraftFiles({ ...folderDraft, touches: [] }, folderOptions);
+  const manifest = JSON.parse(base["flow.yaml"] ?? "");
+  const files = buildChangeFiles(base, manifest, { addSteps: [{ title: "Check the list" }] }, folderOptions);
+  const changed = JSON.parse(files["flow.yaml"] ?? "");
+  expect(changed.steps.map((step: { title: string }) => step.title)).toEqual([
+    "Collect",
+    "Check the list",
+    "Report",
+  ]);
+  expect(changed.steps[1]).toMatchObject({
+    id: "step-3",
+    checks: [{ type: "judge", required: true, rubric: "checks/step-3.md" }],
+  });
+  expect(files["checks/step-3.md"]).toBe("Check the list");
+});
+
+test("B-13.T8(c) a new folder is given to every existing step", () => {
+  const base = buildDraftFiles({ ...folderDraft, touches: [] }, folderOptions);
+  const manifest = JSON.parse(base["flow.yaml"] ?? "");
+  const files = buildChangeFiles(
+    base,
+    manifest,
+    { addTouches: [{ id: "write", sentence: "Write reports", tool: "Write", place: "folder:~/Reports" }] },
+    folderOptions,
+  );
+  const changed = JSON.parse(files["flow.yaml"] ?? "");
+  expect(changed.requirements).toMatchObject([
+    { id: "folder-reports", ref: "~/Reports", access: "read_write" },
+  ]);
+  expect(changed.steps).toMatchObject([
+    { do: "worker", uses: ["folder-reports"] },
+    { do: "worker", uses: ["folder-reports"] },
+  ]);
 });

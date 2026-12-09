@@ -6,26 +6,53 @@ export function buildDraftFiles(
     flowId: string;
     catalog: DraftCatalog;
     lists: { onItsOwn: string[]; asksFirst: string[]; never: string[] };
+    existingRequirements?: { id: string; type?: string; ref?: string; access?: string }[];
   },
 ): Record<string, string> {
-  const requirements: { id: string; type: "account" | "path"; access?: "read_write" }[] = [];
+  const requirements: {
+    id: string;
+    type: "account" | "path";
+    ref?: string;
+    access?: "read" | "read_write";
+  }[] = [];
   const touches = draft.touches.map((touch) => {
     const entry = options.catalog.find((item) => item.tool === touch.tool);
     const effect = entry?.effect ?? "change";
     const kind = entry?.place?.kind ?? (effect === "run_command" ? "command" : undefined);
     let place: { kind: string; value: string; label: string } | undefined;
-    if (touch.place && kind) {
+    if (touch.place && kind && (kind !== "folder" || /^folder:~\/.+/.test(touch.place))) {
       const label = touch.place.includes(":") ? touch.place.slice(touch.place.indexOf(":") + 1) : touch.place;
       let value = touch.place.toLowerCase();
       if (kind === "account" || kind === "folder") {
         value = value.replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
         if (!/^[a-z]/.test(value)) value = `place-${value}`;
-        if (!requirements.some((requirement) => requirement.id === value))
-          requirements.push({
-            id: value,
-            type: kind === "account" ? "account" : "path",
-            ...(kind === "folder" ? { access: "read_write" as const } : {}),
-          });
+        if (kind === "folder") {
+          const existing = [...(options.existingRequirements ?? []), ...requirements].find(
+            (requirement) => requirement.type === "path" && requirement.ref === label,
+          );
+          if (existing) value = existing.id;
+          else {
+            const slug = value;
+            let suffix = 2;
+            while (
+              [...(options.existingRequirements ?? []), ...requirements].some((item) => item.id === value)
+            )
+              value = `${slug}-${suffix++}`;
+          }
+          const requirement = requirements.find((item) => item.id === value);
+          if (requirement) {
+            if (effect === "local_write") requirement.access = "read_write";
+          } else {
+            requirements.push({
+              id: value,
+              type: "path",
+              ref: label,
+              access: effect === "local_write" || existing?.access === "read_write" ? "read_write" : "read",
+            });
+          }
+        } else if (!requirements.some((requirement) => requirement.id === value)) {
+          requirements.push({ id: value, type: "account" });
+        }
       }
       place = { kind, value, label };
     }
@@ -34,10 +61,14 @@ export function buildDraftFiles(
       sentence: touch.sentence,
       effect,
       ...(place ? { place } : {}),
-      rule: options.lists.onItsOwn.includes(touch.id) ? "runs_alone" : "asks_first",
+      rule:
+        options.lists.onItsOwn.includes(touch.id) && (kind !== "folder" || place)
+          ? "runs_alone"
+          : "asks_first",
       covers: [touch.tool],
     };
   });
+  const folderIds = requirements.filter((item) => item.type === "path").map((item) => item.id);
   const rubrics = Object.fromEntries(
     draft.steps.slice(0, -1).map((title, index) => [`checks/step-${index + 1}.md`, title]),
   );
@@ -53,7 +84,8 @@ export function buildDraftFiles(
       steps: draft.steps.map((title, index) => ({
         id: `step-${index + 1}`,
         title,
-        do: "agent",
+        do: folderIds.length ? "worker" : "agent",
+        ...(folderIds.length ? { uses: folderIds } : {}),
         instructions: title,
         checks: [
           index === draft.steps.length - 1
@@ -82,9 +114,16 @@ export function buildChangeFiles(
     name: string;
     summary: string;
     version: string;
-    steps: { id: string; title?: string }[];
+    kind?: string;
+    steps: {
+      id: string;
+      title?: string;
+      do?: string;
+      uses?: string[];
+      checks?: { type: string; required?: boolean }[];
+    }[];
     touches?: { id: string }[];
-    requirements: { id: string }[];
+    requirements: { id: string; type?: string; ref?: string; access?: string }[];
   },
   change: import("./cards.ts").FlowChange,
   options: { catalog: DraftCatalog; lists: { onItsOwn: string[]; asksFirst: string[]; never: string[] } },
@@ -101,7 +140,7 @@ export function buildChangeFiles(
       schedule: { type: "manual" },
       touches: added,
     },
-    { flowId: manifest.id, ...options },
+    { flowId: manifest.id, ...options, existingRequirements: manifest.requirements },
   );
   const additions = JSON.parse(generated["flow.yaml"] ?? "{}") as {
     touches: { id: string; rule: string }[];
@@ -118,8 +157,16 @@ export function buildChangeFiles(
     ),
   ];
   const requirements = [...manifest.requirements];
-  for (const requirement of additions.requirements)
-    if (!requirements.some((item) => item.id === requirement.id)) requirements.push(requirement);
+  for (const requirement of additions.requirements) {
+    const index = requirements.findIndex((item) => item.id === requirement.id);
+    if (index < 0) requirements.push(requirement);
+    else if (requirement.type === "path" && requirement.access === "read_write")
+      requirements[index] = { ...requirements[index], ...requirement };
+  }
+  const folderIds = requirements
+    .filter((item) => item.type === "path" && item.ref?.startsWith("~/"))
+    .map((item) => item.id);
+  const rubrics: Record<string, string> = {};
   const steps = manifest.steps.filter((step) => !(change.removeSteps ?? []).includes(step.title ?? ""));
   for (const addedStep of change.addSteps ?? []) {
     let n = 1;
@@ -129,17 +176,36 @@ export function buildChangeFiles(
       title: addedStep.title,
       do: "agent",
       instructions: addedStep.title,
-      checks: [{ type: "user", required: true, summary: addedStep.title }],
+      checks: [{ type: "judge", required: true, summary: addedStep.title, rubric: `checks/step-${n}.md` }],
     };
-    steps.push(step);
+    rubrics[`checks/step-${n}.md`] = addedStep.title;
+    steps.splice(Math.max(0, steps.length - 1), 0, step);
+  }
+  const last = steps.at(-1);
+  if (
+    change.addSteps?.length &&
+    manifest.kind === "light" &&
+    last &&
+    last.do !== "ask" &&
+    last.checks &&
+    !last.checks.some((check) => check.type === "user" && check.required)
+  ) {
+    steps[steps.length - 1] = { ...last, checks: [...last.checks, { type: "user", required: true }] };
   }
   const [major, minor] = manifest.version.split(".");
   return {
     ...baseFiles,
+    ...rubrics,
     "flow.yaml": JSON.stringify({
       ...manifest,
       version: `${major}.${Number(minor) + 1}.0`,
-      steps,
+      steps: folderIds.length
+        ? steps.map((step) =>
+            step.do === "agent" || step.do === "worker"
+              ? { ...step, do: "worker", uses: [...new Set([...(step.uses ?? []), ...folderIds])] }
+              : step,
+          )
+        : steps,
       touches,
       requirements,
     }),
