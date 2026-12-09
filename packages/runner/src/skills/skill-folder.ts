@@ -1,6 +1,8 @@
-import { lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { contentHash, parseSkillFile, SKILL_NAME, skillCopyText } from "@flowdriven/sdk/node";
+
+import { walkSkillFolder } from "./hash.ts";
 
 export const SKILL_FOLDER_LIMITS = { files: 1000, fileBytes: 2097152, totalBytes: 67108864 };
 export type LoadedSkill = {
@@ -12,36 +14,45 @@ export type LoadedSkill = {
   hash: string;
   modifiedAt: string;
 };
-type Result = { ok: true; skill: LoadedSkill } | { ok: false; reason: string };
+type Result =
+  | { ok: true; skill: LoadedSkill }
+  | {
+      ok: false;
+      code: "hidden_characters" | "invalid_skill_file" | "too_large" | "too_long" | "missing";
+      reason: string;
+    };
 const validName = (name: string) => name.length <= 64 && SKILL_NAME.test(name);
 export function skillSource(
   ref: string | undefined,
-  o: { home: string },
+  o: { home: string; flowdrivenDir?: string },
 ):
   | { kind: "installed"; name: string; dir: string }
   | { kind: "bundled"; name: string; prefix: string }
   | undefined {
-  const match = /^(claude-code|flow):(.+)$/.exec(ref ?? "");
+  const match = /^(claude-code|flowdriven|flow):(.+)$/.exec(ref ?? "");
   const name = match?.[2];
   if (!name || !validName(name)) return undefined;
+  if (match?.[1] === "flowdriven")
+    return o.flowdrivenDir ? { kind: "installed", name, dir: join(o.flowdrivenDir, name) } : undefined;
   return match?.[1] === "claude-code"
     ? { kind: "installed", name, dir: join(o.home, ".claude", "skills", name) }
     : { kind: "bundled", name, prefix: `skills/${name}/` };
 }
 function finish(files: Map<string, Uint8Array>, name: string, modifiedAt: string): Result {
-  if (!validName(name)) return { ok: false, reason: "This skill's name is invalid." };
+  if (!validName(name))
+    return { ok: false, code: "invalid_skill_file", reason: "This skill's name is invalid." };
   const source = files.get("SKILL.md");
-  if (!source) return { ok: false, reason: "This skill has no SKILL.md file." };
+  if (!source) return { ok: false, code: "invalid_skill_file", reason: "This skill has no SKILL.md file." };
   let text: string;
   try {
     text = new TextDecoder("utf-8", { fatal: true }).decode(source);
   } catch {
-    return { ok: false, reason: "This skill's SKILL.md is not valid UTF-8." };
+    return { ok: false, code: "invalid_skill_file", reason: "This skill's SKILL.md is not valid UTF-8." };
   }
   const parsed = parseSkillFile(text);
   if (!parsed.ok) return parsed;
   if (parsed.skill.name !== name)
-    return { ok: false, reason: "This skill's name does not match its folder." };
+    return { ok: false, code: "invalid_skill_file", reason: "This skill's name does not match its folder." };
   try {
     return {
       ok: true,
@@ -54,54 +65,22 @@ function finish(files: Map<string, Uint8Array>, name: string, modifiedAt: string
       },
     };
   } catch {
-    return { ok: false, reason: "This skill has an invalid file path." };
+    return { ok: false, code: "invalid_skill_file", reason: "This skill has an invalid file path." };
   }
 }
 export function readSkillFolder(dir: string, name: string): Result {
-  const files = new Map<string, Uint8Array>();
-  let total = 0;
-  let newest = 0;
-  try {
-    function walk(path: string, relative: string): void {
-      const stat = lstatSync(path);
-      if (stat.isSymbolicLink()) throw new Error("This skill contains a symbolic link.");
-      if (stat.isDirectory()) {
-        for (const entry of readdirSync(path))
-          if (!entry.startsWith(".")) walk(join(path, entry), relative ? `${relative}/${entry}` : entry);
-      } else if (stat.isFile()) {
-        if (
-          files.size >= SKILL_FOLDER_LIMITS.files ||
-          stat.size > SKILL_FOLDER_LIMITS.fileBytes ||
-          total + stat.size > SKILL_FOLDER_LIMITS.totalBytes
-        )
-          throw new Error("This skill folder is too large.");
-        const bytes = readFileSync(path);
-        total += bytes.length;
-        if (bytes.length > SKILL_FOLDER_LIMITS.fileBytes || total > SKILL_FOLDER_LIMITS.totalBytes)
-          throw new Error("This skill folder is too large.");
-        files.set(relative, bytes);
-        newest = Math.max(newest, stat.mtimeMs);
-      } else throw new Error("This skill contains an unsupported entry.");
-    }
-    walk(dir, "");
-    return finish(files, name, new Date(newest).toISOString());
-  } catch (error) {
-    return {
-      ok: false,
-      reason:
-        error instanceof Error &&
-        [
-          "This skill contains a symbolic link.",
-          "This skill folder is too large.",
-          "This skill contains an unsupported entry.",
-        ].includes(error.message)
-          ? error.message
-          : "This skill folder could not be read.",
-    };
-  }
+  const result = walkSkillFolder(dir);
+  return result.ok ? finish(result.files, name, result.modifiedAt) : result;
+}
+export function readSkillForDraft(dir: string, name: string) {
+  const result = readSkillFolder(dir, name);
+  if (!result.ok) return result;
+  const { name: skillName, description, body } = result.skill;
+  return { ok: true as const, skill: { name: skillName, description, body } };
 }
 export function bundledSkill(source: Record<string, string>, name: string): Result {
-  if (!validName(name)) return { ok: false, reason: "This skill's name is invalid." };
+  if (!validName(name))
+    return { ok: false, code: "invalid_skill_file", reason: "This skill's name is invalid." };
   const prefix = `skills/${name}/`;
   const files = new Map<string, Uint8Array>();
   let total = 0;
@@ -116,7 +95,7 @@ export function bundledSkill(source: Record<string, string>, name: string): Resu
       bytes.length > SKILL_FOLDER_LIMITS.fileBytes ||
       total > SKILL_FOLDER_LIMITS.totalBytes
     )
-      return { ok: false, reason: "This skill folder is too large." };
+      return { ok: false, code: "too_large", reason: "This skill folder is too large." };
     files.set(relative, bytes);
   }
   return finish(files, name, new Date(0).toISOString());

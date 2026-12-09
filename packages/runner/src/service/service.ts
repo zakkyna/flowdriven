@@ -22,6 +22,7 @@ import { defaultWeightMb } from "../keeper/gate.ts";
 import { KeeperAbortError } from "../keeper/keeper.ts";
 import type { Probes, Slot } from "../keeper/types.ts";
 import { routeAll } from "../router/route.ts";
+import { createSkillLibrary, type SkillScanner } from "../skills/library.ts";
 import { bundledSkill, readSkillFolder, skillSource } from "../skills/skill-folder.ts";
 import { createChainDriver } from "../starts/chain.ts";
 import { createStartRule } from "../starts/start-rule.ts";
@@ -55,6 +56,7 @@ import { createNotifier, observeStore } from "./notify-wiring.ts";
 import { commandReadiness } from "./readiness-commands.ts";
 import { nativeHostPath } from "./readiness-web.ts";
 import { createRunHandlers } from "./runs.ts";
+import { createSkillHandlers } from "./skills.ts";
 import { wireTriggers } from "./trigger-wiring.ts";
 import { createWeekly } from "./weekly-limit.ts";
 
@@ -82,6 +84,7 @@ export type ServiceOptions = {
     >
   > &
     Pick<SetupOptions, "spawnInstall" | "spawnSignIn">;
+  skills?: { flowdrivenDir?: string; scan?: SkillScanner };
   scanTimeoutMs?: number;
   keeper?: { probes?: Probes; every?: Every };
   markChanged?: (topic: RunnerTopic) => void;
@@ -148,6 +151,14 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
       if (mode === "live" && (state === "done" || state === "failed" || state === "blocked")) triggers.poke();
     },
   });
+  const library = createSkillLibrary({
+    store,
+    home: (options.env ?? process.env).HOME,
+    flowdrivenDir: options.skills?.flowdrivenDir,
+    scan: options.skills?.scan,
+    now,
+  });
+  const skillHandlers = createSkillHandlers(library);
   const projectDir = join(options.dataDir, mode === "demo" ? "demo-project" : "project");
   const newId =
     options.newId ?? ((prefix: string) => `${prefix}-${randomUUID().replaceAll("-", "").slice(0, 12)}`);
@@ -577,7 +588,10 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
             );
           return result.list;
         },
+        "skills.list": () => skillHandlers.list(),
         "agents.rescan": async () => {
+          library.rescan();
+          options.markChanged?.("skills");
           const result = await registry.rescan();
           if (result.agents.some((agent) => agent.id === "claude-code" && agent.state === "ready"))
             await hs?.rescan();

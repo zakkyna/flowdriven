@@ -33,12 +33,17 @@ test("the copy text parses back to the same name, description and body", () => {
 });
 test("a file without front matter on its first line, or whose front matter is not closed, is refused", () => {
   for (const text of ["text\n---\n", `---\n${front}\n`, "\n---\n---\n"])
-    expect(parseSkillFile(text)).toEqual({ ok: false, reason: "This skill's SKILL.md has no front matter." });
+    expect(parseSkillFile(text)).toEqual({
+      ok: false,
+      code: "invalid_skill_file",
+      reason: "This skill's SKILL.md has no front matter.",
+    });
 });
 test("a name that is not lowercase letters, digits and single hyphens, or is longer than 64, is refused", () => {
   for (const name of ["A", "a--b", "-a", "a-", "a_b", "a".repeat(65), ""])
     expect(parseSkillFile(file(`name: '${name}'\ndescription: x`))).toEqual({
       ok: false,
+      code: "invalid_skill_file",
       reason: "This skill's name is invalid.",
     });
   expect(parseSkillFile(file(`name: ${"a".repeat(64)}\ndescription: x`)).ok).toBe(true);
@@ -47,6 +52,7 @@ test("a missing description, or one longer than 1,024 characters, is refused", (
   for (const value of ["", `description: ${"a".repeat(1025)}`, "description: 12", "description: ''"])
     expect(parseSkillFile(file(`name: example\n${value}`))).toEqual({
       ok: false,
+      code: "invalid_skill_file",
       reason: "This skill's description is invalid.",
     });
   expect(parseSkillFile(file(`name: example\ndescription: ${"a".repeat(1024)}`)).ok).toBe(true);
@@ -54,6 +60,7 @@ test("a missing description, or one longer than 1,024 characters, is refused", (
 test("a body over 60,000 characters is refused, and a body of 27,433 characters is read", () => {
   expect(parseSkillFile(file(front, "x".repeat(60001)))).toEqual({
     ok: false,
+    code: "too_long",
     reason: "This skill's text is longer than 60,000 characters.",
   });
   const result = parseSkillFile(file(front, "x".repeat(27433)));
@@ -64,6 +71,7 @@ test("a file with a bidi control, a zero-width character or a control character 
   for (const code of [0x202e, 0x200b, 0x00, 0x7f, 0x85, 0xfeff])
     expect(parseSkillFile(file(front, String.fromCodePoint(code)))).toEqual({
       ok: false,
+      code: "hidden_characters",
       reason: "This skill's SKILL.md contains hidden characters.",
     });
   expect(parseSkillFile(file(front, "a\tb\nc")).ok).toBe(true);
@@ -75,9 +83,14 @@ test("front matter with an anchor, an alias, a tag or a duplicate key is refused
     ["x: !!str value", "YAML tag is not allowed"],
     ["name: other", "Duplicate YAML key: name"],
   ])
-    expect(parseSkillFile(file(`${front}\n${extra}`))).toEqual({ ok: false, reason });
+    expect(parseSkillFile(file(`${front}\n${extra}`))).toEqual({
+      ok: false,
+      code: "invalid_skill_file",
+      reason,
+    });
   expect(parseSkillFile(file(front, "x".repeat(262145)))).toEqual({
     ok: false,
+    code: "too_large",
     reason: "This skill's SKILL.md is larger than 256 KiB.",
   });
   for (const invalid of ["[]", "null", "42"]) expect(parseSkillFile(file(invalid)).ok).toBe(false);
