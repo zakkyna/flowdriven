@@ -57,6 +57,23 @@ export function createAuditHandler(store: Store) {
         });
       }
       const detail = detailOf(row.detail);
+      if (["rule_used", "decision_made", "call_held"].includes(row.kind)) {
+        delete detail.title;
+        const run = row.runId ? store.getRun(row.runId) : undefined;
+        const approval =
+          typeof detail.approvalId === "string" ? store.getApproval(detail.approvalId) : undefined;
+        const touchId = typeof detail.touchId === "string" ? detail.touchId : approval?.touchId;
+        const flow = run
+          ? FlowManifest.safeParse(store.getFlow(run.flowId, run.flowHash)?.manifest)
+          : undefined;
+        const touch =
+          flow?.success && "touches" in flow.data
+            ? flow.data.touches?.find((item) => item.id === touchId)
+            : undefined;
+        const tool = approval?.call?.tool ?? detail.tool;
+        if (touch) detail.title = touch.sentence;
+        else if (typeof tool === "string" && /^[\p{L}\p{N}_.-]{1,120}$/u.test(tool)) detail.title = tool;
+      }
       if (
         [
           "command_run",

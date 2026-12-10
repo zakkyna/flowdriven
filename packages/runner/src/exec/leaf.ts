@@ -43,6 +43,14 @@ export const LONG_STEP = {
     `This step ran for its whole time limit of ${minutes} minutes, so FlowDriven does not try it again.`,
 };
 
+function approvalTitle(title: string, max: number): string {
+  const full = visible(title, Infinity);
+  if (full.length <= max) return full;
+  const cut = full.slice(0, max - 1);
+  const boundary = cut.search(/\s+\S*$/u);
+  return `${boundary > 0 ? cut.slice(0, boundary) : ""}…`;
+}
+
 function stepPosition(manifest: FlowManifest, stepId: string): number {
   const index = manifest.steps.findIndex(
     (s) => s.id === stepId || ("for_each" in s && s.steps.some((nested) => nested.id === stepId)),
@@ -393,10 +401,10 @@ export async function runLeaf(
             ? `Send reply to ${recipients}?`
             : undefined;
         const summary = hold.outsideFlow
-          ? `${visible(step.title ?? step.id, 80)}: ${visible(hold.tool, 60)}${run.requirements.some((req) => req.id === hold.requirementId) ? ` on ${labelOf(run.requirements, hold.requirementId)}` : ""}`
+          ? `${approvalTitle(step.title ?? step.id, 80)}: ${approvalTitle(hold.tool, 60)}${run.requirements.some((req) => req.id === hold.requirementId) ? ` on ${labelOf(run.requirements, hold.requirementId)}` : ""}`
           : (replyTitle ??
-            visible(
-              `${visible(step.title ?? step.id, 80)}: ${hold.tool} on ${labelOf(run.requirements, hold.requirementId)}`,
+            approvalTitle(
+              `${approvalTitle(step.title ?? step.id, 80)}: ${hold.tool} on ${labelOf(run.requirements, hold.requirementId)}`,
               200,
             ));
         const grant =
@@ -657,8 +665,8 @@ export async function runLeaf(
                   stepId: step.id,
                   itemKey,
                   summary: ownCheck
-                    ? OWN_TEXT.summary(visible(interpolate(step.title ?? step.id, scope), 80))
-                    : `Approve the result of "${visible(step.title ?? step.id, 80)}"`,
+                    ? OWN_TEXT.summary(approvalTitle(interpolate(step.title ?? step.id, scope), 120))
+                    : `Approve the result of "${approvalTitle(step.title ?? step.id, 174)}"`,
                   payload: ownCheck && typeof value === "string" ? value : result.text.slice(0, 4000),
                   ...(ownCheck && output !== undefined && typeof value === "string"
                     ? { ownText: { output, hash: ownTextHash(value) } }

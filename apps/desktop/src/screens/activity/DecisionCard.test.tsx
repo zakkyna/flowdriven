@@ -222,3 +222,31 @@ test("B-19.T7(b) TC-j24-03 hides the raw ASCII place id", async () => {
   if (!card) throw new Error("Missing decision card");
   expect(card.textContent).not.toContain("timesheet-account");
 });
+
+test("B-19.T11 / TC-j24-03 a long approval title is readable in full", async () => {
+  const title = `Approve the result of "Write list.md in ~/fd-walk-target/${"long-path".repeat(8)}"`;
+  renderApp("#/activity", {
+    scenario: "story-v2",
+    setup(client) {
+      const decision = client.state.decisions[0];
+      if (!decision) throw new Error("Missing decision");
+      decision.summary = title;
+    },
+  });
+  expect(await screen.findByText(title)).toBeTruthy();
+});
+
+test("B-19.T11 / TC-j24-03 a shortened approval shows the full step title", async () => {
+  const title = `Write ${"long ".repeat(50)}~/fd-walk-target/list.md`;
+  renderApp("#/activity", {
+    scenario: "story-v2",
+    setup(client) {
+      const decision = client.state.decisions[0];
+      if (!decision) throw new Error("Missing decision");
+      decision.kind = "result_sign_off";
+      decision.summary = 'Approve the result of "Write long…"';
+      decision.stepTitle = title;
+    },
+  });
+  expect(await screen.findByText(title)).toBeTruthy();
+});

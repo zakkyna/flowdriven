@@ -66,6 +66,10 @@ export function runAsk(
     if (typeof maxPick !== "number" || !Number.isSafeInteger(maxPick) || maxPick < 1)
       throw new Error("max_pick is not a whole number of at least 1.");
     const question = interpolate(step.ask.question, scope);
+    const fullTitle = visible(question, Infinity);
+    const prefix = fullTitle.slice(0, 199);
+    const boundary = prefix.search(/\s+\S*$/u);
+    const summary = fullTitle.length <= 200 ? fullTitle : `${boundary > 0 ? prefix.slice(0, boundary) : ""}…`;
     const options: Option[] = list.map((element) => {
       const loopItem = record(element) && Object.hasOwn(element, "key") && Object.hasOwn(element, "item");
       const src = loopItem ? element.item : element;
@@ -121,7 +125,7 @@ export function runAsk(
           runId: run.id,
           stepId: step.id,
           itemKey: "",
-          summary: visible(question, 200),
+          summary,
           payload: { question, options, maxPick },
           maxPick,
           approves: step.ask.approves,

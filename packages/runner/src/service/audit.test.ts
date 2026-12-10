@@ -50,3 +50,49 @@ test("B-19.T10 / TC-SR7-07 preserves only safe place labels and never page text"
     cleanup();
   }
 });
+
+test("B-19.T11 / TC-SR7-07 rule and approval history use the flow touch label", async () => {
+  const { pendingDecision } = await import("../test-helpers/builders.ts");
+  const store = await openSqliteStore(":memory:");
+  try {
+    const approval = pendingDecision(store, { id: "label", createdAt: "2026-11-20T07:41:00Z" });
+    const run = store.getRun(approval.runId);
+    if (!run) throw new Error("Missing run");
+    const flow = store.getFlow(run.flowId, run.flowHash);
+    if (!flow || !flow.manifest || typeof flow.manifest !== "object") throw new Error("Missing flow");
+    store.putFlow({
+      ...flow,
+      manifest: {
+        ...flow.manifest,
+        format: "flowdriven-flow/1.2",
+        touches: [
+          { id: "write", sentence: "Write list.md in the out folder", effect: "change", rule: "asks_first" },
+        ],
+      },
+    });
+    store.updateApproval(approval.id, {
+      touchId: "write",
+      call: { tool: "write_file", input: { path: "/private/file" } },
+    });
+    store.appendAudit({
+      at: approval.createdAt,
+      kind: "rule_used",
+      runId: run.id,
+      detail: { touchId: "write" },
+    });
+    store.appendAudit({
+      at: approval.createdAt,
+      kind: "decision_made",
+      runId: run.id,
+      detail: { approvalId: approval.id, decision: "approve" },
+    });
+    const rows = createAuditHandler(store)({ runId: run.id });
+    expect(rows.map((row) => row.detail.title)).toEqual([
+      "Write list.md in the out folder",
+      "Write list.md in the out folder",
+    ]);
+    expect(JSON.stringify(rows)).not.toContain("/private/file");
+  } finally {
+    store.close();
+  }
+});

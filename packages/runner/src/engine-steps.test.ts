@@ -845,3 +845,19 @@ test("TC-j25-32 a quota-blocked run stays stopped until resumed", async () => {
   expect((await engine.resumeRun(run.id)).state).toBe("done");
   expect(c.harness.calls).toHaveLength(2);
 });
+
+test("B-19.T11 long approval title keeps the complete path", async () => {
+  const title = `Write the collected job listings into the output file ${"long ".repeat(10)}~/fd-walk-target/list.md`;
+  const c = await ready([worker({ title, checks: [{ type: "user" }] })], { steps: { a: { text: "ok" } } });
+  await c.start();
+  expect(c.engine.listApprovals({ state: "pending" })[0]?.summary).toBe(`Approve the result of "${title}"`);
+});
+
+test("B-19.T11 a very long approval title ends at a word boundary", async () => {
+  const title = `Write ${"long ".repeat(50)}~/fd-walk-target/list.md`;
+  const c = await ready([worker({ title, checks: [{ type: "user" }] })], { steps: { a: { text: "ok" } } });
+  await c.start();
+  const summary = c.engine.listApprovals({ state: "pending" })[0]?.summary ?? "";
+  expect(summary.length).toBeLessThanOrEqual(200);
+  expect(summary).toMatch(/long…"$/);
+});

@@ -2696,6 +2696,7 @@ test.each([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13] as const)(
               placeKind: "account",
               runId: run.id,
               stepId: "log",
+              title: "Log hours",
             },
           }),
         ]);
@@ -2733,7 +2734,7 @@ test.each([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13] as const)(
           expect.objectContaining({
             kind: "decision_made",
             runId: row.runId,
-            detail: { approvalId: row.id, decision, via: "window" },
+            detail: { approvalId: row.id, decision, via: "window", title: tool },
           }),
         ]);
         expect(ResolvedVia.safeParse(made[0]?.detail.via).success).toBe(true);
@@ -2804,7 +2805,7 @@ test.each([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13] as const)(
           expect.objectContaining({
             kind: "decision_made",
             runId: row.runId,
-            detail: { approvalId: row.id, decision: "always_allow", via: "window" },
+            detail: { approvalId: row.id, decision: "always_allow", via: "window", title: "Log hours" },
           }),
         ]);
         expect(audit.filter((e) => e.kind === "rule_created")).toEqual([

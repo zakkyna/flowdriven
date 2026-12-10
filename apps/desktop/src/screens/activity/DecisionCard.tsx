@@ -160,6 +160,9 @@ export function DecisionCard({
         {t("activity.needsYou")}
       </Badge>
       <SafeText text={decision.summary} links="text" className={styles.title} />
+      {decision.summary.includes("…") && decision.stepTitle && (
+        <SafeText text={decision.stepTitle} links="text" />
+      )}
       {decision.flowName && <SafeText text={decision.flowName} links="text" />}
       {decision.summaryLine && (
         <SafeText text={drawDecisionSummary(decision.summaryLine, language)} links="text" />

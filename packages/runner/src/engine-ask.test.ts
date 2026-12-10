@@ -307,3 +307,11 @@ test("T17 long choice question keeps full payload and bounded summary", async ()
   expect(approval(c).summary.length).toBeLessThanOrEqual(200);
   expect(approval(c).payload).toMatchObject({ question });
 });
+
+test("B-19.T11 a long choice title ends at a word boundary and keeps the question", async () => {
+  const question = `Choose ${"long ".repeat(50)}~/fd-walk-target/list.md`;
+  const c = await ready({ question });
+  const ap = approval(c);
+  expect(ap.summary).toMatch(/long…$/);
+  expect(ap.payload).toMatchObject({ question });
+});
