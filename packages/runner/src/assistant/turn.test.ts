@@ -13235,3 +13235,37 @@ test("TC-j20-46 daily limit still refuses chat starts after language changes", a
     await h.close();
   }
 });
+
+test("TC-j31-15 quota failure keeps the chat agent and names its reset", async () => {
+  const resetsAt = Math.floor(Date.parse("2026-11-19T07:30:00.000Z") / 1000);
+  const f = await setupFakeClaudeHarness(
+    {
+      plays: [
+        {
+          when: "run a flow",
+          actions: [
+            { do: "rate_limit", status: "rejected", limit: { resetsAt } },
+            { do: "exit", code: 1 },
+          ],
+        },
+      ],
+    },
+    { instant: "2026-11-19T06:00:00.000Z", zone: "Asia/Bangkok" },
+  );
+  try {
+    f.h.store.putSetting("busyFallback", true);
+    const { chatId } = (await f.h.call("chats.create", {})) as { chatId: string };
+    await f.h.call("chats.send", { chatId, text: "run a flow" });
+    await vi.waitFor(() =>
+      expect(f.h.store.listMessages(chatId).find((m) => m.card?.type === "turn_failed")?.card).toMatchObject({
+        failure: "no_usage",
+        agentName: "Claude Code",
+        until: "2026-11-19T07:30:00.000Z",
+      }),
+    );
+    expect(f.h.store.getChat(chatId)?.agent).toBe("claude-code");
+    expect(f.h.store.listRuns()).toHaveLength(0);
+  } finally {
+    await f.close();
+  }
+});

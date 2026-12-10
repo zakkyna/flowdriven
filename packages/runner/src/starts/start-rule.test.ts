@@ -3316,3 +3316,106 @@ test.each(["TC-j21-26", "TC-j27-29"])("%s starts and waits at the spending limit
     await h.close();
   }
 });
+
+test.each(["TC-j12-19", "TC-j31-14", "TC-STR-29"])(
+  "%s selects a ready capable fallback outside chat",
+  async (_id) => {
+    const { h, flow } = await b12Fixture();
+    try {
+      h.store.putSetting("busyFallback", true);
+      h.store.putHarnessState({ id: "codex", state: "ready", stateAt: h.clock.now().toISOString() });
+      const starts = createStartRule({
+        store: h.store,
+        engine: h.service.engine,
+        projectDir: h.dataDir,
+        now: h.clock.now,
+        dayOf: (date) => date.toISOString().slice(0, 10),
+        newId: h.newId,
+        agentAtLimit: () => true,
+      });
+      for (const source of ["flows", "schedule"] as const) {
+        const result = starts.request(flow.manifest.id, source);
+        if (result.outcome !== "started") throw new Error("Expected a start");
+        expect(h.store.getRun(result.runId)?.agent).toMatchObject({
+          agent: "codex",
+          model: "gpt-6.1-sol",
+          choice: "busy_fallback",
+        });
+      }
+      h.store.putHarnessState({ id: "codex", state: "needs_login", stateAt: h.clock.now().toISOString() });
+      const signedOut = starts.request(flow.manifest.id, "flows");
+      if (signedOut.outcome !== "started") throw new Error("Expected a start");
+      expect(h.store.getRun(signedOut.runId)?.agent).toMatchObject({ agent: "claude-code", choice: "main" });
+      h.store.putSetting("busyFallback", false);
+      h.store.putHarnessState({ id: "codex", state: "ready", stateAt: h.clock.now().toISOString() });
+      const disabled = starts.request(flow.manifest.id, "flows");
+      if (disabled.outcome !== "started") throw new Error("Expected a start");
+      expect(h.store.getRun(disabled.runId)?.agent).toMatchObject({ agent: "claude-code", choice: "main" });
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test("TC-j12-20 a chat start keeps its agent when fallback is enabled", async () => {
+  const { h, flow } = await b12Fixture();
+  try {
+    h.store.putSetting("busyFallback", true);
+    h.store.putHarnessState({ id: "claude-code", state: "ready", stateAt: h.clock.now().toISOString() });
+    h.store.putHarnessState({ id: "codex", state: "ready", stateAt: h.clock.now().toISOString() });
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    const starts = createStartRule({
+      store: h.store,
+      engine: h.service.engine,
+      projectDir: h.dataDir,
+      now: h.clock.now,
+      dayOf: (date) => date.toISOString().slice(0, 10),
+      newId: h.newId,
+      agentAtLimit: () => true,
+    });
+    const result = starts.request(flow.manifest.id, "chat", { chatId });
+    if (result.outcome !== "started") throw new Error("Expected a start");
+    expect(h.store.getRun(result.runId)?.agent).toMatchObject({ agent: "claude-code", choice: "chat" });
+    expect(h.store.getChat(chatId)?.agent).toBe("claude-code");
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-j12-19 a usage warning alone does not trigger fallback", async () => {
+  const { openSqliteStore } = await import("../sqlite-store.ts");
+  const dataDir = tempPath();
+  mkdirSync(dataDir, { recursive: true });
+  const store = await openSqliteStore(join(dataDir, "flowdriven.sqlite"));
+  store.putSetting("quota:claude-code", {
+    sevenDay: { utilization: 0.95, resetsAt: Date.parse("2026-11-20T10:00:00Z") / 1000 },
+  });
+  store.close();
+  const h = await createServiceHarness(dirname(tempPath()), { dataDir });
+  try {
+    h.store.putSetting("agentPermission", "on");
+    h.store.putSetting("mainAgent", { agent: "claude-code", model: "claude-sonnet-5-5" });
+    h.store.putSetting("busyFallback", true);
+    h.store.putHarnessState({ id: "codex", state: "ready", stateAt: h.clock.now().toISOString() });
+    const flow = flowWithRules(h.store, [], {
+      id: "example.warning",
+      steps: [{ id: "work", do: "worker", instructions: "Work.", checks: [] }],
+    });
+    h.store.confirmFlow({
+      confirmation: {
+        flowId: flow.manifest.id,
+        hash: flow.hash,
+        at: h.clock.now().toISOString(),
+        by: "confirm_dialog",
+        onItsOwn: [],
+        pins: { skills: {}, folders: {} },
+      },
+      rules: [],
+    });
+    const result = h.service.starts.request(flow.manifest.id, "flows");
+    if (result.outcome !== "started") throw new Error("Expected a start");
+    expect(h.store.getRun(result.runId)?.agent).toMatchObject({ agent: "claude-code", choice: "main" });
+  } finally {
+    await h.close();
+  }
+});

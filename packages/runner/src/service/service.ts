@@ -9,6 +9,7 @@ import { FlowManifest } from "@flowdriven/sdk";
 import { AGENT_CATALOG } from "../agents/catalog.ts";
 import { createAgentRegistry, type RegistryOptions } from "../agents/registry.ts";
 import { createAgentSetup, type SetupOptions } from "../agents/setup.ts";
+import { agentUsage } from "../agents/usage.ts";
 import type { DraftCatalog } from "../assistant/cards.ts";
 import type { Brain } from "../assistant/turn.ts";
 import { createClaudeAdapter } from "../claude/adapter.ts";
@@ -22,7 +23,7 @@ import { createEngine, type Engine } from "../engine.ts";
 import { EngineError } from "../errors.ts";
 import { resolveExtraFolder } from "../folders/extra.ts";
 import type { HarnessAdapter } from "../harness.ts";
-import { admit, defaultWeightMb } from "../keeper/gate.ts";
+import { defaultWeightMb } from "../keeper/gate.ts";
 import { KeeperAbortError } from "../keeper/keeper.ts";
 import type { Probes, Slot } from "../keeper/types.ts";
 import { routeAll } from "../router/route.ts";
@@ -365,35 +366,9 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
     now,
     dayOf,
     newId,
-    agentAtLimit: (agent) => {
-      const settings = readKeeperSettings(store);
-      const running = wired.keeper.snapshot().rows.filter((row) => row.state === "running");
-      const result = admit({
-        ticket: {
-          runId: "fallback",
-          stepId: "fallback",
-          itemKey: "",
-          kind: "worker",
-          harnessId: agent,
-          cls: 2,
-          underWay: false,
-          runStartedAt: now().toISOString(),
-          weightMb: 0,
-        },
-        running,
-        claimedMb: 0,
-        quota: wired.keeper.quotaOf(agent),
-        weeklyAnswer: weekly.answerOf(agent),
-        config: {
-          ceiling: Number.MAX_SAFE_INTEGER,
-          reserveMb: 0,
-          fiveHourLine: settings.quotaLines.fiveHour,
-          sevenDayLine: settings.quotaLines.sevenDay,
-        },
-        nowMs: now().getTime(),
-      });
-      return !result.ok && result.waiting.reason === "quota";
-    },
+    agentAtLimit: (agent) =>
+      agentUsage(wired.keeper.quotaOf(agent), now(), readKeeperSettings(store).quotaLines).status ===
+      "limited",
     languages: options.languages ?? ["en"],
     zone: options.zone,
     onQuestion: notifier.onQuestion,
