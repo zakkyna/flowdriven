@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Value } from "@flowdriven/sdk";
+import type { Requirement, Value } from "@flowdriven/sdk";
 import { AGENT_CATALOG, type CatalogEntry } from "../agents/catalog.ts";
 import { detect, signInStatus } from "../agents/registry.ts";
 import { claudeMemoryGap } from "../claude/args.ts";
@@ -9,7 +9,7 @@ import { startChild } from "../claude/child.ts";
 import { decide } from "../claude/decide.ts";
 import { childEnv } from "../claude/env.ts";
 import { isInside, resolveDeep } from "../claude/paths.ts";
-import { buildPolicy, type Policy } from "../claude/policy.ts";
+import { buildPolicy, isProjectRef, type Policy } from "../claude/policy.ts";
 import {
   buildPrompt,
   JUDGE_SCHEMA,
@@ -18,6 +18,7 @@ import {
   readOutputs,
   readVerdict,
 } from "../claude/prompt.ts";
+import { protectedPath } from "../claude/protected.ts";
 import { LineReader, parseEvent } from "../claude/stream.ts";
 import { visible } from "../claude/text.ts";
 import { digestCall, type GrantBook } from "../connectors/grants.ts";
@@ -66,7 +67,7 @@ type PolicyInput = Pick<
   Parameters<typeof buildPolicy>[0],
   "flowId" | "hash" | "touches" | "onItsOwn" | "grantedFolders"
 > &
-  Pick<Policy, "source" | "earlierNo" | "startedAt">;
+  Pick<Policy, "source" | "earlierNo" | "startedAt"> & { flowRequirements?: Requirement[] };
 type Options = Pick<SpawnOptions, "graceMs" | "killGroup" | "profile"> & {
   codexPath: () => string | undefined;
   env: () => Record<string, string | undefined>;
@@ -200,7 +201,7 @@ export function createCodexAdapter(
     signal: AbortSignal;
     onStart?: (pid: number) => void;
     timeout: number;
-    setup: (cwd: string) => { prompt: string; policy?: Policy; schema?: object };
+    setup: (cwd: string) => { prompt: string; policy?: Policy; schema?: object; neverFolders?: string[] };
     onEvent?: StepRequest["onEvent"];
     onOutside?: () => void;
     recordRule?: (ruleId: string, tool: string) => void;
@@ -214,7 +215,7 @@ export function createCodexAdapter(
     try {
       mkdirSync(options.controlRoot, { recursive: true, mode: 0o700 });
       dir = mkdtempSync(join(options.controlRoot, "codex-"));
-      const { prompt, policy, schema } = input.setup(dir);
+      const { prompt, policy, schema, neverFolders = [] } = input.setup(dir);
       const writable = policy?.folders.filter((folder) => folder.write).map((folder) => folder.path) ?? [];
       const sandbox =
         input.mode === "judge" || (input.mode === "worker" && policy?.folders.length && !writable.length)
@@ -242,7 +243,19 @@ export function createCodexAdapter(
       };
       const tempDir = join(dir, "tmp");
       mkdirSync(tempDir, { mode: 0o700 });
-      const before = writable.length ? recordFolders(writable) : undefined;
+      let before: ReturnType<typeof recordFolders> | undefined;
+      if (writable.length) {
+        try {
+          before = recordFolders(writable);
+        } catch (error) {
+          if (error instanceof FolderRecordLimit) throw error;
+          return {
+            exit: "failed",
+            text: "",
+            block: "FlowDriven could not check a writable folder before starting Codex.",
+          };
+        }
+      }
       const child = spawnCodex(path, argv, {
         ...options,
         profile,
@@ -257,7 +270,7 @@ export function createCodexAdapter(
       const startedItems = new Map<string, ToolCall[]>();
       const completedItems = new Set<string>();
       const answered = new Set<string>();
-      const reportedFiles = new Set<string>();
+      const reportedFiles = new Map<string, "add" | "other">();
       const ruledCommands = new Set<string>();
       let ranRuledCommand = false;
       let result: Result | undefined;
@@ -307,10 +320,14 @@ export function createCodexAdapter(
         );
         return { ...decision, filePath };
       };
-      const noteAllowed = (id: string, decisions: ReturnType<typeof check>[]) => {
-        for (const decision of decisions) {
+      const noteAllowed = (id: string, tools: ToolCall[], decisions: ReturnType<typeof check>[]) => {
+        for (const [index, decision] of decisions.entries()) {
           if (!decision?.allow) continue;
-          if (decision.filePath !== undefined) reportedFiles.add(decision.filePath);
+          if (decision.filePath !== undefined) {
+            const added =
+              tools[index]?.changeKind === "add" || reportedFiles.get(decision.filePath) === "add";
+            reportedFiles.set(decision.filePath, added ? "add" : "other");
+          }
           if (decision.tool === "Bash" && decision.by === "rule") ruledCommands.add(id);
         }
       };
@@ -421,11 +438,11 @@ export function createCodexAdapter(
           const approval = approved.get(item.id);
           if (!approval || !sameCalls(approval.tools, tools)) return stopForTool(toolName);
           approved.delete(item.id);
-          noteAllowed(item.id, approval.decisions);
+          noteAllowed(item.id, tools, approval.decisions);
         } else {
           const decisions = tools.map(check);
           if (decisions.some((checked) => !checked?.allow || checked.grant)) return stopForTool(toolName);
-          noteAllowed(item.id, decisions);
+          noteAllowed(item.id, tools, decisions);
           for (const checked of decisions)
             if (checked?.allow && checked.ruleId) input.recordRule?.(checked.ruleId, checked.tool);
         }
@@ -490,8 +507,15 @@ export function createCodexAdapter(
         if (!proved && !result) failProof();
         call.wallMs = Math.max(0, nowMs() - started);
         if (before) {
-          const after = recordFolders(writable);
-          const changed = ranRuledCommand ? undefined : unreportedPath(before, after, reportedFiles);
+          const after = recordFolders(writable, true);
+          const changed = unreportedPath(
+            before,
+            after,
+            reportedFiles,
+            ranRuledCommand
+              ? (path) => !protectedPath(path) && !neverFolders.some((folder) => isInside(folder, path))
+              : undefined,
+          );
           if (changed !== undefined) {
             const folder = writable
               .filter((root) => isInside(root, changed))
@@ -672,6 +696,26 @@ export function createCodexAdapter(
               }))
           )
             throw new Error("Codex cannot limit this step.");
+          const neverFolders = (meta?.touches ?? []).flatMap((touch) => {
+            if (touch.rule !== "not_allowed" || touch.place?.kind !== "folder") return [];
+            const compiled = policy.touches?.find((item) => item.touchId === touch.id)?.place;
+            if (compiled?.kind === "folder") return [compiled.value];
+            // A ruled command can reach a never-touch subfolder even if the step did not select it.
+            const id = touch.place.value;
+            const requirement = meta?.flowRequirements?.find(
+              (item) => item.type === "path" && item.id === id,
+            );
+            if (requirement?.type !== "path") return [];
+            const folder =
+              meta?.grantedFolders && Object.hasOwn(meta.grantedFolders, id)
+                ? meta.grantedFolders[id]?.path
+                : isProjectRef(requirement.ref)
+                  ? join(policy.projectRoot ?? req.project, requirement.ref ?? ".")
+                  : undefined;
+            if (folder === undefined) return [];
+            const resolved = resolveDeep(folder);
+            return resolved && resolved !== folder ? [folder, resolved] : [folder];
+          });
           const prompt = buildPrompt({
             instructions: req.instructions,
             outputs: req.outputs,
@@ -687,6 +731,7 @@ export function createCodexAdapter(
               ? `${prompt}\nFor each json output, return JSON text as a string.`
               : prompt,
             policy,
+            neverFolders,
             schema: outputSchema(req.outputs.map((output) => ({ ...output, type: "text" }))),
           };
         },

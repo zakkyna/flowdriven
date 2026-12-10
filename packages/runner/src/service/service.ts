@@ -243,6 +243,7 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
           flowId: run.flowId,
           hash: run.flowHash,
           touches: manifest.data.touches ?? [],
+          flowRequirements: run.requirements,
           onItsOwn: confirmation?.hash === run.flowHash ? confirmation.onItsOwn : [],
           grantedFolders: confirmation?.hash === run.flowHash ? (confirmation.pins?.folders ?? {}) : {},
           source: run.start?.source,

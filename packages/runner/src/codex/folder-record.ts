@@ -2,7 +2,10 @@ import { type BigIntStats, lstatSync, opendirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { resolveDeep } from "../claude/paths.ts";
 
-type FolderRecord = Map<string, { size: bigint; mtimeNs: bigint; directory: boolean }>;
+type FolderRecord = Map<
+  string,
+  Pick<BigIntStats, "size" | "mtimeNs" | "ctimeNs" | "ino" | "mode"> & { directory: boolean }
+>;
 const ENTRY_LIMIT = 20_000;
 
 export class FolderRecordLimit extends Error {
@@ -13,21 +16,22 @@ export class FolderRecordLimit extends Error {
   }
 }
 
-export function recordFolders(folders: readonly string[]): FolderRecord {
+export function recordFolders(folders: readonly string[], afterTurn = false): FolderRecord {
   const record: FolderRecord = new Map();
   let entries = 0;
   const add = (path: string, stat: BigIntStats) => {
-    record.set(path, { size: stat.size, mtimeNs: stat.mtimeNs, directory: stat.isDirectory() });
+    const { size, mtimeNs, ctimeNs, ino, mode } = stat;
+    record.set(path, { size, mtimeNs, ctimeNs, ino, mode, directory: stat.isDirectory() });
   };
   // Visit parent roots first so overlapping grants count each entry once.
   for (const root of [...folders].sort((a, b) => a.length - b.length)) {
-    if (record.has(root)) continue;
     const parent = dirname(root);
-    const resolvedParent = resolveDeep(parent);
-    if (resolvedParent === undefined) throw new Error("Could not check the writable folder's parent.");
-    if (resolvedParent !== parent) continue;
+    if (resolveDeep(parent) !== parent) throw new Error("Could not resolve the writable folder's parent.");
     const stat = lstatSync(root, { bigint: true, throwIfNoEntry: false });
-    if (!stat) continue;
+    if (!afterTurn && !stat?.isDirectory()) throw new Error("The writable folder is not a directory.");
+    if (stat?.isDirectory() && resolveDeep(root) !== root)
+      throw new Error("The writable folder is not in its resolved form.");
+    if (!stat || record.has(root)) continue;
     add(root, stat);
     const pending = stat.isDirectory() ? [root] : [];
     for (const directory of pending) {
@@ -48,25 +52,44 @@ export function recordFolders(folders: readonly string[]): FolderRecord {
   return record;
 }
 
-export function unreportedPath(before: FolderRecord, after: FolderRecord, reported: ReadonlySet<string>) {
-  const changedDirectories = new Set<string>();
-  for (const [from, to] of [
-    [before, after],
-    [after, before],
-  ] as const) {
-    for (const path of from.keys()) {
-      if (to.has(path)) continue;
-      if (!reported.has(path)) return path;
-      changedDirectories.add(dirname(path));
-    }
+export function unreportedPath(
+  before: FolderRecord,
+  after: FolderRecord,
+  reported: ReadonlyMap<string, "add" | "other">,
+  commandCoverage?: (path: string) => boolean,
+) {
+  const addedDirectories = new Set<string>();
+  for (const [path, kind] of reported) {
+    if (kind !== "add" || before.has(path) || !after.has(path)) continue;
+    // Only walk through new directories in the writable folder record.
+    for (
+      let parent = dirname(path);
+      after.get(parent)?.directory && !before.has(parent) && !addedDirectories.has(parent);
+      parent = dirname(parent)
+    )
+      addedDirectories.add(parent);
   }
-  for (const [path, old] of before) {
-    const current = after.get(path);
-    if (!current || reported.has(path)) continue;
-    if (current.directory !== old.directory) return path;
-    // An allowed addition or removal also changes the parent directory's metadata.
-    if (current.directory && changedDirectories.has(path)) continue;
-    if (current.size !== old.size || current.mtimeNs !== old.mtimeNs) return path;
+  const covered = (path: string, addedDirectory = false) =>
+    commandCoverage ? commandCoverage(path) : reported.has(path) || addedDirectory;
+
+  for (const path of before.keys()) if (!after.has(path) && !covered(path)) return path;
+  for (const [path, current] of after) {
+    const old = before.get(path);
+    if (!old) {
+      if (!covered(path, addedDirectories.has(path))) return path;
+      continue;
+    }
+    if (current.directory && old.directory) continue;
+    if (
+      (current.directory !== old.directory ||
+        current.size !== old.size ||
+        current.mtimeNs !== old.mtimeNs ||
+        current.ctimeNs !== old.ctimeNs ||
+        current.ino !== old.ino ||
+        current.mode !== old.mode) &&
+      !covered(path)
+    )
+      return path;
   }
   return undefined;
 }

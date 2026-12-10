@@ -60,6 +60,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
@@ -1149,7 +1150,7 @@ function folderRecordFake(
     script,
     [
       "#!/usr/bin/env node",
-      'const { writeFileSync, rmSync, utimesSync } = require("node:fs");',
+      'const { chmodSync, mkdirSync, writeFileSync, rmSync, utimesSync } = require("node:fs");',
       'const { join } = require("node:path");',
       "process.stdin.resume();",
       ...before.map((event) => `console.log(${JSON.stringify(JSON.stringify(event))});`),
@@ -1340,5 +1341,129 @@ test("B-22.T19 takes no folder record for a step without writable folders", asyn
     expect(scan).not.toHaveBeenCalled();
   } finally {
     scan.mockRestore();
+  }
+});
+
+const unreportedFolderChange = {
+  exit: "failed",
+  block: "Something in Build output changed that Codex did not report. The step was stopped.",
+};
+
+test.each([
+  [
+    "same-size rewrite with restored mtime",
+    'writeFileSync("existing.txt", "next"); utimesSync("existing.txt", 100, 100);',
+  ],
+  ["chmod 755", 'chmodSync("existing.txt", 0o755);'],
+  ["unreported empty directory", 'mkdirSync("empty");'],
+])("B-22.T22 stops %s", async (_name, action) => {
+  const { createCodexAdapter } = await import("./adapter.ts");
+  const f = await folderRecordFixture([]);
+  const path = join(f.folder, "existing.txt");
+  writeFileSync(path, "same", { mode: 0o600 });
+  utimesSync(path, 100, 100);
+  const options = folderRecordFake(f, action, [threadStarted], [turnCompleted]);
+  expect(await createCodexAdapter(options).runStep(f.request)).toMatchObject(unreportedFolderChange);
+});
+
+test("B-22.T22 finishes a reported addition that creates ancestor directories", async () => {
+  const { createCodexAdapter } = await import("./adapter.ts");
+  const f = await folderRecordFixture([]);
+  const path = join(f.folder, "sub", "nested", "new.txt");
+  const options = folderRecordFake(
+    f,
+    'mkdirSync("sub/nested", { recursive: true }); writeFileSync("sub/nested/new.txt", "new");',
+    [threadStarted],
+    [{ type: "item.completed", item: fileItem("add", [{ path, kind: "add" }], "completed") }, turnCompleted],
+  );
+  const onEvent = vi.fn();
+  expect((await createCodexAdapter(options).runStep({ ...f.request, onEvent })).exit).toBe("ok");
+  expect(onEvent).toHaveBeenCalledTimes(1);
+  expect(readFileSync(path, "utf8")).toBe("new");
+});
+
+test.each(["never-touch subfolder", "never-touch subfolder outside the step", "protected name"] as const)(
+  "B-22.T22 stops a ruled command's change to a %s",
+  async (kind) => {
+    const { createCodexAdapter } = await import("./adapter.ts");
+    const f = await folderRecordFixture([], true);
+    const never = Requirement.parse({
+      id: "excluded",
+      type: "path",
+      ref: "builds-out/excluded",
+      access: "read",
+    });
+    mkdirSync(join(f.folder, "excluded"));
+    const path = kind === "protected name" ? ".mcp.json" : "excluded/notes.txt";
+    const options = folderRecordFake(
+      f,
+      `writeFileSync(${JSON.stringify(path)}, "new");`,
+      [
+        threadStarted,
+        { type: "item.completed", item: commandItem("build", "flutter build apk", "completed") },
+      ],
+      [turnCompleted],
+    );
+    const onEvent = vi.fn();
+    const result = await createCodexAdapter({
+      ...options,
+      policyFor: () => {
+        const base = f.options.policyFor();
+        return {
+          ...base,
+          flowRequirements: [...f.request.requirements, never],
+          touches: [
+            ...base.touches,
+            {
+              id: "never",
+              effect: "read",
+              covers: [],
+              sentence: "Never touch excluded files",
+              rule: "not_allowed",
+              place: { kind: "folder", value: never.id, label: "Excluded files" },
+            },
+          ],
+        };
+      },
+    }).runStep({
+      ...f.request,
+      requirements:
+        kind === "never-touch subfolder outside the step"
+          ? f.request.requirements
+          : [...f.request.requirements, never],
+      onEvent,
+    });
+    expect(onEvent).toHaveBeenCalledWith(expect.objectContaining({ tool: "Bash" }));
+    expect(readFileSync(join(f.folder, path), "utf8")).toBe("new");
+    expect(result).toMatchObject(unreportedFolderChange);
+  },
+);
+
+test("B-22.T22 refuses an unresolved writable folder before spawning", async () => {
+  const { createCodexAdapter } = await import("./adapter.ts");
+  const policy = await import("../claude/policy.ts");
+  const f = await folderRecordFixture([threadStarted, turnCompleted]);
+  const alias = join(f.project, "alias");
+  symlinkSync(f.project, alias);
+  const buildPolicy = policy.buildPolicy;
+  // Normal policy setup canonicalizes paths. Model an unresolved root reaching the recorder.
+  const spy = vi.spyOn(policy, "buildPolicy").mockImplementation((input) => {
+    const built = buildPolicy(input);
+    built.folders = [{ path: join(alias, "builds-out"), write: true }];
+    return built;
+  });
+  try {
+    const onStart = vi.fn();
+    const result = await createCodexAdapter({
+      ...f.options,
+      profile: { ...CODEX_PROFILE, canAnswerApprovals: true },
+    }).runStep({ ...f.request, onStart });
+    expect(onStart).not.toHaveBeenCalled();
+    expect(result).toMatchObject({
+      exit: "failed",
+      block: "FlowDriven could not check a writable folder before starting Codex.",
+    });
+  } finally {
+    spy.mockRestore();
   }
 });

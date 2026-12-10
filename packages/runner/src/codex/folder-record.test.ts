@@ -1,8 +1,17 @@
-import { lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
-import { recordFolders } from "./folder-record.ts";
+import { recordFolders, unreportedPath } from "./folder-record.ts";
 
 test("B-22.T19 records paths, sizes and mtimes without descending into symlinks", () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "flowdriven-folder-record-")));
@@ -23,6 +32,17 @@ test("B-22.T19 records paths, sizes and mtimes without descending into symlinks"
       const stat = lstatSync(path, { bigint: true });
       expect(record.get(path)).toMatchObject({ size: stat.size, mtimeNs: stat.mtimeNs });
     }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("B-22.T22 ignores an existing directory's timestamp change", () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "flowdriven-folder-record-")));
+  try {
+    const before = recordFolders([root]);
+    utimesSync(root, 100, 100);
+    expect(unreportedPath(before, recordFolders([root]), new Map())).toBeUndefined();
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
