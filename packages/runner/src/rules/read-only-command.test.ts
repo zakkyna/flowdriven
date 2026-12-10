@@ -1,7 +1,33 @@
 import { expect, test } from "vitest";
-import { readOnlyCommand } from "./read-only-command.ts";
+import { readOnlyCommand, readOnlyCommandInScope } from "./read-only-command.ts";
 
 const cwd = "/workspace/notes";
+
+test("B-22.T30 stat accepts format arguments and keeps paths scoped", () => {
+  const path = "/Users/example/fd-codex-walk/in/b.md";
+  for (const command of [
+    `/usr/bin/stat -f '%N: %z bytes' ${path}`,
+    `/usr/bin/stat -f%z ${path}`,
+    `/usr/bin/stat -lf %z ${path}`,
+    `/usr/bin/stat -t '%Y-%m-%d' ${path}`,
+    `/usr/bin/stat -t%Y ${path}`,
+  ]) {
+    const parsed = readOnlyCommand(command, cwd);
+    expect.soft(parsed?.paths, command).toEqual([path]);
+    expect.soft(parsed && readOnlyCommandInScope(parsed, (value) => value === path), command).toBe(true);
+  }
+});
+
+test("B-22.T30 stat holds missing, relative, outside and dereferenced paths", () => {
+  for (const command of [
+    "/usr/bin/stat -f %z",
+    "/usr/bin/stat -f %z relative.md",
+    "/usr/bin/stat -L -f %z /workspace/notes/file",
+  ])
+    expect.soft(readOnlyCommand(command, cwd), command).toBeUndefined();
+  const outside = readOnlyCommand("/usr/bin/stat -f %z /outside/file", cwd);
+  expect(outside && readOnlyCommandInScope(outside, (path) => path.startsWith(`${cwd}/`))).toBe(false);
+});
 
 test("B-22.T18 parser returns only the scoped paths", () => {
   for (const [command, paths] of [

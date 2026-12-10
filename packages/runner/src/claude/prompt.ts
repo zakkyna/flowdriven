@@ -42,7 +42,7 @@ export function buildPrompt(input: {
               .map((folder) => folder.path)
               .join(", ") || "nowhere"
           }.`,
-          "To read files, run one command per shell call, written with its absolute program path and absolute file paths: /bin/ls, /bin/cat, /bin/pwd, /usr/bin/head, /usr/bin/tail, /usr/bin/wc, /usr/bin/grep (on single files, not folders), /usr/bin/find (without -exec or -delete) or /usr/bin/stat. Never join commands with a pipe, ;, && or a new line.",
+          "To read files, run one command per shell call, written with its absolute program path and absolute file paths: /bin/ls, /bin/cat, /bin/pwd, /usr/bin/head, /usr/bin/tail, /usr/bin/wc, /usr/bin/grep (on single files, not folders), /usr/bin/find (without -exec or -delete) or /usr/bin/stat. Never join commands with a pipe, ;, && or a new line. For file sizes use /usr/bin/wc -c or /usr/bin/stat -f %z with absolute paths.",
         ]),
     ...(input.commands
       ? [`Allowed command lines: ${input.commands.patterns.join("; ")}. Run them in ${input.commands.cwd}.`]

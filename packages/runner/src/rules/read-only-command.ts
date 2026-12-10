@@ -56,6 +56,13 @@ export function readOnlyCommand(
   for (let index = 0; index < args.length; index++) {
     const arg = args[index] ?? "";
     if (arg.startsWith("-")) {
+      if (program === "stat") {
+        const formatOption = /^-[lnqrsc]*[ft]/.exec(arg);
+        if (formatOption) {
+          if (arg.length === formatOption[0].length && args[++index] === undefined) return undefined;
+          continue;
+        }
+      }
       if (!allowedOption.test(arg)) return undefined;
       if (program === "find") {
         findExpression = true;
