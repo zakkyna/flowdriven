@@ -536,17 +536,21 @@ export function createStartRule(deps: StartRuleDeps) {
 
         const startId = newId("start");
 
-        const chatForAgent = source === "chat" && context.chatId ? store.getChat(context.chatId) : undefined;
+        const chatForAgent = context.chatId ? store.getChat(context.chatId) : undefined;
         const mainAgent = resolveMainAgent(store);
-        const useMainForChat =
-          chatForAgent &&
-          chatForAgent.agentSource !== "person" &&
-          AGENT_CATALOG.find((entry) => entry.id === mainAgent.agent)?.toolFreeChat === false;
         let resolvedAgent: StartAgent =
           context.agent ??
-          (chatForAgent && !useMainForChat
+          (source === "chat" && chatForAgent
             ? { agent: chatForAgent.agent, model: chatForAgent.model, choice: "chat" }
             : { ...mainAgent, choice: "main" });
+        if (
+          resolvedAgent.choice === "chat" &&
+          chatForAgent &&
+          chatForAgent.agentSource !== "person" &&
+          AGENT_CATALOG.find((entry) => entry.id === mainAgent.agent)?.toolFreeChat === false
+        ) {
+          resolvedAgent = { ...mainAgent, choice: "main" };
+        }
         const reason =
           decision.kind === "refuse"
             ? decision.reason

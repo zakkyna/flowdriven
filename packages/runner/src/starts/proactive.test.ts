@@ -1166,15 +1166,16 @@ test("TC-AGT-15 FlowDriven chats use saved mainAgent model, not agent isDefault,
     const answeredStart = h.store
       .listStarts()
       .find((row) => row.flowId === flowId && row.source === "proactive" && row.outcome === "started");
+    // B-22.T27: a flows-only main agent owns the start from a non-person chat.
     expect(answeredStart?.agent).toEqual({
       agent: "codex",
       model: "gpt-6.1-terra",
-      choice: "chat",
+      choice: "main",
     });
     expect(h.store.getRun(answeredStart?.runId ?? "")?.agent).toEqual({
       agent: "codex",
       model: "gpt-6.1-terra",
-      choice: "chat",
+      choice: "main",
     });
     await expect.poll(() => h.store.getRun(answeredStart?.runId ?? "")?.state).toBe("done");
     expect(readFakeCodexCalls(home).filter((call) => call.args[0] === "exec")).toContainEqual(
