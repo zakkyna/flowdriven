@@ -20,6 +20,8 @@ export const Agent = z.strictObject({
   name: z.string(),
   maker: z.string(),
   state: AgentState,
+  /** False means this agent has no tool-free chat mode and runs flows only. */
+  chats: z.boolean().optional(),
   version: z.string().optional(),
   accountLine: Line,
   risk: RiskLabel,

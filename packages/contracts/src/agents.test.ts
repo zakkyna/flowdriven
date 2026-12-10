@@ -56,6 +56,27 @@ test("TC-CON-21 agent and one default model", async () => {
     expect(AgentModels.safeParse(value).success).toBe(false);
 });
 
+test("Agent chats is optional and boolean", async () => {
+  const { Agent } = await import("./agents.ts");
+  const agent = {
+    id: "claude-code",
+    name: "Claude Code",
+    maker: "Anthropic",
+    state: "ready",
+    accountLine: { key: "agents.accountClaude" },
+    risk: "gray",
+    riskNote: { key: "agents.riskGray" },
+    canSetUp: true,
+    billing: "plan",
+    capability: { tier: "enforced", accountTools: true },
+  };
+  for (const value of [true, false, undefined]) {
+    const candidate = value === undefined ? agent : { ...agent, chats: value };
+    expect(Agent.safeParse(candidate).success).toBe(true);
+  }
+  expect(Agent.safeParse({ ...agent, chats: "yes" }).success).toBe(false);
+});
+
 test("TC-j01-10 agent operations and strict agent id", async () => {
   const { operations } = await import("./operations.ts");
   for (const name of ["agents.setUp", "agents.signIn"] as const) {

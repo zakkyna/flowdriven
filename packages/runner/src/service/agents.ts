@@ -8,6 +8,7 @@ export function mapAgents(agents: LocalAgent[]): Agent[] {
     name: agent.name,
     maker: agent.maker,
     state: agent.state,
+    chats: agent.chats,
     ...(agent.version === undefined ? {} : { version: agent.version }),
     accountLine: agent.accountLine,
     risk: agent.risk,

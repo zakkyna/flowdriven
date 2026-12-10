@@ -75,6 +75,20 @@ test("TC-AGT-02 list caches detection and refreshes status", async () => {
   }
 });
 
+test("agents.list reports whether each catalog agent can chat", async () => {
+  const f = await fixture();
+  try {
+    symlinkSync(FAKE_CODEX_PATH, join(f.home, "bin", "codex"));
+    writeFakeCodexScript(f.home, { profile: AGENT_PROFILES.codex, signedIn: true });
+    expect(await f.service.call("agents.list", {})).toMatchObject([
+      { id: "claude-code", chats: true },
+      { id: "codex", chats: false },
+    ]);
+  } finally {
+    f.close();
+  }
+});
+
 test("TC-AGT-03 billing retains only the method", async () => {
   const f = await fixture();
   try {

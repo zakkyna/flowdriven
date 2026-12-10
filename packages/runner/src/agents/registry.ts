@@ -254,6 +254,7 @@ export function createAgentRegistry(options: RegistryOptions) {
         name: entry.name,
         maker: entry.maker,
         state,
+        chats: entry.toolFreeChat,
         ...(row?.version ? { version: row.version } : {}),
         accountLine: { key: entry.accountKey },
         risk: entry.risk,
