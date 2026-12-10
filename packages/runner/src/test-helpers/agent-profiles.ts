@@ -97,5 +97,10 @@ export const AGENT_PROFILES: Readonly<Record<"claude-code" | "codex", AgentProfi
     models: ["gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-luna"],
     modelsCommand: [],
     install: { command: "npm", args: ["install", "-g", "@openai/codex"] },
+    // The memories feature switch only; the separate hooks feature stays on.
+    memoryOff: {
+      settings: { "features.memories": false },
+      gap: "The person's own global AGENTS.md still loads: codex-cli 0.166.0 has no local switch that skips it and keeps the person's sign-in.",
+    },
   },
 };
