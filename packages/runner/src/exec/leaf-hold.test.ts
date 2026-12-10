@@ -212,6 +212,8 @@ test("a present result with block, noRetry, quota, auth or interrupted is handle
     const run = await c.start();
     expect(run.state).toBe(state);
     if (reason) expect(run.blockedReason).toBe(reason);
+    if (reply.exit === "quota")
+      expect(run.cause).toEqual({ code: "usage_limit", params: { agent: c.harness.name } });
     expect(c.store.listApprovals()).toEqual([]);
     expect(c.harness.calls).toHaveLength(1);
   }

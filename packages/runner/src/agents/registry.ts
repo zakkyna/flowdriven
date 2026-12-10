@@ -5,9 +5,11 @@ import { childEnv } from "../claude/env.ts";
 import { runCapture } from "../claude/run-capture.ts";
 import { codexCapability } from "../codex/adapter.ts";
 import { CODEX_PROFILE } from "../codex/args.ts";
+import type { HarnessQuota } from "../keeper/types.ts";
 import type { Store } from "../storage.ts";
 import { AGENT_CATALOG, type AgentId, type CatalogEntry } from "./catalog.ts";
 import { loadModels } from "./models.ts";
+import { agentUsage } from "./usage.ts";
 
 export { AGENT_CATALOG } from "./catalog.ts";
 
@@ -168,6 +170,8 @@ export type RegistryOptions = {
   fs?: DetectionOptions["fs"];
   every?: (ms: number, fn: () => void) => () => void;
   markChanged?: () => void;
+  quotaOf?: (id: string) => HarnessQuota;
+  quotaLines?: () => { fiveHour: number; sevenDay: number };
 };
 export function createAgentRegistry(options: RegistryOptions) {
   const catalog = options.catalog ?? AGENT_CATALOG;
@@ -256,6 +260,15 @@ export function createAgentRegistry(options: RegistryOptions) {
           ? { installCommand: [entry.install.program, ...entry.install.args].join(" ") }
           : {}),
         billing: row?.billing ?? "unknown",
+        ...(options.quotaOf
+          ? {
+              usage: agentUsage(
+                options.quotaOf(entry.id),
+                options.now(),
+                options.quotaLines?.() ?? { fiveHour: 0.9, sevenDay: 0.9 },
+              ),
+            }
+          : {}),
         ...(state === "ready" && row?.models?.list.length
           ? { models: row.models.list, defaultModel: row.models.list.find((m) => m.isDefault)?.id }
           : {}),

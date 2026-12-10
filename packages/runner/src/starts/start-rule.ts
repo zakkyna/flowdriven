@@ -4,6 +4,7 @@ import { AGENT_CATALOG } from "../agents/catalog.ts";
 import { runsCardMessage, startingLineMessage } from "../assistant/cards.ts";
 import type { Engine, StartOptions } from "../engine.ts";
 import { EngineError } from "../errors.ts";
+import { effectiveLimits } from "../exec/limits.ts";
 import { flowState } from "../flow-state.ts";
 import { buildAsk } from "../inputs/ask.ts";
 import { fillInputs, toRunInputs } from "../inputs/fill.ts";
@@ -203,7 +204,7 @@ function transactionStart(store: Store, fn: () => { outcome: StartOutcome; creat
 }
 
 function dailyLimit(manifest: FlowManifest): number {
-  return manifest.limits?.max_runs_per_day ?? 24;
+  return effectiveLimits(manifest).dailyRuns;
 }
 
 function appLanguageOf(store: Store, languages: readonly string[]): string {

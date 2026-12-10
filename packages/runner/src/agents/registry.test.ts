@@ -370,3 +370,24 @@ test("TC-j25-35 checks the recorded Codex sign-in before a run and before retryi
     f.close();
   }
 });
+
+test("TC-j25-32 agent usage reports a live quota rejection", async () => {
+  const f = await fixture();
+  const registry = createAgentRegistry({
+    store: f.store,
+    cwd: f.home,
+    env: {},
+    now: () => new Date("2026-11-23T00:00:00Z"),
+    extraDirs: [],
+    quotaOf: () => ({ rejectedUntil: Date.parse("2026-11-23T14:05:00Z") }),
+  });
+  try {
+    expect((await registry.list())[0]?.usage).toEqual({
+      status: "limited",
+      resetsAt: "2026-11-23T14:05:00.000Z",
+    });
+  } finally {
+    registry.stop();
+    f.close();
+  }
+});

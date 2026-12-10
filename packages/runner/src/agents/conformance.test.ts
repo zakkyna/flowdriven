@@ -71,6 +71,7 @@ function fixture(id: "claude-code" | "codex"): {
           newSessionId: () => "session-1",
           newToken: () => "0123456789abcdef",
           rounds: 20,
+          nowMs: () => Date.parse("2026-11-11T09:00:00.000Z"),
         });
   const request: StepRequest = {
     runId: "run",
@@ -332,7 +333,7 @@ function fixture(id: "claude-code" | "codex"): {
                 : scenario === "auth"
                   ? { type: "error", code: "auth" }
                   : scenario === "quota"
-                    ? { type: "error", code: "rate_limit" }
+                    ? { type: "error", code: "rate_limit", resetsAt: "2026-11-11T11:00:00.000Z" }
                     : {
                         type: "result",
                         ok: true,
@@ -374,7 +375,7 @@ function fixture(id: "claude-code" | "codex"): {
                 : scenario === "auth"
                   ? [{ do: "auth_failure" as const }]
                   : scenario === "quota"
-                    ? [{ do: "rate_limit" as const, status: "rejected" }]
+                    ? [{ do: "rate_limit" as const, status: "rejected", limit: { resetsAt: 1794394800 } }]
                     : scenario === "stop"
                       ? [
                           { do: "ignore_sigterm" as const },
@@ -447,3 +448,16 @@ test("TC-SR4-15 names the rule broken by a third adapter", async () => {
   };
   await expect(runConformance(broken, fake, request, "TC-AGT-36")).rejects.toThrow("TC-AGT-36");
 });
+
+test.each(["claude-code", "codex"] as const)(
+  "TC-AGT-38 TC-j31-22 %s records its quota cause and reset",
+  async (id) => {
+    const { adapter, fake } = fixture(id);
+    const result = await fake.flow("quota", adapter);
+    expect(result.run).toMatchObject({
+      state: "blocked",
+      cause: { code: "usage_limit", params: { agent: adapter.name, until: "2026-11-11T11:00:00.000Z" } },
+    });
+    expect(result.quota.rejectedUntil).toBeGreaterThan(0);
+  },
+);

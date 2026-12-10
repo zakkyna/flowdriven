@@ -205,6 +205,8 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
     now,
     claudePath: options.claudePath,
     ...options.agents,
+    quotaOf: (id) => wired.keeper.quotaOf(id),
+    quotaLines: () => readKeeperSettings(store).quotaLines,
     markChanged: () => options.markChanged?.("agents"),
   });
   const setup = createAgentSetup({

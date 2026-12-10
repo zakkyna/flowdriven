@@ -10,6 +10,7 @@ import type { ResolvedDeps } from "../engine.ts";
 import type { ItemRow, RunRow } from "../storage.ts";
 import { skippedDependency } from "./held.ts";
 import { runLeaf } from "./leaf.ts";
+import { effectiveLimits } from "./limits.ts";
 import { loopsOverChoice, pickKeysOf } from "./pick-keys.ts";
 import { itemScope } from "./scope.ts";
 
@@ -61,10 +62,7 @@ export async function runLoop(
       if (ask && list.length > 0 && (!pickKeys || pickKeys.length !== list.length))
         throw new Error(`The picks of ${ask.id} cannot be matched to this loop.`);
       const keys = new Set<string>();
-      const cap = Math.min(
-        step.max ?? Infinity,
-        manifest.limits?.max_items ?? (manifest.triggers.some((t) => t.kind !== "manual") ? 20 : Infinity),
-      );
+      const cap = Math.min(step.max ?? Infinity, effectiveLimits(manifest).items ?? Infinity);
       let eligible = 0,
         dropped = 0;
       const items: ItemRow[] = list.map((item, position) => {

@@ -515,7 +515,21 @@ export async function runLeaf(
             runId: run.id,
             detail: { runId: run.id, state: "needs_login", cause },
           });
-        } else block("The harness has no quota left.");
+        } else {
+          block("The harness has no quota left.");
+          const reset = result.call?.limits.find(
+            (limit) => limit.status === "rejected" && limit.resetsAt !== undefined,
+          )?.resetsAt;
+          store.updateRun(run.id, {
+            cause: {
+              code: "usage_limit",
+              params: {
+                agent: harness.name,
+                ...(reset === undefined ? {} : { until: new Date(reset * 1000).toISOString() }),
+              },
+            },
+          });
+        }
         return "halt";
       } else if (result.exit === "interrupted") {
         Object.assign(attempt, { endedAt: now().toISOString(), exit: "interrupted" });

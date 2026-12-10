@@ -11,6 +11,7 @@ import {
 } from "@flowdriven/sdk";
 import type { StartOptions } from "../engine.ts";
 import { EngineError } from "../errors.ts";
+import { effectiveLimits } from "../exec/limits.ts";
 import { flowState } from "../flow-state.ts";
 import type { SkillHash } from "../skills/pins.ts";
 import { nextSlot as nextPersonSlot } from "../starts/schedules.ts";
@@ -18,7 +19,6 @@ import type { StartContext, StartOutcome, StartSource } from "../starts/start-ru
 import type { FlowRow, Store, TriggerOutcome, TriggerRow } from "../storage.ts";
 import {
   CATCH_UP_GRACE_MS,
-  DEFAULT_DAILY_CAP,
   DEFAULT_MAX_ITEMS,
   FLOW_DONE_PER_TICK,
   FLOW_DONE_WINDOW_MS,
@@ -204,7 +204,7 @@ export function createTriggerService(deps: TriggerDeps): TriggerService {
         : {}),
       firesToday: store.counter(`runs:${flow.id}`, day),
       droppedToday: store.counter(`dropped:${flow.id}`, day),
-      dailyCap: manifest.limits?.max_runs_per_day ?? DEFAULT_DAILY_CAP,
+      dailyCap: effectiveLimits(manifest).dailyRuns,
     };
   }
   function list(id: string): TriggerView[] {
@@ -351,7 +351,7 @@ export function createTriggerService(deps: TriggerDeps): TriggerService {
       return record(row, "refused", outcome.reason);
     }
     const day = deps.dayOf(now);
-    const cap = manifest.limits?.max_runs_per_day ?? DEFAULT_DAILY_CAP;
+    const cap = effectiveLimits(manifest).dailyRuns;
     const runs = store.listRuns({ flowId: flow.id });
     const result = preflight({
       enabled: row.enabled,
@@ -588,7 +588,7 @@ export function createTriggerService(deps: TriggerDeps): TriggerService {
           if (removed.length) store.putSetting(setting, scanned.files);
           return;
         }
-        const max = manifest.limits?.max_items ?? DEFAULT_MAX_ITEMS;
+        const max = effectiveLimits(manifest).items ?? DEFAULT_MAX_ITEMS;
         const batch = changed.slice(0, max);
         const entries = batch.map((path) => {
           const item = scanned.files[path];

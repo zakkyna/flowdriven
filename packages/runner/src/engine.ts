@@ -14,6 +14,7 @@ import { runAsk } from "./exec/ask.ts";
 import { createChain } from "./exec/chain.ts";
 import { anotherWayOf, skippedDependency } from "./exec/held.ts";
 import { runLeaf } from "./exec/leaf.ts";
+import { effectiveLimits } from "./exec/limits.ts";
 import { runLoop } from "./exec/loop.ts";
 import { ownTextHash } from "./exec/own-text.ts";
 import { createRecovery } from "./exec/recovery.ts";
@@ -449,7 +450,7 @@ export function createEngine(input: EngineDeps): Engine {
     };
     const day = deps.dayOf(now());
     const key = `runs:${flowId}`;
-    if (kind !== "manual" && store.counter(key, day) >= (manifest.limits?.max_runs_per_day ?? 24)) {
+    if (kind !== "manual" && store.counter(key, day) >= effectiveLimits(manifest).dailyRuns) {
       store.appendAudit({ at: now().toISOString(), kind: "run_dropped", detail: { flowId, day } });
       throw new EngineError("not_allowed", "Daily run limit reached.");
     }

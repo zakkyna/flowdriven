@@ -1089,6 +1089,7 @@ The register of decision 15 and `test-plan.md` section 1: an existing test whose
 
 | Existing file | What it pins today | The approved change | Task |
 |---|---|---|---|
+| `packages/runner/src/engine-steps.test.ts`, `packages/runner/src/exec/leaf-hold.test.ts` | Quota blocks with a text reason | Also assert the structured usage limit cause (TC-j25-32, TC-SR9-09) | B-24.T1 |
 | `packages/runner/src/service/agents-handlers.test.ts` (TC-AGT-04), `packages/runner/src/codex/args.test.ts` (TC-AGT-44) | The Codex agent card is label-only | Require the folder-limited tier, account tools off and the existing memory gap (TC-AGT-24, AD-09) | B-22.T4 |
 | `packages/runner/src/assistant/turn.test.ts` (TC-j20-43, TC-j31-10), `packages/runner/src/service/chats-agent.test.ts`, `packages/runner/src/service/chats-handlers.test.ts`, `packages/runner/src/sqlite-store.test.ts` (TC-SR6-04) | Codex can be chosen for chats with the default catalog | Inject a tool-free Codex catalog for the existing picker and audit assertions (TC-j20-62, FS-j31) | B-22.T4 |
 | `packages/runner/src/starts/proactive.test.ts` (TC-AGT-15) | The Codex run records the agent and model from the proactive chat | Use a local worker fixture to also prove the recorded Codex model runs, retaining chat and start assertions (TC-AGT-15, FS-j31.P1) | B-22.T4 |

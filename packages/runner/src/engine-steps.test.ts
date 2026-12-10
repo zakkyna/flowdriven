@@ -9,6 +9,7 @@ import { createClaudeAdapter } from "./claude/adapter.ts";
 import { createGrantBook } from "./connectors/grants.ts";
 import { createEngine } from "./engine.ts";
 import { toRunDetail } from "./service/map-run.ts";
+import { createNotifier, observeStore } from "./service/notify-wiring.ts";
 import { openSqliteStore } from "./sqlite-store.ts";
 import type { Store } from "./storage.ts";
 import { setup } from "./test-helpers/engine.ts";
@@ -160,7 +161,11 @@ test("quota blocks and auth waits for sign-in without a retry", async () => {
     const c = await ready([worker()], { steps: { a: { exit } } });
     const run = await c.start();
     expect(c.harness.calls.length).toBe(1);
-    expect(run).toMatchObject({ state: exit === "auth" ? "needs_login" : "blocked", blockedReason: reason });
+    expect(run).toMatchObject({
+      state: exit === "auth" ? "needs_login" : "blocked",
+      blockedReason: reason,
+      ...(exit === "quota" ? { cause: { code: "usage_limit", params: { agent: "Scripted harness" } } } : {}),
+    });
   }
 });
 test("max_attempts caps the attempts, re-plan included", async () => {
@@ -793,4 +798,50 @@ test("TC-SR5-20 buildPrompt frames owner and outside notes with coded markers", 
   expect(prompt.indexOf("--- OWNER ANOTHER WAY 0123456789abcdef ---")).toBeGreaterThan(
     prompt.indexOf(`--- END OUTSIDE NOTE ${token} ---`),
   );
+});
+
+test("TC-j25-32 TC-SR9-09 a quota rejection records its usage-limit cause", async () => {
+  const c = await ready([worker()], { steps: { a: { exit: "quota" } } });
+  const run = await c.start();
+  expect(run).toMatchObject({
+    state: "blocked",
+    cause: { code: "usage_limit", params: { agent: "Scripted harness" } },
+  });
+  expect(c.harness.calls).toHaveLength(1);
+});
+
+test("TC-SR9-10 failed checks stop after three attempts", async () => {
+  const c = await ready([worker({ retry: 2 })], { steps: { a: { text: "no" } } });
+  const run = await c.start();
+  expect(c.harness.calls).toHaveLength(3);
+  expect(run).toMatchObject({
+    state: "blocked",
+    blockedReason: 'Blocked at step "a": checks still failing after 3 attempts.',
+  });
+});
+
+test("TC-j25-32 a quota-blocked run stays stopped until resumed", async () => {
+  const c = await ready([worker()], { steps: { a: [{ exit: "quota" }, { text: "ok" }] } });
+  const notices: import("@flowdriven/contracts").Notice[] = [];
+  const notifier = createNotifier({
+    store: c.store,
+    now: c.clock.now,
+    send: (notice) => notices.push(notice),
+  });
+  const store = observeStore(c.store, notifier);
+  let sequence = 0;
+  const engine = createEngine({
+    store,
+    harness: c.harness,
+    now: c.clock.now,
+    newId: (prefix) => `${prefix}-notice-${++sequence}`,
+  });
+  const run = await engine.startRun("local.test", { project: "/tmp" });
+  c.clock.advance(24 * 60 * 60 * 1000);
+  await engine.sweepExpired();
+  expect(c.store.getRun(run.id)).toMatchObject({ state: "blocked", cause: { code: "usage_limit" } });
+  expect(c.harness.calls).toHaveLength(1);
+  expect(notices.filter((notice) => notice.kind === "run_blocked")).toHaveLength(1);
+  expect((await engine.resumeRun(run.id)).state).toBe("done");
+  expect(c.harness.calls).toHaveLength(2);
 });
