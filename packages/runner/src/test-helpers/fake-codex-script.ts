@@ -47,6 +47,7 @@ export type FakeCodexScript = {
 export type FakeCodexCall = { kind: "call"; args: string[]; cwd: string; env: string[]; prompt?: string };
 export type FakeCodexLog =
   | FakeCodexCall
+  | { kind: "child"; pid: number }
   | { kind: "answer"; id: string; decision: "approved" | "denied" }
   | {
       kind: "command";

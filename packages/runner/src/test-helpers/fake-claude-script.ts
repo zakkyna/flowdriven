@@ -36,6 +36,7 @@ export type FakeAction =
         sevenDay?: LimitWindow;
       };
     }
+  | { do: "spawn_child" }
   | { do: "ignore_sigterm" }
   | { do: "raw"; line: string; newline?: boolean }
   | {
@@ -79,6 +80,7 @@ export type FakeScript = {
   plays?: FakePlay[];
 };
 export type FakeCall =
+  | { kind: "child"; pid: number }
   | {
       kind: "call";
       pid: number;

@@ -352,6 +352,9 @@ else if (command === "play") {
       for (let i = 0; i < 2400 && !existsSync(action.file); i++)
         await new Promise((resolve) => setTimeout(resolve, 25));
       if (!existsSync(action.file)) throw new Error("Hold timed out");
+    } else if (action.do === "spawn_child") {
+      const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+      log({ kind: "child", pid: child.pid });
     } else if (action.do === "ignore_sigterm") process.on("SIGTERM", () => {});
     else if (action.do === "rate_limit") {
       const limit = action.limit as

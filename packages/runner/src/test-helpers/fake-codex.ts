@@ -15,8 +15,13 @@ const isStatus = args.length === script.profile.status.args.length && matches(sc
 const isModels = args.length === script.profile.modelsCommand.length && matches(script.profile.modelsCommand);
 const isRun = matches(script.profile.run) || matches(script.profile.resume);
 if (script.actions?.includes("ignore_sigterm")) process.on("SIGTERM", () => {});
-if (isRun && script.actions?.includes("spawn_child"))
-  spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+if (isRun && script.actions?.includes("spawn_child")) {
+  const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+  appendFileSync(
+    join(home, "fake-codex.calls.jsonl"),
+    `${JSON.stringify({ kind: "child", pid: child.pid })}\n`,
+  );
+}
 let prompt: string | undefined;
 if (isRun) {
   prompt = "";
@@ -70,7 +75,8 @@ if (args.length === 1 && args[0] === "--version") {
       `${JSON.stringify({ kind: "answer", id: answer.id, decision: answer.decision })}\n`,
     );
   }
-  if (script.actions?.includes("ignore_sigterm")) await new Promise(() => setInterval(() => {}, 1000));
+  if (script.actions?.includes("ignore_sigterm") || script.actions?.includes("spawn_child"))
+    await new Promise(() => setInterval(() => {}, 1000));
   const events = script.events ?? [];
   const sandboxed = args.includes("workspace-write") || args.includes("sandbox_mode=workspace-write");
   for (const event of events) {

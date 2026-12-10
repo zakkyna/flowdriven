@@ -292,3 +292,28 @@ test("the start hook's two events come before the init event, and not when the h
   writeFakeScript(h, { plays: [{ when: "", startExitCode: 2, actions: [] }] });
   expect(read().at(1)).toMatchObject({ exit_code: 2, outcome: "error" });
 });
+
+test("spawn_child starts a descendant in the fake's process group", { timeout: 10000 }, async () => {
+  const h = home({ plays: [{ when: "", actions: [{ do: "spawn_child" }, { do: "pause", ms: 30000 }] }] });
+  const child = spawn(FAKE_CLAUDE_PATH, ["-p", "--settings", settings(h)], {
+    cwd: h,
+    env: { HOME: h, PATH: process.env.PATH },
+    detached: true,
+    stdio: "pipe",
+  });
+  child.stdin.end("hello");
+  try {
+    await expect
+      .poll(() => readFakeCalls(h).some((row) => row.kind === "child"), { timeout: 5000 })
+      .toBe(true);
+    const row = readFakeCalls(h).find((entry) => entry.kind === "child");
+    expect(row?.kind === "child" && row.pid).toEqual(expect.any(Number));
+  } finally {
+    if (child.pid) {
+      try {
+        process.kill(-child.pid, "SIGKILL");
+      } catch {}
+    }
+    await new Promise<void>((resolve) => child.once("close", () => resolve()));
+  }
+});
