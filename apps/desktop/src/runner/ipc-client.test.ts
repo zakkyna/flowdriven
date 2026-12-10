@@ -1,4 +1,4 @@
-import { RunnerError } from "@flowdriven/contracts";
+import { RunnerError, RunnerEvent } from "@flowdriven/contracts";
 import { expect, test, vi } from "vitest";
 import { IpcRunnerClient } from "./ipc-client";
 
@@ -134,4 +134,73 @@ test("TC-IPC-20 The client keeps reason and params on an error", async () => {
   const weirdError = c.call("runner.info", {});
   await expect(weirdError).rejects.toBeInstanceOf(RunnerError);
   await expect(weirdError).rejects.toMatchObject({ code: "unavailable", reason: "internal_error" });
+});
+
+test("B-16.T14 shares one bridge listener and parses each event once", () => {
+  const callbacks = new Set<(event: unknown) => void>();
+  const unsubscribe = vi.fn();
+  const b = {
+    call: vi.fn(),
+    subscribe: vi.fn((callback: (event: unknown) => void) => {
+      callbacks.add(callback);
+      return () => {
+        callbacks.delete(callback);
+        unsubscribe();
+      };
+    }),
+  };
+  const client = new IpcRunnerClient(b);
+  const listeners = Array.from({ length: 30 }, () => vi.fn());
+  const off = listeners.map((listener) => client.subscribe(listener));
+  const parse = vi.spyOn(RunnerEvent, "safeParse");
+  const event = { type: "changed", topics: ["chats"] };
+  for (const callback of callbacks) callback(event);
+  expect(b.subscribe).toHaveBeenCalledTimes(1);
+  expect(parse).toHaveBeenCalledTimes(1);
+  for (const listener of listeners) expect(listener).toHaveBeenCalledWith(event);
+  off[0]?.();
+  off[0]?.();
+  expect(unsubscribe).not.toHaveBeenCalled();
+  for (const stop of off) stop();
+  expect(unsubscribe).toHaveBeenCalledTimes(1);
+  const stopAgain = client.subscribe(vi.fn());
+  expect(b.subscribe).toHaveBeenCalledTimes(2);
+  stopAgain();
+  expect(unsubscribe).toHaveBeenCalledTimes(2);
+  parse.mockRestore();
+});
+
+test("B-16.T14 invalid events reach no subscribers", () => {
+  let emit: (event: unknown) => void = () => {};
+  const client = new IpcRunnerClient({
+    call: vi.fn(),
+    subscribe: (callback) => {
+      emit = callback;
+      return () => {};
+    },
+  });
+  const listener = vi.fn();
+  client.subscribe(listener);
+  emit({ type: "changed", topics: ["bad"] });
+  expect(listener).not.toHaveBeenCalled();
+});
+
+test("B-16.T14 a throwing listener does not block another", () => {
+  const callbacks: ((event: unknown) => void)[] = [];
+  const client = new IpcRunnerClient({
+    call: vi.fn(),
+    subscribe: (callback) => {
+      callbacks.push(callback);
+      return () => {};
+    },
+  });
+  const listener = vi.fn();
+  client.subscribe(() => {
+    throw new Error("listener failed");
+  });
+  client.subscribe(listener);
+  expect(() => {
+    for (const callback of callbacks) callback({ type: "changed", topics: ["chats"] });
+  }).not.toThrow();
+  expect(listener).toHaveBeenCalledOnce();
 });

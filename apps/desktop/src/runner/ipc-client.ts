@@ -33,6 +33,8 @@ function parseErrorParams(value: unknown): ErrorParams | undefined {
 
 export class IpcRunnerClient implements RunnerClient {
   private readonly bridge: RunnerBridge;
+  private readonly listeners = new Set<(event: RunnerEvent) => void>();
+  private unsubscribeBridge: (() => void) | undefined;
   constructor(bridge: RunnerBridge) {
     this.bridge = bridge;
   }
@@ -90,9 +92,27 @@ export class IpcRunnerClient implements RunnerClient {
     });
   }
   subscribe(listener: (event: RunnerEvent) => void): () => void {
-    return this.bridge.subscribe((event) => {
-      const parsed = RunnerEvent.safeParse(event);
-      if (parsed.success) listener(parsed.data);
-    });
+    const subscription = (event: RunnerEvent) => listener(event);
+    this.listeners.add(subscription);
+    if (this.listeners.size === 1) {
+      this.unsubscribeBridge = this.bridge.subscribe((event) => {
+        const parsed = RunnerEvent.safeParse(event);
+        if (!parsed.success) return;
+        for (const current of this.listeners) {
+          try {
+            current(parsed.data);
+          } catch {
+            // One subscriber must not prevent delivery to the others.
+          }
+        }
+      });
+    }
+    return () => {
+      if (!this.listeners.delete(subscription)) return;
+      if (this.listeners.size === 0) {
+        this.unsubscribeBridge?.();
+        this.unsubscribeBridge = undefined;
+      }
+    };
   }
 }
