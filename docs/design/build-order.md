@@ -1098,6 +1098,7 @@ The register of decision 15 and `test-plan.md` section 1: an existing test whose
 
 | Existing file | What it pins today | The approved change | Task |
 |---|---|---|---|
+| `apps/desktop/src/i18n/translating-steps.test.ts` (TC-DOC-09, FS-j30.P7) | The guide test assumes exactly two existing languages | Use three fixture languages and retain the guide, translation and plural checks | B-31.T6 |
 | `packages/runner/src/starts/start-rule.test.ts` (TC-j12-19, TC-j31-14, TC-STR-29) | A ready Codex with unknown billing is selected as fallback | Give the fallback plan billing; keep all selection and chat assertions (B-24.T8) | B-24.T8 |
 | `packages/runner/src/assistant/context.test.ts` (B-13.T14(c)) | A one-name drive folder requires drive/name and cannot be identified by folder words | Require the full drive path or adjacent folder words (B-13.T20, FS-j22.E7) | B-13.T20 |
 | `packages/runner/src/assistant/context.test.ts`, `packages/runner/src/assistant/turn.test.ts` (B-13.T19) | A chip or typed bare folder name can identify the place | Use explicit folder words to retain the chip exclusion and typed-word checks (B-13.T20, FS-j22.E7) | B-13.T20 |

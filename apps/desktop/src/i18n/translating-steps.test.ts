@@ -32,6 +32,17 @@ test("TC-DOC-09 the translating guide steps work on a copy", async () => {
     const electronLanguages = join(root, "apps/desktop/electron/languages.json");
     await copyFile(join(sourceDir, "../../electron/languages.json"), electronLanguages);
 
+    // TC-DOC-09: keep the fixture independent of the repository's registered languages.
+    const existingListPath = join(languageDir, "languages.ts");
+    const existingList = await readFile(existingListPath, "utf8");
+    await writeFile(join(languageDir, "es.ts"), 'export default { code: "es", name: "Spanish", words: {} };');
+    await writeFile(
+      existingListPath,
+      'import en from "./en";\nimport id from "./id";\nimport es from "./es";\nexport const languages = [en, id, es];\n\n' +
+        existingList.slice(existingList.indexOf("type LanguageName")),
+    );
+    await writeFile(electronLanguages, JSON.stringify(["en", "id", "es"]));
+
     const frenchName = `Fran${String.fromCodePoint(0xe7)}ais`;
     const french = `export default { code: "fr", name: "${frenchName}", words: {
       common: { cancel: "Annuler", close: "Fermer" },
@@ -43,14 +54,14 @@ test("TC-DOC-09 the translating guide steps work on a copy", async () => {
     await writeFile(
       listPath,
       list.replace(
-        "export const languages = [en, id];",
-        'import fr from "./fr";\nexport const languages = [en, id, fr];',
+        "export const languages = [en, id, es];",
+        'import fr from "./fr";\nexport const languages = [en, id, es, fr];',
       ),
     );
     const codes = JSON.parse(await readFile(electronLanguages, "utf8")) as string[];
     codes.push("fr");
     await writeFile(electronLanguages, JSON.stringify(codes, null, 2));
-    expect(JSON.parse(await readFile(electronLanguages, "utf8"))).toEqual(["en", "id", "fr"]);
+    expect(JSON.parse(await readFile(electronLanguages, "utf8"))).toEqual(["en", "id", "es", "fr"]);
 
     const englishWords = (await import("./en")).default.words;
     const keys = (value: object, prefix = ""): string[] =>
@@ -76,13 +87,15 @@ test("TC-DOC-09 the translating guide steps work on a copy", async () => {
     expect(initial.untranslated.find(({ language }) => language === "fr")?.keys.length).toBeGreaterThan(0);
     const en = (await loadLanguage(join(languageDir, "en.ts"))).default;
     const id = (await loadLanguage(join(languageDir, "id.ts"))).default;
+    const es = (await loadLanguage(join(languageDir, "es.ts"))).default;
     const fr = (await loadLanguage(join(languageDir, "fr.ts"))).default;
-    expect(listLanguages([en, id, fr]).map(({ name }) => name)).toEqual([
+    expect(listLanguages([en, id, es, fr]).map(({ name }) => name)).toEqual([
       "English",
       "Bahasa Indonesia",
+      "Spanish",
       frenchName,
     ]);
-    expect(createT([en, id, fr])("flows.count", { n: 2 }, "fr")).toBe("2 flux");
+    expect(createT([en, id, es, fr])("flows.count", { n: 2 }, "fr")).toBe("2 flux");
 
     const frenchFile = join(languageDir, "fr.ts");
     const translated = await readFile(frenchFile, "utf8");

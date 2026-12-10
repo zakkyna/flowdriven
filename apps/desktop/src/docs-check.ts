@@ -34,7 +34,7 @@ const pnpmBuiltins = new Set([
   "uninstall",
   "unlink",
   "update",
-  " why",
+  "why",
   "version",
   "--filter",
 ]);
@@ -51,10 +51,6 @@ function documentLines(text: string): Array<{ line: number; text: string; fenced
     }
     return [{ line: index + 1, text: value, fenced: Boolean(fence) }];
   });
-}
-
-function stripInlineCode(line: string): string {
-  return line.replace(/`+[^`]*`+/g, "");
 }
 
 function headingSlugs(text: string): Set<string> {
@@ -130,7 +126,7 @@ export function checkDocs(root: string): DocsFinding[] {
         findings.push({ file, line: 1, problem: "pnpm version differs from package.json packageManager" });
     }
     for (const { line, text: sourceLine } of visibleLines) {
-      const plain = stripInlineCode(sourceLine);
+      const plain = sourceLine.replace(/(?:\/(?:Users|Volumes|home)\/|~\/)[^\s)`]*<[^>]+>[^\s)`]*/g, "");
       if (/\/(?:Users|Volumes|home)\/[^\s)`]+|\b[A-Z]:\\Users\\[^\s)`]+|~\/[^\s)`]+/.test(plain)) {
         findings.push({ file, line, problem: "local path" });
       }
@@ -166,7 +162,7 @@ export function checkDocs(root: string): DocsFinding[] {
         ? []
         : sourceLine.matchAll(/\[([^\]]*)\]\(([^)]+)\)/g)) {
         const href = (match[2] ?? "").trim();
-        if (/^(?:[a-z]+:|\/\/)/i.test(href) || href.startsWith("#")) continue;
+        if (/^(?:[a-z]+:|\/\/)/i.test(href)) continue;
         if (/\b[a-z][a-z0-9+.-]*\.ai\/artifact\//i.test(href)) continue;
         const [targetPath, anchor] = href.split("#", 2);
         const decoded = decodeURIComponent(targetPath ?? "");
@@ -187,7 +183,12 @@ export function checkDocs(root: string): DocsFinding[] {
 
       for (const match of sourceLine.matchAll(/`([^`]+)`/g)) {
         const value = match[1] ?? "";
-        if (!isCodePath(value) || value.startsWith(".workflow/") || value.startsWith("docs/research/"))
+        if (
+          !isCodePath(value) ||
+          /\b[a-z][a-z0-9+.-]*\.ai\/artifact\//i.test(value) ||
+          value.startsWith(".workflow/") ||
+          value.startsWith("docs/research/")
+        )
           continue;
         if (!pathExists(root, value)) findings.push({ file, line, problem: `${value}: path not found` });
       }
