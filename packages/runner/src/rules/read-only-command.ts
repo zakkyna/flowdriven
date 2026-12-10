@@ -56,6 +56,7 @@ export function readOnlyCommand(
   for (let index = 0; index < args.length; index++) {
     const arg = args[index] ?? "";
     if (arg.startsWith("-")) {
+      if (program !== "find" && (paths.length > 0 || (program === "grep" && !needsPattern))) return undefined;
       if (program === "stat") {
         const formatOption = /^-[lnqrsc]*[ft]/.exec(arg);
         if (formatOption) {

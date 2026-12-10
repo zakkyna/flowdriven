@@ -3,6 +3,26 @@ import { readOnlyCommand, readOnlyCommandInScope } from "./read-only-command.ts"
 
 const cwd = "/workspace/notes";
 
+test("B-22.T31 holds head options after a path", () => {
+  expect(readOnlyCommand(`/usr/bin/head ${cwd}/file -n 5`, cwd)).toBeUndefined();
+});
+
+test("B-22.T31 holds stat options after a path", () => {
+  expect(readOnlyCommand(`/usr/bin/stat ${cwd}/file -f id_rsa`, cwd)).toBeUndefined();
+});
+
+test("B-22.T31 holds later option words and preserves valid reads", () => {
+  for (const command of [`/bin/cat ${cwd}/a -- `, `/bin/ls ${cwd} -la`, `/usr/bin/grep x -n ${cwd}/file`])
+    expect.soft(readOnlyCommand(command, cwd), command).toBeUndefined();
+  for (const [command, paths] of [
+    [`/usr/bin/head -n 5 ${cwd}/file`, [`${cwd}/file`]],
+    [`/usr/bin/stat -f %z ${cwd}/file`, [`${cwd}/file`]],
+    [`/usr/bin/grep -n x ${cwd}/file`, [`${cwd}/file`]],
+    [`/usr/bin/find ${cwd} -type f -name '*.md'`, [cwd]],
+  ] as const)
+    expect.soft(readOnlyCommand(command, cwd)?.paths, command).toEqual(paths);
+});
+
 test("B-22.T30 stat accepts format arguments and keeps paths scoped", () => {
   const path = "/Users/example/fd-codex-walk/in/b.md";
   for (const command of [
