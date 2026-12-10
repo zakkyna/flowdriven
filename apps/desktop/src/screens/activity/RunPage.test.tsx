@@ -785,3 +785,30 @@ test("TC-j25-08 Run again opens the confirmation in chat", async () => {
   (await screen.findByRole("button", { name: "Run again" })).click();
   await vi.waitFor(() => expect(window.location.hash).toMatch(/^#\/chat\//));
 });
+
+test("B-19.T10 / TC-SR7-07 names commands and folds repeated actions", async () => {
+  renderApp("#/activity/run-apk-done", {
+    scenario: "story-v2",
+    setup(client) {
+      ["one", "two", "three"].forEach((command, index) => {
+        client.state.audit.push({
+          id: 100 + index,
+          at: "2026-11-20T07:41:00Z",
+          kind: "command_run",
+          runId: "run-apk-done",
+          detail: { command },
+        });
+        client.state.audit.push({
+          id: 110 + index,
+          at: "2026-11-20T07:41:00Z",
+          kind: "grant_used",
+          runId: "run-apk-done",
+          detail: { tool: "Read" },
+        });
+      });
+    },
+  });
+  expect(await screen.findByText("Used Read (3 times)")).toBeTruthy();
+  for (const command of ["one", "two", "three"])
+    expect(await screen.findByText(`Ran a command: ${command}`)).toBeTruthy();
+});

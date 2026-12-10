@@ -44,6 +44,8 @@ export function RunDetailParts({
     .sort((a, b) => a.id - b.id)
     .map((item) => auditLine(item, language, zone))
     .filter((line) => line !== causeWords);
+  const auditCounts = new Map<string, number>();
+  for (const line of auditLines) auditCounts.set(line, (auditCounts.get(line) ?? 0) + 1);
   const decisionLines = drawDecisionLines(run.decisionLines, language)
     .map((text, index) => ({ text, outside: run.decisionLines[index]?.outside === true }))
     .filter((line) => !auditLines.includes(line.text));
@@ -151,8 +153,12 @@ export function RunDetailParts({
       {run.skippedStarts.map((item) => (
         <p key={`${item.at}-${item.runId}`}>{t("activity.skippedForRun", { when: day(item.at) })}</p>
       ))}
-      {auditLines.map((line) => (
-        <SafeText key={`audit-${line}`} text={mark(line)} links="text" />
+      {[...auditCounts].map(([line, count]) => (
+        <SafeText
+          key={`audit-${line}`}
+          text={mark(count === 1 ? line : t("activity.auditLines.repeated", { line, count }))}
+          links="text"
+        />
       ))}
       {decisionLines.map((line) => (
         <SafeText key={`decision-${line.text}`} text={mark(line.text)} outside={line.outside} links="text" />

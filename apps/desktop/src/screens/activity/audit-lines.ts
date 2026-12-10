@@ -5,6 +5,30 @@ type AuditLike = { kind: string; detail: Record<string, unknown> };
 /** Turns an audit code and its safe details into one sentence for the run page. */
 export function auditLine(record: AuditLike, language = "en", zone = "UTC"): string {
   const { kind, detail } = record;
+  const tool = String(detail.tool ?? "unknown");
+  const place =
+    typeof detail.place === "string"
+      ? t("activity.auditLines.atPlace", { place: detail.place }, language)
+      : "";
+  if (kind === "command_run")
+    return t("activity.auditLines.command", { command: String(detail.command ?? "") }, language);
+  if (kind === "grant_used" || kind === "connector_call")
+    return t("activity.auditLines.used", { tool, place }, language);
+  if (kind === "page_read") return t("activity.auditLines.pageRead", { tool, place }, language);
+  if (kind === "page_withheld") return t("activity.auditLines.pageWithheld", { tool, place }, language);
+  if (kind === "tool_unchecked") return t("activity.auditLines.unchecked", { tool, place }, language);
+  if (kind === "connector_withheld")
+    return t("activity.auditLines.connectorWithheld", { tool, place }, language);
+  if (kind === "tool_calls")
+    return t(
+      "activity.auditLines.toolCalls",
+      {
+        allowed: Number(detail.allowed ?? 0),
+        held: Number(detail.held ?? 0),
+        refused: Number(detail.refused ?? 0),
+      },
+      language,
+    );
   if (kind === "start_requested") {
     if (detail.outcome === "needs_confirmation")
       return t(
@@ -59,5 +83,5 @@ export function auditLine(record: AuditLike, language = "en", zone = "UTC"): str
     return t("report.doneByRule", { title: String(detail.title ?? "this action") }, language);
   if (kind === "tool_denied") return t("activity.auditLines.toolDenied", {}, language);
   if (kind === "limits_not_applied") return t("activity.auditLines.limitsNotApplied", {}, language);
-  return t("activity.auditLines.unknownKind", {}, language);
+  return t("activity.auditLines.unknownKind", { kind }, language);
 }

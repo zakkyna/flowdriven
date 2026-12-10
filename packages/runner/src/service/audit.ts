@@ -56,6 +56,26 @@ export function createAuditHandler(store: Store) {
           },
         });
       }
-      return AuditRecord.parse({ ...row, detail: detailOf(row.detail) });
+      const detail = detailOf(row.detail);
+      if (
+        [
+          "command_run",
+          "grant_used",
+          "connector_call",
+          "page_read",
+          "page_withheld",
+          "tool_calls",
+          "tool_unchecked",
+          "connector_withheld",
+        ].includes(row.kind)
+      ) {
+        const label = detail["place.label"];
+        for (const key of Object.keys(detail)) {
+          if (key === "place" || key.startsWith("place.") || key.split(".").at(-1) === "sentence")
+            delete detail[key];
+        }
+        if (typeof label === "string" && /^[\p{L}\p{N} _-]{1,100}$/u.test(label)) detail.place = label;
+      }
+      return AuditRecord.parse({ ...row, detail });
     });
 }

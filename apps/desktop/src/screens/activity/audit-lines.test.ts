@@ -107,3 +107,48 @@ describe("TC-j25-38 and TC-SR7-07 audit lines", () => {
     expect(auditLine(record, "id")).toBe("Waktu tunggu login berakhir setelah 12 jam.");
   });
 });
+
+test("B-19.T10 / TC-SR7-07 names step actions in both languages", () => {
+  const rows = [
+    [
+      { kind: "command_run", detail: { command: "npm test" } },
+      "Ran a command: npm test",
+      "Menjalankan perintah: npm test",
+    ],
+    [{ kind: "grant_used", detail: { tool: "Read" } }, "Used Read", "Menggunakan Read"],
+    [{ kind: "connector_call", detail: { tool: "Search" } }, "Used Search", "Menggunakan Search"],
+    [
+      { kind: "page_read", detail: { tool: "Browser" } },
+      "Read a page with Browser",
+      "Membaca halaman dengan Browser",
+    ],
+    [
+      { kind: "page_withheld", detail: { tool: "Browser" } },
+      "Withheld a page from Browser",
+      "Menahan halaman dari Browser",
+    ],
+    [
+      { kind: "tool_unchecked", detail: { tool: "Browser" } },
+      "Could not check Browser",
+      "Tidak dapat memeriksa Browser",
+    ],
+    [
+      { kind: "connector_withheld", detail: { tool: "Search" } },
+      "Withheld a result from Search",
+      "Menahan hasil dari Search",
+    ],
+    [
+      { kind: "tool_calls", detail: { allowed: 2, held: 1, refused: 0 } },
+      "Tool calls: 2 allowed, 1 held, 0 refused",
+      "Pemanggilan alat: 2 diizinkan, 1 ditahan, 0 ditolak",
+    ],
+  ] as const;
+  for (const [record, en, id] of rows) {
+    expect(auditLine(record, "en")).toBe(en);
+    expect(auditLine(record, "id")).toBe(id);
+  }
+});
+
+test("B-19.T10 / TC-SR7-07 unknown action names its code", () => {
+  expect(auditLine({ kind: "new_action", detail: {} }, "en")).toBe("An action was recorded: new_action.");
+});
