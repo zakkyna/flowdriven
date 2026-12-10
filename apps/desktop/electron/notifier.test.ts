@@ -1,4 +1,26 @@
 import { expect, test, vi } from "vitest";
+import { fakeApp, fakeNotifier, fakeSession, fakeWindow } from "./test-helpers/fakes";
+
+const windowCalls = vi.hoisted(() => [] as ReturnType<typeof fakeWindow>[]);
+vi.mock("electron", () => {
+  class FakeBrowserWindow {
+    private readonly inner = fakeWindow();
+    constructor(_options: Record<string, unknown>) {
+      vi.spyOn(this.inner, "loadURL");
+      windowCalls.push(this.inner);
+    }
+    loadURL(url: string) {
+      return this.inner.loadURL(url);
+    }
+  }
+  return {
+    BrowserWindow: FakeBrowserWindow,
+    nativeTheme: { shouldUseDarkColors: false },
+    protocol: { registerSchemesAsPrivileged: vi.fn() },
+    session: { defaultSession: fakeSession() },
+  };
+});
+
 import {
   createNoticeHandler,
   electronNoticeHandler,
@@ -328,4 +350,54 @@ test("TC-j28-21 clicking a question focuses its chat", async () => {
   Notification.clicks[0]?.();
   expect(window.focus).toHaveBeenCalledOnce();
   expect(window.loadURL).toHaveBeenCalledWith("app://flowdriven/index.html#/chat/c13");
+});
+
+test("TC-j28-41 a question opens its chat after the last macOS window closes", async () => {
+  const { registerAppLifecycle } = await import("./main");
+  const { createMainWindow } = await import("./window");
+  const { APP_ORIGIN } = await import("./security");
+  windowCalls.length = 0;
+  const app = fakeApp();
+  registerAppLifecycle({
+    app,
+    windows: { list: () => [], create: () => {} },
+    link: { stop: async () => {} },
+    platform: "darwin",
+  });
+  app.fire("window-all-closed");
+  const drawn: { title: string; body: string }[] = [];
+  const BaseNotification = fakeNotifier((words) => drawn.push(words));
+  const show = vi.fn();
+  class Notification extends BaseNotification {
+    override show() {
+      show();
+    }
+  }
+  const handle = electronNoticeHandler({
+    Notification,
+    windows: () => [],
+    open: (hash) =>
+      openNoticeTarget(hash, {
+        windows: () => [],
+        createWindow: (h) => {
+          createMainWindow({ preloadPath: "preload.js", show: true, runner: true, hash: h });
+        },
+        origin: APP_ORIGIN,
+      }),
+  });
+  handle({
+    id: "question:q1",
+    kind: "question_waiting",
+    title: { key: "notice.questionTitle" },
+    body: { key: "notice.questionBody" },
+    language: "en",
+    target: { screen: "chat", chatId: "c13" },
+  });
+  expect(drawn).toEqual([{ title: "FlowDriven has a question for you", body: "Open the chat to answer." }]);
+  expect(show).toHaveBeenCalledOnce();
+  expect(Notification.clicks).toHaveLength(1);
+  Notification.clicks[0]?.();
+  expect(windowCalls).toHaveLength(1);
+  expect(windowCalls[0]?.loadURL).toHaveBeenCalledWith("app://flowdriven/index.html#/chat/c13");
+  expect(app.quitCalls).toBe(0);
 });
