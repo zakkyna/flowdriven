@@ -262,7 +262,7 @@ test.each([
   );
 });
 
-test("B-17.T14 empty change lists show Nothing with icons", async () => {
+test("B-18.T5 TC-j23-06 empty change lists derive never rows with icons", async () => {
   renderApp("#/chat/c1", {
     scenario: "story-v2",
     setup(client) {
@@ -282,7 +282,14 @@ test("B-17.T14 empty change lists show Nothing with icons", async () => {
   const heading = await screen.findByText("Change to T14 flow:");
   const card = heading.closest("article");
   if (!card) throw new Error("Missing card");
-  expect(within(card).getAllByText("Nothing")).toHaveLength(3);
+  expect(within(card).getAllByText("Nothing")).toHaveLength(2);
+  const never = within(card).getByRole("heading", { name: "Never does" }).closest("section");
+  if (!never) throw new Error("Missing never section");
+  expect(
+    within(never)
+      .getAllByRole("listitem")
+      .map((item) => item.textContent),
+  ).toEqual(["Sends messages", "Posts in public", "Pays for anything", "Deletes anything", "Merges code"]);
   expect(card.querySelectorAll("h4 svg")).toHaveLength(3);
 });
 

@@ -1,4 +1,4 @@
-import type { CardView, Effect, InputView, TouchView } from "@flowdriven/contracts";
+import type { CardView, InputView, TouchView } from "@flowdriven/contracts";
 import { type ReactElement, useId, useState } from "react";
 import type { TranslationKey } from "../../i18n/t";
 import { useRunnerAction } from "../../runner/runner-context";
@@ -9,26 +9,8 @@ import { Icon } from "../../ui/icons";
 import { Badge, ToneIcon } from "../../ui/StatusBadge";
 import { useToast } from "../../ui/Toast";
 import styles from "./DraftCard.module.css";
+import { neverList } from "./neverList";
 import { scheduleWords } from "./scheduleWords";
-
-const neverEffectOrder: readonly Effect[] = ["send", "post", "pay", "delete", "merge"];
-
-function neverEffectLabel(effect: Effect, t: (key: TranslationKey) => string): string | undefined {
-  switch (effect) {
-    case "send":
-      return t("chat.neverSend");
-    case "post":
-      return t("chat.neverPost");
-    case "pay":
-      return t("chat.neverPay");
-    case "delete":
-      return t("chat.neverDelete");
-    case "merge":
-      return t("chat.neverMerge");
-    default:
-      return undefined;
-  }
-}
 
 function InputNeedItem({ input }: { input: InputView }): ReactElement {
   const { t } = useLanguage();
@@ -53,11 +35,6 @@ function InputNeedItem({ input }: { input: InputView }): ReactElement {
       <SafeText text={`${input.label}: ${detail}`} links="text" />
     </li>
   );
-}
-
-function renderNeverSentence(touch: TouchView, t: (key: TranslationKey) => string): string {
-  if (touch.sentence.trim().length > 0) return touch.sentence;
-  return neverEffectLabel(touch.effect, t) ?? touch.id;
 }
 
 export function TouchList({
@@ -96,7 +73,7 @@ export function TouchList({
             );
           })}
           {touches.map((touch) => {
-            const sentence = renderNeverSentence(touch, t);
+            const sentence = touch.sentence || touch.id;
             const path = touch.place?.kind === "folder" ? touch.place.value : undefined;
             const text = path && !sentence.includes(path) ? `${sentence} ${path}` : sentence;
             return (
@@ -150,15 +127,10 @@ export function DraftCard({
     }
   };
 
-  const explicitNever = draft.lists.never.filter((touch) => touch.sentence.trim().length > 0);
-  const effectNever = [...draft.lists.never]
-    .filter((touch) => touch.sentence.trim().length === 0)
-    .sort((a, b) => {
-      const indexA = neverEffectOrder.indexOf(a.effect);
-      const indexB = neverEffectOrder.indexOf(b.effect);
-      return (indexA === -1 ? 99 : indexA) - (indexB === -1 ? 99 : indexB);
-    });
-  const orderedNever = [...explicitNever, ...effectNever];
+  const orderedNever = neverList(
+    [...draft.lists.onItsOwn, ...draft.lists.asksFirst, ...draft.lists.never],
+    t,
+  );
 
   const headingIds = {
     does: `${baseId}-does`,

@@ -433,7 +433,7 @@ test("TC-j22-05 TC-j22-06 draft card renders report result, manual schedule, inp
       within(neverSection)
         .getAllByRole("listitem")
         .map((item) => item.textContent),
-    ).toEqual(["Sends messages", "Posts in public", "Pays for anything", "Deletes anything", "Merges code"]);
+    ).toEqual(["Posts in public", "Pays for anything", "Deletes anything", "Merges code"]);
   }
 });
 

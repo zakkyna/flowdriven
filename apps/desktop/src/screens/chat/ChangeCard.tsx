@@ -7,6 +7,7 @@ import { Button } from "../../ui/Button";
 import { Badge } from "../../ui/StatusBadge";
 import { useToast } from "../../ui/Toast";
 import { TouchList } from "./DraftCard";
+import { neverList } from "./neverList";
 import styles from "./PlanCard.module.css";
 
 export function ChangeCard({
@@ -98,10 +99,18 @@ export function ChangeCard({
       />
       <TouchList
         heading="common.neverDoes"
-        touches={card.draft.lists.never}
+        touches={neverList(
+          [...card.draft.lists.onItsOwn, ...card.draft.lists.asksFirst, ...card.draft.lists.never],
+          t,
+        )}
         icon="stop"
         tone="bad"
-        isNew={(touch) => card.state === "open" && !!flow && !flow.touches.some((old) => old.id === touch.id)}
+        isNew={(touch) =>
+          !touch.id.startsWith("never-") &&
+          card.state === "open" &&
+          !!flow &&
+          !flow.touches.some((old) => old.id === touch.id)
+        }
       />
       {card.state === "answered" && card.answer && (
         <Badge tone="ok" icon="check">

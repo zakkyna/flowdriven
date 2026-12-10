@@ -10,6 +10,7 @@ import { Page } from "../../ui/Page";
 import { StatusBadge, ToneIcon } from "../../ui/StatusBadge";
 import { useToast } from "../../ui/Toast";
 import draftStyles from "../chat/DraftCard.module.css";
+import { neverList } from "../chat/neverList";
 import { PermissionDialog } from "../settings/PermissionDialog";
 import { ConfirmDialog } from "./ConfirmDialog";
 import styles from "./FlowPage.module.css";
@@ -228,31 +229,35 @@ export function FlowPage({ flowId, zone }: { flowId: string; zone?: string }): R
                   <ToneIcon icon={icon} tone={tone} size={16} />
                   {t(label)}
                 </h2>
-                {flow.touches.some((touch) => touch.list === list) ? (
+                {(list === "never"
+                  ? neverList(flow.touches, t)
+                  : flow.touches.filter((touch) => touch.list === list)
+                ).length ? (
                   <ul>
-                    {flow.touches
-                      .filter((touch) => touch.list === list)
-                      .map((touch) => {
-                        const rule = rules.data?.find((item) => item.id === touch.byRule);
-                        return (
-                          <li key={touch.id}>
-                            <SafeText
-                              text={
-                                rule ? t("flows.allowedRule", { sentence: touch.sentence }) : touch.sentence
-                              }
-                              links="text"
-                            />
-                            {rule && (
-                              <Button
-                                variant="text"
-                                onClick={() => void action("rules.revoke", { ruleId: rule.id })}
-                              >
-                                {t("common.askMeAgain")}
-                              </Button>
-                            )}
-                          </li>
-                        );
-                      })}
+                    {(list === "never"
+                      ? neverList(flow.touches, t)
+                      : flow.touches.filter((touch) => touch.list === list)
+                    ).map((touch) => {
+                      const rule = rules.data?.find((item) => item.id === touch.byRule);
+                      return (
+                        <li key={touch.id}>
+                          <SafeText
+                            text={
+                              rule ? t("flows.allowedRule", { sentence: touch.sentence }) : touch.sentence
+                            }
+                            links="text"
+                          />
+                          {rule && (
+                            <Button
+                              variant="text"
+                              onClick={() => void action("rules.revoke", { ruleId: rule.id })}
+                            >
+                              {t("common.askMeAgain")}
+                            </Button>
+                          )}
+                        </li>
+                      );
+                    })}
                   </ul>
                 ) : (
                   <p className={draftStyles.emptyLine}>{t("chat.nothing")}</p>

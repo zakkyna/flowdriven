@@ -470,7 +470,7 @@ test("B-19.T7(c) TC-j21-11 ready flow has no needs-you section", async () => {
   expect(screen.queryByRole("heading", { name: "Needs you" })).toBeNull();
 });
 
-test("B-19.T7(d) TC-j21-11 empty lists say Nothing in both languages", async () => {
+test("B-18.T5 TC-j21-11 empty action lists say Nothing in both languages", async () => {
   await renderAppBoth(
     "#/flows/example.fill-timesheet",
     {
@@ -485,7 +485,7 @@ test("B-19.T7(d) TC-j21-11 empty lists say Nothing in both languages", async () 
       await screen.findByRole("heading", {
         name: language === "en" ? "Does on its own" : "Dilakukan sendiri",
       });
-      expect(screen.getAllByText(language === "en" ? "Nothing" : "Tidak ada")).toHaveLength(3);
+      expect(screen.getAllByText(language === "en" ? "Nothing" : "Tidak ada")).toHaveLength(2);
     },
   );
 });
@@ -506,3 +506,69 @@ test.each(["installing", "waiting_login", "unknown"] as const)(
     expect(screen.getByRole("heading", { name: "Needs you" })).toBeTruthy();
   },
 );
+
+test.each([false, true])("B-18.T5 TC-j21-11 derives never rows with send=%s", async (send) => {
+  renderApp("#/flows/example.fill-timesheet", {
+    scenario: "story-v2",
+    setup(client) {
+      const flow = client.state.flows.find((item) => item.summary.id === "example.fill-timesheet");
+      if (!flow) throw new Error("fixture flow missing");
+      flow.touches = [
+        {
+          id: "read",
+          sentence: "Read",
+          effect: "read",
+          fixedPlace: false,
+          alwaysAsks: false,
+          declared: "runs_alone",
+          list: "on_its_own",
+        },
+        {
+          id: "write",
+          sentence: "Write",
+          effect: "local_write",
+          fixedPlace: false,
+          alwaysAsks: false,
+          declared: "asks_first",
+          list: "asks_first",
+        },
+        ...(send
+          ? [
+              {
+                id: "send",
+                sentence: "Send",
+                effect: "send" as const,
+                fixedPlace: false,
+                alwaysAsks: true,
+                declared: "asks_first" as const,
+                list: "asks_first" as const,
+              },
+            ]
+          : []),
+        {
+          id: "forbidden",
+          sentence: "Never delete this entry",
+          effect: "delete",
+          fixedPlace: false,
+          alwaysAsks: true,
+          declared: "not_allowed",
+          list: "never",
+        },
+      ];
+    },
+  });
+  const section = (await screen.findByRole("heading", { name: "Never does" })).closest(
+    "section",
+  ) as HTMLElement;
+  const rows = within(section)
+    .getAllByRole("listitem")
+    .map((item) => item.textContent);
+  expect(rows).toEqual([
+    "Never delete this entry",
+    ...(send ? [] : ["Sends messages"]),
+    "Posts in public",
+    "Pays for anything",
+    "Deletes anything",
+    "Merges code",
+  ]);
+});

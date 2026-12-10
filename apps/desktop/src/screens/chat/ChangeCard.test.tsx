@@ -346,3 +346,59 @@ test("B-13.T22 change shows complete paths for read and write folders", async ()
   expect(await screen.findByText("Reads the in folder ~/fd-walk-test/in")).toBeTruthy();
   expect(screen.getByText("Writes the out folder ~/fd-walk-test/out")).toBeTruthy();
 });
+
+test("B-18.T5 TC-j23-06 derived never rows are not new", async () => {
+  renderApp("#/chat/c1", {
+    scenario: "story-v2",
+    setup(client) {
+      const chat = client.state.chats.find((item) => item.chat.id === "c1");
+      if (!chat) throw new Error("Missing chat");
+      chat.messages.push({
+        id: "never-change",
+        seq: 999,
+        at: "2026-11-20T03:00:00.000Z",
+        role: "flowdriven",
+        kind: "card",
+        outside: false,
+        card: {
+          type: "change",
+          state: "open",
+          draft: {
+            id: "never-draft",
+            kind: "change",
+            state: "drafted",
+            name: "Fill timesheet",
+            nameAdjusted: false,
+            flowId: "example.fill-timesheet",
+            steps: [],
+            inputs: [],
+            result: "chat",
+            schedule: { type: "manual", whenItsTime: "ask", needsAnswers: false, canUseLast: false },
+            lists: {
+              onItsOwn: [],
+              asksFirst: [],
+              never: (["send", "post", "pay", "delete", "merge"] as const).map((effect) => ({
+                id: `never-${effect}`,
+                sentence: "",
+                effect,
+                fixedPlace: false,
+                alwaysAsks: true,
+                declared: "not_allowed" as const,
+                list: "never" as const,
+              })),
+            },
+            outside: false,
+            assumptions: [],
+            changes: [],
+          },
+        },
+      });
+    },
+  });
+  await screen.findByRole("button", { name: "Save change" });
+  await waitFor(() =>
+    expect(screen.getByText("Sends messages").closest("li")?.textContent).toBe("Sends messages"),
+  );
+  for (const label of ["Posts in public", "Pays for anything", "Deletes anything", "Merges code"])
+    expect(screen.getByText(label).closest("li")?.textContent).toBe(label);
+});

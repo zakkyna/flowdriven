@@ -1106,6 +1106,9 @@ The register of decision 15 and `test-plan.md` section 1: an existing test whose
 
 | Existing file | What it pins today | The approved change | Task |
 |---|---|---|---|
+| `apps/desktop/src/screens/chat/Cards.test.tsx` (TC-j23-06) | All three empty lists say Nothing | Two lists say Nothing and Never does lists the five unused effects, with all icons retained | B-18.T5 |
+| `apps/desktop/src/screens/chat/DraftCard.test.tsx` (TC-j22-05, TC-j22-06) | A synthetic send row appears despite a send touch | Assert the four unused effects in order | B-18.T5 |
+| `apps/desktop/src/screens/flows/FlowPage.test.tsx` (TC-j21-11) | Three empty columns say Nothing | Two action columns say Nothing; Never does derives five rows | B-18.T5 |
 | `packages/runner/src/report.test.ts` (TC-ENG-26, TC-SR7-08, FS-j25.P7) | A run without items includes a zero-count Items line and puts the attention line third | Keep the exact state and attention lines without the Items line (B-19.T9) | B-19.T9 |
 | `apps/desktop/src/screens/chat/DraftCard.test.tsx` (TC-j22-07) | Folder touch sentence alone | Require the sentence and full folder value (B-13.T22) | B-13.T22 |
 | `apps/desktop/src/i18n/translating-steps.test.ts` (TC-DOC-09, FS-j30.P7) | The guide test assumes exactly two existing languages | Use three fixture languages and retain the guide, translation and plural checks | B-31.T6 |
