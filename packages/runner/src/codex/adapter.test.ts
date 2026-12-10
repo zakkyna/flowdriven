@@ -55,6 +55,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -121,6 +122,66 @@ function fixture(events: unknown[]) {
   };
   return { home, project, options, request };
 }
+test("B-22.T13 worker schema gives every output a type and explains JSON text", async () => {
+  const { createCodexAdapter } = await import("./adapter.ts");
+  const f = fixture([
+    threadStarted,
+    ...codexResult(JSON.stringify({ report: "done", outputs: { data: "{}", note: "hi" } })),
+  ]);
+  let schema: unknown;
+  await createCodexAdapter(f.options).runStep({
+    ...f.request,
+    outputs: [
+      { id: "data", type: "json" },
+      { id: "note", type: "text" },
+    ],
+    onStart: () => {
+      const dir = readdirSync(f.options.controlRoot)[0] ?? "";
+      schema = JSON.parse(readFileSync(join(f.options.controlRoot, dir, "schema.json"), "utf8"));
+    },
+  });
+  expect(schema).toEqual({
+    type: "object",
+    properties: {
+      report: { type: "string" },
+      outputs: {
+        type: "object",
+        properties: { data: { type: "string" }, note: { type: "string" } },
+        required: ["data", "note"],
+        additionalProperties: false,
+      },
+    },
+    required: ["report", "outputs"],
+    additionalProperties: false,
+  });
+  expect(readFakeCodexCalls(f.home)[0]?.prompt).toContain("JSON text");
+});
+
+test("B-22.T13 parses a JSON text output into its value", async () => {
+  const { createCodexAdapter } = await import("./adapter.ts");
+  const f = fixture([
+    threadStarted,
+    ...codexResult(JSON.stringify({ report: "done", outputs: { data: '{"items":[1,true,null]}' } })),
+  ]);
+  const result = await createCodexAdapter(f.options).runStep({
+    ...f.request,
+    outputs: [{ id: "data", type: "json" }],
+  });
+  expect(result).toMatchObject({ exit: "ok", text: "done", outputs: { data: { items: [1, true, null] } } });
+});
+
+test("B-22.T13 fails an output containing invalid JSON text", async () => {
+  const { createCodexAdapter } = await import("./adapter.ts");
+  const f = fixture([
+    threadStarted,
+    ...codexResult(JSON.stringify({ report: "done", outputs: { data: "not JSON" } })),
+  ]);
+  const result = await createCodexAdapter(f.options).runStep({
+    ...f.request,
+    outputs: [{ id: "data", type: "json" }],
+  });
+  expect(result).toMatchObject({ exit: "failed", outputs: {} });
+});
 test("TC-AGT-21 sends the prompt on stdin with only the five permitted environment names", async () => {
   const { createCodexAdapter } = await import("./adapter.ts");
   const f = fixture([threadStarted, ...codexResult("done")]);

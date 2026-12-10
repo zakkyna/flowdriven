@@ -603,12 +603,34 @@ export function createCodexAdapter(
             lastFailure: req.lastFailure,
             anotherWay: req.anotherWay,
           }).replace("call the StructuredOutput tool once", "return the requested JSON");
-          return { prompt, policy, schema: outputSchema(req.outputs) };
+          return {
+            prompt: req.outputs.some((output) => output.type === "json")
+              ? `${prompt}\nFor each json output, return JSON text as a string.`
+              : prompt,
+            policy,
+            schema: outputSchema(req.outputs.map((output) => ({ ...output, type: "text" }))),
+          };
         },
       });
       if (result.exit !== "ok" || !req.outputs.length)
         return { ...result, outputs: {}, ...(outside ? { outside: true } : {}) };
-      const parsed = readOutputs(result.structured, req.outputs);
+      const structured = result.structured;
+      const values = isRecord(structured) && isRecord(structured.outputs) ? structured.outputs : undefined;
+      const decoded = values &&
+        isRecord(structured) && {
+          ...structured,
+          outputs: Object.fromEntries(
+            Object.entries(values).map(([id, value]) => [
+              id,
+              req.outputs.some((output) => output.id === id && output.type === "json")
+                ? typeof value === "string"
+                  ? json(value)
+                  : undefined
+                : value,
+            ]),
+          ),
+        };
+      const parsed = readOutputs(decoded, req.outputs);
       return parsed
         ? { ...result, text: parsed.report, outputs: parsed.outputs, ...(outside ? { outside: true } : {}) }
         : { ...result, exit: "failed", outputs: {}, ...(outside ? { outside: true } : {}) };
