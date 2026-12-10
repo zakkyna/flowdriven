@@ -890,6 +890,9 @@ A case moves only when its code, its file or the screen it checks belongs to ano
 | Case | First stated step | Now | Reason |
 |---|---|---|---|
 | SR4-08 (clauses b to e) | B-22.T3 | B-22.T4 | The adapter owns the policy, sandbox event and decisions; T3 checks the model argument. |
+| AGT-15 (Codex run clause) | B-12.T8 | B-22.T4 | The proactive chat and recorded start agent remain in T8; T4 executes that run with the Codex adapter. |
+| AGT-24 (refusal and chat line), SR1-37 (clause c) | B-22.T4 | B-22.T7 | T4 proves the adapter tiers and folder work; T7 checks the flow start and chat capability gates. |
+| j31-22, AGT-38 (`usage_limit` cause clauses) | B-22.T4, B-22.T5 | B-24.T1 | B-22 keeps adapter quota exit, blocked run and per-agent back-off; B-24 owns the structured cause. |
 | j21-25 (flow page and notice clauses) | B-12.T1 | B-18.T3, B-12.T10 | The flow page owns the agent action row; notices are delivered with the question notices. |
 | j21-37 (Improve with chat clause) | B-18.T2 | B-18.T3 | The flow page supplies the Improve action; T2 covers the make dialog. |
 | UI-11 (Activity rows clause) | B-18.T2 | B-19.T4 | Activity owns its rows; T2 covers the Flows list and rail search. |
@@ -1085,6 +1088,9 @@ The register of decision 15 and `test-plan.md` section 1: an existing test whose
 
 | Existing file | What it pins today | The approved change | Task |
 |---|---|---|---|
+| `packages/runner/src/service/agents-handlers.test.ts` (TC-AGT-04), `packages/runner/src/codex/args.test.ts` (TC-AGT-44) | The Codex agent card is label-only | Require the folder-limited tier, account tools off and the existing memory gap (TC-AGT-24, AD-09) | B-22.T4 |
+| `packages/runner/src/assistant/turn.test.ts` (TC-j20-43, TC-j31-10), `packages/runner/src/service/chats-agent.test.ts`, `packages/runner/src/service/chats-handlers.test.ts`, `packages/runner/src/sqlite-store.test.ts` (TC-SR6-04) | Codex can be chosen for chats with the default catalog | Inject a tool-free Codex catalog for the existing picker and audit assertions (TC-j20-62, FS-j31) | B-22.T4 |
+| `packages/runner/src/starts/proactive.test.ts` (TC-AGT-15) | The Codex run records the agent and model from the proactive chat | Use a local worker fixture to also prove the recorded Codex model runs, retaining chat and start assertions (TC-AGT-15, FS-j31.P1) | B-22.T4 |
 | `packages/runner/src/assistant/draft-files.test.ts` (B-13.T16, B-13.T17), `packages/runner/src/assistant/turn.test.ts` (B-10.T7(e), TC-j20-24, TC-j27-31) | The old result instruction and an empty answer | Require the step action in the result instruction and reject an empty answer while keeping the question open; use nonempty answers in the question-state cases (B-13.T18, TC-j20-09) | B-13.T18 |
 | `apps/desktop/src/screens/activity/RunPage.test.tsx` (TC-SR8-08) | A single interrupted status label | The run and its sample step can both show the label; the no-sending-warning and retry checks remain (B-19.T7) | B-19.T7 |
 | `apps/desktop/src/screens/flows/FlowPage.test.tsx` (TC-j21-11) | Needs you heading always appears | Section order remains checked with permission off, which supplies a row (B-19.T7) | B-19.T7 |

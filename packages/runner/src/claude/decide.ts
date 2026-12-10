@@ -4,6 +4,7 @@ import { digestCall } from "../connectors/grants.ts";
 import { throwsMailAway } from "../connectors/label-rule.ts";
 import { asciiAddress, hasHiddenRecipients, hasMisspelledRecipients } from "../exec/held.ts";
 import type { HeldCall } from "../harness.ts";
+import { commandRefusal } from "../router/commands-route.ts";
 import { matchGrant } from "../rules/decisions.ts";
 import { EFFECT_RANK, EFFECTS, type Effect, effectOf } from "../rules/effects.ts";
 import { matchRule } from "../rules/standing.ts";
@@ -370,6 +371,11 @@ export function decide(
     !((external || policy.tools.includes(name)) && base.reason === DENY.badRequest)
   )
     return { ...base, outcome: "refuse" };
+  if (name === "Bash" && typeof input.command === "string") {
+    const parsed = parseCommandLine(input.command);
+    const fixedRefusal = parsed.ok && commandRefusal(parsed.words.join(" "));
+    if (fixedRefusal) return refuse(fixedRefusal);
+  }
   if (connector && (connectorState?.calls ?? Infinity) >= MAX_CONNECTOR_CALLS)
     return refuse(CONNECTOR_DENY.tooMany);
   const grant = exactGrant();

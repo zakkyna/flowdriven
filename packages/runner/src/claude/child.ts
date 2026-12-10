@@ -1,10 +1,12 @@
 import { spawn } from "node:child_process";
+import type { Writable } from "node:stream";
 import { assertSafeArgs } from "./args.ts";
 export type Child = {
   readonly pid: number | undefined;
   readonly stdout: NodeJS.ReadableStream;
   send(text: string): void;
   stderrTail(): string;
+  approvals?: Writable;
   stop(): void;
   kill(): void;
   destroyPipes(): void;
@@ -16,6 +18,8 @@ export function startChild(
   options: {
     cwd: string;
     env: Record<string, string>;
+    approvalPipe?: boolean;
+    finishGroupOnClose?: boolean;
     graceMs?: number;
     killGroup?: (pid: number, signal: NodeJS.Signals) => void;
   },
@@ -26,8 +30,11 @@ export function startChild(
     cwd: options.cwd,
     env: options.env,
     detached: true,
-    stdio: ["pipe", "pipe", "pipe"],
+    stdio: options.approvalPipe ? ["pipe", "pipe", "pipe", "pipe"] : ["pipe", "pipe", "pipe"],
   });
+  const approvalPipe = child.stdio[3];
+  const approvals = approvalPipe && "write" in approvalPipe ? approvalPipe : undefined;
+  approvals?.on("error", () => {});
   let tail: Buffer = Buffer.alloc(0);
   let spawnFailed = false;
   let closed = false;
@@ -47,7 +54,11 @@ export function startChild(
     finish = resolve;
     child.on("close", (code, signal) => {
       closed = true;
-      if (timer !== undefined) clearTimeout(timer);
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        // A descendant can survive after the group leader closes its pipes.
+        if (options.finishGroupOnClose) signalGroup("SIGKILL");
+      }
       if (bound !== undefined) clearTimeout(bound);
       resolve({ code: spawnFailed ? null : code, signal });
     });
@@ -68,6 +79,7 @@ export function startChild(
         child.stdin.destroy();
         child.stdout.destroy();
         child.stderr.destroy();
+        approvals?.destroy();
         finish?.({ code: null, signal: null });
       },
       (options.graceMs ?? 1000) + 2000,
@@ -78,6 +90,7 @@ export function startChild(
       return child.pid;
     },
     stdout: child.stdout,
+    approvals,
     send(text) {
       child.stdin.end(text);
     },
@@ -85,9 +98,14 @@ export function startChild(
       return tail.toString("utf8");
     },
     stop() {
+      if (closed) return;
       boundWait();
       signalGroup("SIGTERM");
-      if (timer === undefined) timer = setTimeout(() => signalGroup("SIGKILL"), options.graceMs ?? 1000);
+      if (timer === undefined)
+        timer = setTimeout(() => {
+          timer = undefined;
+          signalGroup("SIGKILL");
+        }, options.graceMs ?? 1000);
     },
     kill() {
       boundWait();
@@ -97,6 +115,7 @@ export function startChild(
       child.stdin.destroy();
       child.stdout.destroy();
       child.stderr.destroy();
+      approvals?.destroy();
     },
     done,
   };

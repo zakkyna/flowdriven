@@ -34,7 +34,7 @@ async function fixture(
   const store = await openSqliteStore(dbPath);
   let n = 0;
   let ms = Date.parse("2026-11-23T00:00:00.000Z");
-  const catalog = structuredClone(AGENT_CATALOG);
+  const catalog = AGENT_CATALOG.map((entry) => ({ ...structuredClone(entry), toolFreeChat: true }));
   const service = createRunnerService({
     store,
     brain,

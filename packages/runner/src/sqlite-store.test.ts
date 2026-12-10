@@ -454,13 +454,19 @@ test("TC-SR6-04 audit detail holds ids, codes, hashes and short titles, never te
   expect(storeDb?.prepare("PRAGMA secure_delete").get()?.secure_delete).toBe(1);
   const db = new DatabaseSync(path);
   let n = 0;
+  const { AGENT_CATALOG } = await import("./agents/catalog.ts");
   const service = createRunnerService({
     store,
     dataDir: home,
     mode: "demo",
     env: { HOME: home, PATH: `${bin}:${process.env.PATH}` },
     now: () => new Date("2026-11-23T00:00:00.000Z"),
-    agents: { extraDirs: [], claudePath: join(bin, "claude"), codexPath: join(bin, "codex") },
+    agents: {
+      extraDirs: [],
+      claudePath: join(bin, "claude"),
+      codexPath: join(bin, "codex"),
+      catalog: AGENT_CATALOG.map((entry) => ({ ...entry, toolFreeChat: true })),
+    },
     newId: (prefix) => `${prefix}-${String(++n).padStart(12, "0")}`,
   });
   const chatMarker = "UNIQUE-MARKER-TEXT 12345";

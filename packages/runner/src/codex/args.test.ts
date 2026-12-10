@@ -144,7 +144,7 @@ test("TC-AGT-44 memory gap on agent card retains hooks", async () => {
         codexPath: "/missing",
       });
       expect((await registry.list())[0]?.capability).toEqual({
-        tier: "label_only",
+        tier: "folder_limited",
         accountTools: false,
         memoryGap: gap,
       });

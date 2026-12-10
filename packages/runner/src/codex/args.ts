@@ -5,6 +5,7 @@ export const CODEX_MEMORY_OFF: MemoryOff = {
   gap: "own_instruction_files",
 };
 export type CodexArgsProfile = {
+  canAnswerApprovals?: boolean;
   program: string;
   run: string[];
   sandboxFlag: string;
@@ -16,6 +17,7 @@ export type CodexArgsProfile = {
   worker: { hooks: string[]; scoped: string[] };
 };
 export const CODEX_PROFILE: CodexArgsProfile = {
+  canAnswerApprovals: false,
   program: "codex",
   run: ["exec", "--json"],
   sandboxFlag: "-s",
@@ -104,7 +106,8 @@ export function buildCodexArgs(
       for (const [key, value] of Object.entries(profile.memoryOff?.settings ?? {}))
         args.push("-c", `${key}=${value}`);
       for (const pair of [...profile.worker.hooks, ...profile.worker.scoped]) args.push("-c", pair);
-    } else if (input.outputSchemaPath !== undefined) args.push("--output-schema", input.outputSchemaPath);
+    }
+    if (input.outputSchemaPath !== undefined) args.push("--output-schema", input.outputSchemaPath);
   }
   args.push(...(input.extraArgs ?? []));
   assertSafeCodexArgs(profile, args);

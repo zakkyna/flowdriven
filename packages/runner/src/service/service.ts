@@ -5,6 +5,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Notice } from "@flowdriven/contracts";
 import { CONTRACT_VERSION, operations, RunnerError, type RunnerTopic } from "@flowdriven/contracts";
+import { FlowManifest } from "@flowdriven/sdk";
 import { AGENT_CATALOG } from "../agents/catalog.ts";
 import { createAgentRegistry, type RegistryOptions } from "../agents/registry.ts";
 import { createAgentSetup, type SetupOptions } from "../agents/setup.ts";
@@ -14,6 +15,8 @@ import { createClaudeAdapter } from "../claude/adapter.ts";
 import { STOP } from "../claude/browser-post.ts";
 import { controlRoot } from "../claude/control.ts";
 import { visible } from "../claude/text.ts";
+import { createCodexAdapter } from "../codex/adapter.ts";
+import { createGrantBook } from "../connectors/grants.ts";
 import { demoFlow } from "../demo/demo-flow.ts";
 import { createEngine, type Engine } from "../engine.ts";
 import { EngineError } from "../errors.ts";
@@ -23,6 +26,8 @@ import { defaultWeightMb } from "../keeper/gate.ts";
 import { KeeperAbortError } from "../keeper/keeper.ts";
 import type { Probes, Slot } from "../keeper/types.ts";
 import { routeAll } from "../router/route.ts";
+import { earlierNo } from "../rules/decisions.ts";
+import { recordRuleUse } from "../rules/standing.ts";
 import { createSkillLibrary, type SkillScanner } from "../skills/library.ts";
 import { liveSkillHash } from "../skills/pins.ts";
 import { bundledSkill, readSkillFolder, skillSource } from "../skills/skill-folder.ts";
@@ -211,11 +216,76 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
     ...options.agents,
     markChanged: () => options.markChanged?.("agents"),
   });
+  const catalog = options.agents?.catalog ?? AGENT_CATALOG;
+  const codexEntry = catalog.find((entry) => entry.id === "codex");
+  const rawCodex =
+    codexEntry &&
+    createCodexAdapter({
+      catalog: codexEntry,
+      codexPath: () => registry.pathFor("codex"),
+      env: () => options.env ?? process.env,
+      controlRoot: controlRoot(options.dataDir),
+      nowMs: () => now().getTime(),
+      allowed: () => (store.getSetting("agentPermission") === "on" ? undefined : "Permission is off."),
+      audit: (kind, runId, detail) => store.appendAudit({ at: now().toISOString(), kind, runId, detail }),
+      policyFor: (runId) => {
+        const run = store.getRun(runId);
+        const manifest = run && FlowManifest.safeParse(store.getFlow(run.flowId, run.flowHash)?.manifest);
+        if (!run || !manifest?.success || manifest.data.format !== "flowdriven-flow/1.2") return {};
+        const confirmation = store.getConfirmation(run.flowId);
+        return {
+          flowId: run.flowId,
+          hash: run.flowHash,
+          touches: manifest.data.touches ?? [],
+          onItsOwn: confirmation?.hash === run.flowHash ? confirmation.onItsOwn : [],
+          grantedFolders: confirmation?.hash === run.flowHash ? (confirmation.pins?.folders ?? {}) : {},
+          source: run.start?.source,
+          earlierNo: earlierNo(store, runId),
+          startedAt: run.startedAt,
+        };
+      },
+      books: {
+        grants: createGrantBook(store),
+        rules: () => store.listRules(),
+      },
+      recordRule: (input) => recordRuleUse(store, input),
+    });
+  const codex = rawCodex && {
+    ...rawCodex,
+    async runStep(req: Parameters<typeof rawCodex.runStep>[0]) {
+      if (req.signal.aborted) return { exit: "interrupted" as const, text: "", outputs: {} };
+      if ((await registry.checkSignIn("codex")) !== "signed_in")
+        return { exit: "auth" as const, text: "", outputs: {} };
+      return rawCodex.runStep(req);
+    },
+  };
+  const chatClaudeAdapter =
+    !hs && options.harness?.id !== "claude-code"
+      ? createClaudeAdapter({
+          claudePath: () => options.claudePath ?? options.agents?.claudePath,
+          env: () => options.env ?? {},
+          controlRoot: controlRoot(options.dataDir),
+          nowMs: () => now().getTime(),
+          newId,
+          audit: (kind, runId, detail) => {
+            try {
+              store.appendAudit({ at: now().toISOString(), kind, runId, detail });
+            } catch {}
+          },
+          allowed: () => (store.getSetting("agentPermission") === "on" ? undefined : "Permission is off."),
+        })
+      : undefined;
+  const adapterFor = (agentId: string): HarnessAdapter | undefined => {
+    if (options.harness?.id === agentId) return options.harness;
+    if (agentId === "claude-code") return hs?.adapter ?? chatClaudeAdapter;
+    return agentId === "codex" && registry.pathFor("codex") ? codex : undefined;
+  };
   const weekly = createWeekly({ store, now, recheck: () => wired?.keeper.recheck() });
   const wired = wireKeeper({
     store,
     now,
     harness,
+    extra: [codex, chatClaudeAdapter].filter((adapter) => adapter !== undefined),
     ...options.keeper,
     weekly,
     markChanged: options.markChanged,
@@ -231,27 +301,16 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
     harness: mode === "live" ? wired.harness : harness,
     harnessForRun: (run) => {
       if (!run.agent) return mode === "live" ? wired.harness : harness;
-      if (options.harness) {
-        if (
-          options.harness.id === run.agent.agent ||
-          (options.harness.id === "scripted" && run.agent.agent === "claude-code")
-        ) {
-          return mode === "live" ? wired.harness : options.harness;
-        }
-        return undefined;
-      }
-      if (mode === "demo" && run.agent.agent === "claude-code") {
-        return harness;
-      }
+      if (
+        options.harness?.id === run.agent.agent ||
+        (options.harness?.id === "scripted" && run.agent.agent === "claude-code")
+      )
+        return mode === "live" ? wired.harness : harness;
+      if (mode === "demo" && run.agent.agent === "claude-code" && !options.harness) return harness;
+      if (options.harness && run.agent.agent !== "codex") return undefined;
       const adapter = adapterFor(run.agent.agent);
       if (!adapter) return undefined;
-      if (mode !== "live") return adapter;
-      let kept = keptAdapters.get(adapter);
-      if (!kept) {
-        kept = wired.keep(adapter);
-        keptAdapters.set(adapter, kept);
-      }
-      return kept;
+      return mode === "live" || run.agent.agent === "codex" ? wired.keptFor(run.agent.agent) : adapter;
     },
     keepAwake:
       options.keepAwake ??
@@ -266,11 +325,27 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
       }),
     queue: wired?.keeper,
     ...(hs ? { routeOf: (reqs) => routeAll(reqs, hs.facts()) } : {}),
-    readiness: hs
-      ? hs.readiness
-      : mode === "demo"
-        ? () => ({ ready: true })
-        : () => ({ ready: false, reason: "No harness is connected yet." }),
+    readiness: (manifest, context) => {
+      if (context?.agent === "codex") {
+        if (store.getSetting("agentPermission") !== "on")
+          return { ready: false, reason: "Permission is off." };
+        if (store.getConfirmation(context.flowId)?.hash !== context.hash)
+          return { ready: false, reason: "Confirm this flow before it runs." };
+        if (
+          manifest.steps.some((step) =>
+            ("steps" in step ? step.steps : [step]).some((leaf) =>
+              leaf.checks.some((check) => check.type === "command"),
+            ),
+          )
+        )
+          return { ready: false, reason: "Codex cannot limit this flow's check commands." };
+        return { ready: true };
+      }
+      return (
+        hs?.readiness(manifest, context) ??
+        (mode === "demo" ? { ready: true } : { ready: false, reason: "No harness is connected yet." })
+      );
+    },
   });
   const starts = createStartRule({
     store,
@@ -394,39 +469,15 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
   );
   const zone = () => options.zone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
   const flowReads = createFlowReadHandlers(store, engine, now, zone, skillHash);
-  const chatClaudeAdapter =
-    !hs && options.harness?.id !== "claude-code"
-      ? createClaudeAdapter({
-          claudePath: () => options.claudePath ?? options.agents?.claudePath,
-          env: () => options.env ?? {},
-          controlRoot: controlRoot(options.dataDir),
-          nowMs: () => now().getTime(),
-          newId,
-          audit: (kind, runId, detail) => {
-            try {
-              store.appendAudit({ at: now().toISOString(), kind, runId, detail });
-            } catch {}
-          },
-          allowed: () => (store.getSetting("agentPermission") === "on" ? undefined : "Permission is off."),
-        })
-      : undefined;
-  const adapterFor = (agentId: string): HarnessAdapter | undefined => {
-    if (options.harness?.id === agentId) return options.harness;
-    if (agentId === "claude-code") return hs?.adapter ?? chatClaudeAdapter;
-    return undefined;
-  };
-  const keptAdapters = new Map<HarnessAdapter, HarnessAdapter>();
   const defaultBrain: Brain = {
     async chat(call) {
-      const adapter = adapterFor(call.agent);
+      const adapter = catalog.find((entry) => entry.id === call.agent)?.toolFreeChat
+        ? adapterFor(call.agent)
+        : undefined;
       if (!adapter?.chat) {
         return { exit: "failed", text: "No chat adapter for this agent.", noCall: true };
       }
-      let kept = keptAdapters.get(adapter);
-      if (!kept) {
-        kept = wired?.keep(adapter) ?? adapter;
-        keptAdapters.set(adapter, kept);
-      }
+      const kept = wired.keptFor(adapter.id) ?? adapter;
       const controller = new AbortController();
       const onAbort = () => controller.abort();
       call.signal?.addEventListener("abort", onAbort, { once: true });
@@ -513,7 +564,7 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
     volumes: options.volumes,
     skillHome: (options.env ?? process.env).HOME ?? "",
     skillFlowdrivenDir: options.skills?.flowdrivenDir,
-    catalog: options.agents?.catalog ?? AGENT_CATALOG,
+    catalog,
     ...(options.effectCatalog ? { effectCatalog: options.effectCatalog } : {}),
     languages: options.languages ?? ["en"],
     now,
@@ -768,6 +819,8 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
       triggers.stop();
       setup.stop();
       registry.stop();
+      codex?.stop?.();
+      chatClaudeAdapter?.stop?.();
       engine.shutdown();
       hs?.stop();
     },

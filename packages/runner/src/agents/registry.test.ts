@@ -295,3 +295,78 @@ test("TC-j12-16 a signed-out main agent stays chosen and new chats fall back to 
     f.close();
   }
 });
+
+test("TC-j25-35 checks the recorded Codex sign-in before a run and before retrying it", async () => {
+  const { readFakeCodexCalls } = await import("../test-helpers/fake-codex-script.ts");
+  const { flowWithRules } = await import("../test-helpers/builders.ts");
+  const f = await fixture(true);
+  try {
+    symlinkSync(FAKE_CODEX_PATH, join(f.bin, "codex"));
+    const profile = AGENT_PROFILES.codex;
+    const model = "gpt-6.1-terra";
+    const flowId = "example.build-apk";
+    writeFakeCodexScript(f.home, { profile, signedIn: true });
+    await f.service.start().settled;
+    const { hash } = flowWithRules(f.store, [], {
+      id: flowId,
+      requirements: [{ id: "build", type: "path", ref: "build", access: "read_write" }],
+      steps: [{ id: "build", do: "worker", instructions: "Build the local project", uses: ["build"] }],
+    });
+    f.store.confirmFlow({
+      confirmation: {
+        flowId,
+        hash,
+        at: "2026-11-23T00:00:00.000Z",
+        by: "confirm_dialog",
+        onItsOwn: [],
+        pins: { skills: {}, folders: {} },
+      },
+      rules: [],
+    });
+    await f.service.call("settings.update", {
+      patch: { agentPermission: "on", mainAgent: { agent: "codex", model } },
+    });
+    const { chatId } = (await f.service.call("chats.create", {})) as { chatId: string };
+    writeFakeCodexScript(f.home, { profile, signedIn: false });
+    f.service.starts.request(flowId, "chat", { chatId });
+    await expect
+      .poll(() => f.store.listRuns({ flowId })[0])
+      .toMatchObject({
+        state: "needs_login",
+        cause: { code: "agent_signed_out", params: { agent: "codex" } },
+      });
+    const runId = f.store.listRuns({ flowId })[0]?.id;
+    const before = readFakeCodexCalls(f.home).length;
+    expect(readFakeCodexCalls(f.home).filter((row) => row.args[0] === "exec")).toEqual([]);
+    const steps = f.store.listSteps(runId ?? "");
+    expect(await f.service.call("runs.resume", { runId })).toMatchObject({ outcome: "still_stuck" });
+    expect(f.store.listSteps(runId ?? "")).toEqual(steps);
+    expect(
+      readFakeCodexCalls(f.home)
+        .slice(before)
+        .map((row) => row.args),
+    ).toEqual([profile.status.args]);
+    writeFakeCodexScript(f.home, {
+      profile,
+      signedIn: true,
+      events: [
+        {
+          type: "configured",
+          sandbox: "workspace-write",
+          model,
+          approvalPolicy: "never",
+          tier: "folder_limited",
+          mcpServers: [],
+        },
+        { type: "result", ok: true, text: "done" },
+      ],
+    });
+    await f.service.call("agents.rescan", {});
+    expect(await f.service.call("runs.resume", { runId })).toMatchObject({ outcome: "resumed" });
+    await expect.poll(() => f.store.getRun(runId ?? "")?.state).toBe("done");
+    expect(readFakeCodexCalls(f.home).filter((row) => row.args[0] === "exec")).toHaveLength(1);
+    expect(readFakeCalls(f.home).filter((row) => row.kind === "call" && row.args.includes("-p"))).toEqual([]);
+  } finally {
+    f.close();
+  }
+});

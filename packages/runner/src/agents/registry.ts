@@ -3,6 +3,8 @@ import { isAbsolute, join } from "node:path";
 import { claudeMemoryGap, REQUIRED_FLAGS } from "../claude/args.ts";
 import { childEnv } from "../claude/env.ts";
 import { runCapture } from "../claude/run-capture.ts";
+import { codexCapability } from "../codex/adapter.ts";
+import { CODEX_PROFILE } from "../codex/args.ts";
 import type { Store } from "../storage.ts";
 import { AGENT_CATALOG, type AgentId, type CatalogEntry } from "./catalog.ts";
 import { loadModels } from "./models.ts";
@@ -259,11 +261,7 @@ export function createAgentRegistry(options: RegistryOptions) {
           : {}),
         capability:
           entry.id === "codex"
-            ? {
-                tier: "label_only" as const,
-                accountTools: false,
-                memoryGap: claudeMemoryGap(entry.memoryOff),
-              }
+            ? codexCapability({ ...CODEX_PROFILE, memoryOff: entry.memoryOff })
             : {
                 tier: "enforced" as const,
                 accountTools: true,
@@ -279,11 +277,16 @@ export function createAgentRegistry(options: RegistryOptions) {
           : {}),
       };
     });
+  const pathFor = (id: string) => {
+    const entry = catalog.find((candidate) => candidate.id === id);
+    return entry && (known.get(entry.id)?.path ?? find(entry, opts(entry)));
+  };
   return {
+    pathFor,
     async checkSignIn(id: string): Promise<"signed_in" | "signed_out"> {
       const entry = catalog.find((candidate) => candidate.id === id);
       if (!entry) return "signed_out";
-      const path = known.get(entry.id)?.path ?? find(entry, opts(entry));
+      const path = pathFor(id);
       if (!path) return "signed_out";
       return (await signInStatus(entry, path, opts(entry))).state === "ready" ? "signed_in" : "signed_out";
     },

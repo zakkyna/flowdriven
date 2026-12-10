@@ -4707,6 +4707,8 @@ export function createChatHandlers({
     async setAgent(input: OperationInput<"chats.setAgent">) {
       const chat = store.getChat(input.chatId);
       if (!chat) throw new RunnerError("not_found", "Chat not found.");
+      if (catalog.find((entry) => entry.id === input.agent)?.toolFreeChat === false)
+        throw new RunnerError("not_allowed", "Agent is not ready.", { reason: "agent_not_ready" });
       const models = await registry.models(input.agent);
       if (models.error) {
         if (models.error === "agent_unknown")

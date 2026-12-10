@@ -845,7 +845,13 @@ test("TC-j31-26 outside text in context leaves run model and fake claude argv id
 
 async function setupFakeClaudeHarness(
   script: FakeScript,
-  options: { instant?: string; zone?: string; billing?: "plan" | "per_use"; mode?: "demo" | "live" } = {},
+  options: {
+    instant?: string;
+    zone?: string;
+    billing?: "plan" | "per_use";
+    mode?: "demo" | "live";
+    catalog?: typeof AGENT_CATALOG;
+  } = {},
 ) {
   const home = makeFakeHome(script);
   const bin = join(home, "bin");
@@ -855,7 +861,7 @@ async function setupFakeClaudeHarness(
   const h = await createServiceHarness(dirname(tempPath()), {
     claudePath,
     env: { HOME: home, PATH: `${bin}:${process.env.PATH}` },
-    agents: { extraDirs: [], claudePath },
+    agents: { extraDirs: [], claudePath, catalog: options.catalog },
     ...(options.mode ? { mode: options.mode } : {}),
     ...(options.instant ? { instant: options.instant } : {}),
     ...(options.zone ? { zone: options.zone } : {}),
@@ -1901,7 +1907,12 @@ test("TC-j20-43 chat agent not set up or signed out stores message, posts agent_
     brain: brain3,
     claudePath: join(bin3, "claude"),
     env: { HOME: home3, PATH: `${bin3}:${process.env.PATH}` },
-    agents: { extraDirs: [], claudePath: join(bin3, "claude"), codexPath: join(bin3, "codex") },
+    agents: {
+      catalog: AGENT_CATALOG.map((entry) => ({ ...entry, toolFreeChat: true })),
+      extraDirs: [],
+      claudePath: join(bin3, "claude"),
+      codexPath: join(bin3, "codex"),
+    },
   });
   try {
     h3.store.putSetting("agentPermission", "on");
@@ -4495,7 +4506,7 @@ test("TC-j31-10 a run already going keeps its agent and model across steps", {
         { when: "Step two.", actions: [{ do: "result", result: "step two done" }] },
       ],
     },
-    { mode: "live" },
+    { mode: "live", catalog: AGENT_CATALOG.map((entry) => ({ ...entry, toolFreeChat: true })) },
   );
   try {
     const claudeModels = AGENT_CATALOG.find((entry) => entry.id === "claude-code")?.models["2.1.318"];
@@ -12636,5 +12647,66 @@ test("B-13.T18 missing answer reply fails as not understood", async () => {
     );
   } finally {
     await h.close();
+  }
+});
+
+test("TC-j20-62 uses one tool-free Codex chat call only when the catalog supports it", async () => {
+  const { readFakeCodexCalls } = await import("../test-helpers/fake-codex-script.ts");
+  const home = makeFakeHome({});
+  const profile = AGENT_PROFILES.codex;
+  const codexPath = join(home, "codex");
+  symlinkSync(FAKE_CODEX_PATH, codexPath);
+  writeFakeCodexScript(home, {
+    profile,
+    events: [
+      {
+        type: "configured",
+        sandbox: "workspace-write",
+        tier: "folder_limited",
+        model: "gpt-6.1-sol",
+        approvalPolicy: "never",
+        mcpServers: [],
+      },
+      {
+        type: "result",
+        ok: true,
+        text: JSON.stringify({ intent: "answer", flowIds: [], values: {}, reply: "Hello", language: "en" }),
+      },
+    ],
+  });
+  try {
+    for (const toolFreeChat of [true, false]) {
+      const h = await createServiceHarness(dirname(tempPath()), {
+        env: { HOME: home, PATH: process.env.PATH },
+        agents: {
+          codexPath,
+          catalog: AGENT_CATALOG.map((entry) => (entry.id === "codex" ? { ...entry, toolFreeChat } : entry)),
+        },
+      });
+      try {
+        h.store.putSetting("agentPermission", "on");
+        await h.call("agents.rescan", {});
+        const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+        const choice = h.call("chats.setAgent", { chatId, agent: "codex", model: "gpt-6.1-sol" });
+        if (!toolFreeChat) {
+          await expect(choice).rejects.toMatchObject({ code: "not_allowed", reason: "agent_not_ready" });
+          continue;
+        }
+        await choice;
+        await h.call("chats.send", { chatId, text: "hello" });
+        await expect
+          .poll(async () => JSON.stringify(await h.call("chats.get", { chatId })))
+          .toContain("Hello");
+        const calls = readFakeCodexCalls(home).filter((call) => call.args[0] === "exec");
+        expect(calls).toHaveLength(1);
+        expect(calls[0]?.args).toEqual(
+          expect.arrayContaining(["-s", "workspace-write", "-m", "gpt-6.1-sol"]),
+        );
+      } finally {
+        await h.close();
+      }
+    }
+  } finally {
+    rmSync(home, { recursive: true, force: true });
   }
 });

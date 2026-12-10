@@ -41,13 +41,20 @@ export type FakeCodexScript = {
   signedIn?: boolean;
   events?: unknown[];
   configToml?: string;
+  commandEffects?: { outsideWrite: boolean; networkSocket: boolean };
   actions?: ("spawn_child" | "ignore_sigterm")[];
 };
 export type FakeCodexCall = { kind: "call"; args: string[]; cwd: string; env: string[]; prompt?: string };
 export type FakeCodexLog =
   | FakeCodexCall
   | { kind: "answer"; id: string; decision: "approved" | "denied" }
-  | { kind: "command"; ran: boolean; sandboxed: boolean; blocked: boolean };
+  | {
+      kind: "command";
+      ran: boolean;
+      sandboxed: boolean;
+      blocked: boolean;
+      effects?: FakeCodexScript["commandEffects"];
+    };
 export const FAKE_CODEX_PATH = fileURLToPath(new URL("./fake-codex.ts", import.meta.url));
 export function makeFakeCodexHome(script: FakeCodexScript): string {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "flowdriven-codex-")));

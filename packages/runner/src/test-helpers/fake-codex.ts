@@ -2,7 +2,7 @@
 // synthetic: written by hand, never recorded
 // Synthetic fake command, written by hand; no real agent output is recorded.
 import { spawn } from "node:child_process";
-import { appendFileSync, readFileSync } from "node:fs";
+import { appendFileSync, createReadStream, fstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { FakeCodexScript } from "./fake-codex-script.ts";
 
@@ -21,14 +21,6 @@ let prompt: string | undefined;
 if (isRun) {
   prompt = "";
   for await (const chunk of process.stdin) prompt += String(chunk);
-}
-let approvalAnswers = "";
-if (isRun) {
-  try {
-    approvalAnswers = readFileSync(3, "utf8");
-  } catch {
-    approvalAnswers = "";
-  }
 }
 appendFileSync(
   join(home, "fake-codex.calls.jsonl"),
@@ -54,6 +46,17 @@ if (args.length === 1 && args[0] === "--version") {
   process.stdout.write(`${script.profile.models.join("\n")}\n`);
 } else if (isRun) {
   for (const event of script.events ?? []) process.stdout.write(`${JSON.stringify(event)}\n`);
+  let approvalAnswers = "";
+  let approvalSocket = false;
+  try {
+    approvalSocket = fstatSync(3).isSocket();
+  } catch {
+    // This invocation did not get an approval pipe.
+  }
+  if (approvalSocket) {
+    const pipe = createReadStream("", { fd: 3, autoClose: false });
+    for await (const chunk of pipe) approvalAnswers += String(chunk);
+  }
   for (const line of approvalAnswers.split("\n").filter(Boolean)) {
     const answer = JSON.parse(line) as { type: string; id?: string; decision?: string };
     if (
@@ -67,14 +70,23 @@ if (args.length === 1 && args[0] === "--version") {
       `${JSON.stringify({ kind: "answer", id: answer.id, decision: answer.decision })}\n`,
     );
   }
-  for (const event of script.events ?? []) {
+  if (script.actions?.includes("ignore_sigterm")) await new Promise(() => setInterval(() => {}, 1000));
+  const events = script.events ?? [];
+  const sandboxed = args.includes("workspace-write") || args.includes("sandbox_mode=workspace-write");
+  for (const event of events) {
     if (typeof event === "object" && event !== null && "type" in event && event.type === "tool_call") {
-      const toolEvent = event as { tool?: string };
-      if (toolEvent.tool === "command")
+      const toolEvent = event as { id?: string; tool?: string };
+      if (toolEvent.tool === "command") {
+        const ran = events.some((item) => {
+          const reply = item as { type?: string; id?: string; ok?: boolean } | null;
+          return reply?.type === "tool_result" && reply.id === toolEvent.id && reply.ok === true;
+        });
+        const effects = script.commandEffects;
         appendFileSync(
           join(home, "fake-codex.calls.jsonl"),
-          `${JSON.stringify({ kind: "command", ran: false, sandboxed: true, blocked: true })}\n`,
+          `${JSON.stringify({ kind: "command", ran, sandboxed, blocked: !ran || (sandboxed && !!(effects?.outsideWrite || effects?.networkSocket)), effects })}\n`,
         );
+      }
     }
   }
 } else {

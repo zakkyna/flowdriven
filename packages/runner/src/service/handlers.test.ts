@@ -884,3 +884,92 @@ test("TC-ENG-06 resume refuses a deleted flow without changing the run", async (
   });
   expect(store.getRun(started.id)).toEqual(before);
 });
+
+test.each([
+  ["TC-j12-18", "example.weekly-supplier-report", "flows", "gpt-6.1-sol", "ok"],
+  ["TC-j20-54", "example.build-apk", "chat", "gpt-6.1-terra", "ok"],
+  ["TC-AGT-24", "example.build-apk", "flows", "gpt-6.1-sol", "ok"],
+  ["TC-j31-22", "example.build-apk", "flows", "gpt-6.1-sol", "quota"],
+  ["TC-AGT-23", "example.build-apk", "flows", "gpt-6.1-terra", "wrong_model"],
+] as const)(
+  "%s runs a local flow with the recorded Codex model",
+  async (_id, flowId, source, model, reply) => {
+    const { AGENT_CATALOG } = await import("../agents/catalog.ts");
+    const { AGENT_PROFILES } = await import("../test-helpers/agent-profiles.ts");
+    const { FAKE_CODEX_PATH, readFakeCodexCalls, writeFakeCodexScript } = await import(
+      "../test-helpers/fake-codex-script.ts"
+    );
+    const { flowWithRules } = await import("../test-helpers/builders.ts");
+    const dataDir = dir();
+    const store = await openSqliteStore(":memory:");
+    const service = createRunnerService({
+      store,
+      dataDir,
+      mode: source === "flows" ? "live" : "demo",
+      now: fixed,
+      keepAwake: () => {},
+      env: { HOME: dataDir, PATH: process.env.PATH },
+      agents: {
+        extraDirs: [],
+        codexPath: FAKE_CODEX_PATH,
+        claudePath: join(dataDir, "missing"),
+        catalog: AGENT_CATALOG.map((entry) =>
+          entry.id === "codex" ? { ...entry, toolFreeChat: true } : entry,
+        ),
+      },
+    });
+    services.push({ service, store });
+    writeFakeCodexScript(dataDir, {
+      profile: AGENT_PROFILES.codex,
+      events: [
+        {
+          type: "configured",
+          sandbox: "workspace-write",
+          model: reply === "wrong_model" ? "gpt-6.1-sol" : model,
+          approvalPolicy: "never",
+          tier: "folder_limited",
+          mcpServers: [],
+        },
+        reply === "quota"
+          ? { type: "error", code: "rate_limit" }
+          : { type: "result", ok: true, text: "done" },
+      ],
+    });
+    await service.start().settled;
+    const { hash } = flowWithRules(store, [], {
+      id: flowId,
+      requirements: [{ id: "build", type: "path", ref: "build", access: "read_write" }],
+      steps: [{ id: "build", do: "worker", instructions: "Build the local project", uses: ["build"] }],
+    });
+    store.confirmFlow({
+      confirmation: {
+        flowId,
+        hash,
+        at: fixed().toISOString(),
+        by: "confirm_dialog",
+        onItsOwn: [],
+        pins: { skills: {}, folders: {} },
+      },
+      rules: [],
+    });
+    await service.call("settings.update", {
+      patch: { agentPermission: "on", mainAgent: { agent: "codex", model } },
+    });
+    const chat =
+      source === "chat" ? ((await service.call("chats.create", {})) as { chatId: string }) : undefined;
+    const started = service.starts.request(flowId, source, { chatId: chat?.chatId });
+    expect(started.outcome).toBe("started");
+    await expect.poll(() => store.listRuns({ flowId })[0]?.state).toBe(reply === "ok" ? "done" : "blocked");
+    if (reply === "wrong_model")
+      expect(store.listRuns({ flowId })[0]?.cause).toEqual({
+        code: "limits_not_applied",
+        params: { agent: "Codex" },
+      });
+    expect(store.listRuns({ flowId })[0]?.agent).toMatchObject({ agent: "codex", model });
+    const calls = readFakeCodexCalls(dataDir).filter((call) => call.args[0] === "exec");
+    expect(calls).toHaveLength(1);
+    const argv = calls[0]?.args ?? [];
+    expect(argv.slice(argv.indexOf("-m"), argv.indexOf("-m") + 2)).toEqual(["-m", model]);
+    expect(argv.slice(argv.indexOf("-s"), argv.indexOf("-s") + 2)).toEqual(["-s", "workspace-write"]);
+  },
+);

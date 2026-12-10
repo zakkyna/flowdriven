@@ -10,6 +10,8 @@ import {
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vitest";
+import { routeAll } from "../router/route.ts";
+import { buildRequirements, buildRules, buildTouches, decisionRows } from "../test-helpers/decision-rows.ts";
 import { DENY, decide } from "./decide.ts";
 import type { Policy } from "./policy.ts";
 import { buildPolicy } from "./policy.ts";
@@ -1833,4 +1835,25 @@ test("B-13.T11(c) a never touch of another effect still excludes reads", () => {
   expect(
     decide({ ...policy, touches: [write, never] }, call("Read", { file_path: join(notes, "a") })),
   ).toMatchObject({ outcome: "hold", held: { touchId: "never" } });
+});
+
+test.each(decisionRows("/project").map(({ id }) => id))("TC-SR1-36 shared decision for %s", (id) => {
+  const selected = decisionRows(project).find((row) => row.id === id);
+  if (!selected) throw new Error("Missing decision row.");
+  const compiled = buildPolicy({
+    kind: "worker",
+    flowId: "example.build-apk",
+    requirements: buildRequirements,
+    touches: buildTouches,
+    onItsOwn: buildTouches.map((touch) => touch.id),
+    project,
+    controlRoot: join(root, "control"),
+    controlCwd: root,
+    sessionId: "s1",
+    schema: false,
+    takesOutside: false,
+    routes: routeAll(buildRequirements, { hooks: true, chrome: false }),
+  });
+  compiled.rules = buildRules();
+  expect(decide(compiled, call(selected.tool, selected.input)).outcome).toBe(selected.outcome);
 });

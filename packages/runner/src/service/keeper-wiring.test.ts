@@ -182,3 +182,43 @@ test("a malformed stored quota row is dropped and the service still starts", asy
   expect(k.keeper.snapshot().rows.at(0)?.state).toBe("running");
   w.gate.release();
 });
+
+test("TC-j31-22 extra Codex adapter reloads its quota and backs off independently", async () => {
+  const w = await rig();
+  const codex: HarnessAdapter = {
+    id: "codex",
+    name: "Codex",
+    async runStep() {
+      return { exit: "quota", outputs: {}, text: "" };
+    },
+    async judge() {
+      return { verdict: "failed", reasons: "", evidence: "" };
+    },
+    async probe() {
+      return { ok: false, detail: "" };
+    },
+    async replan() {
+      return undefined;
+    },
+  };
+  const id = "codex-run";
+  w.store.createRun(w.run(id));
+  const far = Date.parse(NOW) / 1000 + 120;
+  w.store.putSetting("quota:codex", { fiveHour: { utilization: 0.5, resetsAt: far } });
+  const { keeper, keptFor } = wireKeeper({
+    store: w.store,
+    now: () => new Date(NOW),
+    harness: w.wired.harness,
+    extra: [codex],
+    probes: w.wired.probes,
+    every: () => () => {},
+  });
+  try {
+    expect(keeper.quotaOf("codex").fiveHour).toMatchObject({ utilization: 0.5, resetsAt: far });
+    expect((await keptFor("codex")?.runStep(w.req(id)))?.exit).toBe("quota");
+    expect(keeper.quotaOf("codex").rejectedUntil).toBeGreaterThan(Date.parse(NOW));
+    expect(keeper.quotaOf("claude-code").rejectedUntil).toBeUndefined();
+  } finally {
+    keeper.stop();
+  }
+});

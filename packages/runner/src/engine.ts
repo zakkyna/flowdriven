@@ -48,7 +48,7 @@ export type EngineDeps = {
   routeOf?: (requirements: Requirement[]) => Routed[];
   readiness?: (
     m: FlowManifest,
-    ctx?: { flowId: string; hash: string },
+    ctx?: { flowId: string; hash: string; agent?: string },
   ) => { ready: boolean; reason?: string };
   siteCheck?: (site: string) => "signed_in" | "signed_out" | "unknown";
   agentCheck?: (agentId: string) => Promise<"signed_in" | "signed_out">;
@@ -353,6 +353,7 @@ export function createEngine(input: EngineDeps): Engine {
       const ready = deps.readiness?.(flowFor(run).manifest as FlowManifest, {
         flowId: run.flowId,
         hash: run.flowHash,
+        agent: run.agent?.agent,
       });
       if (runById(run.id).state === "stopped") return runById(run.id);
       if (ready && !ready.ready) {

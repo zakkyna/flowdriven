@@ -1025,6 +1025,25 @@ test("TC-j28-22 TC-STR-27 TC-STR-22 whenItsTime last starts at once with source 
 });
 
 test("TC-AGT-15 FlowDriven chats use saved mainAgent model, not agent isDefault, and stay fixed after main changes", async () => {
+  const { AGENT_PROFILES } = await import("../test-helpers/agent-profiles.ts");
+  const { FAKE_CODEX_PATH, readFakeCodexCalls, writeFakeCodexScript } = await import(
+    "../test-helpers/fake-codex-script.ts"
+  );
+  const home = dirname(tempPath());
+  writeFakeCodexScript(home, {
+    profile: AGENT_PROFILES.codex,
+    events: [
+      {
+        type: "configured",
+        sandbox: "workspace-write",
+        model: "gpt-6.1-terra",
+        approvalPolicy: "never",
+        tier: "folder_limited",
+        mcpServers: [],
+      },
+      { type: "result", ok: true, text: "Done." },
+    ],
+  });
   const brain = createFakeBrain([
     {
       answer: {
@@ -1038,6 +1057,8 @@ test("TC-AGT-15 FlowDriven chats use saved mainAgent model, not agent isDefault,
   ]);
   const h = await createServiceHarness(dirname(tempPath()), {
     brain,
+    env: { HOME: home, PATH: dirname(process.execPath) },
+    agents: { codexPath: FAKE_CODEX_PATH },
     zone: "Asia/Bangkok",
     instant: "2026-11-19T10:00:00.000Z",
   });
@@ -1071,7 +1092,10 @@ test("TC-AGT-15 FlowDriven chats use saved mainAgent model, not agent isDefault,
     });
     h.store.putSetting("mainAgent", { agent: "codex", model: "gpt-6.1-terra" });
 
-    seedSampleFlow(h.store, flowId);
+    seedConfirmedFillTimesheet(h, {
+      requirements: [],
+      steps: [{ id: "local", do: "worker", instructions: "Prepare the local report", uses: [] }],
+    });
     const asked = h.service.starts.request(flowId, "schedule", { slotAt: "2026-11-19T10:00:00.000Z" });
     if (asked.outcome !== "asked") throw new Error("Expected question");
 
@@ -1132,6 +1156,10 @@ test("TC-AGT-15 FlowDriven chats use saved mainAgent model, not agent isDefault,
       model: "gpt-6.1-terra",
       choice: "chat",
     });
+    await expect.poll(() => h.store.getRun(answeredStart?.runId ?? "")?.state).toBe("done");
+    expect(readFakeCodexCalls(home).filter((call) => call.args[0] === "exec")).toContainEqual(
+      expect.objectContaining({ args: expect.arrayContaining(["-m", "gpt-6.1-terra"]) }),
+    );
 
     await h.call("settings.update", {
       patch: { mainAgent: { agent: "claude-code", model: "claude-sonnet-5-5" } },

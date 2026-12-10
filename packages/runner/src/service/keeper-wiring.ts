@@ -23,6 +23,7 @@ export function wireKeeper(o: {
   store: Store;
   now: () => Date;
   harness: HarnessAdapter;
+  extra?: HarnessAdapter[];
   probes?: Probes;
   every?: Every;
   weekly?: {
@@ -34,9 +35,10 @@ export function wireKeeper(o: {
   harness: HarnessAdapter;
   keeper: Keeper;
   probes: Probes;
-  keep: (inner: HarnessAdapter) => HarnessAdapter;
+  keptFor: (id: string) => HarnessAdapter | undefined;
 } {
   const { store } = o;
+  const adapters = [o.harness, ...(o.extra ?? [])];
   const stored = store.getSetting("keeper");
   if (stored !== undefined && !KeeperSettings.safeParse(stored).success)
     store.appendAudit({
@@ -77,7 +79,7 @@ export function wireKeeper(o: {
     onChange: () => o.markChanged?.("runs"),
     loadQuota: () => {
       const result: Record<string, { fiveHour?: QuotaWindow; sevenDay?: QuotaWindow }> = {};
-      for (const id of new Set([o.harness.id, "claude-code"])) {
+      for (const id of new Set([...adapters.map((adapter) => adapter.id), "claude-code"])) {
         try {
           const value = store.getSetting(`quota:${id}`);
           if (value === undefined) continue;
@@ -147,5 +149,8 @@ export function wireKeeper(o: {
         ),
       record: (row) => store.addUsage(row),
     });
-  return { harness: keep(o.harness), keeper, probes, keep };
+  const harness = keep(o.harness);
+  const kept = new Map(adapters.slice(1).map((adapter) => [adapter.id, keep(adapter)]));
+  kept.set(harness.id, harness);
+  return { harness, keeper, probes, keptFor: (id) => kept.get(id) };
 }

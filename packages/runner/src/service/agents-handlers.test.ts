@@ -175,7 +175,7 @@ test("TC-AGT-04 Codex version and status use its catalog command", async () => {
           state: "ready",
           version: "0.166.0",
           billing: "unknown",
-          capability: { tier: "label_only", accountTools: false },
+          capability: { tier: "folder_limited", accountTools: false, memoryGap: "own_instruction_files" },
         },
       ],
     });
