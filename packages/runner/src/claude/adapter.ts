@@ -357,6 +357,7 @@ export function createClaudeAdapter(options: ClaudeAdapterOptions): ClaudeAdapte
                     ? { browser: { templates: policy.browser.templates.map(describeTemplate), pagesLeft } }
                     : {}),
                   ...(policy.tools.length ? { cwd: policy.cwd } : {}),
+                  folders: policy.folders,
                   ...(prepared ? { skill: { ...prepared.skill, folder: prepared.folder } } : {}),
                   instructions: req.instructions,
                   outputs: req.outputs,

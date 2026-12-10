@@ -10,6 +10,7 @@ export function buildPrompt(input: {
   approved?: { tool: string; input: Value }[];
   skill?: { name: string; description: string; body: string; folder: string };
   cwd?: string;
+  folders?: { path: string; write: boolean }[];
   instructions: string;
   outputs: OutputDecl[];
   lastFailure?: string;
@@ -35,7 +36,12 @@ export function buildPrompt(input: {
             : "You have no tools and no working folder in this step.",
         ]
       : [
-          `Your working folder is ${input.cwd}. Work only inside it.`,
+          `Your working folder is ${input.cwd}. You may read files only in: ${input.folders?.map((folder) => folder.path).join(", ") || "nowhere"}. You may change files only in: ${
+            input.folders
+              ?.filter((folder) => folder.write)
+              .map((folder) => folder.path)
+              .join(", ") || "nowhere"
+          }.`,
           "To read files, run one command per shell call, written with its absolute program path and absolute file paths: /bin/ls, /bin/cat, /bin/pwd, /usr/bin/head, /usr/bin/tail, /usr/bin/wc, /usr/bin/grep (on single files, not folders), /usr/bin/find (without -exec or -delete) or /usr/bin/stat. Never join commands with a pipe, ;, && or a new line.",
         ]),
     ...(input.commands

@@ -124,7 +124,12 @@ test("a declared read passes and the argument list, folder, environment and prom
     }),
     cwd,
     env: ["HOME", "LANG", "PATH", "TMPDIR", "USER"],
-    prompt: buildPrompt({ cwd, instructions: t.request.instructions, outputs: [] }),
+    prompt: buildPrompt({
+      cwd,
+      folders: [{ path: cwd, write: false }],
+      instructions: t.request.instructions,
+      outputs: [],
+    }),
   });
   expect(readFakeCalls(t.home)).toContainEqual({
     kind: "tool",
@@ -414,4 +419,21 @@ test("forwards onEvent from runStep to runClaude, pairing tool_use and tool_resu
   expect(abortedResult).toMatchObject({ exit: "failed", text: "The step was aborted.", outputs: {} });
   expect(abortedEvents).toHaveLength(1);
   expect(readdirSync(t.controlRoot)).toEqual([]);
+});
+
+test("B-22.T28 passes every permitted folder to the step prompt", async () => {
+  const f = setup([{ do: "result", result: "done" }]);
+  const input = join(f.project, "input");
+  const output = join(f.project, "output");
+  mkdirSync(input);
+  mkdirSync(output);
+  f.request.uses = ["input", "output"];
+  f.request.requirements = [
+    Requirement.parse({ id: "input", type: "path", ref: "input", access: "read" }),
+    Requirement.parse({ id: "output", type: "path", ref: "output", access: "read" }),
+  ];
+  await f.adapter.runStep(f.request);
+  expect(call(f.home)?.prompt).toContain(
+    `You may read files only in: ${input}, ${output}. You may change files only in: nowhere.`,
+  );
 });

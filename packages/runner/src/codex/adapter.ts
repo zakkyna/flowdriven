@@ -720,6 +720,7 @@ export function createCodexAdapter(
             instructions: req.instructions,
             outputs: req.outputs,
             cwd: policy.folders.length ? policy.cwd : undefined,
+            folders: policy.folders,
             commands: policy.commands && { patterns: policy.commands.patterns, cwd: policy.cwd },
             approved: req.approvedCalls?.filter((item) => item.outsideFlow),
             notes: req.notes,

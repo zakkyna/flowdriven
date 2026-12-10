@@ -1467,3 +1467,21 @@ test("B-22.T22 refuses an unresolved writable folder before spawning", async () 
     spy.mockRestore();
   }
 });
+
+test("B-22.T28 passes every permitted folder to the step prompt", async () => {
+  const { createCodexAdapter } = await import("./adapter.ts");
+  const f = fixture([threadStarted, ...codexResult("done")]);
+  const input = join(f.project, "input");
+  const output = join(f.project, "output");
+  mkdirSync(input);
+  mkdirSync(output);
+  f.request.uses = ["input", "output"];
+  f.request.requirements = [
+    Requirement.parse({ id: "input", type: "path", ref: "input", access: "read" }),
+    Requirement.parse({ id: "output", type: "path", ref: "output", access: "read" }),
+  ];
+  await createCodexAdapter(f.options).runStep(f.request);
+  expect(readFakeCodexCalls(f.home)[0]?.prompt).toContain(
+    `You may read files only in: ${input}, ${output}. You may change files only in: nowhere.`,
+  );
+});
