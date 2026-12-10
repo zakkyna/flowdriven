@@ -440,3 +440,109 @@ test("TC-AGT-26 spending includes per-use and unknown costs in the local month",
     await h.close();
   }
 });
+
+test("TC-AGT-25 TC-SR9-05 raises only above the current limit and releases only above spending", async () => {
+  const h = await createServiceHarness(dirname(tempPath()), { instant: "2026-11-20T09:00:00Z", zone: "UTC" });
+  try {
+    h.store.addUsage({
+      at: "2026-11-19T00:00:00Z",
+      runId: "usage",
+      stepId: "step",
+      itemKey: "",
+      attempt: 1,
+      kind: "brain",
+      harness: "claude-code",
+      models: [],
+      turns: 1,
+      wallMs: 0,
+      queuedMs: 0,
+      exit: "ok",
+      billing: "per_use",
+      costUsd: 10.5,
+    });
+    h.store.putSetting("spending-pause", {
+      id: "ap-9",
+      month: "2026-11",
+      reachedAt: "2026-11-19T00:00:00Z",
+      limitUsd: 10,
+      expiresAt: "2026-12-01T00:00:00Z",
+      state: "pending",
+    });
+    for (const limit of [10, 5])
+      await expect(h.call("settings.update", { patch: { spendingLimit: limit } })).rejects.toMatchObject({
+        code: "invalid_input",
+        reason: "limit_not_above",
+        params: { limit: 10 },
+      });
+    await expect(h.call("settings.update", { patch: { spendingLimit: 10001 } })).rejects.toMatchObject({
+      code: "invalid_input",
+      reason: "limit_too_high",
+    });
+    await h.call("settings.update", { patch: { spendingLimit: 10.25 } });
+    expect(h.store.getSetting("spending-pause")).toMatchObject({ state: "pending" });
+    await h.call("settings.update", { patch: { spendingLimit: 25.004 } });
+    expect(h.store.getSetting("spendingLimit")).toBe(25);
+    expect(h.store.getSetting("spending-pause")).toMatchObject({ state: "approved", resolvedVia: "window" });
+    expect(await h.call("approvals.list", { state: "approved" })).toContainEqual(
+      expect.objectContaining({ id: "ap-9", state: "approved", resolvedVia: "window" }),
+    );
+    expect(h.store.listAudit()).toContainEqual(
+      expect.objectContaining({
+        kind: "limit_raised",
+        detail: expect.objectContaining({ from: 10.25, to: 25 }),
+      }),
+    );
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-SR2-13 TC-j12-26 TC-RUL-23 spending decision requires a window Settings raise", async () => {
+  const h = await createServiceHarness(dirname(tempPath()));
+  try {
+    h.store.putSetting("spending-pause", {
+      id: "ap-9",
+      month: "2026-11",
+      reachedAt: "2026-11-19T00:00:00Z",
+      limitUsd: 10,
+      expiresAt: "2026-12-01T00:00:00Z",
+      state: "pending",
+    });
+    for (const [caller, reason] of [
+      ["window", "raise_in_settings"],
+      ["phone", "caller_not_allowed"],
+      ["tool", "caller_not_allowed"],
+    ] as const) {
+      await expect(
+        h.service.call("approvals.resolve", { approvalId: "ap-9", decision: "approve" }, caller),
+      ).rejects.toMatchObject({ code: "not_allowed", reason });
+    }
+    expect(h.store.getSetting("spending-pause")).toMatchObject({ state: "pending" });
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-j12-24 TC-SR9-05 raising above spending approves the pause and audits it", async () => {
+  const h = await createServiceHarness(dirname(tempPath()), { instant: "2026-11-20T09:00:00Z", zone: "UTC" });
+  try {
+    h.store.putSetting("spending-pause", {
+      id: "budget",
+      month: "2026-11",
+      reachedAt: "2026-11-19T00:00:00Z",
+      limitUsd: 10,
+      expiresAt: "2026-12-01T00:00:00Z",
+      state: "pending",
+    });
+    await h.call("settings.update", { patch: { spendingLimit: 25 } });
+    expect(h.store.getSetting("spending-pause")).toMatchObject({ state: "approved", resolvedVia: "window" });
+    expect(h.store.listAudit()).toContainEqual(
+      expect.objectContaining({
+        kind: "limit_raised",
+        detail: expect.objectContaining({ from: 10, to: 25 }),
+      }),
+    );
+  } finally {
+    await h.close();
+  }
+});

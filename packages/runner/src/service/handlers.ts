@@ -97,6 +97,19 @@ export function createDispatcher({
     const parsed = schema.input.safeParse(input);
     if (
       !parsed.success &&
+      name === "settings.update" &&
+      input &&
+      typeof input === "object" &&
+      "patch" in input &&
+      input.patch &&
+      typeof input.patch === "object" &&
+      "spendingLimit" in input.patch &&
+      typeof input.patch.spendingLimit === "number" &&
+      input.patch.spendingLimit > 10000
+    )
+      throw new RunnerError("invalid_input", "Limit is too high.", { reason: "limit_too_high" });
+    if (
+      !parsed.success &&
       name === "approvals.resolve" &&
       input &&
       typeof input === "object" &&
@@ -250,6 +263,7 @@ export function createSettingsHandlers(
   engine?: Engine,
   abortTurns?: () => void,
   zone?: string,
+  spending?: { raised(): void },
 ) {
   const get = () => readSettings(store, now(), languages, zone);
   return {
@@ -270,6 +284,19 @@ export function createSettingsHandlers(
         patch.agentPermission === "off" && before.agentPermission !== "off"
           ? store.listApprovals({ state: "pending" })
           : [];
+      const limit =
+        patch.spendingLimit === undefined ? undefined : Math.round(patch.spendingLimit * 100) / 100;
+      const pause = store.getSetting("spending-pause");
+      const resolved =
+        limit !== undefined &&
+        limit > before.spending.spentUsd &&
+        pause &&
+        typeof pause === "object" &&
+        !Array.isArray(pause) &&
+        pause.state === "pending" &&
+        typeof pause.id === "string"
+          ? pause
+          : undefined;
       store.transaction(() => {
         for (const key of [
           "language",
@@ -290,6 +317,24 @@ export function createSettingsHandlers(
               key === "agentPermission"
                 ? { from: before[key], to: value, source: "window" }
                 : { key, from: before[key], to: value },
+          });
+        }
+        if (limit !== undefined) {
+          if (resolved)
+            store.putSetting("spending-pause", {
+              ...resolved,
+              state: "approved",
+              resolvedVia: "window",
+              resolvedAt: now().toISOString(),
+            });
+          store.appendAudit({
+            at: now().toISOString(),
+            kind: "limit_raised",
+            detail: {
+              from: before.spendingLimit,
+              to: limit,
+              decisions: resolved && typeof resolved.id === "string" ? [resolved.id] : [],
+            },
           });
         }
         if (patch.keeper) {
@@ -337,6 +382,10 @@ export function createSettingsHandlers(
           }
         }
       });
+      if (resolved) {
+        clearNotice(`approval:${resolved.id}`);
+        spending?.raised();
+      }
       for (const approval of expired) clearNotice(`approval:${approval.id}`);
       if (patch.agentPermission === "off") {
         abortTurns?.();
@@ -394,13 +443,13 @@ export function createDecisionHandlers(
       !Array.isArray(pause) &&
       typeof pause.id === "string" &&
       typeof pause.reachedAt === "string" &&
-      pause.state === "pending" &&
-      (!input.state || input.state === "pending")
+      (pause.state === "pending" || pause.state === "approved" || pause.state === "expired") &&
+      (!input.state || input.state === pause.state)
         ? [
             {
               id: pause.id,
               kind: "budget_raise" as const,
-              state: "pending" as const,
+              state: pause.state,
               summary: "Monthly limit reached. Raise it in Settings to continue.",
               payload: {
                 kind: "text" as const,
@@ -408,6 +457,10 @@ export function createDecisionHandlers(
               },
               editable: false,
               createdAt: pause.reachedAt,
+              ...(typeof pause.resolvedVia === "string"
+                ? { resolvedVia: pause.resolvedVia as "window" | "expiry" }
+                : {}),
+              ...(typeof pause.resolvedAt === "string" ? { resolvedAt: pause.resolvedAt } : {}),
               canAlwaysAllow: false,
               stepWaiting: 0,
             },
@@ -426,6 +479,11 @@ export function createDecisionHandlers(
     input: V2Input<"approvals.resolve">,
     { caller }: { caller: Caller } = { caller: "window" },
   ) => {
+    if (
+      input.approvalId === (store.getSetting("spending-pause") as { id?: string } | undefined)?.id &&
+      caller !== "window"
+    )
+      throw new RunnerError("not_allowed", "Caller is not allowed.", { reason: "caller_not_allowed" });
     if (caller !== "window" && input.decision === "another_way")
       throw new RunnerError("not_allowed", "Caller is not allowed.", { reason: "caller_not_allowed" });
     if (caller === "phone" && (input.decision === "edit" || input.decision === "always_allow"))

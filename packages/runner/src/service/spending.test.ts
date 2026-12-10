@@ -46,3 +46,133 @@ test("TC-SR9-04 TC-AGT-27 shares one pending pause, exempts plans and releases w
   await waiting;
   expect(settings.get("spending-pause")).toMatchObject({ state: "expired", resolvedVia: "expiry" });
 });
+
+test("TC-j12-24 two paused runs resume after the Settings raise", async () => {
+  const { dirname } = await import("node:path");
+  const { vi } = await import("vitest");
+  const { scriptedHarness } = await import("../scripted-harness.ts");
+  const { makeFlow } = await import("../test-helpers/review-flow.ts");
+  const { createServiceHarness } = await import("../test-helpers/service-harness.ts");
+  const { cleanup, tempPath } = await import("../test-helpers/tmp.ts");
+  const harness = scriptedHarness({ steps: { work: { text: "ok" } } });
+  const h = await createServiceHarness(dirname(tempPath()), {
+    harness,
+    instant: "2026-11-20T09:00:00Z",
+    zone: "UTC",
+  });
+  try {
+    h.store.putSetting("agentPermission", "on");
+    h.store.addUsage({
+      at: "2026-11-19T00:00:00Z",
+      runId: "usage",
+      stepId: "step",
+      itemKey: "",
+      attempt: 1,
+      kind: "brain",
+      harness: "scripted",
+      models: [],
+      turns: 1,
+      wallMs: 0,
+      queuedMs: 0,
+      exit: "ok",
+      billing: "per_use",
+      costUsd: 10,
+    });
+    const flow = makeFlow([
+      { id: "work", do: "worker", instructions: "Work", checks: [{ type: "contains", pattern: "ok" }] },
+    ]);
+    h.service.engine.registerFlow(flow, `sha256:${"a".repeat(64)}`);
+    const a = h.service.engine.beginStart(flow.id, { project: h.dataDir });
+    const flow2 = makeFlow(
+      [{ id: "work", do: "worker", instructions: "Work", checks: [{ type: "contains", pattern: "ok" }] }],
+      { id: "local.second" },
+    );
+    h.service.engine.registerFlow(flow2, `sha256:${"b".repeat(64)}`);
+    const b = h.service.engine.beginStart(flow2.id, { project: h.dataDir });
+    await vi.waitFor(() => {
+      expect(h.store.getRun(a.run.id)?.state).toBe("waiting_approval");
+      expect(h.store.getRun(b.run.id)?.state).toBe("waiting_approval");
+    });
+    expect(harness.calls).toHaveLength(0);
+    expect(await h.call("approvals.list", { state: "pending" })).toHaveLength(1);
+    await h.call("settings.update", { patch: { spendingLimit: 25 } });
+    await Promise.all([a.settled, b.settled]);
+    expect(h.store.getRun(a.run.id)?.state).toBe("done");
+    expect(h.store.getRun(b.run.id)?.state).toBe("done");
+    expect(harness.calls).toHaveLength(2);
+  } finally {
+    await h.close();
+    cleanup();
+  }
+});
+
+test("TC-j24-45 approval is recorded while spending holds the next call", async () => {
+  const { dirname } = await import("node:path");
+  const { vi } = await import("vitest");
+  const { digestCall } = await import("../connectors/grants.ts");
+  const { scriptedHarness } = await import("../scripted-harness.ts");
+  const { makeFlow } = await import("../test-helpers/review-flow.ts");
+  const { createServiceHarness } = await import("../test-helpers/service-harness.ts");
+  const { cleanup, tempPath } = await import("../test-helpers/tmp.ts");
+  const input = { text: "hello" };
+  const harness = scriptedHarness({
+    steps: {
+      work: (req) =>
+        req.approvedCalls
+          ? { text: "ok" }
+          : {
+              hold: {
+                requirementId: "host",
+                tool: "publish",
+                input,
+                digest: digestCall("publish", input),
+                action: "send",
+              },
+            },
+    },
+  });
+  const h = await createServiceHarness(dirname(tempPath()), {
+    harness,
+    instant: "2026-11-20T09:00:00Z",
+    zone: "UTC",
+  });
+  try {
+    h.store.putSetting("agentPermission", "on");
+    const flow = makeFlow([
+      { id: "work", do: "worker", instructions: "Work", checks: [{ type: "contains", pattern: "ok" }] },
+    ]);
+    h.service.engine.registerFlow(flow, `sha256:${"a".repeat(64)}`);
+    const run = h.service.engine.beginStart(flow.id, { project: h.dataDir });
+    await run.settled;
+    const decision = h.store.listApprovals({ state: "pending" })[0];
+    if (!decision) throw new Error("Missing held decision");
+    h.store.addUsage({
+      at: "2026-11-19T00:00:00Z",
+      runId: "usage",
+      stepId: "step",
+      itemKey: "",
+      attempt: 1,
+      kind: "brain",
+      harness: "scripted",
+      models: [],
+      turns: 1,
+      wallMs: 0,
+      queuedMs: 0,
+      exit: "ok",
+      billing: "per_use",
+      costUsd: 10,
+    });
+    await h.call("approvals.resolve", { approvalId: decision.id, decision: "approve" });
+    await vi.waitFor(() => expect(h.store.getSetting("spending-pause")).toMatchObject({ state: "pending" }));
+    expect(h.store.getApproval(decision.id)?.state).toBe("approved");
+    expect(h.store.hasCallGrant(run.run.id, decision.stepId, decision.itemKey)).toBe(true);
+    expect(harness.calls).toHaveLength(1);
+    expect(h.store.getRun(run.run.id)?.state).toBe("waiting_approval");
+    await h.call("settings.update", { patch: { spendingLimit: 25 } });
+    await vi.waitFor(() => expect(h.store.getRun(run.run.id)?.state).toBe("done"));
+    expect(harness.calls).toHaveLength(2);
+  } finally {
+    await h.close();
+    cleanup();
+  }
+});

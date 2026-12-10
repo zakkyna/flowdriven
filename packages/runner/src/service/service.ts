@@ -502,6 +502,7 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
     engine,
     () => chatHandlers?.abortTurns(),
     options.zone,
+    spending,
   );
   const rules = createRuleHandlers(store, now);
   const runs = createRunHandlers(store, engine, (name) =>
