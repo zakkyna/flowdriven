@@ -265,3 +265,31 @@ export function fakeWindow(options?: {
     },
   };
 }
+
+export function fakeApp() {
+  const listeners = new Map<string, ((event: { preventDefault(): void }) => void)[]>();
+  let quitCalls = 0;
+  let loginItemCalls = 0;
+  return {
+    get quitCalls() {
+      return quitCalls;
+    },
+    get loginItemCalls() {
+      return loginItemCalls;
+    },
+    quit() {
+      quitCalls++;
+    },
+    setLoginItemSettings() {
+      loginItemCalls++;
+    },
+    on(event: string, listener: (event: { preventDefault(): void }) => void) {
+      const entries = listeners.get(event) ?? [];
+      entries.push(listener);
+      listeners.set(event, entries);
+    },
+    fire(event: string, arg = { preventDefault() {} }) {
+      for (const listener of listeners.get(event) ?? []) listener(arg);
+    },
+  };
+}

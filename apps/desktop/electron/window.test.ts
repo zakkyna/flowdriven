@@ -1,11 +1,20 @@
-import { readFileSync } from "node:fs";
+import { EventEmitter } from "node:events";
+import { readFileSync, symlinkSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { beforeEach, expect, test, vi } from "vitest";
+import { AGENT_CATALOG } from "../../../packages/runner/src/agents/catalog";
+import { AGENT_PROFILES } from "../../../packages/runner/src/test-helpers/agent-profiles";
+import { scheduleSet, seedSampleFlow } from "../../../packages/runner/src/test-helpers/builders";
+import {
+  FAKE_CLAUDE_PATH,
+  writeFakeScript,
+} from "../../../packages/runner/src/test-helpers/fake-claude-script";
+import { createServiceHarness } from "../../../packages/runner/src/test-helpers/service-harness";
 import { CONTENT_SECURITY_POLICY } from "../src/csp.mjs";
 import { createAppearance } from "./appearance";
 import type { FrameLike, IpcLike } from "./runner-ipc";
-import { fakeNativeTheme, fakeSession, fakeShell, fakeWindow } from "./test-helpers/fakes";
+import { fakeApp, fakeNativeTheme, fakeSession, fakeShell, fakeWindow } from "./test-helpers/fakes";
 import { registerWindowApi, WINDOW_GET_PREFS_CHANNEL, WINDOW_SET_COLOR_MODE_CHANNEL } from "./window-api";
 import { windowBackground } from "./window-colors";
 
@@ -51,6 +60,7 @@ import {
   lockDownWebContents,
   registerAppScheme,
   serveApp,
+  stayAliveWhenAllWindowsClosed,
 } from "./window";
 
 beforeEach(() => {
@@ -447,4 +457,152 @@ test("TC-ELE-26 capture windows have the window API and no runner", async () => 
   expect(captureSource).not.toContain("registerRunnerIpc");
   expect(captureSource).not.toContain("startRunnerBridge");
   expect(captureSource).not.toContain("runner:call");
+});
+
+test("TC-j12-31 TC-j28-37 only macOS stays alive after the last window closes", () => {
+  expect(stayAliveWhenAllWindowsClosed("darwin")).toBe(true);
+  expect(stayAliveWhenAllWindowsClosed("win32")).toBe(false);
+  expect(stayAliveWhenAllWindowsClosed("linux")).toBe(false);
+});
+
+test("TC-j01-32 setup continues across closing the window", async () => {
+  const { registerAppLifecycle } = await import("./main");
+  await mkdir(path.resolve(".workflow/scratch"), { recursive: true });
+  const dir = await mkdtemp(path.resolve(".workflow/scratch/j01-32-"));
+  const timers: (() => void)[] = [];
+  const child = Object.assign(new EventEmitter(), { stderr: new EventEmitter(), kill: () => true });
+  const spawnInstall = vi.fn(() => child);
+  const h = await createServiceHarness(dir, {
+    dataDir: dir,
+    agents: {
+      claudePath: path.join(dir, "claude"),
+      codexPath: path.join(dir, "codex"),
+      catalog: AGENT_CATALOG.map((entry) => ({
+        ...entry,
+        install: {
+          program: AGENT_PROFILES[entry.id].install.command,
+          args: AGENT_PROFILES[entry.id].install.args,
+        },
+      })),
+      spawnInstall,
+      spawnSignIn: () => {},
+      every: (_ms, fn) => {
+        timers.push(fn);
+        return () => {
+          const i = timers.indexOf(fn);
+          if (i >= 0) timers.splice(i, 1);
+        };
+      },
+    },
+  });
+  try {
+    await h.call("agents.list", {});
+    expect(await h.call("agents.setUp", { agentId: "claude-code" })).toMatchObject({ state: "installing" });
+    const app = fakeApp();
+    const stop = vi.fn(async () => {
+      await h.close();
+    });
+    const create = vi.fn();
+    registerAppLifecycle({ app, windows: { list: () => [], create }, link: { stop }, platform: "darwin" });
+    app.fire("window-all-closed");
+    expect(app.quitCalls).toBe(0);
+    expect(stop).not.toHaveBeenCalled();
+    symlinkSync(FAKE_CLAUDE_PATH, path.join(dir, "claude"));
+    writeFakeScript(dir, { auth: { loggedIn: false } });
+    child.emit("close", 0);
+    await expect.poll(() => h.store.getHarnessState("claude-code")?.state).toBe("waiting_login");
+    app.fire("window-all-closed");
+    writeFakeScript(dir, { auth: { loggedIn: true } });
+    h.clock.advance(2000);
+    timers[0]?.();
+    await expect.poll(() => h.store.getHarnessState("claude-code")?.state).toBe("ready");
+    app.fire("activate");
+    expect(create).toHaveBeenCalledOnce();
+    expect(await h.call("agents.list", {})).toContainEqual(
+      expect.objectContaining({ id: "claude-code", state: "ready" }),
+    );
+    expect(spawnInstall).toHaveBeenCalledOnce();
+    expect(app.loginItemCalls).toBe(0);
+  } finally {
+    await h.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("TC-j28-38 quit stops the runner until catch-up on restart", async () => {
+  const { registerAppLifecycle } = await import("./main");
+  await mkdir(path.resolve(".workflow/scratch"), { recursive: true });
+  const dir = await mkdtemp(path.resolve(".workflow/scratch/j28-38-"));
+  const h = await createServiceHarness(dir, {
+    dataDir: dir,
+    mode: "live",
+    instant: "2026-11-19T02:00:00Z",
+    zone: "Asia/Bangkok",
+  });
+  let closed = false;
+  try {
+    h.store.putSetting("agentPermission", "on");
+    const flow = seedSampleFlow(h.store, "example.fill-timesheet");
+    scheduleSet(h.store, flow.hash, h.clock.now().toISOString());
+    const app = fakeApp();
+    const stop = vi.fn(async () => {
+      await h.close();
+      closed = true;
+    });
+    registerAppLifecycle({
+      app,
+      windows: { list: () => [], create: () => {} },
+      link: { stop },
+      platform: "darwin",
+    });
+    const handlers = new Map<string, (event: { senderFrame: FrameLike }, ...args: unknown[]) => unknown>();
+    registerWindowApi({
+      ipc: {
+        handle: (channel, listener) => {
+          handlers.set(channel, listener);
+        },
+      },
+      appearance: createAppearance({
+        fs: { readFileSync, mkdir, writeFile, rename: (await import("node:fs/promises")).rename, rm },
+        nativeTheme: fakeNativeTheme(),
+        userDataDir: dir,
+      }),
+      openLink: async () => ({ opened: false }),
+      quit: app.quit,
+      platform: "darwin",
+    });
+    const quit = handlers.get("window:quit");
+    if (!quit) throw new Error("Missing window:quit");
+    expect(await quit({ senderFrame: { url: "app://flowdriven/index.html", parent: null } })).toEqual({
+      ok: true,
+      result: {},
+    });
+    expect(app.quitCalls).toBe(1);
+    expect(h.store.listRuns()).toEqual([]);
+    expect(h.store.listQuestions()).toEqual([]);
+    expect(h.store.listStarts()).toEqual([]);
+    app.fire("before-quit");
+    await expect.poll(() => closed).toBe(true);
+    expect(stop).toHaveBeenCalledOnce();
+    const next = await createServiceHarness(dir, {
+      dataDir: dir,
+      mode: "live",
+      instant: "2026-11-19T10:30:00Z",
+      zone: "Asia/Bangkok",
+    });
+    try {
+      await expect.poll(() => next.store.listQuestions()).toHaveLength(1);
+      const chat = next.store.listChats()[0];
+      expect(chat).toBeDefined();
+      expect(next.store.listMessages(chat?.id ?? "")).toContainEqual(
+        expect.objectContaining({ line: expect.objectContaining({ key: "chat.dueAt" }) }),
+      );
+    } finally {
+      await next.close();
+    }
+    expect(app.loginItemCalls).toBe(0);
+  } finally {
+    if (!closed) await h.close();
+    await rm(dir, { recursive: true, force: true });
+  }
 });

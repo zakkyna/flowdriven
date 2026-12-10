@@ -27,10 +27,10 @@ vi.mock("electron", () => ({
 }));
 
 import { createAppearance } from "./appearance";
-import { type MainAppLike, startMain } from "./main";
+import { type MainAppLike, registerAppLifecycle, startMain } from "./main";
 import { type FrameLike, RUNNER_CALL_CHANNEL, registerRunnerIpc } from "./runner-ipc";
 import { fakeFs, fakeNativeTheme, fakeWindow } from "./test-helpers/fakes";
-import { WINDOW_CHANNELS } from "./window-api";
+import { registerWindowApi, WINDOW_CHANNELS } from "./window-api";
 import { windowBackground } from "./window-colors";
 
 type AppEventMap = {
@@ -296,4 +296,81 @@ test("TC-ELE-17 main starts the link without extra runner calls across window li
   expect(calls).toEqual(["runner.info", "settings.get"]);
   listeners["before-quit"][0]?.({ preventDefault() {} });
   expect(calls).toEqual(["runner.info", "settings.get"]);
+});
+
+test("TC-ELE-19 lifecycle keeps macOS alive, reopens and focuses", () => {
+  for (const platform of ["darwin", "win32", "linux"] as const) {
+    const { app, listeners, quit } = createFakeApp();
+    const open: ReturnType<typeof fakeWindow>[] = [];
+    const create = vi.fn(() => {
+      open.push(fakeWindow({ minimized: true }));
+    });
+    registerAppLifecycle({
+      app,
+      windows: { list: () => open, create },
+      link: { stop: async () => {} },
+      platform,
+    });
+    listeners["window-all-closed"][0]?.();
+    expect(quit).toHaveBeenCalledTimes(platform === "darwin" ? 0 : 1);
+    listeners.activate[0]?.();
+    expect(create).toHaveBeenCalledOnce();
+    listeners["second-instance"][0]?.();
+    expect(open[0]?.isFocused()).toBe(true);
+    expect(open[0]?.isMinimized()).toBe(false);
+    expect(create).toHaveBeenCalledOnce();
+  }
+});
+
+test("TC-ELE-20 quit waits for the runner and rejects another frame", async () => {
+  const { app, listeners, quit } = createFakeApp();
+  let resolveStop: () => void = () => {};
+  const stop = vi.fn(
+    () =>
+      new Promise<void>((resolve) => {
+        resolveStop = resolve;
+      }),
+  );
+  registerAppLifecycle({
+    app,
+    windows: { list: () => [], create: () => {} },
+    link: { stop },
+    platform: "darwin",
+  });
+  const handlers = new Map<string, (event: { senderFrame: FrameLike }, ...args: unknown[]) => unknown>();
+  const appearance = createAppearance({ fs: fakeFs(), nativeTheme: fakeNativeTheme(), userDataDir: "U" });
+  registerWindowApi({
+    ipc: {
+      handle: (channel, listener) => {
+        handlers.set(channel, listener);
+      },
+    },
+    appearance,
+    openLink: async () => ({ opened: false }),
+    quit: app.quit,
+    platform: "darwin",
+  });
+  const handler = handlers.get("window:quit");
+  if (!handler) throw new Error("Missing window:quit");
+  expect(await handler({ senderFrame: { url: "https://example.com/", parent: null } })).toMatchObject({
+    ok: false,
+    error: { code: "not_allowed" },
+  });
+  expect(quit).not.toHaveBeenCalled();
+  expect(await handler({ senderFrame: { url: "app://flowdriven/index.html", parent: null } })).toEqual({
+    ok: true,
+    result: {},
+  });
+  expect(quit).toHaveBeenCalledOnce();
+  const preventDefault = vi.fn();
+  listeners["before-quit"][0]?.({ preventDefault });
+  expect(preventDefault).toHaveBeenCalledOnce();
+  expect(stop).toHaveBeenCalledOnce();
+  expect(quit).toHaveBeenCalledOnce();
+  resolveStop();
+  await Promise.resolve();
+  expect(quit).toHaveBeenCalledTimes(2);
+  listeners["before-quit"][0]?.({ preventDefault });
+  expect(preventDefault).toHaveBeenCalledOnce();
+  expect(stop).toHaveBeenCalledOnce();
 });

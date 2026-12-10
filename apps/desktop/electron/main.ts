@@ -15,6 +15,7 @@ import {
   registerAppScheme,
   registerWebContentsSecurity,
   serveApp,
+  stayAliveWhenAllWindowsClosed,
 } from "./window";
 import { createOpenLink, registerWindowApi } from "./window-api";
 
@@ -53,23 +54,39 @@ export type StartMainDeps = {
   platform?: NodeJS.Platform;
 };
 
-export function startMain(deps: StartMainDeps): Promise<void> {
-  if (!deps.app.requestSingleInstanceLock()) {
-    deps.app.quit();
-    return Promise.resolve();
-  }
-
+export function registerAppLifecycle(deps: {
+  app: Pick<MainAppLike, "on" | "quit">;
+  windows: { list(): Pick<MainWindowLike, "isMinimized" | "restore" | "focus">[]; create(): void };
+  link: { stop(): Promise<void> };
+  platform?: NodeJS.Platform;
+}): void {
   let stopping = false;
   deps.app.on("second-instance", () => {
-    const window = deps.BrowserWindow.getAllWindows()[0];
+    const window = deps.windows.list()[0];
     if (window) {
       if (window.isMinimized()) window.restore();
       window.focus();
     }
   });
   deps.app.on("window-all-closed", () => {
-    if ((deps.platform ?? process.platform) !== "darwin") deps.app.quit();
+    if (!stayAliveWhenAllWindowsClosed(deps.platform ?? process.platform)) deps.app.quit();
   });
+  deps.app.on("activate", () => {
+    if (deps.windows.list().length === 0) deps.windows.create();
+  });
+  deps.app.on("before-quit", (event) => {
+    if (stopping) return;
+    stopping = true;
+    event.preventDefault();
+    void deps.link.stop().then(() => deps.app.quit());
+  });
+}
+
+export function startMain(deps: StartMainDeps): Promise<void> {
+  if (!deps.app.requestSingleInstanceLock()) {
+    deps.app.quit();
+    return Promise.resolve();
+  }
 
   return deps.app.whenReady().then(() => {
     deps.onReady?.();
@@ -78,6 +95,17 @@ export function startMain(deps: StartMainDeps): Promise<void> {
       deps.nativeTheme.themeSource = colorMode;
     }
     const bridge = deps.startBridge();
+    const openWindow = (options?: { hash?: string }) => {
+      const window = deps.createWindow(options);
+      deps.appearance.track(window);
+      return window;
+    };
+    registerAppLifecycle({
+      app: deps.app,
+      windows: { list: () => deps.BrowserWindow.getAllWindows(), create: openWindow },
+      link: bridge,
+      platform: deps.platform,
+    });
     if (deps.ipc) {
       registerWindowApi({
         ipc: deps.ipc,
@@ -87,21 +115,7 @@ export function startMain(deps: StartMainDeps): Promise<void> {
         platform: deps.platform,
       });
     }
-    deps.app.on("before-quit", (event) => {
-      if (stopping) return;
-      stopping = true;
-      event.preventDefault();
-      void bridge.stop().then(() => deps.app.quit());
-    });
-    const openWindow = (options?: { hash?: string }) => {
-      const window = deps.createWindow(options);
-      deps.appearance.track(window);
-      return window;
-    };
     openWindow();
-    deps.app.on("activate", () => {
-      if (deps.BrowserWindow.getAllWindows().length === 0) openWindow();
-    });
   });
 }
 

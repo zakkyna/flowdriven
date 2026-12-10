@@ -101,3 +101,7 @@ export function createMainWindow(options: {
   );
   return window;
 }
+
+export function stayAliveWhenAllWindowsClosed(platform: NodeJS.Platform): boolean {
+  return platform === "darwin";
+}
