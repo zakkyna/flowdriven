@@ -82,11 +82,31 @@ type Result = Pick<StepResult, "exit" | "text" | "hold" | "block" | "cause" | "c
   structured?: unknown;
 };
 
-type ToolCall = { id: string; tool: string; input: Record<string, Value>; changeKind?: string };
+type ToolCall = {
+  id: string;
+  tool: string;
+  input: Record<string, Value>;
+  changeKind?: string;
+  rawCommand?: string;
+};
+
+function unwrapCommand(command: string): string {
+  const match = /^\/bin\/(?:zsh|bash|sh) -lc (?:'([^']*)'|"([^"$`\\]*)"|([a-zA-Z0-9_./-]+))(?![\s\S])/.exec(
+    command,
+  );
+  return match ? (match[1] ?? match[2] ?? match[3] ?? command) : command;
+}
 
 function toolCalls(item: NonNullable<ReturnType<typeof codexItem>>): ToolCall[] | undefined {
   if (item.type === "command_execution" && typeof item.command === "string")
-    return [{ id: item.id, tool: "Bash", input: { command: item.command } }];
+    return [
+      {
+        id: item.id,
+        tool: "Bash",
+        input: { command: unwrapCommand(item.command) },
+        rawCommand: item.command,
+      },
+    ];
   if (item.type === "file_change" && Array.isArray(item.changes) && item.changes.length) {
     const calls: ToolCall[] = [];
     for (const change of item.changes as unknown[]) {
@@ -130,6 +150,7 @@ function sameCalls(a: ToolCall[], b: ToolCall[]) {
       return (
         other !== undefined &&
         tool.changeKind === other.changeKind &&
+        tool.rawCommand === other.rawCommand &&
         digestCall(tool.tool, tool.input) === digestCall(other.tool, other.input)
       );
     })

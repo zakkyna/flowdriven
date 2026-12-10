@@ -1122,6 +1122,7 @@ The register of decision 15 and `test-plan.md` section 1: an existing test whose
 
 | Existing file | What it pins today | The approved change | Task |
 |---|---|---|---|
+| `packages/runner/src/codex/adapter.test.ts` (B-22.T11, B-22.T16) | A ruled command inside the Codex login shell is refused | Allow the once-unwrapped ruled command and check its recorded input; keep wrapper risks refused | B-22.T16 |
 | `packages/runner/src/service/handlers.test.ts` (B-22.T14) | Settings tests assume no signed-in agent | Isolate the fixture from an installed Codex while retaining every settings assertion | B-22.T14 |
 | `packages/runner/src/codex/adapter.test.ts`, `packages/runner/src/service/handlers.test.ts` (TC-AGT-23, TC-SR4-13, FS-j31.A21) | Codex reports its model, approval policy and sandbox before a run | Require thread.started, pin the construction and failure audits, and refuse forbidden sandbox, model or config argv before spawn | B-22.T11 |
 | `packages/runner/src/codex/adapter.test.ts`, `packages/runner/src/codex/model-flag.test.ts` (TC-SR1-36, TC-SR1-37, TC-SR1-40, TC-SR4-08, TC-SR5-12, B-22.T8–T10) | Synthetic reads and generic tool calls use the old event envelope | Assert file and command digests and approval answers with real item shapes, holding the synthetic account mutations with their exact payload and stopping actual MCP items without digests | B-22.T11 |

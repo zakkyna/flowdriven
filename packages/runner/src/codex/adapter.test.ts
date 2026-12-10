@@ -625,7 +625,19 @@ test("B-22.T8 enforced Codex approves controls and never runs wrappers unasked",
   try {
     for (const [command, control] of [
       ...wrapperControls.map((command) => [command, true] as const),
+      ...wrapperControls.map((command) => [`/bin/zsh -lc '${command}'`, true] as const),
+      ["/bin/zsh -lc ls", true] as const,
+      ...[
+        "/bin/zsh -lc 'ls' extra",
+        "/bin/zsh -c ls",
+        "/usr/local/bin/fish -lc ls",
+        "/bin/zsh -lc '/bin/bash -lc ls'",
+        '/bin/zsh -lc "rm $HOME/x"',
+        "/bin/zsh -lc 'ls'foo",
+        "/bin/zsh -lc ls\n",
+      ].map((command) => [command, false] as const),
       ...wrapperRisks.map((command) => [command, false] as const),
+      ...wrapperRisks.map((command) => [`/bin/zsh -lc '${command}'`, false] as const),
     ]) {
       const f = fixture([]);
       writeFakeCodexScript(f.home, {
@@ -917,11 +929,19 @@ test("B-22.T11 TC-AGT-22 reads real usage for the requested model", async () => 
   expect(result.call).not.toHaveProperty("costUsd");
 });
 
-test("B-22.T11 B-22.T8 refuses the login-shell wrapper around a ruled command", async () => {
+test.each([
+  "/bin/zsh -lc 'flutter build apk'",
+  '/bin/zsh -lc "flutter build apk"',
+  "/bin/bash -lc 'flutter build apk'",
+  "/bin/sh -lc 'flutter build apk'",
+])("B-22.T16 unwraps a ruled command once: %s", async (command) => {
   const { createCodexAdapter } = await import("./adapter.ts");
+  const { digestCall } = await import("../connectors/grants.ts");
   const f = fixture([
     threadStarted,
-    { type: "item.started", item: commandItem("wrapper", "/bin/zsh -lc 'flutter build apk'") },
+    { type: "item.started", item: commandItem("wrapper", command) },
+    { type: "item.completed", item: commandItem("wrapper", command, "completed") },
+    ...codexResult("done"),
   ]);
   const { buildRequirements, buildRules, buildTouches } = await import("../test-helpers/decision-rows.ts");
   mkdirSync(join(f.project, "app-sources"));
@@ -944,7 +964,29 @@ test("B-22.T11 B-22.T8 refuses the login-shell wrapper around a ruled command", 
     takesOutside: false,
     onEvent,
   });
+  expect(result).toMatchObject({ exit: "ok" });
+  expect(audit).not.toHaveBeenCalledWith("tool_denied", "r", expect.anything());
+  expect(onEvent).toHaveBeenCalledWith({
+    tool: "Bash",
+    input: { command: "flutter build apk" },
+    resultDigest: digestCall("Bash", true),
+  });
+});
+
+test.each([
+  "/bin/zsh -lc 'ls' extra",
+  "/bin/zsh -c ls",
+  "/usr/local/bin/fish -lc ls",
+  "/bin/zsh -lc '/bin/bash -lc ls'",
+  '/bin/zsh -lc "rm $HOME/x"',
+  '/bin/zsh -lc "ls `pwd`"',
+  '/bin/zsh -lc "ls \\x"',
+  "/bin/zsh -lc 'ls'foo",
+])("B-22.T16 refuses invalid or nested wrapper: %s", async (command) => {
+  const { createCodexAdapter } = await import("./adapter.ts");
+  const f = fixture([threadStarted, { type: "item.started", item: commandItem("wrapper", command) }]);
+  const onEvent = vi.fn();
+  const result = await createCodexAdapter(f.options).runStep({ ...f.request, onEvent });
   expect(result).toMatchObject({ exit: "failed", block: "Codex tried a tool outside the step's limits." });
-  expect(audit).toHaveBeenCalledWith("tool_denied", "r", expect.objectContaining({ tool: "Bash" }));
   expect(onEvent).not.toHaveBeenCalled();
 });
