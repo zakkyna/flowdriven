@@ -420,8 +420,8 @@ export function createChatHandlers({
                 ? { flowId: draft.saved?.flowId ?? draft.flowId }
                 : {}),
               steps:
-                detail?.steps.map(({ title, asksFirst }, index) => {
-                  const step = parsed?.ok ? parsed.manifest.steps[index] : undefined;
+                detail?.steps.map(({ id, title, asksFirst }) => {
+                  const step = parsed?.ok ? parsed.manifest.steps.find((item) => item.id === id) : undefined;
                   return {
                     title,
                     asksFirst,

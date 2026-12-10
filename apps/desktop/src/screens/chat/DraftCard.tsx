@@ -199,7 +199,11 @@ export function DraftCard({
             ))}
           </ul>
         ) : (
-          <p className={styles.emptyLine}>{t("common.noRestrictions")}</p>
+          <p className={styles.emptyLine}>
+            {draft.steps.some((step) => step.checkedByYou)
+              ? t("chat.runsWithResultCheck")
+              : t("common.noRestrictions")}
+          </p>
         )}
       </section>
 

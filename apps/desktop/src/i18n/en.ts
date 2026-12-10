@@ -518,6 +518,7 @@ const en = {
       scheduleAskEachTime: "Asks you each time",
       setScheduleQuestion: "Set this schedule?",
       asksFirstSend: "asks you first before sending",
+      runsWithResultCheck: "It runs on its own and you check the result.",
       asksFirstShort: "asks you first",
       couldNotMakeChange: "I could not make that change.",
       changeTitle: "Change to {name}:",

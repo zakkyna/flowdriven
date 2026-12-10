@@ -572,3 +572,22 @@ test.each([false, true])("B-18.T5 TC-j21-11 derives never rows with send=%s", as
     "Merges code",
   ]);
 });
+
+test("B-13.T23 TC-j21-11 saved flow shows its required result check", async () => {
+  renderApp("#/flows/example.fill-timesheet", {
+    scenario: "story-v2",
+    setup(client) {
+      const flow = client.state.flows.find((item) => item.summary.id === "example.fill-timesheet");
+      if (!flow) throw new Error("fixture flow missing");
+      flow.touches = [];
+      const step = flow.manifest.steps[0];
+      if (!step) throw new Error("fixture step missing");
+      step.checks = [{ type: "user", summary: "Review result", required: true }];
+    },
+  });
+  const heading = await screen.findByRole("heading", { name: "Asks you first" });
+  const section = heading.closest("section");
+  if (!section) throw new Error("missing section");
+  expect(within(section).getByText("You check the result of: Fill timesheet")).toBeTruthy();
+  expect(within(section).queryByText("Nothing")).toBeNull();
+});

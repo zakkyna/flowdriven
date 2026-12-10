@@ -672,3 +672,24 @@ test("B-13.T22 draft shows folder paths once and leaves other touches unchanged"
   expect(screen.getByText("Reads ~/fd-walk-test/already")).toBeTruthy();
   expect(screen.getByText("Reads the message")).toBeTruthy();
 });
+
+test("B-13.T23 draft with a final user check describes the check", async () => {
+  renderApp("#/chat/check-last", {
+    scenario: "story-v2",
+    setup(client) {
+      seedDraftChat(
+        client,
+        "check-last",
+        invoiceDraft({
+          steps: [
+            { title: "Find", asksFirst: false },
+            { title: "Review", asksFirst: false, checkedByYou: true },
+          ],
+          inputs: [],
+        }),
+      );
+    },
+  });
+  expect(await screen.findByText("It runs on its own and you check the result.")).toBeTruthy();
+  expect(screen.queryByText("Nothing. It runs without asking you.")).toBeNull();
+});

@@ -34,6 +34,12 @@ export function FlowPage({ flowId, zone }: { flowId: string; zone?: string }): R
   const [menu, setMenu] = useState(false);
   const [busy, setBusy] = useState(false);
   const flow = flowQuery.data;
+  const checkedSteps =
+    flow?.steps.filter((step) =>
+      flow.manifest.steps
+        .find((item) => item.id === step.id)
+        ?.checks.some((check) => check.type === "user" && check.required),
+    ) ?? [];
   const main = agents.data?.find((agent) => agent.id === settings.data?.mainAgent?.agent);
   async function improve() {
     if (busy) return;
@@ -232,8 +238,15 @@ export function FlowPage({ flowId, zone }: { flowId: string; zone?: string }): R
                 {(list === "never"
                   ? neverList(flow.touches, t)
                   : flow.touches.filter((touch) => touch.list === list)
-                ).length ? (
+                ).length ||
+                (list === "asks_first" && checkedSteps.length > 0) ? (
                   <ul>
+                    {list === "asks_first" &&
+                      checkedSteps.map((step) => (
+                        <li key={step.id}>
+                          <SafeText text={t("chat.youCheckResult", { step: step.title })} links="text" />
+                        </li>
+                      ))}
                     {(list === "never"
                       ? neverList(flow.touches, t)
                       : flow.touches.filter((touch) => touch.list === list)

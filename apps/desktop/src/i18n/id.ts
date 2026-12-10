@@ -519,6 +519,7 @@ export default {
       scheduleAskEachTime: "Bertanya setiap kali",
       setScheduleQuestion: "Atur jadwal ini?",
       asksFirstSend: "bertanya dulu sebelum mengirim",
+      runsWithResultCheck: "Flow berjalan sendiri dan Anda memeriksa hasilnya.",
       asksFirstShort: "bertanya dulu",
       couldNotMakeChange: "Saya tidak dapat membuat perubahan itu.",
       changeTitle: "Perubahan pada {name}:",
