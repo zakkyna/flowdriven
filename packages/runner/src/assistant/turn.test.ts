@@ -12900,3 +12900,128 @@ test("TC-j31-07 switching agents keeps the chat context and sandbox", async () =
     rmSync(home, { recursive: true, force: true });
   }
 });
+
+test.each([
+  ["restart", "2026-11-19T10:30:00.000Z", true],
+  ["restart", "2026-11-19T12:30:00.000Z", false],
+  ["alive", "2026-11-19T10:30:00.000Z", true],
+  ["alive", "2026-11-19T12:30:00.000Z", false],
+] as const)("TC-j20-60 %s wakes at %s", { timeout: 30_000 }, async (mode, wake, withinGrace) => {
+  const dataDir = dirname(tempPath());
+  const holdFile = `${tempPath()}-hold`;
+  const home = makeFakeHome({
+    plays: [
+      {
+        when: "Build APK.",
+        actions: [
+          { do: "hold", file: holdFile },
+          { do: "result", result: "done" },
+        ],
+      },
+    ],
+  });
+  const bin = join(home, "bin");
+  mkdirSync(bin);
+  symlinkSync(FAKE_CLAUDE_PATH, join(bin, "claude"));
+  const claudePath = join(bin, "claude");
+  const options = {
+    dataDir,
+    mode: "live" as const,
+    zone: "Asia/Bangkok",
+    env: { HOME: home, PATH: `${bin}:${process.env.PATH}` },
+    agents: { extraDirs: [], claudePath },
+    claudePath,
+  };
+  let h = await createServiceHarness(dirname(tempPath()), {
+    ...options,
+    instant: "2026-11-19T09:00:00.000Z",
+  });
+  try {
+    seedReadyChatAgent(h);
+    const { manifest, hash } = flowWithRules(h.store, [], {
+      id: "example.build-apk",
+      name: "Build APK",
+      steps: [{ id: "build", do: "worker", instructions: "Build APK.", idempotent: false, checks: [] }],
+    });
+    h.store.confirmFlow({
+      confirmation: {
+        flowId: manifest.id,
+        hash,
+        at: h.clock.now().toISOString(),
+        by: "confirm_dialog",
+        onItsOwn: [],
+        pins: { skills: {}, folders: {} },
+      },
+      rules: [],
+    });
+    const timesheet = seedSampleFlow(h.store, "example.fill-timesheet");
+    scheduleSet(h.store, timesheet.hash, h.clock.now().toISOString());
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    const started = h.service.starts.request(manifest.id, "chat", { chatId });
+    if (started.outcome !== "started") throw new Error("Expected Build APK run");
+    const runId = started.runId;
+    await vi.waitFor(() => {
+      expect(h.store.getStep(runId, "build")?.state).toBe("running");
+      expect(readFakeCalls(home).some((call) => call.kind === "call" && call.args.includes("-p"))).toBe(true);
+    });
+    if (mode === "restart") {
+      h.service.stop();
+      await vi.waitFor(() => expect(h.store.getRun(runId)?.state).toBe("interrupted"));
+      await h.close();
+      h = await createServiceHarness(dirname(tempPath()), { ...options, instant: wake });
+    } else {
+      h.clock.advance(Date.parse(wake) - h.clock.now().getTime());
+    }
+    const { createTriggerService } = await import("../triggers/service.ts");
+    const trigger = createTriggerService({
+      store: h.store,
+      now: h.clock.now,
+      dayOf: (date) =>
+        new Intl.DateTimeFormat("en-CA", {
+          timeZone: "Asia/Bangkok",
+          year: "numeric",
+          month: "2-digit",
+          day: "2-digit",
+        }).format(date),
+      zone: () => "Asia/Bangkok",
+      projectDir: h.dataDir,
+      request: h.service.starts.request,
+      withTrigger: h.service.starts.withTrigger,
+      every: () => () => {},
+      watch: () => undefined,
+      summaryOf: (item) => item.kind,
+    });
+    await trigger.tick();
+    const slots = h.store.listStarts().filter((row) => row.slotAt);
+    expect(slots).toHaveLength(1);
+    expect(slots[0]).toMatchObject({
+      flowId: "example.fill-timesheet",
+      slotAt: "2026-11-19T10:00:00.000Z",
+      ...(withinGrace ? {} : { outcome: "missed", reason: "too_old" }),
+    });
+    const questions = h.store.listQuestions();
+    if (withinGrace) {
+      expect(questions).toHaveLength(1);
+      expect(h.store.listMessages(questions[0]?.chatId ?? "")).toContainEqual(
+        expect.objectContaining({
+          line: { key: "chat.dueAt", params: { time: "17:00", flow: "Fill timesheet" } },
+        }),
+      );
+    } else {
+      expect(questions).toEqual([]);
+      expect(JSON.stringify(await h.call("activity.summary", {}))).not.toContain("example.fill-timesheet");
+    }
+    expect(h.store.listStarts().filter((row) => row.flowId === manifest.id && row.slotAt)).toEqual([]);
+    expect(h.store.listRuns()).toHaveLength(1);
+    expect(h.store.getRun(runId)?.state).toBe(mode === "alive" ? "running" : "interrupted");
+    if (mode === "alive") {
+      writeFileSync(holdFile, "release");
+      await vi.waitFor(() => expect(h.store.getRun(runId)?.state).toBe("done"));
+      expect(h.store.listRuns()).toHaveLength(1);
+    }
+  } finally {
+    writeFileSync(holdFile, "release");
+    await h.close();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
