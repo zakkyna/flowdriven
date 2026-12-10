@@ -91,6 +91,7 @@ export type FakeCodexScript = {
   profile: AgentProfile;
   version?: string;
   signedIn?: boolean;
+  statusStream?: "stdout" | "stderr";
   events?: unknown[];
   configToml?: string;
   commandEffects?: { outsideWrite: boolean; networkSocket: boolean };

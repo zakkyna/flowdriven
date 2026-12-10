@@ -46,6 +46,16 @@ test("the fake uses injected status commands and outputs", () => {
   expect(result.status).toBe(7);
   expect(run(home, exampleAgentProfile.status.args).status).toBe(3);
 });
+test("B-22.T14 fake status can be written to stderr", () => {
+  const script = { profile: exampleAgentProfile, signedIn: true, statusStream: "stderr" as const };
+  const home = makeFakeCodexHome(script);
+  homes.push(home);
+  const result = run(home, script.profile.status.args);
+  expect(result.stdout).toBe("");
+  expect(result.stderr).toBe(script.profile.status.signedIn.stdout);
+  expect(result.status).toBe(0);
+});
+
 test("the fake replays injected events and records exact run arguments and stdin", () => {
   const profile = { ...exampleAgentProfile, run: ["perform", "--stream"] };
   const home = makeFakeCodexHome({

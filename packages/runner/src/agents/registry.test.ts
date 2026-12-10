@@ -403,3 +403,31 @@ test("B-24.T6 Codex ChatGPT sign-in is billed on a plan and sign-out is unknown"
     f.close();
   }
 });
+
+test("B-22.T14 Codex signed-in status on stderr is ready with plan billing", async () => {
+  const f = await fixture();
+  try {
+    symlinkSync(FAKE_CODEX_PATH, join(f.bin, "codex"));
+    const script = { profile: AGENT_PROFILES.codex, signedIn: true, statusStream: "stderr" as const };
+    writeFakeCodexScript(f.home, script);
+    expect(await f.service.call("agents.rescan", {})).toMatchObject({
+      agents: [{}, { state: "ready", billing: "plan" }],
+    });
+  } finally {
+    f.close();
+  }
+});
+
+test("B-22.T14 Codex signed-out status on stderr needs login", async () => {
+  const f = await fixture();
+  try {
+    symlinkSync(FAKE_CODEX_PATH, join(f.bin, "codex"));
+    const script = { profile: AGENT_PROFILES.codex, signedIn: false, statusStream: "stderr" as const };
+    writeFakeCodexScript(f.home, script);
+    expect(await f.service.call("agents.rescan", {})).toMatchObject({
+      agents: [{}, { state: "needs_login", billing: "unknown" }],
+    });
+  } finally {
+    f.close();
+  }
+});

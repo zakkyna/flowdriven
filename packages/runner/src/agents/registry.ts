@@ -88,15 +88,16 @@ export async function signInStatus(
     if (entry.id === "codex") {
       if (status.code !== 0 && status.code !== 1)
         return { state: "unknown", billing: "unknown", problem: { code: "unreadable" } };
+      const text = status.stdout || status.stderr;
       let method: unknown;
       try {
-        const parsed: unknown = JSON.parse(status.stdout);
+        const parsed: unknown = JSON.parse(text);
         if (parsed && typeof parsed === "object" && "authMethod" in parsed) method = parsed.authMethod;
       } catch {
         // Codex commonly reports status as plain text.
       }
       const billing: Billing =
-        (status.code === 0 && status.stdout.replace(/\r?\n$/, "") === "Logged in using ChatGPT") ||
+        (status.code === 0 && text.replace(/\r?\n$/, "") === "Logged in using ChatGPT") ||
         method === "subscription" ||
         method === "claude.ai"
           ? "plan"

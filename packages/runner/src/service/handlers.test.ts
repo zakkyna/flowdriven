@@ -45,6 +45,7 @@ async function setup(mode: "demo" | "live" = "demo", notify = vi.fn()) {
     mode,
     notify,
     claudePath: join(dataDir, "no-claude"),
+    agents: { codexPath: join(dataDir, "no-codex") },
     now: fixed,
     newId: (prefix) => `${prefix}-${++n}`,
   });
