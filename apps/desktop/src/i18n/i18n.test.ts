@@ -1,5 +1,8 @@
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { expect, test } from "vitest";
 import { checkLanguages, formatFinding, formatUntranslated } from "./check";
+import { listLanguages } from "./languages";
 import { pendingKeys } from "./pending-keys";
 import { createT } from "./t";
 import { BASE, language, tree } from "./test-helpers/tree";
@@ -188,6 +191,71 @@ test("TC-j30-30 invalid, duplicate and case-insensitive file names", async () =>
     { kind: "duplicate_code", file: "lang/ab.ts" },
     { kind: "invalid_code", file: "lang/x_.ts" },
   ]);
+});
+
+test("TC-j30-22 TC-I18N-31 a partial test language passes and falls back to English", async () => {
+  const guide = await readFile(join(process.cwd(), "docs/translating.md"), "utf8");
+  expect(guide).toContain("not translated yet");
+  expect(guide).toContain("missing words appear in English");
+  const scratch = join(process.cwd(), ".workflow/scratch");
+  await mkdir(scratch, { recursive: true });
+  const root = await mkdtemp(join(scratch, "flowdriven-i18n-guide-"));
+  try {
+    const languageDir = join(root, "apps/desktop/src/i18n");
+    await mkdir(languageDir, { recursive: true });
+    for (const file of ["en.ts", "id.ts", "languages.ts", "plural.ts", "t.ts", "when.ts"])
+      await copyFile(join(import.meta.dirname, file), join(languageDir, file));
+    await mkdir(join(root, "apps/desktop/electron"), { recursive: true });
+    await copyFile(
+      join(import.meta.dirname, "../../electron/notice-words.json"),
+      join(root, "apps/desktop/electron/notice-words.json"),
+    );
+    await writeFile(
+      join(languageDir, "xx.ts"),
+      `export default { code: "xx", name: "Xxish", words: { common: { cancel: "Xcancel", close: "Xclose" } } };`,
+    );
+    const languagesPath = join(languageDir, "languages.ts");
+    const originalList = await readFile(languagesPath, "utf8");
+    await writeFile(
+      languagesPath,
+      `${originalList.replace("export const languages = [en, id];", 'import xx from "./xx";\nexport const languages = [en, id, xx];')}`,
+    );
+    const englishWords = (await import("./en")).default.words;
+    const keys = (value: object, prefix = ""): string[] =>
+      Object.entries(value).flatMap(([name, child]) => {
+        const key = prefix ? `${prefix}.${name}` : name;
+        return typeof child === "string" || (typeof child === "object" && child !== null && "other" in child)
+          ? [key]
+          : typeof child === "object" && child !== null
+            ? keys(child, key)
+            : [];
+      });
+    const load = async (path: string) => {
+      return import(/* @vite-ignore */ path);
+    };
+    const { findings } = await checkLanguages({
+      root,
+      lineKeys: keys(englishWords),
+      load,
+    });
+    expect(findings).toEqual([]);
+    const readLanguage = async (file: string) => (await load(join(languageDir, file))).default;
+    const testLanguages = [
+      await readLanguage("en.ts"),
+      await readLanguage("id.ts"),
+      await readLanguage("xx.ts"),
+    ];
+    expect(listLanguages(testLanguages)).toEqual([
+      { code: "en", name: "English" },
+      { code: "id", name: "Bahasa Indonesia" },
+      { code: "xx", name: "Xxish" },
+    ]);
+    const translate = createT(testLanguages);
+    expect(translate("common.cancel", {}, "xx")).toBe("Xcancel");
+    expect(translate("rail.newChat", {}, "xx")).toBe("New chat");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 test("TC-I18N-23 unregistered language", async () => {

@@ -145,6 +145,52 @@ test("TC-DOC-11 runs in the ui Vitest project without changing tools or scripts"
   ]);
 });
 
+test("TC-DOC-07 TC-DOC-08 translating guide follows the language rules", () => {
+  const root = join(import.meta.dirname, "../../..");
+  const guide = readFileSync(join(root, "docs/translating.md"), "utf8");
+  const steps = [...guide.matchAll(/^\d+\.\s+/gm)];
+  expect(steps.length).toBeLessThanOrEqual(10);
+  const requiredOrder = [
+    "apps/desktop/src/i18n/en.ts",
+    "apps/desktop/src/i18n/<code>.ts",
+    "apps/desktop/src/i18n/languages.ts",
+    "pnpm check",
+  ];
+  let position = -1;
+  for (const value of requiredOrder) {
+    const next = guide.indexOf(value, position + 1);
+    expect(next).toBeGreaterThan(position);
+    position = next;
+  }
+  for (const pattern of [
+    /\bcode\b/i,
+    /\bname\b/i,
+    /name[^\n]*(?:language|bahasa)/i,
+    /\{placeholder\}/,
+    /no package/i,
+    /no tool script/i,
+    /Indonesian[^\n]*(?:complete|required)/i,
+    /not translated yet[^\n]*English/i,
+    /key[^\n]*English/i,
+    /English key[^\n]*(?:used|unused)/i,
+    /extra key/i,
+    /placeholder/i,
+    /plural[^\n]*other/i,
+    /Intl\.PluralRules/i,
+    /plural[^\n]*(?:category|form)[^\n]*error/i,
+    /language tag/i,
+    /duplicate/i,
+    /languages\.ts/i,
+    /hidden[^\n]*character/i,
+    /markup/i,
+    /web address/i,
+    /one sentence[^\n]*one key/i,
+    /Bahasa Indonesia[^\n]*other/i,
+    /FlowDriven[^\n]*Claude Code[^\n]*Codex|FlowDriven[\s\S]*Claude Code[\s\S]*Codex/,
+  ])
+    expect(guide).toMatch(pattern);
+});
+
 test("TC-DOC secret literals are found and the docs tree is clean", () => {
   const samples = [
     "Bearer " + "A".repeat(20),
