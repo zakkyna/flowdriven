@@ -19,12 +19,14 @@ import {
   readVerdict,
 } from "../claude/prompt.ts";
 import { LineReader, parseEvent } from "../claude/stream.ts";
+import { visible } from "../claude/text.ts";
 import { digestCall, type GrantBook } from "../connectors/grants.ts";
 import type { AgentAdapter, CallInfo, HeldCall, StepRequest, StepResult } from "../harness.ts";
 import { routeAll } from "../router/route.ts";
 import type { recordRuleUse } from "../rules/standing.ts";
 import type { RuleRow } from "../storage.ts";
 import { assertSafeCodexArgs, buildCodexArgs, CODEX_PROFILE, type CodexArgsProfile } from "./args.ts";
+import { FolderRecordLimit, recordFolders, unreportedPath } from "./folder-record.ts";
 import { codexFailure, codexItem, codexUsage, isRecord } from "./stream.ts";
 
 export function codexCapability(profile: CodexArgsProfile) {
@@ -239,6 +241,7 @@ export function createCodexAdapter(
       };
       const tempDir = join(dir, "tmp");
       mkdirSync(tempDir, { mode: 0o700 });
+      const before = writable.length ? recordFolders(writable) : undefined;
       const child = spawnCodex(path, argv, {
         ...options,
         profile,
@@ -249,10 +252,13 @@ export function createCodexAdapter(
       const call: CallInfo = { models: [], turns: 1, wallMs: 0, limits: [] };
       const reader = new LineReader();
       const connectorState = { calls: 0, granted: (_grant: string) => false };
-      const approved = new Map<string, ToolCall[]>();
+      const approved = new Map<string, { tools: ToolCall[]; decisions: ReturnType<typeof check>[] }>();
       const startedItems = new Map<string, ToolCall[]>();
       const completedItems = new Set<string>();
       const answered = new Set<string>();
+      const reportedFiles = new Set<string>();
+      const ruledCommands = new Set<string>();
+      let ranRuledCommand = false;
       let result: Result | undefined;
       let proved = false;
       let held: HeldCall | undefined;
@@ -277,12 +283,15 @@ export function createCodexAdapter(
       };
       const check = (tool: ToolCall) => {
         if (!policy) return undefined;
+        let filePath: string | undefined;
         if (tool.tool === "Write") {
           const target = tool.input.file_path;
-          const path = typeof target === "string" ? resolveDeep(target) : undefined;
-          if (path === undefined || !writable.some((folder) => isInside(folder, path))) return undefined;
+          const resolved = typeof target === "string" ? resolveDeep(target) : undefined;
+          if (resolved === undefined || !writable.some((folder) => isInside(folder, resolved)))
+            return undefined;
+          filePath = resolved;
         }
-        return decide(
+        const decision = decide(
           policy,
           {
             hook_event_name: "PreToolUse",
@@ -295,6 +304,14 @@ export function createCodexAdapter(
           connectorState,
           { grants: options.books?.grants, rules: options.books?.rules?.() },
         );
+        return { ...decision, filePath };
+      };
+      const noteAllowed = (id: string, decisions: ReturnType<typeof check>[]) => {
+        for (const decision of decisions) {
+          if (!decision?.allow) continue;
+          if (decision.filePath !== undefined) reportedFiles.add(decision.filePath);
+          if (decision.tool === "Bash" && decision.by === "rule") ruledCommands.add(id);
+        }
       };
       const handle = (line: string) => {
         if (result) return;
@@ -354,7 +371,7 @@ export function createCodexAdapter(
                 options.books?.grants?.useGrant(checked.grant, new Date(nowMs()).toISOString());
               if (checked.tool.startsWith("mcp__")) connectorState.calls++;
             }
-            approved.set(item.id, tools);
+            approved.set(item.id, { tools, decisions });
           } else {
             const waiting = decisions?.find((checked) => checked && !checked.allow && checked.held);
             if (waiting && !waiting.allow && waiting.held && !held) {
@@ -391,11 +408,13 @@ export function createCodexAdapter(
           if (event.type !== "item.completed" || !sameCalls(started, tools)) return stopForTool(toolName);
         } else if (profile.canAnswerApprovals) {
           const approval = approved.get(item.id);
-          if (!approval || !sameCalls(approval, tools)) return stopForTool(toolName);
+          if (!approval || !sameCalls(approval.tools, tools)) return stopForTool(toolName);
           approved.delete(item.id);
+          noteAllowed(item.id, approval.decisions);
         } else {
           const decisions = tools.map(check);
           if (decisions.some((checked) => !checked?.allow || checked.grant)) return stopForTool(toolName);
+          noteAllowed(item.id, decisions);
           for (const checked of decisions)
             if (checked?.allow && checked.ruleId) input.recordRule?.(checked.ruleId, checked.tool);
         }
@@ -405,6 +424,12 @@ export function createCodexAdapter(
         }
         startedItems.delete(item.id);
         completedItems.add(item.id);
+        if (
+          ruledCommands.has(item.id) &&
+          (item.status === "completed" || item.status === "failed") &&
+          typeof item.exit_code === "number"
+        )
+          ranRuledCommand = true;
         const ok = item.status === "completed" && (item.type !== "command_execution" || item.exit_code === 0);
         for (const tool of tools)
           input.onEvent?.({
@@ -453,6 +478,25 @@ export function createCodexAdapter(
         if (reader.rest().trim()) handle(reader.rest());
         if (!proved && !result) failProof();
         call.wallMs = Math.max(0, nowMs() - started);
+        if (before) {
+          const after = recordFolders(writable);
+          const changed = ranRuledCommand ? undefined : unreportedPath(before, after, reportedFiles);
+          if (changed !== undefined) {
+            const folder = writable
+              .filter((root) => isInside(root, changed))
+              .sort((a, b) => b.length - a.length)[0];
+            const place = policy?.touches?.find(
+              (touch) => touch.place?.kind === "folder" && touch.place.value === folder,
+            )?.place;
+            const name = visible(place?.label || folder || changed, 4096);
+            return {
+              exit: "failed",
+              text: "",
+              block: `Something in ${name} changed that Codex did not report. The step was stopped.`,
+              call,
+            };
+          }
+        }
         if (held && !result?.block && result?.exit !== "interrupted")
           return { exit: "failed", text: "", hold: held, call };
         if (result?.exit === "ok" && code !== 0) return { exit: "failed", text: "", call };
@@ -470,7 +514,10 @@ export function createCodexAdapter(
       return {
         exit: "failed",
         text: "",
-        block: "FlowDriven could not run Codex with the requested limits.",
+        block:
+          error instanceof FolderRecordLimit
+            ? error.message
+            : "FlowDriven could not run Codex with the requested limits.",
         ...(error instanceof Error && error.message === "Codex cannot limit this step."
           ? { cause: { code: "agent_cannot_be_limited" as const, params: { agent: "Codex" } } }
           : {}),

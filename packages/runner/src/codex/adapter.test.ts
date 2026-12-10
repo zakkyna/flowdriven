@@ -60,6 +60,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -1102,5 +1103,184 @@ test.each([false, true])("B-22.T18 Codex stops on unchecked reads (wrapped: %s)"
       block: "Codex tried a tool outside the step's limits.",
     });
     expect.soft(onEvent, read).not.toHaveBeenCalled();
+  }
+});
+
+async function folderRecordFixture(events: unknown[], withCommand = false) {
+  const { buildRequirements, buildRules, buildTouches } = await import("../test-helpers/decision-rows.ts");
+  const f = fixture(events);
+  const folder = join(f.project, "builds-out");
+  mkdirSync(folder);
+  return {
+    ...f,
+    folder,
+    request: {
+      ...f.request,
+      requirements: buildRequirements.filter(
+        (req) => req.id === "builds" || (withCommand && req.id === "cli"),
+      ),
+      takesOutside: false,
+    },
+    options: {
+      ...f.options,
+      policyFor: () => ({
+        flowId: "example.build-apk",
+        touches: buildTouches,
+        onItsOwn: buildTouches.map((touch) => touch.id),
+      }),
+      books: { rules: () => buildRules(f.project) },
+    },
+  };
+}
+
+function folderRecordFake(
+  f: Awaited<ReturnType<typeof folderRecordFixture>>,
+  action: string,
+  before: unknown[],
+  after: unknown[],
+) {
+  const script = join(f.home, "folder-record-fake");
+  writeFileSync(
+    script,
+    [
+      "#!/usr/bin/env node",
+      'const { writeFileSync, rmSync, utimesSync } = require("node:fs");',
+      'const { join } = require("node:path");',
+      "process.stdin.resume();",
+      ...before.map((event) => `console.log(${JSON.stringify(JSON.stringify(event))});`),
+      action,
+      ...after.map((event) => `console.log(${JSON.stringify(JSON.stringify(event))});`),
+    ].join("\n"),
+    { mode: 0o700 },
+  );
+  return { ...f.options, codexPath: () => script };
+}
+
+test.each([
+  ["completed turn", turnCompleted],
+  ["failed turn", { type: "turn.failed", error: { message: "Reached usage limit." } }],
+  ["process exit", undefined],
+])("B-22.T19 stops an unreported addition after a %s", async (_name, end) => {
+  const { createCodexAdapter } = await import("./adapter.ts");
+  const f = await folderRecordFixture([]);
+  const path = join(f.folder, "unreported.txt");
+  const options = folderRecordFake(
+    f,
+    `writeFileSync(${JSON.stringify(path)}, "new");`,
+    [threadStarted],
+    end ? [end] : [],
+  );
+  const result = await createCodexAdapter(options).runStep(f.request);
+  expect(readFileSync(path, "utf8")).toBe("new");
+  // The runner uses block as both the step history note and the visible blocked reason.
+  expect(result).toMatchObject({
+    exit: "failed",
+    block: "Something in Build output changed that Codex did not report. The step was stopped.",
+  });
+});
+
+test("B-22.T19 finishes an allowed reported addition", async () => {
+  const { createCodexAdapter } = await import("./adapter.ts");
+  const { writeFakeCodexScript } = await import("../test-helpers/fake-codex-script.ts");
+  const f = await folderRecordFixture([]);
+  const path = join(f.folder, "reported.txt");
+  writeFakeCodexScript(f.home, {
+    profile: AGENT_PROFILES.codex,
+    simulateFileWrites: true,
+    events: [
+      threadStarted,
+      {
+        type: "item.completed",
+        item: fileItem("add", [{ path, kind: "add", content: "new" }], "completed"),
+      },
+      ...codexResult("done"),
+    ],
+  });
+  expect(await createCodexAdapter(f.options).runStep(f.request)).toMatchObject({ exit: "ok", text: "done" });
+  expect(readFileSync(path, "utf8")).toBe("new");
+});
+
+test.each([
+  ["removal", (path: string) => `rmSync(${JSON.stringify(path)});`],
+  ["mtime-only change", (path: string) => `utimesSync(${JSON.stringify(path)}, 200, 200);`],
+])("B-22.T19 stops an unreported %s", async (_name, change) => {
+  const { createCodexAdapter } = await import("./adapter.ts");
+  const f = await folderRecordFixture([]);
+  const path = join(f.folder, "existing.txt");
+  writeFileSync(path, "same");
+  utimesSync(path, 100, 100);
+  const options = folderRecordFake(f, change(path), [threadStarted], [turnCompleted]);
+  expect(await createCodexAdapter(options).runStep(f.request)).toMatchObject({
+    exit: "failed",
+    block: "Something in Build output changed that Codex did not report. The step was stopped.",
+  });
+});
+
+test.each([
+  ["ruled command", "flutter build apk", true, "ok"],
+  ["read command", "/bin/pwd", false, "failed"],
+  ["ruled command that only started", "flutter build apk", true, "failed"],
+] as const)("B-22.T19 checks coverage after a %s", async (name, command, ruled, exit) => {
+  const { createCodexAdapter } = await import("./adapter.ts");
+  const f = await folderRecordFixture([], ruled);
+  const started = name === "ruled command that only started";
+  const options = folderRecordFake(
+    f,
+    'writeFileSync("unreported.txt", "new");',
+    [
+      threadStarted,
+      {
+        type: started ? "item.started" : "item.completed",
+        item: commandItem("command", command, started ? "in_progress" : "completed"),
+      },
+    ],
+    [turnCompleted],
+  );
+  expect(await createCodexAdapter(options).runStep(f.request)).toMatchObject({
+    exit,
+    ...(exit === "failed"
+      ? { block: "Something in Build output changed that Codex did not report. The step was stopped." }
+      : {}),
+  });
+  expect(readFileSync(join(f.folder, "unreported.txt"), "utf8")).toBe("new");
+});
+
+test("B-22.T19 does not record writes in the step TMPDIR", async () => {
+  const { createCodexAdapter } = await import("./adapter.ts");
+  const f = await folderRecordFixture([]);
+  const options = folderRecordFake(
+    f,
+    'writeFileSync(join(process.env.TMPDIR, "temporary.txt"), "temporary");',
+    [threadStarted],
+    [turnCompleted],
+  );
+  expect((await createCodexAdapter(options).runStep(f.request)).exit).toBe("ok");
+});
+
+test("B-22.T19 refuses 20,001 entries before spawning", async () => {
+  const { createCodexAdapter } = await import("./adapter.ts");
+  const f = await folderRecordFixture([threadStarted, turnCompleted]);
+  for (let index = 0; index < 20_001; index++) writeFileSync(join(f.folder, String(index)), "");
+  expect(await createCodexAdapter(f.options).runStep(f.request)).toMatchObject({
+    exit: "failed",
+    block:
+      "This step's folders hold more than 20,000 files, too many for FlowDriven to check what Codex changes. Pick a smaller folder.",
+  });
+  expect(readFakeCodexCalls(f.home)).toEqual([]);
+}, 15000);
+
+test("B-22.T19 takes no folder record for a step without writable folders", async () => {
+  const folderRecord = await import("./folder-record.ts");
+  const { writeFakeCodexScript } = await import("../test-helpers/fake-codex-script.ts");
+  const scan = vi.spyOn(folderRecord, "recordFolders");
+  try {
+    const { createCodexAdapter } = await import("./adapter.ts");
+    const f = codexReadFolder();
+    writeFakeCodexScript(f.home, { profile: AGENT_PROFILES.codex, events: [threadStarted, turnCompleted] });
+    const result = await createCodexAdapter(f.options).runStep(f.request);
+    expect(result.exit).toBe("ok");
+    expect(scan).not.toHaveBeenCalled();
+  } finally {
+    scan.mockRestore();
   }
 });
