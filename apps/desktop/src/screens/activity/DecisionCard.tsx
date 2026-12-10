@@ -156,9 +156,11 @@ export function DecisionCard({
 
   return (
     <article className={isPending ? `${styles.card} ${styles.pending}` : styles.card}>
-      <Badge tone="wait" icon="hand">
-        {t("activity.needsYou")}
-      </Badge>
+      {isPending && (
+        <Badge tone="wait" icon="hand">
+          {t("activity.needsYou")}
+        </Badge>
+      )}
       <SafeText text={decision.summary} links="text" className={styles.title} />
       {decision.summary.includes("…") && decision.stepTitle && (
         <SafeText text={decision.stepTitle} links="text" />

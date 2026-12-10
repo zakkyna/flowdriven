@@ -250,3 +250,43 @@ test("B-19.T11 / TC-j24-03 a shortened approval shows the full step title", asyn
   });
   expect(await screen.findByText(title)).toBeTruthy();
 });
+
+test.each([
+  ["en", "approved", "Approved", "Needs you"],
+  ["id", "approved", "Disetujui", "Perlu Anda"],
+  ["en", "approved_edited", "Approved with edits", "Needs you"],
+  ["id", "approved_edited", "Disetujui dengan perubahan", "Perlu Anda"],
+  ["en", "rejected", "Rejected", "Needs you"],
+  ["id", "rejected", "Ditolak", "Perlu Anda"],
+  ["en", "allowed_always", "Always allowed", "Needs you"],
+  ["id", "allowed_always", "Selalu diizinkan", "Perlu Anda"],
+] as const)(
+  "B-19.T12 / TC-j24-03 decided %s %s shows its outcome once",
+  async (language, state, outcome, waiting) => {
+    renderApp("#/activity/run-timesheet-wait", {
+      scenario: "story-v2",
+      language,
+      setup(client) {
+        const decision = client.state.decisions[0];
+        if (!decision) throw new Error("Missing decision");
+        decision.state = state;
+      },
+    });
+    const card = (await screen.findByText("Create the timesheet entry")).closest("article");
+    if (!card) throw new Error("Missing decision card");
+    expect(within(card).queryByText(waiting)).toBeNull();
+    const status = within(card).getAllByText(outcome);
+    expect(status).toHaveLength(1);
+    expect(status[0]?.parentElement?.querySelector("svg")).toBeTruthy();
+  },
+);
+
+test.each([
+  ["en", "Needs you"],
+  ["id", "Perlu Anda"],
+] as const)("B-19.T12 / TC-j24-03 waiting %s shows Needs you", async (language, waiting) => {
+  renderApp("#/activity/run-timesheet-wait", { scenario: "story-v2", language });
+  const card = (await screen.findByText("Create the timesheet entry")).closest("article");
+  if (!card) throw new Error("Missing decision card");
+  expect(within(card).getByText(waiting)).toBeTruthy();
+});
