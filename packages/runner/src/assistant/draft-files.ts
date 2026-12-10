@@ -219,7 +219,11 @@ export function buildChangeFiles(
     )
     .map((item) => item.id);
   const rubrics: Record<string, string> = {};
+  const firstRemoved = manifest.steps.findIndex((step) =>
+    (change.removeSteps ?? []).includes(step.title ?? ""),
+  );
   let steps = manifest.steps.filter((step) => !(change.removeSteps ?? []).includes(step.title ?? ""));
+  let insertAt = firstRemoved < 0 ? Math.max(0, steps.length - 1) : firstRemoved;
   for (const addedStep of change.addSteps ?? []) {
     let n = 1;
     while (steps.some((step) => step.id === `step-${n}`)) n++;
@@ -231,7 +235,7 @@ export function buildChangeFiles(
       checks: [judgeCheck(`step-${n}`, addedStep.title)],
     };
     rubrics[`checks/step-${n}.md`] = addedStep.title;
-    steps.splice(Math.max(0, steps.length - 1), 0, step);
+    steps.splice(insertAt++, 0, step);
   }
   const last = steps.at(-1);
   if (

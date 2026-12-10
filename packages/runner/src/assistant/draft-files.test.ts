@@ -188,6 +188,77 @@ test("B-13.T8(c) added steps precede the final sign-off and have a rubric", () =
   expect(files["checks/step-3.md"]).toBe("Check the list");
 });
 
+test("B-13.T25 replacement of the last step keeps the result check there", () => {
+  const base = buildDraftFiles({ ...folderDraft, steps: ["Find PDFs", "Write list.md"] }, folderOptions);
+  const files = buildChangeFiles(
+    base,
+    JSON.parse(base["flow.yaml"] ?? ""),
+    {
+      removeSteps: ["Write list.md"],
+      addSteps: [{ title: "Write file names with their sizes" }],
+    },
+    folderOptions,
+  );
+  const parsed = parseManifest(JSON.parse(files["flow.yaml"] ?? ""));
+  if (!parsed.ok) throw new Error("invalid change manifest");
+  expect(parsed.manifest.steps.map((step) => step.title)).toEqual([
+    "Find PDFs",
+    "Write file names with their sizes",
+  ]);
+  expect(
+    parsed.manifest.steps.map((step) =>
+      "checks" in step ? step.checks.filter((check) => check.type === "user") : [],
+    ),
+  ).toEqual([[], [expect.objectContaining({ type: "user", required: true })]]);
+});
+
+test("B-13.T25 an addition without removal stays before the last step", () => {
+  const base = buildDraftFiles({ ...folderDraft, touches: [] }, folderOptions);
+  const files = buildChangeFiles(
+    base,
+    JSON.parse(base["flow.yaml"] ?? ""),
+    { addSteps: [{ title: "Check" }] },
+    folderOptions,
+  );
+  const changed = JSON.parse(files["flow.yaml"] ?? "");
+  expect(changed.steps.map((step: { title: string }) => step.title)).toEqual(["Collect", "Check", "Report"]);
+});
+
+test("B-13.T25 replacement of a middle step stays in the middle", () => {
+  const base = buildDraftFiles({ ...folderDraft, steps: ["Find", "Sort", "Report"] }, folderOptions);
+  const files = buildChangeFiles(
+    base,
+    JSON.parse(base["flow.yaml"] ?? ""),
+    {
+      removeSteps: ["Sort"],
+      addSteps: [{ title: "Check" }],
+    },
+    folderOptions,
+  );
+  const changed = JSON.parse(files["flow.yaml"] ?? "");
+  expect(changed.steps.map((step: { title: string }) => step.title)).toEqual(["Find", "Check", "Report"]);
+});
+
+test("B-13.T25 multiple replacements follow their given order at the first removal", () => {
+  const base = buildDraftFiles({ ...folderDraft, steps: ["Find", "Sort", "Write", "Report"] }, folderOptions);
+  const files = buildChangeFiles(
+    base,
+    JSON.parse(base["flow.yaml"] ?? ""),
+    {
+      removeSteps: ["Write", "Sort"],
+      addSteps: [{ title: "Check" }, { title: "Summarize" }],
+    },
+    folderOptions,
+  );
+  const changed = JSON.parse(files["flow.yaml"] ?? "");
+  expect(changed.steps.map((step: { title: string }) => step.title)).toEqual([
+    "Find",
+    "Check",
+    "Summarize",
+    "Report",
+  ]);
+});
+
 test("B-13.T8(c) a new folder is given to every existing step", () => {
   const base = buildDraftFiles({ ...folderDraft, touches: [] }, folderOptions);
   const manifest = JSON.parse(base["flow.yaml"] ?? "");
