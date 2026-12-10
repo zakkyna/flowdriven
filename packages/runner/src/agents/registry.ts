@@ -259,7 +259,11 @@ export function createAgentRegistry(options: RegistryOptions) {
           : {}),
         capability:
           entry.id === "codex"
-            ? { tier: "label_only" as const, accountTools: false }
+            ? {
+                tier: "label_only" as const,
+                accountTools: false,
+                memoryGap: claudeMemoryGap(entry.memoryOff),
+              }
             : {
                 tier: "enforced" as const,
                 accountTools: true,

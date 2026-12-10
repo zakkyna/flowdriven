@@ -889,6 +889,7 @@ A case moves only when its code, its file or the screen it checks belongs to ano
 
 | Case | First stated step | Now | Reason |
 |---|---|---|---|
+| SR4-08 (clauses b to e) | B-22.T3 | B-22.T4 | The adapter owns the policy, sandbox event and decisions; T3 checks the model argument. |
 | j21-25 (flow page and notice clauses) | B-12.T1 | B-18.T3, B-12.T10 | The flow page owns the agent action row; notices are delivered with the question notices. |
 | j21-37 (Improve with chat clause) | B-18.T2 | B-18.T3 | The flow page supplies the Improve action; T2 covers the make dialog. |
 | UI-11 (Activity rows clause) | B-18.T2 | B-19.T4 | Activity owns its rows; T2 covers the Flows list and rail search. |

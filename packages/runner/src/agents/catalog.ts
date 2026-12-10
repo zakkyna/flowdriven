@@ -49,6 +49,7 @@ export const AGENT_CATALOG: CatalogEntry[] = [
   },
   {
     id: "codex",
+    memoryOff: CODEX_MEMORY_OFF,
     name: "Codex",
     maker: "OpenAI",
     binary: "codex",
@@ -71,3 +72,4 @@ export const AGENT_CATALOG: CatalogEntry[] = [
 ];
 
 import { CLAUDE_MEMORY_OFF, type MemoryOff } from "../claude/args.ts";
+import { CODEX_MEMORY_OFF } from "../codex/args.ts";
