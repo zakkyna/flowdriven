@@ -199,3 +199,18 @@ test("Main AI agent section renders in Bahasa Indonesia", async () => {
   expect(codexRadio).toHaveProperty("disabled", true);
   expect(within(codexRadio).getByText("Siapkan atau login dulu")).toBeTruthy();
 });
+
+test("B-22.T23 Codex stays selectable as main and Settings names the chat agent", async () => {
+  renderApp("#/settings", {
+    scenario: "story-v2",
+    setup(client) {
+      for (const agent of client.state.agents) agent.state = "ready";
+      client.state.settings.mainAgent = { agent: "codex", model: "gpt-6.1-sol" };
+    },
+  });
+  const heading = await screen.findByRole("heading", { name: "Main AI agent" });
+  const section = heading.closest("section");
+  if (!section) throw new Error("Missing section");
+  expect(within(section).getByRole("radio", { name: "Codex" })).toHaveProperty("disabled", false);
+  expect(within(section).getByText("Chats use Claude Code.")).toBeTruthy();
+});

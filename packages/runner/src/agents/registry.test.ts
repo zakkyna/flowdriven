@@ -17,9 +17,10 @@ import {
   threadStarted,
   writeFakeCodexScript,
 } from "../test-helpers/fake-codex-script.ts";
+import { AGENT_CATALOG } from "./catalog.ts";
 import { createAgentRegistry } from "./registry.ts";
 
-async function fixture(installed = false) {
+async function fixture(installed = false, codexChats = false) {
   const home = makeFakeHome();
   const bin = join(home, "bin");
   mkdirSync(bin);
@@ -34,7 +35,13 @@ async function fixture(installed = false) {
     mode: "demo",
     env: { HOME: home, PATH: `${bin}:${process.env.PATH}` },
     now: () => new Date(instant),
-    agents: { spawnInstall, extraDirs: [], claudePath: join(bin, "claude"), codexPath: join(bin, "codex") },
+    agents: {
+      spawnInstall,
+      extraDirs: [],
+      claudePath: join(bin, "claude"),
+      codexPath: join(bin, "codex"),
+      ...(codexChats ? { catalog: AGENT_CATALOG.map((entry) => ({ ...entry, toolFreeChat: true })) } : {}),
+    },
     markChanged: (topic) => topics.push(topic),
   });
   return {
@@ -257,7 +264,7 @@ test("TC-AGT-29 main agent requires a ready agent and a listed model", async () 
 });
 
 test("TC-j12-16 a signed-out main agent stays chosen and new chats fall back to first ready", async () => {
-  const f = await fixture(true);
+  const f = await fixture(true, true);
   try {
     symlinkSync(FAKE_CODEX_PATH, join(f.home, "bin", "codex"));
     writeFakeCodexScript(f.home, { profile: AGENT_PROFILES.codex, signedIn: true });
@@ -304,7 +311,7 @@ test("TC-j12-16 a signed-out main agent stays chosen and new chats fall back to 
 test("TC-j25-35 checks the recorded Codex sign-in before a run and before retrying it", async () => {
   const { readFakeCodexCalls } = await import("../test-helpers/fake-codex-script.ts");
   const { flowWithRules } = await import("../test-helpers/builders.ts");
-  const f = await fixture(true);
+  const f = await fixture(true, true);
   try {
     symlinkSync(FAKE_CODEX_PATH, join(f.bin, "codex"));
     const profile = AGENT_PROFILES.codex;

@@ -1130,6 +1130,9 @@ The register of decision 15 and `test-plan.md` section 1: an existing test whose
 
 | Existing file | What it pins today | The approved change | Task |
 |---|---|---|---|
+| `packages/runner/src/assistant/turn.test.ts`, `packages/runner/src/agents/registry.test.ts` (TC-j20-55, TC-j31-27, TC-SR1-38, TC-j22-31, TC-j23-27, TC-j29-26, TC-j12-16, TC-j25-35, B-22.T9) | Codex chat cases use the default catalog | Inject a chat-capable Codex in those scenarios; preserve the missing-adapter guard with an existing Codex chat (B-22.T23) | B-22.T23 |
+| `packages/runner/src/service/handlers.test.ts` (TC-j12-17) | A new chat uses the main Codex | Assert a Claude Code chat and the flows-only fallback note while the existing chat and run keep their choices (B-22.T23) | B-22.T23 |
+| `apps/desktop/src/screens/chat/ModelPicker.test.tsx` (TC-j31-04, TC-j31-16, TC-j31-30, TC-j31-36–40) | The picker offers a ready Codex and its models | Keep those assertions for an agent explicitly capable of chat; assert flows-only Codex separately (B-22.T23) | B-22.T23 |
 | `packages/runner/src/rules/decisions.test.ts` (TC-SR1-48) | An undeclared command in a folder-only step can be approved once | Declare a different command so the outside-command approval, single use, rule isolation and changed-input assertions remain valid (B-22.T21) | B-22.T21 |
 | `packages/runner/src/claude/adapter-commands.test.ts` (B-22.T18) | Folder-only Bash holds a bare listing | Refuse it with the declared-command sentence and audit, while the absolute listing still runs (B-22.T21) | B-22.T21 |
 | `packages/runner/src/codex/adapter.test.ts` (TC-SR5-12, B-22.T16) | Synthetic approval holds injected mail actions; invalid wrappers stop | Also assert real mail reads stop and mark outside before injected actions, and restore the Bash denial audit on wrapper refusals | B-22.T20 |

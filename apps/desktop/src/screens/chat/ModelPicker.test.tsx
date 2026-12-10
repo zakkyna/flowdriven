@@ -48,6 +48,7 @@ function stubMatchMedia(width: number | null) {
 function makeAllReady(client: ReturnType<typeof renderApp>["client"]) {
   for (const agent of client.state.agents) {
     agent.state = "ready";
+    agent.chats = true; // TC-j31: exercise a chat-capable agent.
   }
 }
 
@@ -212,6 +213,7 @@ test.each([
     setup(client) {
       const codex = client.state.agents.find((a) => a.id === "codex");
       if (!codex) throw new Error("Missing codex");
+      codex.chats = true; // TC-j31-16 exercises a chat-capable agent.
       codex.state = entry.state;
     },
   });
@@ -327,6 +329,7 @@ test("TC-j31-30 Words in Indonesian, product names unchanged", async () => {
     setup(client) {
       const codex = client.state.agents.find((a) => a.id === "codex");
       if (!codex) throw new Error("Missing codex");
+      codex.chats = true;
       codex.state = "needs_login";
     },
   });
@@ -625,17 +628,90 @@ test("TC-j31-40 The chosen model shows a check icon and its name; Default is a s
 });
 
 test("ModelPicker renders button and menu group statuses in both languages", async () => {
-  await renderAppBoth("#/chat/c1", { scenario: "story-v2" }, async ({ language }) => {
-    const button = await screen.findByRole("button", {
-      name: `Claude Code · Sonnet 5.5, ${t("agentState.ready", {}, language)}`,
-    });
-    fireEvent.click(button);
-    const menu = await screen.findByRole("menu");
-    expect(within(menu).getByRole("group", { name: "Claude Code" }).textContent).toContain(
-      t("agentState.ready", {}, language),
-    );
-    expect(within(menu).getByRole("group", { name: "Codex" }).textContent).toContain(
-      t("agentState.not_installed", {}, language),
-    );
+  await renderAppBoth(
+    "#/chat/c1",
+    {
+      scenario: "story-v2",
+      setup(client) {
+        const codex = client.state.agents.find((agent) => agent.id === "codex");
+        if (codex) codex.chats = true;
+      },
+    },
+    async ({ language }) => {
+      const button = await screen.findByRole("button", {
+        name: `Claude Code · Sonnet 5.5, ${t("agentState.ready", {}, language)}`,
+      });
+      fireEvent.click(button);
+      const menu = await screen.findByRole("menu");
+      expect(within(menu).getByRole("group", { name: "Claude Code" }).textContent).toContain(
+        t("agentState.ready", {}, language),
+      );
+      expect(within(menu).getByRole("group", { name: "Codex" }).textContent).toContain(
+        t("agentState.not_installed", {}, language),
+      );
+    },
+  );
+});
+
+test("B-22.T23 Codex is shown as runs flows only in the chat picker", async () => {
+  renderApp("#/chat/c1", {
+    scenario: "story-v2",
+    setup(client) {
+      makeAllReady(client);
+      const codex = client.state.agents.find((agent) => agent.id === "codex");
+      if (codex) codex.chats = false;
+    },
   });
+  fireEvent.click(await screen.findByRole("button", { name: "Claude Code · Sonnet 5.5, Ready" }));
+  const group = within(await screen.findByRole("menu")).getByRole("group", { name: "Codex" });
+  expect(group.textContent).toContain("Runs flows only");
+  expect(group.querySelector('svg[aria-hidden="true"]')).toBeTruthy();
+  expect(within(group).queryAllByRole("menuitemradio")).toHaveLength(0);
+});
+
+test("B-22.T23 chat explains that Claude Code chats while Codex runs flows", async () => {
+  renderApp("#/chat/c1", {
+    scenario: "story-v2",
+    setup(client) {
+      makeAllReady(client);
+      const chat = client.state.chats.find((entry) => entry.chat.id === "c1");
+      if (!chat) throw new Error("Missing chat");
+      chat.messages.push({
+        id: "fallback",
+        seq: 99,
+        role: "flowdriven",
+        kind: "note",
+        at: "2026-11-23T00:00:00Z",
+        outside: false,
+        line: {
+          key: "chat.mainAgentNotReady",
+          params: { main: "codex", agent: "claude-code", reason: "flows_only" },
+        },
+      });
+    },
+  });
+  expect(await screen.findByText("Chats use Claude Code. Codex runs your flows.")).toBeTruthy();
+});
+
+test("B-22.T23 chat explains when no agent can chat", async () => {
+  const { client } = renderApp("#/chat/c1", {
+    scenario: "story-v2",
+    setup(client) {
+      const claude = client.state.agents.find((agent) => agent.id === "claude-code");
+      const codex = client.state.agents.find((agent) => agent.id === "codex");
+      if (!claude || !codex) throw new Error("Missing agent");
+      claude.state = "not_installed";
+      codex.state = "ready";
+      client.state.settings.mainAgent = { agent: "codex", model: "gpt-6.1-sol" };
+    },
+  });
+  const input = await screen.findByRole("textbox");
+  fireEvent.change(input, { target: { value: "Hello" } });
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  expect(
+    await screen.findByText(
+      "Chats need an AI agent that can chat without tools, such as Claude Code. Codex can still run flows.",
+    ),
+  ).toBeTruthy();
+  expect(client.calls.filter((call) => call.operation === "chats.send")).toEqual([]);
 });

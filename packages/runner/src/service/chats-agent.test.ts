@@ -582,3 +582,19 @@ test("TC-j31-31 retry keeps the recorded agent and model after a restart", async
     f.close();
   }
 });
+
+test("B-22.T23 a chat uses a chat-capable agent when Codex is the main agent", async () => {
+  const f = await fixture();
+  try {
+    const codex = f.catalog.find((entry) => entry.id === "codex");
+    if (!codex) throw new Error("Missing Codex");
+    codex.toolFreeChat = false;
+    await f.service.call("settings.update", {
+      patch: { mainAgent: { agent: "codex", model: "gpt-6.1-sol" } },
+    });
+    const { chatId } = await f.create();
+    expect((await f.get(chatId)).chat.agent).toBe("claude-code");
+  } finally {
+    f.close();
+  }
+});

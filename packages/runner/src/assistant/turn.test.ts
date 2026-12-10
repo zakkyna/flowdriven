@@ -1789,6 +1789,10 @@ test("pre-call guard and missing adapter fail closed without calling brain", asy
       });
       hNoBrain.store.putSetting("mainAgent", { agent: "codex", model: "gpt-6.1-sol" });
       const cCodex = ((await hNoBrain.call("chats.create", {})) as { chatId: string }).chatId;
+      const stored = hNoBrain.store.getChat(cCodex);
+      if (!stored) throw new Error("Missing chat");
+      // B-22.T23: an existing Codex chat still exercises the missing-adapter guard.
+      hNoBrain.store.putChat({ ...stored, agent: "codex", model: "gpt-6.1-sol" });
       await hNoBrain.call("chats.send", { chatId: cCodex, text: "hello codex" });
       await vi.waitFor(() =>
         expect(hNoBrain.store.listMessages(cCodex).some((m) => m.card?.type === "turn_failed")).toBe(true),
@@ -12875,7 +12879,10 @@ test.each(["TC-j20-55", "TC-j31-27", "TC-SR1-38"])("%s refuses mail in a Codex c
       },
     },
   ]);
-  const h = await createServiceHarness(dirname(tempPath()), { brain });
+  const h = await createServiceHarness(dirname(tempPath()), {
+    brain,
+    agents: { catalog: AGENT_CATALOG.map((entry) => ({ ...entry, toolFreeChat: true })) },
+  });
   try {
     seedCodexTier(h);
     const flow = flowWithRules(h.store, [], {
@@ -12920,6 +12927,7 @@ test.each([
   const h = await createServiceHarness(dirname(tempPath()), {
     brain: createFakeBrain([{ answer, times: 2 }]),
     effectCatalog: TEST_CATALOG,
+    agents: { catalog: AGENT_CATALOG.map((entry) => ({ ...entry, toolFreeChat: true })) },
   });
   try {
     seedCodexTier(h);
@@ -12945,6 +12953,7 @@ test("TC-j29-26 refuses a skill draft that uses account tools", async () => {
   const h = await createServiceHarness(dirname(tempPath()), {
     brain: createFakeBrain([{ answer }]),
     effectCatalog: TEST_CATALOG,
+    agents: { catalog: AGENT_CATALOG.map((entry) => ({ ...entry, toolFreeChat: true })) },
     mode: "live",
   });
   try {
@@ -13411,6 +13420,7 @@ test("B-22.T9(c) refuses a Codex draft with an outside write folder", async () =
   const home = dirname(tempPath());
   const h = await createServiceHarness(dirname(tempPath()), {
     env: { HOME: home, PATH: "/usr/bin:/bin" },
+    agents: { catalog: AGENT_CATALOG.map((entry) => ({ ...entry, toolFreeChat: true })) },
     brain: createFakeBrain([
       { answer: { intent: "answer", reply: "Noted.", language: "en" } },
       { answer },

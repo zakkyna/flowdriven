@@ -105,6 +105,9 @@ export function MainAgentSection({
   const otherReady = mainReady ? readyAgents.find((agent) => agent.id !== mainReady.id) : undefined;
   const showBusyToggle = readyAgents.length >= 2 && mainReady !== undefined && otherReady !== undefined;
 
+  const chatAgent = agents.find((agent) => agent.state === "ready" && agent.chats !== false);
+  const mainAgent = agents.find((agent) => agent.id === selectedAgent);
+  const mainFlowsOnly = mainAgent?.chats === false;
   const state = agentsState ?? agentsQuery;
   if (state.loading)
     return (
@@ -130,7 +133,13 @@ export function MainAgentSection({
         value={selectedAgent}
         onChange={(next) => void handleSelectAgent(next)}
       />
-      <p className={styles.note}>{t("settings.mainAgentHelp")}</p>
+      <p className={styles.note}>
+        {mainFlowsOnly
+          ? chatAgent
+            ? t("settings.chatsUse", { agent: chatAgent.name })
+            : t("chat.noChatAgent", { main: mainAgent?.name ?? "" })
+          : t("settings.mainAgentHelp")}
+      </p>
       {showBusyToggle && (
         <div className={styles.row}>
           <span id={busyLabelId} className={styles.label}>

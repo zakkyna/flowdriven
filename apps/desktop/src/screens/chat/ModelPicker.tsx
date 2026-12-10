@@ -116,7 +116,7 @@ export function ModelPicker({
     if (!open) return;
     let active = true;
     for (const agent of agents) {
-      if (agent.state !== "ready" || fetchedRef.current.has(agent.id)) continue;
+      if (agent.state !== "ready" || agent.chats === false || fetchedRef.current.has(agent.id)) continue;
       fetchedRef.current.add(agent.id);
       void action("agents.models", { agentId: agent.id }).then((result) => {
         if (!active || !result.ok) return;
@@ -167,9 +167,14 @@ export function ModelPicker({
   const groups: MenuGroup[] = useMemo(
     () =>
       agents.map((agent) => {
-        const status = agentPickerStatus(agent.state, t);
+        const status =
+          agent.chats === false
+            ? { icon: "circle-slash" as const, tone: "neutral" as const, words: t("chat.runsFlowsOnly") }
+            : agentPickerStatus(agent.state, t);
         let items: MenuItem[] = [];
-        if (agent.state === "ready") {
+        if (agent.chats === false) {
+          items = [];
+        } else if (agent.state === "ready") {
           const models = modelsByAgent[agent.id] ?? agent.models ?? [];
           items = models.map((model) => {
             const checked = agentId === agent.id && modelId === model.id;

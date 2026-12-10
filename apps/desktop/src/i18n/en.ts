@@ -298,6 +298,7 @@ const en = {
       agents: "AI agents",
       scanAgain: "Scan again",
       mainAgent: "Main AI agent",
+      chatsUse: "Chats use {agent}.",
       mainAgentHelp: "New chats start with this agent and its default model.",
       mainAgentName: "Main AI agent: {name}",
       signIn: "Sign in",
@@ -403,6 +404,10 @@ const en = {
       agentSignedOut: "{agent} needs you to sign in.",
       fillInForm: "Please fill in the form above, then choose {start}.",
       agentChanged: "Now using {agent} · {model}",
+      runsFlowsOnly: "Runs flows only",
+      chatsUseFlows: "Chats use {agent}. {main} runs your flows.",
+      noChatAgent:
+        "Chats need an AI agent that can chat without tools, such as Claude Code. {main} can still run flows.",
       mainAgentNotReady: "{main} is not ready. Using {agent}.",
       modelGone: "{old} is no longer available. Now using {agent} · {model}.",
       readingSkill: "Reading {skill}...",

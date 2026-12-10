@@ -1435,3 +1435,54 @@ test("B-13.T23 change draft identifies the checked last step after insertion", a
     f.close();
   }
 });
+
+test("B-22.T23 no ready chat-capable agent does not call the brain", async () => {
+  const brain = createFakeBrain([{ answer: { intent: "answer", reply: "nope", language: "en" } }]);
+  const f = await fixture(":memory:", brain);
+  try {
+    const codex = f.catalog.find((entry) => entry.id === "codex");
+    if (!codex) throw new Error("Missing Codex");
+    codex.toolFreeChat = false;
+    f.store.putHarnessState({ id: "claude-code", state: "not_installed", stateAt: new Date().toISOString() });
+    f.store.putHarnessState({ id: "codex", state: "ready", stateAt: new Date().toISOString() });
+    f.store.putSetting("mainAgent", { agent: "codex", model: "gpt-6.1-sol" });
+    const { chatId } = await f.create();
+    expect(await f.service.call("chats.send", { chatId, text: "Hello" })).toMatchObject({
+      turn: "not_ready",
+    });
+    expect(brain.calls).toEqual([]);
+    expect((await f.get(chatId)).chat.agent).toBe("claude-code");
+  } finally {
+    f.close();
+  }
+});
+
+test("B-22.T23 Codex main uses Claude Code for a chat turn and posts one fallback note", async () => {
+  const brain = createFakeBrain([{ answer: { intent: "answer", reply: "hello", language: "en" } }]);
+  const f = await fixture(":memory:", brain);
+  try {
+    const codex = f.catalog.find((entry) => entry.id === "codex");
+    if (!codex) throw new Error("Missing Codex");
+    codex.toolFreeChat = false;
+    f.store.putHarnessState({ id: "claude-code", state: "ready", stateAt: new Date().toISOString() });
+    f.store.putHarnessState({ id: "codex", state: "ready", stateAt: new Date().toISOString() });
+    f.store.putSetting("mainAgent", { agent: "codex", model: "gpt-6.1-sol" });
+    const { chatId } = await f.create();
+    const view = await f.get(chatId);
+    expect(view.chat.agent).toBe("claude-code");
+    expect(view.messages).toMatchObject([
+      {
+        kind: "note",
+        line: {
+          key: "chat.mainAgentNotReady",
+          params: { main: "codex", agent: "claude-code", reason: "flows_only" },
+        },
+      },
+    ]);
+    await f.service.call("chats.send", { chatId, text: "Hello" });
+    await vi.waitFor(() => expect(brain.calls).toHaveLength(1), WAIT);
+    expect(brain.calls[0]?.agent).toBe("claude-code");
+  } finally {
+    f.close();
+  }
+});

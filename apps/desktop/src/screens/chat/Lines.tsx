@@ -78,6 +78,12 @@ export function Lines({
         ),
       };
     }
+  } else if (line.key === "chat.mainAgentNotReady" && line.params?.reason === "flows_only") {
+    values = {
+      ...line.params,
+      main: agentDisplayName(String(line.params.main), agents),
+      agent: agentDisplayName(String(line.params.agent), agents),
+    };
   } else if (line.key === "chat.agentChanged" || line.key === "chat.modelGone") {
     const agentId = typeof line.params?.agent === "string" ? line.params.agent : "";
     const modelId = typeof line.params?.model === "string" ? line.params.model : "";
@@ -97,8 +103,10 @@ export function Lines({
       : undefined;
   const text = formattedValues?.length
     ? t("chat.startingValues", { ...values, values: formattedValues.join(", ") }, lineLanguage)
-    : line.key.startsWith("report.")
-      ? drawDecisionLine(line, lineLanguage)
-      : t(line.key as TranslationKey, values, lineLanguage);
+    : line.key === "chat.mainAgentNotReady" && line.params?.reason === "flows_only"
+      ? t("chat.chatsUseFlows", values, lineLanguage)
+      : line.key.startsWith("report.")
+        ? drawDecisionLine(line, lineLanguage)
+        : t(line.key as TranslationKey, values, lineLanguage);
   return <SafeText text={text} outside={outside || line.outside === true} links="clickable" />;
 }

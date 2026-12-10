@@ -298,6 +298,7 @@ export default {
       agents: "Agen AI",
       scanAgain: "Cari lagi",
       mainAgent: "Agen AI utama",
+      chatsUse: "Chat menggunakan {agent}.",
       mainAgentHelp: "Chat baru dimulai dengan agen ini dan model bawaannya.",
       mainAgentName: "Agen AI utama: {name}",
       signIn: "Login",
@@ -404,6 +405,10 @@ export default {
       agentSignedOut: "{agent} perlu login.",
       fillInForm: "Isi form di atas, lalu pilih {start}.",
       agentChanged: "Sekarang memakai {agent} · {model}",
+      runsFlowsOnly: "Hanya menjalankan flow",
+      chatsUseFlows: "Chat menggunakan {agent}. {main} menjalankan flow Anda.",
+      noChatAgent:
+        "Chat memerlukan agen AI yang dapat mengobrol tanpa alat, seperti Claude Code. {main} tetap dapat menjalankan flow.",
       mainAgentNotReady: "{main} belum siap. Memakai {agent}.",
       modelGone: "{old} tidak tersedia lagi. Sekarang memakai {agent} · {model}.",
       readingSkill: "Membaca {skill}...",

@@ -1,5 +1,5 @@
 import { type ReactElement, type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
-import { useRunnerAction } from "../../runner/runner-context";
+import { useRunnerAction, useRunnerQuery } from "../../runner/runner-context";
 import { useLanguage } from "../../shell/language";
 import { Button } from "../../ui/Button";
 import { PermissionDialog } from "../settings/PermissionDialog";
@@ -22,6 +22,9 @@ export function Composer({
 }): ReactElement {
   const { t } = useLanguage();
   const action = useRunnerAction();
+  const { data: agents } = useRunnerQuery("agents.list", {});
+  const { data: settings } = useRunnerQuery("settings.get", {});
+  const [noChatAgent, setNoChatAgent] = useState(false);
   const [text, setText] = useState(initialText);
   const [permissionOff, setPermissionOff] = useState(false);
   const [permissionOpen, setPermissionOpen] = useState(false);
@@ -60,6 +63,12 @@ export function Composer({
   const send = async () => {
     const value = text.trim();
     if (!value || sending) return;
+    const main = agents?.find((agent) => agent.id === settings?.mainAgent?.agent);
+    if (main?.chats === false && !agents?.some((agent) => agent.state === "ready" && agent.chats !== false)) {
+      setNoChatAgent(true);
+      return;
+    }
+    setNoChatAgent(false);
     if (composerTimerRef.current) {
       clearTimeout(composerTimerRef.current);
       composerTimerRef.current = null;
@@ -81,6 +90,13 @@ export function Composer({
 
   return (
     <div className={styles.composer} data-composer="sticky">
+      {noChatAgent && (
+        <div role="alert" className={styles.permissionNotice}>
+          {t("chat.noChatAgent", {
+            main: agents?.find((agent) => agent.id === settings?.mainAgent?.agent)?.name ?? "",
+          })}
+        </div>
+      )}
       {permissionOff && (
         <div role="alert" className={styles.permissionNotice}>
           <span>{t("chat.permissionOff")}</span>

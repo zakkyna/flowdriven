@@ -292,13 +292,15 @@ export function createChatHandlers({
   const resolveInitialAgent = (): {
     agent: string;
     model: string;
-    fallbackNote?: { main: string; agent: string };
+    fallbackNote?: { main: string; agent: string; reason?: string };
   } => {
     const main = readSettings(store, now(), languages).mainAgent;
-    const firstReady = catalog.find((entry) => store.getHarnessState(entry.id)?.state === "ready");
+    const firstReady = catalog.find(
+      (entry) => entry.toolFreeChat && store.getHarnessState(entry.id)?.state === "ready",
+    );
     if (main !== null) {
       const mainRow = store.getHarnessState(main.agent);
-      if (mainRow?.state === "ready") {
+      if (mainRow?.state === "ready" && catalog.find((entry) => entry.id === main.agent)?.toolFreeChat) {
         const listed = mainRow.models?.list;
         const entry = catalog.find((item) => item.id === main.agent);
         const model =
@@ -313,10 +315,17 @@ export function createChatHandlers({
         return {
           agent: firstReady.id,
           model: defaultModelFor(firstReady, store.getHarnessState(firstReady.id)),
-          fallbackNote: { main: main.agent, agent: firstReady.id },
+          fallbackNote: {
+            main: main.agent,
+            agent: firstReady.id,
+            ...(catalog.find((entry) => entry.id === main.agent)?.toolFreeChat === false
+              ? { reason: "flows_only" }
+              : {}),
+          },
         };
       }
-      return { agent: main.agent, model: main.model };
+      if (catalog.find((entry) => entry.id === main.agent)?.toolFreeChat === true)
+        return { agent: main.agent, model: main.model };
     }
     if (firstReady) {
       return {
@@ -324,7 +333,9 @@ export function createChatHandlers({
         model: defaultModelFor(firstReady, store.getHarnessState(firstReady.id)),
       };
     }
-    const fallbackEntry = catalog.find((entry) => entry.id === "claude-code") ?? catalog[0];
+    const fallbackEntry =
+      catalog.find((entry) => entry.toolFreeChat && entry.id === "claude-code") ??
+      catalog.find((entry) => entry.toolFreeChat);
     if (!fallbackEntry) return { agent: "claude-code", model: "claude-sonnet-5-5" };
     return {
       agent: fallbackEntry.id,

@@ -573,7 +573,7 @@ test("settings updates validate limits, round cents and audit changed keys", asy
   );
 });
 
-test("TC-j12-17 a new chat takes the main agent while an open chat and running run keep theirs", async () => {
+test("TC-j12-17 B-22.T23 a new chat uses a chat-capable agent while an open chat and running run keep theirs", async () => {
   const { mkdirSync, symlinkSync } = await import("node:fs");
   const { AGENT_PROFILES } = await import("../test-helpers/agent-profiles.ts");
   const { seedSampleFlow } = await import("../test-helpers/builders.ts");
@@ -641,7 +641,15 @@ test("TC-j12-17 a new chat takes the main agent while an open chat and running r
     chat: { id: a.chatId, agent: "claude-code", model: "claude-sonnet-5-5" },
   });
   expect(await service.call("chats.get", { chatId: b.chatId })).toMatchObject({
-    chat: { id: b.chatId, agent: "codex", model: "gpt-6.1-sol" },
+    chat: { id: b.chatId, agent: "claude-code", model: "claude-sonnet-5-5" },
+    messages: [
+      {
+        line: {
+          key: "chat.mainAgentNotReady",
+          params: { main: "codex", agent: "claude-code", reason: "flows_only" },
+        },
+      },
+    ],
   });
   expect(await service.call("runs.status", { runId })).toMatchObject({
     agent: "claude-code",
