@@ -269,6 +269,7 @@ export function createCodexAdapter(
       const approved = new Map<string, { tools: ToolCall[]; decisions: ReturnType<typeof check>[] }>();
       const startedItems = new Map<string, ToolCall[]>();
       const completedItems = new Set<string>();
+      const auditedCommands = new Set<string>();
       const answered = new Set<string>();
       const reportedFiles = new Map<string, "add" | "other">();
       const ruledCommands = new Set<string>();
@@ -416,6 +417,15 @@ export function createCodexAdapter(
           return;
         }
         if (item.type !== "command_execution" && item.type !== "file_change") return stopForTool("unknown");
+        if (
+          item.type === "command_execution" &&
+          event.type !== "item.updated" &&
+          !auditedCommands.has(item.id)
+        ) {
+          auditedCommands.add(item.id);
+          if (typeof item.command === "string")
+            options.audit("command_run", input.id, { command: visible(unwrapCommand(item.command), 300) });
+        }
         const toolName = item.type === "command_execution" ? "Bash" : "Write";
         if (input.mode !== "worker") return stopForTool(toolName);
         if (event.type === "item.updated") return;

@@ -19,7 +19,7 @@ test("B-22.T18 B-22.T28 the prompt has the fixed head, then the instructions, th
   expect(
     buildPrompt({ cwd: "/a", folders: [{ path: "/a", write: true }], instructions: "Do it.", outputs }),
   ).toBe(
-    `${head}\nYour working folder is /a. You may read files only in: /a. You may change files only in: /a.\n${readInstructions}\n${data}\nWhen you are done, call the StructuredOutput tool once. Put a short report in "report" and one value for each of these outputs in "outputs": a (text), b (json).\n\n--- Step instructions ---\nDo it.`,
+    `${head}\nYour working folder is /a. You may read files only in: /a. You may change files only in: /a.\n${readInstructions}\nTo create or change a file, use your file-editing tool. Shell commands that write files are refused.\n${data}\nWhen you are done, call the StructuredOutput tool once. Put a short report in "report" and one value for each of these outputs in "outputs": a (text), b (json).\n\n--- Step instructions ---\nDo it.`,
   );
   const plain = `${head}\nYou have no tools and no working folder in this step.\n${data}\nWhen you are done, answer in plain text.\n\n--- Step instructions ---\nDo it.`;
   expect(buildPrompt({ instructions: "Do it.", outputs: [] })).toBe(plain);
@@ -59,6 +59,14 @@ test("B-22.T28 keeps the no-folder text", () => {
   expect(buildPrompt({ instructions: "Work", outputs: [], folders: [] })).toContain(
     "You have no tools and no working folder in this step.",
   );
+});
+
+test("B-22.T29 tells only writable steps to use the file-editing tool", () => {
+  const line =
+    "To create or change a file, use your file-editing tool. Shell commands that write files are refused.";
+  const input = { cwd: "/one", instructions: "Work", outputs: [] };
+  expect(buildPrompt({ ...input, folders: [{ path: "/one", write: true }] })).toContain(line);
+  expect(buildPrompt({ ...input, folders: [{ path: "/one", write: false }] })).not.toContain(line);
 });
 
 test("the schema and readOutputs", () => {

@@ -47,6 +47,11 @@ export function buildPrompt(input: {
     ...(input.commands
       ? [`Allowed command lines: ${input.commands.patterns.join("; ")}. Run them in ${input.commands.cwd}.`]
       : []),
+    ...(input.cwd !== undefined && input.folders?.some((folder) => folder.write)
+      ? [
+          "To create or change a file, use your file-editing tool. Shell commands that write files are refused.",
+        ]
+      : []),
     ...(input.browser
       ? [
           "This step may read web pages in the owner's own browser, and nothing else in it.",

@@ -352,7 +352,7 @@ test("TC-SR1-37 records folder operations and no account tool in the folder-limi
     ],
   });
   expect((await adapter.runStep(request)).exit).toBe("failed");
-  expect(audit).toEqual(["limits_applied", "limits_applied", "tool_denied"]);
+  expect(audit).toEqual(["limits_applied", "command_run", "limits_applied", "tool_denied"]); // B-22.T29
 });
 
 test("TC-SR1-40 refuses curl even with the sandbox enabled", async () => {
@@ -845,6 +845,7 @@ test("B-22.T11 TC-AGT-23 TC-SR1-37 reads real actions and audits the constructed
   ]);
   expect(audit.mock.calls).toEqual([
     ["limits_applied", "r", { by: "construction", sandbox: "workspace-write", model: "gpt-6.1-terra" }],
+    ["command_run", "r", { command: "flutter build apk" }], // B-22.T29
   ]);
 });
 
@@ -1035,6 +1036,31 @@ function codexShellWrapper(command: string): string {
   if (!command.includes(" ")) return `/bin/zsh -lc ${command}`;
   return command.includes("'") ? `/bin/zsh -lc "${command}"` : `/bin/zsh -lc '${command}'`;
 }
+
+test("B-22.T29 audits allowed reads and refused shell writes once per command", async () => {
+  const { createCodexAdapter } = await import("./adapter.ts");
+  const { writeFakeCodexScript } = await import("../test-helpers/fake-codex-script.ts");
+  const f = codexReadFolder();
+  const read = "/bin/pwd";
+  const write = `/bin/echo hello > ${f.project}/out.txt`;
+  writeFakeCodexScript(f.home, {
+    profile: AGENT_PROFILES.codex,
+    events: [
+      threadStarted,
+      { type: "item.started", item: commandItem("read", codexShellWrapper(read)) },
+      { type: "item.completed", item: commandItem("read", codexShellWrapper(read), "completed") },
+      { type: "item.started", item: commandItem("write", codexShellWrapper(write)) },
+    ],
+  });
+  const audit = vi.fn();
+  const result = await createCodexAdapter({ ...f.options, audit }).runStep(f.request);
+  expect(result.exit).toBe("failed");
+  expect(audit.mock.calls.filter(([kind]) => kind === "command_run")).toEqual([
+    ["command_run", "r", { command: read }],
+    ["command_run", "r", { command: write }],
+  ]);
+  expect(audit.mock.calls.filter(([kind]) => kind === "tool_denied")).toHaveLength(1);
+});
 
 test("B-22.T18 Codex records direct and wrapped absolute reads", async () => {
   const { createCodexAdapter } = await import("./adapter.ts");
