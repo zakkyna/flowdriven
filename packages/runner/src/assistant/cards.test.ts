@@ -488,3 +488,15 @@ test("B-13.T12(a) replaced folder touch compares folder labels, not requirement 
   expect(card.lists.onItsOwn).toContain("write");
   expect(card.lists.asksFirst).not.toContain("write");
 });
+
+test("B-13.T26 adds the new description to the change card", async () => {
+  const { buildChangeCard } = await import("./cards.ts");
+  const { TEST_CATALOG } = await import("../test-helpers/test-catalog.ts");
+  expect(
+    buildChangeCard(
+      changeBase,
+      { summary: "Lists names and sizes" },
+      { catalog: TEST_CATALOG, fixedPlaces: [] },
+    ).changes,
+  ).toContainEqual({ sign: "~", stepTitle: "Lists names and sizes" });
+});

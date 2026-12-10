@@ -483,6 +483,7 @@ export function buildDraftCard(
 }
 
 export type FlowChange = {
+  summary?: string;
   addSteps?: { title: string }[];
   removeSteps?: string[];
   addTouches?: DraftTouch[];
@@ -510,6 +511,7 @@ export function buildChangeCard(
   options: { catalog: DraftCatalog; fixedPlaces: readonly string[] },
 ) {
   const changes: { sign: "+" | "-" | "~"; stepTitle?: string; touchId?: string }[] = [];
+  if (change.summary) changes.push({ sign: "~", stepTitle: change.summary });
   for (const title of change.removeSteps ?? []) changes.push({ sign: "-", stepTitle: title });
   for (const step of change.addSteps ?? []) changes.push({ sign: "+", stepTitle: step.title });
   for (const id of change.removeTouches ?? []) changes.push({ sign: "-", touchId: id });

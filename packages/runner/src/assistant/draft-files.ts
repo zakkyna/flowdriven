@@ -271,6 +271,7 @@ export function buildChangeFiles(
     ...rubrics,
     "flow.yaml": JSON.stringify({
       ...manifest,
+      summary: change.summary ?? manifest.summary,
       version: `${major}.${Number(minor) + 1}.0`,
       steps: linkSteps(
         folderIds.length

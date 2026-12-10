@@ -1113,6 +1113,7 @@ The register of decision 15 and `test-plan.md` section 1: an existing test whose
 
 | Existing file | What it pins today | The approved change | Task |
 |---|---|---|---|
+| `packages/runner/src/assistant/context.test.ts` (B-13.T26) | The exact standing prompt for change requests | Keep the exact prompt and include when to propose a new description | B-13.T26 |
 | `packages/runner/src/rules/decisions.test.ts` (TC-SR7-01, TC-SR7-07) | Exact rule-use and decision audit details have no action title | Assert the same exact details plus the flow touch label or tool name (B-19.T11) | B-19.T11 |
 | `apps/desktop/src/screens/chat/Cards.test.tsx` (TC-j23-06) | All three empty lists say Nothing | Two lists say Nothing and Never does lists the five unused effects, with all icons retained | B-18.T5 |
 | `apps/desktop/src/screens/chat/DraftCard.test.tsx` (TC-j22-05, TC-j22-06) | A synthetic send row appears despite a send touch | Assert the four unused effects in order | B-18.T5 |

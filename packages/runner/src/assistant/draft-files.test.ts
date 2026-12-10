@@ -526,3 +526,14 @@ test("B-13.T18 relinking replaces the old result instruction", () => {
     "Find\n\nPut the full text this step found or made, not a summary, in the output result, then one last line that says what this step did (for example which file it wrote).",
   );
 });
+
+test("B-13.T26 saves a new description and keeps the old one when absent", () => {
+  const base = buildDraftFiles(folderDraft, folderOptions);
+  const manifest = JSON.parse(base["flow.yaml"] ?? "");
+  const updated = JSON.parse(
+    buildChangeFiles(base, manifest, { summary: "Lists names and sizes" }, folderOptions)["flow.yaml"] ?? "",
+  );
+  expect(updated.summary).toBe("Lists names and sizes");
+  const unchanged = JSON.parse(buildChangeFiles(base, manifest, {}, folderOptions)["flow.yaml"] ?? "");
+  expect(unchanged.summary).toBe(manifest.summary);
+});

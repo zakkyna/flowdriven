@@ -315,6 +315,7 @@ export const INTENT_JSON_SCHEMA = {
       type: "object",
       additionalProperties: false,
       properties: {
+        summary: { type: "string", minLength: 1, maxLength: 4000 },
         addSteps: {
           type: "array",
           items: {
@@ -510,10 +511,14 @@ function isFlowChange(value: unknown): value is FlowChange {
   if (
     !isRecord(value) ||
     Object.keys(value).some(
-      (key) => !["addSteps", "removeSteps", "addTouches", "replaceTouches", "removeTouches"].includes(key),
+      (key) =>
+        !["summary", "addSteps", "removeSteps", "addTouches", "replaceTouches", "removeTouches"].includes(
+          key,
+        ),
     )
   )
     return false;
+  if (value.summary !== undefined && !isNonEmptyString(value.summary, 4000)) return false;
   for (const key of ["removeSteps", "removeTouches"] as const)
     if (
       value[key] !== undefined &&

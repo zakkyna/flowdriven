@@ -402,3 +402,42 @@ test("B-18.T5 TC-j23-06 derived never rows are not new", async () => {
   for (const label of ["Posts in public", "Pays for anything", "Deletes anything", "Merges code"])
     expect(screen.getByText(label).closest("li")?.textContent).toBe(label);
 });
+
+test("B-13.T26 shows the new description in the change list", async () => {
+  renderApp("#/chat/c1", {
+    scenario: "story-v2",
+    setup(client) {
+      const chat = client.state.chats.find((item) => item.chat.id === "c1");
+      if (!chat) throw new Error("Missing chat");
+      chat.messages.push({
+        id: "summary-change",
+        seq: 999,
+        at: "2026-11-20T03:00:00.000Z",
+        role: "flowdriven",
+        kind: "card",
+        outside: false,
+        card: {
+          type: "change",
+          state: "open",
+          draft: {
+            id: "summary-draft",
+            kind: "change",
+            state: "drafted",
+            name: "Fill timesheet",
+            nameAdjusted: false,
+            flowId: "example.fill-timesheet",
+            steps: [],
+            inputs: [],
+            result: "chat",
+            schedule: { type: "manual", whenItsTime: "ask", needsAnswers: false, canUseLast: false },
+            lists: { onItsOwn: [], asksFirst: [], never: [] },
+            outside: false,
+            assumptions: [],
+            changes: [{ sign: "~", text: "Lists names and sizes" }],
+          },
+        },
+      });
+    },
+  });
+  expect(await screen.findByText("~ Lists names and sizes")).toBeTruthy();
+});
