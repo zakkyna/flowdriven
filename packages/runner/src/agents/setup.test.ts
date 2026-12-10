@@ -21,10 +21,15 @@ import {
   readFakeCalls,
   writeFakeScript,
 } from "../test-helpers/fake-claude-script.ts";
+import {
+  FAKE_CODEX_PATH,
+  readFakeCodexCalls,
+  writeFakeCodexScript,
+} from "../test-helpers/fake-codex-script.ts";
 import { AGENT_CATALOG } from "./catalog.ts";
 import { createAgentSetup } from "./setup.ts";
 
-async function fixture(installed = false, loggedIn = false, noInstall = false) {
+async function fixture(installed = false, loggedIn = false, noInstall = false, codexChat = false) {
   const home = makeFakeHome({ auth: { loggedIn } });
   const bin = join(home, "bin");
   mkdirSync(bin);
@@ -56,6 +61,7 @@ async function fixture(installed = false, loggedIn = false, noInstall = false) {
     agents: {
       catalog: AGENT_CATALOG.map((entry) => ({
         ...entry,
+        ...(entry.id === "codex" && codexChat ? { toolFreeChat: true } : {}),
         install: noInstall
           ? null
           : {
@@ -128,6 +134,105 @@ async function fixture(installed = false, loggedIn = false, noInstall = false) {
     },
   };
 }
+
+test("TC-j12-06 Codex sign-in polls its own status until ready", async () => {
+  const f = await fixture();
+  const profile = AGENT_PROFILES.codex;
+  try {
+    symlinkSync(FAKE_CODEX_PATH, join(f.bin, "codex"));
+    writeFakeCodexScript(f.home, { profile, signedIn: false });
+    await f.list();
+    expect(f.store.getHarnessState("codex")?.state).toBe("needs_login");
+    expect(await f.service.call("agents.signIn", { agentId: "codex" })).toMatchObject({
+      state: "waiting_login",
+    });
+    expect(f.signIns).toMatchObject([{ program: join(f.bin, "codex"), args: profile.signIn }]);
+    const baseline = readFakeCodexCalls(f.home).length;
+    for (let i = 0; i < 3; i++) {
+      if (i === 2) writeFakeCodexScript(f.home, { profile, signedIn: true });
+      f.advance(2000);
+      f.timers[0]?.();
+      await expect.poll(() => readFakeCodexCalls(f.home).length).toBe(baseline + i + 1);
+      if (i < 2) {
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        expect(f.store.getHarnessState("codex")?.state).toBe("waiting_login");
+      }
+    }
+    await expect.poll(() => f.store.getHarnessState("codex")?.state).toBe("ready");
+    expect(f.topics.filter((topic) => topic === "agents").length).toBeGreaterThanOrEqual(2);
+    expect(
+      readFakeCodexCalls(f.home)
+        .slice(baseline)
+        .map((call) => call.args),
+    ).toEqual([profile.status.args, profile.status.args, profile.status.args]);
+  } finally {
+    f.close();
+  }
+});
+
+test("TC-j01-20 Codex setup and chat work without Claude Code", async () => {
+  const f = await fixture(false, false, false, true);
+  const profile = AGENT_PROFILES.codex;
+  try {
+    writeFakeCodexScript(f.home, { profile, signedIn: false });
+    await f.list();
+    expect(await f.setup("codex")).toMatchObject({ state: "installing" });
+    expect(f.calls).toMatchObject([{ program: profile.install.command, args: profile.install.args }]);
+    symlinkSync(FAKE_CODEX_PATH, join(f.bin, "codex"));
+    f.children[0]?.emit("close", 0);
+    await expect.poll(() => f.store.getHarnessState("codex")?.state).toBe("waiting_login");
+    writeFakeCodexScript(f.home, {
+      profile,
+      signedIn: true,
+      events: [
+        {
+          type: "configured",
+          sandbox: "workspace-write",
+          tier: "folder_limited",
+          model: "gpt-6.1-sol",
+          approvalPolicy: "never",
+          mcpServers: [],
+        },
+        {
+          type: "result",
+          ok: true,
+          text: JSON.stringify({
+            intent: "status",
+            flowIds: [],
+            reply: "Nothing is running.",
+            language: "en",
+          }),
+        },
+      ],
+    });
+    f.timers[0]?.();
+    await expect.poll(() => f.store.getHarnessState("codex")?.state).toBe("ready");
+    await f.service.call("settings.update", {
+      patch: { mainAgent: { agent: "codex", model: "gpt-6.1-sol" } },
+    });
+    expect(await f.service.call("settings.get", {})).toMatchObject({
+      mainAgent: { agent: "codex", model: "gpt-6.1-sol" },
+    });
+    const { chatId } = (await f.service.call("chats.create", {})) as { chatId: string };
+    await f.service.call("chats.send", { chatId, text: "what is running?" });
+    await expect
+      .poll(() => readFakeCodexCalls(f.home).filter((call) => call.args[0] === "exec").length)
+      .toBe(1);
+    const call = readFakeCodexCalls(f.home).find((item) => item.args[0] === "exec");
+    const index = call?.args.indexOf(profile.sandboxFlag) ?? -1;
+    expect(index).toBeGreaterThanOrEqual(0);
+    expect(call?.args[index + 1]).toBe("workspace-write");
+    expect(call?.args).not.toContain("danger-full-access");
+    await expect
+      .poll(() => f.store.listMessages(chatId))
+      .toEqual(expect.arrayContaining([expect.objectContaining({ line: { key: "chat.nothingWaiting" } })]));
+    await expect
+      .poll(async () => JSON.stringify(await f.service.call("chats.get", { chatId })))
+      .not.toContain("Claude Code");
+  } finally {
+    f.close();
+  }
+});
 
 test("TC-j01-06 TC-AGT-05 permission then install then sign-in and ready", async () => {
   const f = await fixture();
