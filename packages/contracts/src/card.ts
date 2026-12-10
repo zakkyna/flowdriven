@@ -104,7 +104,9 @@ export const DraftView = z.strictObject({
   nameAdjusted: z.boolean(),
   flowId: Id.optional(),
   madeFromSkill: z.strictObject({ skillId: Id, name: display }).optional(),
-  steps: z.array(z.strictObject({ title: display, asksFirst: z.boolean() })).max(50),
+  steps: z
+    .array(z.strictObject({ title: display, asksFirst: z.boolean(), checkedByYou: z.boolean().optional() }))
+    .max(50),
   inputs: z.array(InputView).max(50),
   result: z.enum(["chat", "report"]),
   schedule: ScheduleView,

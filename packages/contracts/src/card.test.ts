@@ -17,6 +17,23 @@ const draft = {
   outside: false,
   assumptions: [],
 };
+test("B-01.T26 draft steps accept an optional checkedByYou boolean", () => {
+  const steps = [
+    { title: "Prepare", asksFirst: false },
+    { title: "Finish", asksFirst: false, checkedByYou: true },
+  ];
+  expect(c.DraftView.parse({ ...draft, steps }).steps).toEqual(steps);
+});
+test("B-01.T26 draft steps reject invalid and unknown fields", () => {
+  expect(
+    c.DraftView.safeParse({ ...draft, steps: [{ title: "Finish", asksFirst: false, checkedByYou: "yes" }] })
+      .success,
+  ).toBe(false);
+  expect(
+    c.DraftView.safeParse({ ...draft, steps: [{ title: "Finish", asksFirst: false, unknown: true }] })
+      .success,
+  ).toBe(false);
+});
 test("TC-CON-18 card action union", () => {
   const empty = [
     "start",

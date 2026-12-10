@@ -19,6 +19,20 @@ import {
 import { expect, test } from "vitest";
 import { buildStoryV2, STORY_V2_NOW } from "./index.ts";
 
+test("B-01.T26 sample draft and change cards mark the checked step", () => {
+  const cards = buildStoryV2().chats.flatMap((chat) =>
+    chat.messages.flatMap((message) =>
+      message.card && (message.card.type === "draft" || message.card.type === "change") ? [message.card] : [],
+    ),
+  );
+  expect(cards.map((card) => card.type).sort()).toEqual(["change", "draft"]);
+  for (const card of cards) {
+    expect(CardView.parse(card)).toEqual(card);
+    expect(card.draft.steps.at(-1)).toMatchObject({ checkedByYou: true });
+    expect(card.draft.steps.slice(0, -1).every((step) => !("checkedByYou" in step))).toBe(true);
+  }
+});
+
 test("TC-CON-33: every chat-first sample record validates against contract 2", () => {
   const story = buildStoryV2();
   expect(STORY_V2_NOW).toBe("2026-11-20T03:00:00.000Z");
