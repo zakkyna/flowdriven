@@ -8,7 +8,7 @@ import { buildContext, type ContextInput, fixedPlaces, renderPrompt } from "./co
 afterEach(() => cleanup());
 test("B-13.T19(a) clicked flow names cannot fix a place", () => {
   const place = "folder:~/Partner Drop";
-  const message = { role: "person", text: "Upload to Partner Drop", outside: false };
+  const message = { role: "person", text: "Upload to Partner Drop folder", outside: false }; // B-13.T20
   const input = { places: [place], knownAccounts: [] };
   expect(fixedPlaces({ ...input, messages: [{ ...message, fromChip: true }] })).toEqual([]);
   expect(fixedPlaces({ ...input, messages: [message] })).toEqual([place]);
@@ -618,10 +618,35 @@ test("B-13.T14(c) only exact drive folder words fix the place", async () => {
       places: [place],
       knownAccounts: [],
     });
-  expect(fixed("Backup/Photos")).toEqual([place]);
+  expect(fixed("/Volumes/Backup/Photos")).toEqual([place]); // B-13.T20
   expect(fixed("/Volumes/Backup/Photos")).toEqual([place]);
-  expect(fixed("my Photos folder on Backup")).toEqual([]);
+  expect(fixed("my Photos folder on Backup")).toEqual([place]); // B-13.T20
   expect(fixed("/Volumes/Backup/Photos/2026")).toEqual([]);
   expect(fixed("/Other/Backup/Photos")).toEqual([]);
   expect(fixed("Backup/Photos", true)).toEqual([]);
+});
+
+test.each([
+  ["pasted email and public notice", "folder:~/Public", "sum up the public notice", false],
+  ["Public folder", "folder:~/Public", "save it in my Public folder", true],
+  ["folder Public", "folder:~/Public", "folder Public", true],
+  ["home path", "folder:~/Public", "~/Public", true],
+  ["absolute home path", "folder:~/Public", "/home/person/Public", true],
+  ["bare Documents", "folder:~/Documents", "save it in Documents", false],
+  ["nested folder", "folder:~/Work/Invoices", "Work/Invoices", true],
+  ["bare drive path", "folder:/Volumes/Backup/Photos", "Backup/Photos", false],
+  ["drive path", "folder:/Volumes/Backup/Photos", "/Volumes/Backup/Photos", true],
+  ["drive folder words", "folder:/Volumes/Backup/Photos", "folder Photos", true],
+] as const)("B-13.T20 %s", (_name, place, text, expected) => {
+  expect(
+    fixedPlaces({
+      messages: [
+        { role: "person", text: "Email: ~/Public", outside: false, pasted: true },
+        { role: "person", text, outside: false },
+      ],
+      places: [place],
+      knownAccounts: [],
+      home: "/home/person",
+    }),
+  ).toEqual(expected ? [place] : []);
 });

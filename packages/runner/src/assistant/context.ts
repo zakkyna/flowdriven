@@ -241,10 +241,15 @@ export function fixedPlaces(input: {
     const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     const home = input.home?.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     const prefix = drive ? "(?:/Volumes/)" : home ? `(?:~/|${home}/)` : "(?:~/)";
+    const parts = label.split("/");
+    const oneName = folder && parts.length === (drive ? 2 : 1);
+    const name = parts.at(-1)?.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") ?? "";
     const match = new RegExp(
-      folder
-        ? `(?<![\\p{L}\\p{N}/])(?:${prefix})?${escaped}(?![\\p{L}\\p{N}]|/[^\\s])`
-        : `(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`,
+      oneName
+        ? `(?<![\\p{L}\\p{N}/])(?:${prefix}${escaped}|folder\\s+${name}|${name}\\s+folder)(?![\\p{L}\\p{N}]|/[^\\s])`
+        : folder
+          ? `(?<![\\p{L}\\p{N}/])(?:${prefix})?${escaped}(?![\\p{L}\\p{N}]|/[^\\s])`
+          : `(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`,
       "iu",
     );
     return input.messages.some(

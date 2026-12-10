@@ -12208,7 +12208,7 @@ test("B-13.T19(b) a flow choice chip cannot fix a new write place", async () => 
     {
       answer: {
         intent: "improve_flow",
-        flow: "Upload to Partner Drop",
+        flow: "Upload to Partner Drop folder",
         language: "en",
         change: {
           addTouches: [
@@ -12224,7 +12224,7 @@ test("B-13.T19(b) a flow choice chip cannot fix a new write place", async () => 
   });
   try {
     seedReadyChatAgent(h);
-    const { manifest } = seedConfirmedFlow(h, "example.upload", "Upload to Partner Drop", {
+    const { manifest } = seedConfirmedFlow(h, "example.upload", "Upload to Partner Drop folder", {
       steps: [
         {
           id: "work",
@@ -12245,10 +12245,12 @@ test("B-13.T19(b) a flow choice chip cannot fix a new write place", async () => 
     );
     const question = h.store.listMessages(chatId).find((m) => m.line?.key === "chat.whichFlow");
     if (!question) throw new Error("Missing question");
-    expect(question.chips).toEqual([expect.objectContaining({ label: { text: "Upload to Partner Drop" } })]);
+    expect(question.chips).toEqual([
+      expect.objectContaining({ label: { text: "Upload to Partner Drop folder" } }),
+    ]);
     await h.call("chats.act", { chatId, messageId: question.id, action: "suggestion", values: { chip: 0 } });
     expect(h.store.listMessages(chatId).find((m) => m.fromChip)).toMatchObject({
-      text: "Upload to Partner Drop",
+      text: "Upload to Partner Drop folder",
       fromChip: true,
     });
     await h.call("chats.send", { chatId, text: "Add a write" });
@@ -12386,6 +12388,42 @@ test("B-13.T7 L2 revoked rule makes a change card stale", async () => {
     expect(h.store.listMessages(chatId).at(-1)?.line?.key).toBe("chat.changeStale");
     expect(h.store.listRules()).toEqual(rules);
     expect(h.store.getFlowHead(flow.id)?.headHash).toBe(flow.hash);
+  } finally {
+    await h.close();
+  }
+});
+
+test("B-13.T20 a bare folder name makes a write ask first", async () => {
+  const home = dirname(tempPath());
+  const brain = createFakeBrain([
+    {
+      answer: {
+        intent: "make_flow",
+        language: "en",
+        reply: "Draft",
+        draft: {
+          ...draftInvoice,
+          name: "Save note",
+          steps: ["Write note", "Report"],
+          schedule: { type: "manual" },
+          touches: [
+            { id: "write-note", sentence: "Writes a note", tool: "Write", place: "folder:~/Documents" },
+          ],
+        },
+      },
+    },
+  ]);
+  const h = await createServiceHarness(dirname(tempPath()), {
+    brain,
+    env: { HOME: home, PATH: "/usr/bin:/bin" },
+  });
+  try {
+    seedReadyChatAgent(h);
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await sendAndWait(h, chatId, "save it in Documents");
+    const draft = h.store.listDrafts(chatId)[0];
+    expect(draft?.lists.asksFirst).toContain("write-note");
+    expect(draft?.fixedTouchIds).not.toContain("write-note");
   } finally {
     await h.close();
   }
