@@ -1,4 +1,5 @@
 import {
+  type RunnerEvent as CurrentRunnerEvent,
   type ErrorParams,
   type ErrorReason,
   encodeFrame,
@@ -15,7 +16,12 @@ import {
   rpcFailure,
   rpcResult,
 } from "@flowdriven/contracts";
-import type { RunnerEvent } from "@flowdriven/contracts/v1";
+import type { RunnerEvent as LegacyRunnerEvent } from "@flowdriven/contracts/v1";
+
+type RunnerEvent = {
+  type: "changed";
+  topics: (CurrentRunnerEvent["topics"][number] | LegacyRunnerEvent["topics"][number])[];
+};
 export type RpcServerOptions = {
   input: NodeJS.ReadableStream;
   output: NodeJS.WritableStream & { readonly writableNeedDrain?: boolean };

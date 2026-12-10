@@ -1,6 +1,6 @@
 import { join } from "node:path";
-import type { Notice } from "@flowdriven/contracts";
-import { RunnerTopic } from "@flowdriven/contracts/v1";
+import { type Notice, RunnerTopic } from "@flowdriven/contracts";
+import { RunnerTopic as LegacyRunnerTopic } from "@flowdriven/contracts/v1";
 import { EngineError } from "../errors.ts";
 import { retentionDue, retentionSweep } from "../retention.ts";
 import { openSqliteStore } from "../sqlite-store.ts";
@@ -97,7 +97,9 @@ export async function runProcess(options: RunProcessOptions): Promise<number> {
     const emitter = createChangeEmitter((event) => {
       const topics = event.topics.flatMap((topic) => {
         const result = RunnerTopic.safeParse(topic);
-        return result.success ? [result.data] : [];
+        if (result.success) return [result.data];
+        const legacy = LegacyRunnerTopic.safeParse(topic);
+        return legacy.success ? [legacy.data] : [];
       });
       if (topics.length) server?.notify({ type: "changed", topics });
     });
