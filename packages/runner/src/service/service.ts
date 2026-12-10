@@ -597,6 +597,7 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
   };
   const chats = createChatHandlers({
     store,
+    checkSpending: (agent) => spending.check(agent),
     registry,
     brain,
     skillLibrary: library,

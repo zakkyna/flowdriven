@@ -494,6 +494,7 @@ const en = {
       openFlow: "Open {name}",
       openTheReport: "Open the report",
       reportReady: "Done. The report is in Activity.",
+      dailyLimit: "{flow} reached its limit of {count} runs today.",
       needsDetails: "{flow} needs a few details.",
       nextFlow: "{previous} finished, so {next} is next.",
       timesheetReminder: "It's 17:00. Time for your timesheet.",

@@ -58,6 +58,7 @@ import {
   type TurnStopRun,
 } from "../assistant/turn.ts";
 import type { RunView } from "../engine.ts";
+import { effectiveLimits } from "../exec/limits.ts";
 import { newFlowId } from "../flow-id.ts";
 import { flowState } from "../flow-state.ts";
 import { isExtraRef, resolveExtraFolder } from "../folders/extra.ts";
@@ -93,6 +94,7 @@ import { appLanguage, readSettings } from "./settings.ts";
 type ChatHandlerDeps = {
   store: Store;
   brain?: Brain;
+  checkSpending?: (agent: string) => "ok" | "paused";
   skillLibrary: ReturnType<typeof createSkillLibrary>;
   skillHome: string;
   home: string;
@@ -154,6 +156,7 @@ function modelDisplayName(catalog: CatalogEntry[], agentId: string, modelId: str
 export function createChatHandlers({
   store,
   brain,
+  checkSpending,
   skillLibrary,
   skillHome,
   home,
@@ -219,7 +222,7 @@ export function createChatHandlers({
   };
   const skillHash = (ref: string) =>
     liveSkillHash(ref, { home: skillHome, flowdrivenDir: skillFlowdrivenDir });
-  const turns = createTurns({ brain, now, every, startRequest, stopRun });
+  const turns = createTurns({ brain, now, every, startRequest, stopRun, checkSpending });
   const scheduleView = (spec: ScheduleSpec, flowId: string) => {
     const flow = store.getFlow(flowId);
     const current = flow ? toFlowSummary(flow, store, now(), zone()).schedule : undefined;
@@ -713,6 +716,8 @@ export function createChatHandlers({
       ) {
         return;
       }
+      const start = store.listStarts().find((row) => row.id === outcome.startId);
+      const parsed = parseManifest(start ? store.getFlow(start.flowId, start.flowHash)?.manifest : undefined);
       store.putMessage({
         id: newId("msg"),
         chatId: chat.id,
@@ -723,17 +728,22 @@ export function createChatHandlers({
         outside: false,
         language,
         line: {
+          ...(outcome.outcome === "refused" && outcome.reason === "daily_limit" && parsed.ok
+            ? { params: { flow: parsed.manifest.name, count: effectiveLimits(parsed.manifest).dailyRuns } }
+            : {}),
           ...(outcome.outcome === "refused" && outcome.reason === "agent_cannot_be_limited"
             ? { params: { agent: agentDisplayName(chat.agent) } }
             : {}),
           key:
             outcome.outcome === "refused" && outcome.reason === "agent_cannot_be_limited"
               ? "chat.agentCannotRunFlow"
-              : outcome.outcome === "refused" && outcome.reason === "permission_off"
-                ? "chat.permissionOff"
-                : outcome.outcome === "needs_confirmation"
-                  ? "chat.useTheButtons"
-                  : "chat.needsTheseDetails",
+              : outcome.outcome === "refused" && outcome.reason === "daily_limit"
+                ? "chat.dailyLimit"
+                : outcome.outcome === "refused" && outcome.reason === "permission_off"
+                  ? "chat.permissionOff"
+                  : outcome.outcome === "needs_confirmation"
+                    ? "chat.useTheButtons"
+                    : "chat.needsTheseDetails",
         },
       });
       return;
@@ -2685,6 +2695,11 @@ export function createChatHandlers({
         });
         for (const noticeId of clearedNotices) clearNotice?.(noticeId);
         markChanged?.("chats");
+        if (outcome.failure === "spending_limit") {
+          markChanged?.("activity");
+          markChanged?.("approvals");
+          markChanged?.("settings");
+        }
         if (noteAdded) markChanged?.("runs");
         if (nextSkillId) enqueueMessageTurn(chatId, messageId);
       },

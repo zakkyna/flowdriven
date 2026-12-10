@@ -76,6 +76,7 @@ export const LINE_KEYS = [
   "notice.problemBody",
   "notice.limitTitle",
   "notice.limitBody",
+  "chat.dailyLimit",
   "chat.permissionOff",
   "chat.agentCannotRunFlow",
   "flows.empty",

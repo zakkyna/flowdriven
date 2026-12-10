@@ -986,3 +986,90 @@ test("TC-STR-11 weekdays, weekly and daily schedules fire at their local slots",
     }
   }
 });
+
+test("TC-j28-29 a scheduled run waits for the spending limit to be raised", async () => {
+  const { dirname } = await import("node:path");
+  const { vi } = await import("vitest");
+  const { createServiceHarness } = await import("../test-helpers/service-harness.ts");
+  const { cleanup, tempPath } = await import("../test-helpers/tmp.ts");
+  const { scriptedHarness } = await import("../scripted-harness.ts");
+  const { createTriggerService } = await import("../triggers/service.ts");
+  const harness = scriptedHarness({ steps: { work: { text: "ok" } } });
+  const h = await createServiceHarness(dirname(tempPath()), {
+    harness,
+    zone: "UTC",
+    instant: "2026-11-23T07:59:00Z",
+  });
+  try {
+    h.store.putSetting("agentPermission", "on");
+    const { manifest, hash } = flowWithRules(h.store, [], {
+      id: "example.scheduled-spend",
+      name: "Scheduled",
+      steps: [{ id: "work", do: "worker", instructions: "Work", checks: [] }],
+    });
+    h.store.confirmFlow({
+      confirmation: {
+        flowId: manifest.id,
+        hash,
+        at: h.clock.now().toISOString(),
+        by: "confirm_dialog",
+        onItsOwn: [],
+        pins: { skills: {}, folders: {} },
+      },
+      rules: [],
+    });
+    h.store.addUsage({
+      at: h.clock.now().toISOString(),
+      runId: "usage",
+      stepId: "step",
+      itemKey: "",
+      attempt: 1,
+      kind: "brain",
+      harness: "claude-code",
+      models: [],
+      turns: 1,
+      wallMs: 0,
+      queuedMs: 0,
+      exit: "ok",
+      billing: "per_use",
+      costUsd: 10,
+    });
+    const at = h.clock.now().toISOString();
+    h.store.putSchedule({
+      flowId: manifest.id,
+      type: "weekly",
+      day: "mon",
+      time: "08:00",
+      whenItsTime: "ask",
+      setAt: at,
+      cursorAt: at,
+      setBy: "window",
+      confirmedHash: hash,
+    });
+    const triggers = createTriggerService({
+      store: h.store,
+      now: h.clock.now,
+      dayOf: (date) => date.toISOString().slice(0, 10),
+      zone: () => "UTC",
+      projectDir: h.dataDir,
+      request: h.service.starts.request,
+      every: () => () => {},
+      watch: () => undefined,
+      summaryOf: (trigger) => trigger.kind,
+    });
+    h.clock.advance(60000);
+    await triggers.tick();
+    const start = h.store.listStarts().find((row) => row.source === "schedule");
+    if (!start?.runId) throw new Error("Expected scheduled run");
+    await vi.waitFor(() => expect(h.store.getRun(start.runId ?? "")?.state).toBe("waiting_approval"));
+    expect(harness.calls).toHaveLength(0);
+    h.clock.advance(600000);
+    await triggers.tick();
+    expect(h.store.getRun(start.runId)?.state).toBe("waiting_approval");
+    await h.call("settings.update", { patch: { spendingLimit: 25 } });
+    await vi.waitFor(() => expect(h.store.getRun(start.runId ?? "")?.state).toBe("done"));
+  } finally {
+    await h.close();
+    cleanup();
+  }
+});

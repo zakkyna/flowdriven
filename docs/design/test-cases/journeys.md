@@ -1186,7 +1186,7 @@ Shared test support: "Harness H" and the other shared fakes (clock, zone, store,
 - File: packages/runner/src/assistant/turn.test.ts
 - Given: (a) limit 10, spent 10.00; (b) `example.weekly-supplier-report` has run 24 times today (limit 24, default) on the injected clock.
 - When: `run weekly supplier report` is sent in each case.
-- Then: (a) a run exists in `waiting_approval` behind the one synthetic `budget_raise` decision (no run) "Monthly limit reached. Raise it in Settings to continue." and its card badge is "Needs you"; no agent step ran; after `settings.update` raises the limit the run continues; (b) no run is created and the chat says "Weekly supplier report reached its limit of 24 runs today."; after `settings.update {patch: {language: "id"}}` the same start is refused as before (from TC-j30-35)
+- Then: (a) the chat agent bills per use, so the turn makes no brain call (understanding the message would itself spend past the limit, SR-9): the message is stored, no run is created, the one synthetic `budget_raise` decision (no run) "Monthly limit reached. Raise it in Settings to continue." is pending, and the chat shows a `turn_failed` card with failure `spending_limit` and its "Try again"; after `settings.update` raises the limit, "Try again" runs the turn and the run starts; nothing continues by itself before the raise (FS-j20.A25); (b) no run is created and the chat says "Weekly supplier report reached its limit of 24 runs today."; after `settings.update {patch: {language: "id"}}` the same start is refused as before (from TC-j30-35)
 - Traces: FS-j20.E4, FS-j20.A25, SR-9, F-04, F-23
 - Build step: B-24
 - Fails first because: neither limit is enforced for starts from a chat.

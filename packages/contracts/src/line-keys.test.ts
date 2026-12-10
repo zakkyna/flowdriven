@@ -54,6 +54,7 @@ test("TC-CON-38 lists the runner and notice keys without duplicates", () => {
     "notice.problemBody",
     "notice.limitTitle",
     "notice.limitBody",
+    "chat.dailyLimit",
     "chat.permissionOff",
     "chat.agentCannotRunFlow",
     "flows.empty",

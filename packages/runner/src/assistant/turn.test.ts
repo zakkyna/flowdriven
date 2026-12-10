@@ -13025,3 +13025,213 @@ test.each([
     rmSync(home, { recursive: true, force: true });
   }
 });
+
+test.each([
+  ["TC-j20-46", "run weekly supplier report"],
+  ["TC-j22-30", "make a new flow to collect invoices"],
+  ["TC-SR9-03", "hello"],
+])("%s stops a paid chat turn at the spending limit", async (_id, text) => {
+  const brain = createFakeBrain([
+    {
+      answer: {
+        intent: "run",
+        flowIds: ["example.weekly-supplier-report"],
+        values: {},
+        reply: "",
+        language: "en",
+      },
+    },
+  ]);
+  const changes: string[] = [];
+  const h = await createServiceHarness(dirname(tempPath()), {
+    brain,
+    zone: "UTC",
+    markChanged: (topic) => changes.push(topic),
+  });
+  try {
+    seedReadyChatAgent(h);
+    h.store.putHarnessState({
+      id: "claude-code",
+      state: "ready",
+      stateAt: h.clock.now().toISOString(),
+      billing: "per_use",
+    });
+    if (_id === "TC-j22-30") h.store.putSetting("spendingLimit", 5);
+    h.store.addUsage({
+      at: h.clock.now().toISOString(),
+      runId: "usage",
+      stepId: "step",
+      itemKey: "",
+      attempt: 1,
+      kind: "brain",
+      harness: "claude-code",
+      models: [],
+      turns: 1,
+      wallMs: 0,
+      queuedMs: 0,
+      exit: "ok",
+      billing: "per_use",
+      costUsd: _id === "TC-j22-30" ? 5 : 10,
+    });
+    const { manifest, hash } = flowWithRules(h.store, [], {
+      id: "example.weekly-supplier-report",
+      name: "Weekly supplier report",
+      steps: [{ id: "work", do: "worker", instructions: "Work", checks: [] }],
+    });
+    h.store.confirmFlow({
+      confirmation: {
+        flowId: manifest.id,
+        hash,
+        at: h.clock.now().toISOString(),
+        by: "confirm_dialog",
+        onItsOwn: [],
+        pins: { skills: {}, folders: {} },
+      },
+      rules: [],
+    });
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    const { messageId } = (await h.call("chats.send", { chatId, text })) as { messageId: string };
+    await vi.waitFor(() =>
+      expect(h.store.listMessages(chatId).find((m) => m.card?.type === "turn_failed")?.card).toMatchObject({
+        failure: "spending_limit",
+      }),
+    );
+    expect(brain.calls).toHaveLength(0);
+    expect(h.store.getSetting("spending-pause")).toMatchObject({ state: "pending" });
+    expect(changes).toEqual(expect.arrayContaining(["activity", "approvals", "settings"]));
+    expect(h.store.listRuns()).toHaveLength(0);
+    expect(h.store.getMessage(messageId)?.text).toBe(text);
+    expect(h.store.getChat(chatId)?.agent).toBe("claude-code");
+    expect(await h.call("activity.summary", {})).toMatchObject({
+      needsYou: [
+        expect.objectContaining({
+          kind: "decision",
+          decision: expect.objectContaining({ kind: "budget_raise" }),
+        }),
+      ],
+    });
+    h.clock.advance(24 * 60 * 60 * 1000);
+    expect(brain.calls).toHaveLength(0);
+    const card = h.store.listMessages(chatId).find((m) => m.card?.type === "turn_failed");
+    if (!card) throw new Error("Missing failure card");
+    await h.call("settings.update", { patch: { spendingLimit: 25 } });
+    expect(brain.calls).toHaveLength(0);
+    await h.call("chats.act", { chatId, messageId: card.id, action: "retry_turn" });
+    await vi.waitFor(() => expect(brain.calls).toHaveLength(1));
+    if (_id === "TC-j20-46") await vi.waitFor(() => expect(h.store.listRuns()).toHaveLength(1));
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-j29-30 a reached spending limit stops a skill draft", async () => {
+  const brain = createFakeBrain([]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain, mode: "live", zone: "UTC" });
+  try {
+    seedReadyChatAgent(h);
+    h.store.putHarnessState({
+      id: "claude-code",
+      state: "ready",
+      stateAt: h.clock.now().toISOString(),
+      billing: "per_use",
+    });
+    h.store.addUsage({
+      at: h.clock.now().toISOString(),
+      runId: "usage",
+      stepId: "step",
+      itemKey: "",
+      attempt: 1,
+      kind: "brain",
+      harness: "claude-code",
+      models: [],
+      turns: 1,
+      wallMs: 0,
+      queuedMs: 0,
+      exit: "ok",
+      billing: "per_use",
+      costUsd: 10,
+    });
+    const dir = join(h.dataDir, ".claude/skills/timesheet-skill");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, "SKILL.md"),
+      "---\nname: timesheet-skill\ndescription: Check timesheets\n---\nCheck workdays",
+    );
+    const { chatId } = (await h.call("skills.makeFlow", { skillId: "timesheet-skill" })) as {
+      chatId: string;
+    };
+    await vi.waitFor(() => expect(h.store.getSetting("spending-pause")).toMatchObject({ state: "pending" }));
+    expect(brain.calls).toHaveLength(0);
+    expect(h.store.listDrafts(chatId)).toEqual([]);
+    expect(await h.call("activity.summary", {})).toMatchObject({
+      needsYou: [
+        expect.objectContaining({
+          kind: "decision",
+          decision: expect.objectContaining({ kind: "budget_raise" }),
+        }),
+      ],
+    });
+    expect(await h.call("approvals.list", { state: "pending" })).toMatchObject([{ kind: "budget_raise" }]);
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-j20-46 daily limit still refuses chat starts after language changes", async () => {
+  const brain = createFakeBrain([
+    {
+      answer: {
+        intent: "run",
+        flowIds: ["example.weekly-supplier-report"],
+        values: {},
+        reply: "",
+        language: "en",
+      },
+      times: 2,
+    },
+  ]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain, zone: "UTC" });
+  try {
+    seedReadyChatAgent(h);
+    const { manifest, hash } = flowWithRules(h.store, [], {
+      id: "example.weekly-supplier-report",
+      name: "Weekly supplier report",
+      steps: [{ id: "work", do: "worker", instructions: "Work", checks: [] }],
+    });
+    h.store.confirmFlow({
+      confirmation: {
+        flowId: manifest.id,
+        hash,
+        at: h.clock.now().toISOString(),
+        by: "confirm_dialog",
+        onItsOwn: [],
+        pins: { skills: {}, folders: {} },
+      },
+      rules: [],
+    });
+    for (let i = 0; i < 24; i++)
+      h.store.createRun({
+        id: `daily-${i}`,
+        flowId: manifest.id,
+        flowHash: hash,
+        flowVersion: manifest.version,
+        state: "done",
+        project: ".",
+        inputs: {},
+        params: {},
+        requirements: [],
+        startedAt: h.clock.now().toISOString(),
+      });
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await sendAndWait(h, chatId, "run weekly supplier report");
+    await h.call("settings.update", { patch: { language: "id" } });
+    await sendAndWait(h, chatId, "run weekly supplier report");
+    expect(h.store.listRuns()).toHaveLength(24);
+    expect(h.store.listMessages(chatId).filter((m) => m.line?.key === "chat.dailyLimit")).toHaveLength(2);
+    expect(
+      h.store.listMessages(chatId).filter((m) => m.line?.key === "chat.dailyLimit")[0]?.line?.params,
+    ).toMatchObject({ flow: "Weekly supplier report", count: 24 });
+  } finally {
+    await h.close();
+  }
+});

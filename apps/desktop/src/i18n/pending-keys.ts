@@ -1,4 +1,5 @@
 export const pendingKeys = [
+  // chat.dailyLimit is a registered Line key.
   // chat.folderOutside, chat.folderWhole, chat.folderHidden, chat.folderLibrary, chat.folderOwn, chat.folderBackup and chat.folderNoDrive are registered Line keys.
   // chat.readingSkill, chat.whichSkill, chat.unknownSkill, chat.draftFailed and chat.skillNotFound are registered Line keys.
   // chat.skillFlowReady and chat.skillChangedReread are registered Line keys.

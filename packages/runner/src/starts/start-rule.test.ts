@@ -3251,3 +3251,68 @@ test("TC-SR4-16 fallback selects Codex only for work it can limit", async () => 
     await h.close();
   }
 });
+
+test.each(["TC-j21-26", "TC-j27-29"])("%s starts and waits at the spending limit", async (id) => {
+  const { h, flow } = await b12Fixture();
+  try {
+    h.store.addUsage({
+      at: h.clock.now().toISOString(),
+      runId: "usage",
+      stepId: "step",
+      itemKey: "",
+      attempt: 1,
+      kind: "brain",
+      harness: "claude-code",
+      models: [],
+      turns: 1,
+      wallMs: 0,
+      queuedMs: 0,
+      exit: "ok",
+      billing: "per_use",
+      costUsd: 10,
+    });
+    const started =
+      id === "TC-j21-26"
+        ? ((await h.call("flows.start", { flowId: flow.manifest.id, source: "flows" })) as StartOutcome)
+        : (() => {
+            seedSampleFlow(h.store, "example.fill-timesheet");
+            const question = h.service.starts.request("example.fill-timesheet", "chat", {});
+            if (question.outcome !== "asked") throw new Error("Expected question");
+            return h.service.starts.request("example.fill-timesheet", "chat", {
+              questionId: question.questionId,
+              chatId: question.chatId,
+              inputs: {
+                duration: { type: "duration", value: 120 },
+                did: { type: "longtext", value: "built the login page" },
+              },
+            });
+          })();
+    if (started.outcome !== "started") throw new Error(`Expected started: ${started.outcome}`);
+    await vi.waitFor(() => expect(h.store.getRun(started.runId)?.state).toBe("waiting_approval"));
+    expect(await h.call("approvals.list", { state: "pending" })).toMatchObject([{ kind: "budget_raise" }]);
+    expect(await h.call("activity.summary", {})).toMatchObject({
+      needsYou: [
+        expect.objectContaining({
+          kind: "decision",
+          decision: expect.objectContaining({ kind: "budget_raise" }),
+        }),
+      ],
+    });
+    expect(h.store.listUsage()).toHaveLength(1);
+    if (id === "TC-j27-29") {
+      expect(h.store.listRemembered("example.fill-timesheet")).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ inputId: "duration", value: { type: "duration", value: 120 } }),
+          expect.objectContaining({
+            inputId: "did",
+            value: { type: "longtext", value: "built the login page" },
+          }),
+        ]),
+      );
+      h.clock.advance(600000);
+      expect(h.store.getRun(started.runId)?.state).toBe("waiting_approval");
+    }
+  } finally {
+    await h.close();
+  }
+});

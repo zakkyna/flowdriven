@@ -495,6 +495,7 @@ export default {
       openFlow: "Buka {name}",
       openTheReport: "Buka laporan",
       reportReady: "Selesai. Laporannya ada di Aktivitas.",
+      dailyLimit: "{flow} telah mencapai batas {count} kali berjalan hari ini.",
       needsDetails: "{flow} butuh beberapa info.",
       nextFlow: "{previous} selesai, jadi {next} berikutnya.",
       timesheetReminder: "Sudah jam 17:00. Waktunya isi timesheet.",
