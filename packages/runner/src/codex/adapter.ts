@@ -18,13 +18,14 @@ import {
   readOutputs,
   readVerdict,
 } from "../claude/prompt.ts";
-import { LineReader, parseEvent, type StreamEvent } from "../claude/stream.ts";
+import { LineReader, parseEvent } from "../claude/stream.ts";
 import { digestCall, type GrantBook } from "../connectors/grants.ts";
 import type { AgentAdapter, CallInfo, HeldCall, StepRequest, StepResult } from "../harness.ts";
 import { routeAll } from "../router/route.ts";
 import type { recordRuleUse } from "../rules/standing.ts";
 import type { RuleRow } from "../storage.ts";
 import { assertSafeCodexArgs, buildCodexArgs, CODEX_PROFILE, type CodexArgsProfile } from "./args.ts";
+import { codexFailure, codexItem, codexUsage, isRecord } from "./stream.ts";
 
 export function codexCapability(profile: CodexArgsProfile) {
   const enforced = profile.canAnswerApprovals === true;
@@ -33,19 +34,6 @@ export function codexCapability(profile: CodexArgsProfile) {
     accountTools: enforced,
     memoryGap: claudeMemoryGap(profile.memoryOff),
   };
-}
-
-type Proof = { sandbox: string; model: string; approvalPolicy: string; tier: string };
-export function verifyCodexStart(event: StreamEvent | undefined, asked: Proof): boolean {
-  return (
-    event?.type === "configured" &&
-    event.sandbox === asked.sandbox &&
-    event.model === asked.model &&
-    event.approvalPolicy === asked.approvalPolicy &&
-    event.tier === asked.tier &&
-    Array.isArray(event.mcpServers) &&
-    event.mcpServers.length === 0
-  );
 }
 
 type SpawnOptions = Omit<Parameters<typeof startChild>[2], "env" | "approvalPipe" | "finishGroupOnClose"> & {
@@ -94,19 +82,60 @@ type Result = Pick<StepResult, "exit" | "text" | "hold" | "block" | "cause" | "c
   structured?: unknown;
 };
 
-function record(value: unknown): value is Record<string, Value> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-function toolCall(event: StreamEvent) {
-  if (typeof event.id !== "string" || !record(event.input)) return undefined;
-  const tool = { command: "Bash", file_read: "Read", file_write: "Write" } as const;
-  if (event.tool === "command" || event.tool === "file_read" || event.tool === "file_write")
-    return { id: event.id, tool: tool[event.tool], input: event.input };
-  const { server, tool: name, input } = event.input;
-  if (event.tool === "mcp" && typeof server === "string" && typeof name === "string" && record(input))
-    return { id: event.id, tool: `mcp__${server}__${name}`, input };
+type ToolCall = { id: string; tool: string; input: Record<string, Value>; changeKind?: string };
+
+function toolCalls(item: NonNullable<ReturnType<typeof codexItem>>): ToolCall[] | undefined {
+  if (item.type === "command_execution" && typeof item.command === "string")
+    return [{ id: item.id, tool: "Bash", input: { command: item.command } }];
+  if (item.type === "file_change" && Array.isArray(item.changes) && item.changes.length) {
+    const calls: ToolCall[] = [];
+    for (const change of item.changes as unknown[]) {
+      if (
+        !isRecord(change) ||
+        typeof change.path !== "string" ||
+        (change.kind !== "add" && change.kind !== "update" && change.kind !== "delete")
+      )
+        return undefined;
+      calls.push({
+        id: item.id,
+        tool: "Write",
+        input: { file_path: change.path, content: "" },
+        changeKind: change.kind,
+      });
+    }
+    return calls;
+  }
+  // Only the synthetic approval channel uses MCP calls; stream items always stop the step.
+  if (
+    item.type === "mcp_tool_call" &&
+    typeof item.server === "string" &&
+    typeof item.tool === "string" &&
+    isRecord(item.arguments)
+  )
+    return [
+      {
+        id: item.id,
+        tool: `mcp__${item.server}__${item.tool}`,
+        input: item.arguments as Record<string, Value>,
+      },
+    ];
   return undefined;
 }
+
+function sameCalls(a: ToolCall[], b: ToolCall[]) {
+  return (
+    a.length === b.length &&
+    a.every((tool, index) => {
+      const other = b[index];
+      return (
+        other !== undefined &&
+        tool.changeKind === other.changeKind &&
+        digestCall(tool.tool, tool.input) === digestCall(other.tool, other.input)
+      );
+    })
+  );
+}
+
 function json(text: string): unknown {
   try {
     return JSON.parse(text) as unknown;
@@ -199,28 +228,16 @@ export function createCodexAdapter(
       const call: CallInfo = { models: [], turns: 1, wallMs: 0, limits: [] };
       const reader = new LineReader();
       const connectorState = { calls: 0, granted: (_grant: string) => false };
-      const pending = new Map<string, NonNullable<ReturnType<typeof toolCall>>>();
+      const approved = new Map<string, ToolCall[]>();
+      const startedItems = new Map<string, ToolCall[]>();
+      const completedItems = new Set<string>();
       const answered = new Set<string>();
-      const matchesApproval = (tool: NonNullable<ReturnType<typeof toolCall>>) => {
-        const approval = pending.get(tool.id);
-        return (
-          approval !== undefined &&
-          digestCall(approval.tool, approval.input) === digestCall(tool.tool, tool.input)
-        );
-      };
       let result: Result | undefined;
       let proved = false;
       let held: HeldCall | undefined;
-      let terminal = false;
       let text = "";
-      const failProof = (event?: StreamEvent) => {
-        const reported = Object.fromEntries(
-          (["sandbox", "model", "approvalPolicy", "tier"] as const).flatMap((key) => {
-            const value = event?.[key];
-            return typeof value === "string" && /^[a-z0-9._-]{1,64}$/.test(value) ? [[key, value]] : [];
-          }),
-        );
-        options.audit("limits_not_applied", input.id, { asked, reported });
+      const failProof = () => {
+        options.audit("limits_not_applied", input.id, { asked, reported: {} });
         result = {
           exit: "failed",
           text: "",
@@ -232,105 +249,149 @@ export function createCodexAdapter(
       const denied = (tool: string, reason: string) => {
         options.audit("tool_denied", input.id, { tool, reason });
       };
+      const stopForTool = (tool: string) => {
+        denied(tool, "A tool call was outside the step's limits.");
+        result = { exit: "failed", text: "", block: "Codex tried a tool outside the step's limits." };
+        child.kill();
+      };
+      const check = (tool: ToolCall) => {
+        if (!policy) return undefined;
+        if (tool.tool === "Write") {
+          const target = tool.input.file_path;
+          const path = typeof target === "string" ? resolveDeep(target) : undefined;
+          if (path === undefined || !writable.some((folder) => isInside(folder, path))) return undefined;
+        }
+        return decide(
+          policy,
+          {
+            hook_event_name: "PreToolUse",
+            session_id: policy.sessionId,
+            tool_name: tool.tool,
+            tool_use_id: tool.id,
+            tool_input: tool.input,
+          },
+          undefined,
+          connectorState,
+          { grants: options.books?.grants, rules: options.books?.rules?.() },
+        );
+      };
       const handle = (line: string) => {
-        if (terminal || result) return;
+        if (result) return;
         const event = parseEvent(line);
         if (!proved) {
-          if (!verifyCodexStart(event, asked)) failProof(event);
-          else proved = true;
+          if (event?.type !== "thread.started" || typeof event.thread_id !== "string") failProof();
+          else {
+            proved = true;
+            options.audit("limits_applied", input.id, { by: "construction", sandbox, model: input.model });
+          }
           return;
         }
-        if (!event || event.type === "configured") {
-          failProof(event);
+        if (!event || event.type === "thread.started") {
+          failProof();
           return;
         }
-        if (event.type === "approval_request" || event.type === "tool_call") {
-          const tool = toolCall(event);
-          const approval = event.type === "approval_request";
-          const target = tool?.input.file_path;
-          const writePath = typeof target === "string" ? resolveDeep(target) : undefined;
-          const inScope =
-            tool?.tool !== "Write" ||
-            (writePath !== undefined && writable.some((folder) => isInside(folder, writePath)));
-          const checked =
-            tool && policy && inScope && (tool.tool.startsWith("mcp__") ? profile.canAnswerApprovals : true)
-              ? decide(
-                  policy,
-                  {
-                    hook_event_name: "PreToolUse",
-                    session_id: policy.sessionId,
-                    tool_name: tool.tool,
-                    tool_use_id: tool.id,
-                    tool_input: tool.input,
-                  },
-                  undefined,
-                  connectorState,
-                  { grants: options.books?.grants, rules: options.books?.rules?.() },
-                )
-              : undefined;
-          if (approval && child.approvals && typeof event.id === "string") {
-            const allowed = !!checked?.allow && !held && !answered.has(event.id);
-            if (allowed && tool && checked?.allow) {
+        if (event.type === "turn.started") return;
+        if (event.type === "error" || event.type === "turn.failed") {
+          const exit = codexFailure(event);
+          if (exit === "quota") call.limits.push({ status: "rejected", windows: {} });
+          result = { exit, text: "" };
+          child.approvals?.end();
+          return;
+        }
+        if (event.type === "turn.completed") {
+          call.models = codexUsage(event.usage, input.model);
+          result = { exit: "ok", text, ...(schema ? { structured: json(text) } : {}) };
+          child.approvals?.end();
+          return;
+        }
+        const item = codexItem(event.item);
+        if (event.type === "approval_request") {
+          if (!item || !child.approvals || typeof event.id !== "string" || input.mode !== "worker")
+            return stopForTool("unknown");
+          if (item.type === "web_search") {
+            input.onOutside?.();
+            return stopForTool("web_search");
+          }
+          if (!["command_execution", "file_change", "mcp_tool_call"].includes(item.type))
+            return stopForTool("unknown");
+          const tools = toolCalls(item);
+          const decisions = tools?.map(check);
+          const allowed =
+            !!tools &&
+            !!decisions &&
+            decisions.every((checked) => checked?.allow) &&
+            !held &&
+            !answered.has(event.id) &&
+            !approved.has(item.id) &&
+            !startedItems.has(item.id) &&
+            !completedItems.has(item.id);
+          if (allowed) {
+            for (const checked of decisions) {
+              if (!checked?.allow) continue;
               if (checked.ruleId) input.recordRule?.(checked.ruleId, checked.tool);
               if (checked.grant)
                 options.books?.grants?.useGrant(checked.grant, new Date(nowMs()).toISOString());
-              if (tool.tool.startsWith("mcp__")) connectorState.calls++;
-              pending.set(tool.id, tool);
-            } else if (checked && !checked.allow && checked.held && !held) {
-              held = checked.held;
-              options.audit("tool_held", input.id, { tool: checked.tool });
-            } else denied(tool?.tool ?? "unknown", "FlowDriven refused this call.");
-            answered.add(event.id);
-            child.approvals.write(
-              `${JSON.stringify({ type: "approval_answer", id: event.id, decision: allowed ? "approved" : "denied" })}\n`,
-            );
-          } else if (
-            tool &&
-            !approval &&
-            (profile.canAnswerApprovals ? matchesApproval(tool) : checked?.allow && !checked.grant)
-          ) {
-            if (!profile.canAnswerApprovals && checked?.allow && checked.ruleId)
-              input.recordRule?.(checked.ruleId, checked.tool);
-            pending.set(tool.id, tool);
+              if (checked.tool.startsWith("mcp__")) connectorState.calls++;
+            }
+            approved.set(item.id, tools);
           } else {
-            denied(tool?.tool ?? "unknown", "A tool call was outside the step's limits.");
-            result = { exit: "failed", text: "", block: "Codex tried a tool outside the step's limits." };
-            child.kill();
+            const waiting = decisions?.find((checked) => checked && !checked.allow && checked.held);
+            if (waiting && !waiting.allow && waiting.held && !held) {
+              held = waiting.held;
+              options.audit("tool_held", input.id, { tool: waiting.tool });
+            } else denied(tools?.[0]?.tool ?? item.type, "FlowDriven refused this call.");
           }
-        } else if (event.type === "tool_result" && typeof event.id === "string") {
-          const tool = pending.get(event.id);
-          if (tool) {
-            pending.delete(event.id);
-            if (event.ok === true && tool.tool.startsWith("mcp__")) input.onOutside?.();
-            input.onEvent?.({
-              tool: tool.tool,
-              input: tool.input,
-              resultDigest: digestCall(tool.tool, event.ok === true),
-              ...(event.ok === true ? {} : { error: "Tool failed." }),
-            });
-          }
-        } else if (event.type === "message" && typeof event.text === "string") {
-          text = (text + event.text).slice(0, 8 * 1024 * 1024);
-        } else if (event.type === "error" && (event.code === "auth" || event.code === "rate_limit")) {
-          const resetsAt = typeof event.resetsAt === "string" ? Date.parse(event.resetsAt) / 1000 : NaN;
-          if (event.code === "rate_limit")
-            call.limits.push({
-              status: "rejected",
-              windows: {},
-              ...(Number.isFinite(resetsAt) ? { resetsAt } : {}),
-            });
-          result = { exit: event.code === "auth" ? "auth" : "quota", text: "" };
-          child.approvals?.end();
-        } else if (event.type === "result") {
-          text = typeof event.text === "string" ? event.text : text;
-          terminal = true;
-          result = {
-            exit: event.ok === true ? "ok" : "failed",
-            text,
-            ...(schema ? { structured: json(text) } : {}),
-          };
-          child.approvals?.end();
+          answered.add(event.id);
+          child.approvals.write(
+            `${JSON.stringify({ type: "approval_answer", id: event.id, decision: allowed ? "approved" : "denied" })}\n`,
+          );
+          return;
         }
+        if (event.type !== "item.started" && event.type !== "item.updated" && event.type !== "item.completed")
+          return failProof();
+        if (!item) return stopForTool("unknown");
+        if (item.type === "web_search" || item.type === "mcp_tool_call") {
+          input.onOutside?.();
+          return stopForTool(item.type);
+        }
+        if (["reasoning", "todo_list", "error"].includes(item.type)) return;
+        if (item.type === "agent_message") {
+          if (event.type === "item.completed" && typeof item.text === "string") text = item.text;
+          return;
+        }
+        if (item.type !== "command_execution" && item.type !== "file_change") return stopForTool("unknown");
+        const toolName = item.type === "command_execution" ? "Bash" : "Write";
+        if (input.mode !== "worker") return stopForTool(toolName);
+        if (event.type === "item.updated") return;
+        const tools = toolCalls(item);
+        if (!tools || completedItems.has(item.id)) return stopForTool(toolName);
+        const started = startedItems.get(item.id);
+        if (started) {
+          if (event.type !== "item.completed" || !sameCalls(started, tools)) return stopForTool(toolName);
+        } else if (profile.canAnswerApprovals) {
+          const approval = approved.get(item.id);
+          if (!approval || !sameCalls(approval, tools)) return stopForTool(toolName);
+          approved.delete(item.id);
+        } else {
+          const decisions = tools.map(check);
+          if (decisions.some((checked) => !checked?.allow || checked.grant)) return stopForTool(toolName);
+          for (const checked of decisions)
+            if (checked?.allow && checked.ruleId) input.recordRule?.(checked.ruleId, checked.tool);
+        }
+        if (event.type === "item.started") {
+          startedItems.set(item.id, tools);
+          return;
+        }
+        startedItems.delete(item.id);
+        completedItems.add(item.id);
+        const ok = item.status === "completed" && (item.type !== "command_execution" || item.exit_code === 0);
+        for (const tool of tools)
+          input.onEvent?.({
+            tool: tool.tool,
+            input: tool.input,
+            resultDigest: digestCall(tool.tool, ok),
+            ...(ok ? {} : { error: "Tool failed." }),
+          });
       };
       const abort = () => {
         result = { exit: "interrupted", text: "" };

@@ -4,12 +4,18 @@ import type { Writable } from "node:stream";
 import { afterEach, expect, test } from "vitest";
 import { exampleAgentProfile } from "./agent-profiles.ts";
 import {
+  approvalRequest,
   CODEX_EVENT_TYPES,
   type CodexEvent,
+  codexResult,
+  commandItem,
   FAKE_CODEX_PATH,
+  fileItem,
   makeFakeCodexHome,
   readFakeCodexCalls,
   readFakeCodexLog,
+  threadStarted,
+  turnCompleted,
 } from "./fake-codex-script.ts";
 
 const homes: string[] = [];
@@ -44,13 +50,15 @@ test("the fake replays injected events and records exact run arguments and stdin
   const profile = { ...exampleAgentProfile, run: ["perform", "--stream"] };
   const home = makeFakeCodexHome({
     profile,
-    events: [{ type: "started" }, { type: "result", text: "done" }],
+    events: [threadStarted, ...codexResult("done")],
   });
   homes.push(home);
   const args = [...profile.run, "-s", "workspace-write", "-m", "example-model"];
   const result = run(home, args, "synthetic prompt");
   expect(result.status).toBe(0);
-  expect(result.stdout).toBe('{"type":"started"}\n{"type":"result","text":"done"}\n');
+  expect(result.stdout).toBe(
+    [threadStarted, ...codexResult("done")].map((event) => `${JSON.stringify(event)}\n`).join(""),
+  );
   expect(readFakeCodexCalls(home)).toEqual([
     { kind: "call", args, cwd: home, env: ["HOME", "PATH"], prompt: "synthetic prompt" },
   ]);
@@ -67,21 +75,15 @@ test("the fake answers the injected model list command", () => {
 
 test("the fake Codex events use the hand-typed exec JSON shapes", () => {
   const events: CodexEvent[] = [
-    { type: "session_start", session: "synthetic-session" },
-    {
-      type: "configured",
-      sandbox: "workspace-write",
-      model: "gpt-6.1-terra",
-      approvalPolicy: "on-request",
-      mcpServers: ["synthetic-server"],
-      tier: "enforced",
-    },
-    { type: "message", text: "Synthetic progress." },
-    { type: "tool_call", id: "call-1", tool: "command", input: { command: "echo synthetic" } },
-    { type: "tool_result", id: "call-1", ok: true },
-    { type: "approval_request", id: "call-2", tool: "mcp", input: { server: "synthetic-server" } },
-    { type: "error", code: "rate_limit", resetsAt: "synthetic-time" },
-    { type: "result", ok: true, text: "Synthetic result." },
+    threadStarted,
+    { type: "turn.started" },
+    { type: "item.started", item: commandItem("call-1", "echo synthetic") },
+    { type: "item.updated", item: commandItem("call-1", "echo synthetic") },
+    { type: "item.completed", item: commandItem("call-1", "echo synthetic", "completed") },
+    turnCompleted,
+    { type: "turn.failed", error: { message: "Reached usage limit." } },
+    { type: "error", message: "Please sign in again." },
+    approvalRequest(fileItem("call-2", [{ path: "notes.txt", kind: "add" }])),
   ];
   const answer: CodexEvent = { type: "approval_answer", id: "call-2", decision: "approved" };
   expect(events.map(({ type }) => type)).toEqual(CODEX_EVENT_TYPES);
@@ -92,7 +94,7 @@ test("the fake replays resume events and reads approval answers from fd 3", asyn
   const profile = { ...exampleAgentProfile, run: ["exec", "--json"], resume: ["exec", "resume"] };
   const home = makeFakeCodexHome({
     profile,
-    events: [{ type: "configured", sandbox: "workspace-write", model: "example-model" }],
+    events: [threadStarted],
   });
   homes.push(home);
   const args = [...profile.resume, "-s", "workspace-write", "-m", "example-model"];
@@ -107,7 +109,7 @@ test("the fake replays resume events and reads approval answers from fd 3", asyn
   child.stdin.end("synthetic prompt\n");
   (child.stdio[3] as Writable).end('{"type":"approval_answer","id":"call-1","decision":"approved"}\n');
   expect(await closed).toBe(0);
-  expect(stdout).toBe('{"type":"configured","sandbox":"workspace-write","model":"example-model"}\n');
+  expect(stdout).toBe('{"type":"thread.started","thread_id":"synthetic-thread"}\n');
   expect(readFakeCodexLog(home)).toContainEqual({ kind: "answer", id: "call-1", decision: "approved" });
 });
 

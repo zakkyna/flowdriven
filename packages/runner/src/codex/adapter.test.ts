@@ -15,36 +15,40 @@ test("TC-AGT-24 reports the folder-limited and enforced capability tiers", async
   });
 });
 
-test("TC-AGT-23 rejects a start without proof of the requested limits", async () => {
-  const { verifyCodexStart } = await import("./adapter.ts");
-  const asked = {
+test("TC-AGT-23 refuses full access and a malformed model before spawning (B-22.T11)", async () => {
+  const { spawnCodex } = await import("./adapter.ts");
+  const { buildCodexArgs } = await import("./args.ts");
+  const f = fixture([]);
+  const args = buildCodexArgs(CODEX_PROFILE, {
     sandbox: "workspace-write",
-    model: "gpt-6.1-terra",
-    approvalPolicy: "never",
-    tier: "folder_limited",
-  };
-  expect(verifyCodexStart(undefined, asked)).toBe(false);
-  expect(verifyCodexStart({ type: "configured", ...asked, mcpServers: [] }, asked)).toBe(true);
-  expect(
-    verifyCodexStart({ type: "configured", ...asked, sandbox: "danger-full-access", mcpServers: [] }, asked),
-  ).toBe(false);
-  expect(verifyCodexStart({ type: "configured", ...asked, model: "gpt-6-luna", mcpServers: [] }, asked)).toBe(
-    false,
+    model: f.request.model ?? "",
+    start: "worker",
+  });
+  const spawn = (argv: string[]) =>
+    spawnCodex(FAKE_CODEX_PATH, argv, { cwd: f.project, env: f.options.env() });
+  expect(() => spawn(args.map((arg) => (arg === "workspace-write" ? "danger-full-access" : arg)))).toThrow(
+    "Refused flag: danger-full-access",
   );
+  expect(() => spawn(args.map((arg) => (arg === f.request.model ? "-unasked-model" : arg)))).toThrow(
+    "Refused flag: -m",
+  );
+  expect(readFakeCodexCalls(f.home)).toEqual([]);
 });
 
-test("TC-SR4-13 rejects unasked MCP servers and a changed approval policy", async () => {
-  const { verifyCodexStart } = await import("./adapter.ts");
-  const asked = {
+test("TC-SR4-13 refuses unasked MCP and approval configuration before spawn (B-22.T11)", async () => {
+  const { spawnCodex } = await import("./adapter.ts");
+  const { buildCodexArgs } = await import("./args.ts");
+  const f = fixture([]);
+  const args = buildCodexArgs(CODEX_PROFILE, {
     sandbox: "workspace-write",
-    model: "gpt-6.1-terra",
-    approvalPolicy: "on-request",
-    tier: "enforced",
-  };
-  expect(verifyCodexStart({ type: "configured", ...asked, mcpServers: ["extra"] }, asked)).toBe(false);
-  expect(
-    verifyCodexStart({ type: "configured", ...asked, approvalPolicy: "never", mcpServers: [] }, asked),
-  ).toBe(false);
+    model: f.request.model ?? "",
+    start: "worker",
+  });
+  for (const setting of ["mcp_servers.x.command=y", "approval_policy=on-request"])
+    expect(() =>
+      spawnCodex(FAKE_CODEX_PATH, [...args, "-c", setting], { cwd: f.project, env: f.options.env() }),
+    ).toThrow("Refused flag: -c");
+  expect(readFakeCodexCalls(f.home)).toEqual([]);
 });
 
 import {
@@ -61,7 +65,18 @@ import { join } from "node:path";
 import { afterEach } from "vitest";
 import type { StepRequest } from "../harness.ts";
 import { AGENT_PROFILES } from "../test-helpers/agent-profiles.ts";
-import { FAKE_CODEX_PATH, makeFakeCodexHome, readFakeCodexCalls } from "../test-helpers/fake-codex-script.ts";
+import {
+  approvalRequest,
+  codexResult,
+  commandItem,
+  FAKE_CODEX_PATH,
+  fileItem,
+  makeFakeCodexHome,
+  mcpItem,
+  readFakeCodexCalls,
+  threadStarted,
+  turnCompleted,
+} from "../test-helpers/fake-codex-script.ts";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -106,18 +121,9 @@ function fixture(events: unknown[]) {
   };
   return { home, project, options, request };
 }
-const configured = {
-  type: "configured",
-  sandbox: "workspace-write",
-  model: "gpt-6.1-terra",
-  approvalPolicy: "never",
-  tier: "folder_limited",
-  mcpServers: [],
-};
-
 test("TC-AGT-21 sends the prompt on stdin with only the five permitted environment names", async () => {
   const { createCodexAdapter } = await import("./adapter.ts");
-  const f = fixture([configured, { type: "result", ok: true, text: "done" }]);
+  const f = fixture([threadStarted, ...codexResult("done")]);
   let pid: number | undefined;
   const result = await createCodexAdapter(f.options).runStep({
     ...f.request,
@@ -135,18 +141,19 @@ test("TC-AGT-21 sends the prompt on stdin with only the five permitted environme
 
 test("TC-j31-22 maps an authentication error and a quota error to their exits", async () => {
   const { createCodexAdapter } = await import("./adapter.ts");
-  for (const [code, exit] of [
-    ["auth", "auth"],
-    ["rate_limit", "quota"],
+  for (const [event, exit] of [
+    [{ type: "error", message: "Please sign in again." }, "auth"],
+    [{ type: "turn.failed", error: { message: "Reached usage limit." } }, "quota"],
+    [{ type: "error", message: "An error occurred." }, "failed"],
   ] as const) {
-    const f = fixture([configured, { type: "error", code }]);
+    const f = fixture([threadStarted, event]);
     expect((await createCodexAdapter(f.options).runStep(f.request)).exit).toBe(exit);
   }
 });
 
 test("TC-SR4-04 supplies an explicit sandbox even when the fake home has no safe defaults", async () => {
   const { createCodexAdapter } = await import("./adapter.ts");
-  const f = fixture([configured, { type: "result", ok: true, text: "done" }]);
+  const f = fixture([threadStarted, ...codexResult("done")]);
   await createCodexAdapter(f.options).runStep(f.request);
   const args = readFakeCodexCalls(f.home)[0]?.args ?? [];
   expect(args.slice(args.indexOf("-s"), args.indexOf("-s") + 2)).toEqual(["-s", "workspace-write"]);
@@ -155,7 +162,7 @@ test("TC-SR4-04 supplies an explicit sandbox even when the fake home has no safe
 
 test("TC-SR6-01 removes non-allowlisted environment names from a Codex step", async () => {
   const { createCodexAdapter } = await import("./adapter.ts");
-  const f = fixture([configured, { type: "result", ok: true, text: "done" }]);
+  const f = fixture([threadStarted, ...codexResult("done")]);
   await createCodexAdapter(f.options).runStep(f.request);
   expect(readFakeCodexCalls(f.home)[0]?.env).toEqual(["HOME", "LANG", "PATH", "TMPDIR", "USER"]);
 });
@@ -165,15 +172,12 @@ test("TC-SR4-13 stops a step with unproven limits before a tool can run", async 
   const { readFakeCodexLog } = await import("../test-helpers/fake-codex-script.ts");
   for (const [enforced, proof] of [
     [false, undefined],
-    [false, { ...configured, sandbox: "danger-full-access" }],
-    [false, { ...configured, mcpServers: ["unexpected"] }],
-    [false, { ...configured, model: "gpt-6-luna" }],
-    [true, { ...configured, tier: "enforced" }],
+    [false, { type: "thread.started" }],
+    [false, { type: "thread.started", thread_id: 3 }],
+    [false, { type: "turn.started" }],
+    [true, { type: "item.started", item: mcpItem("foreign", "synthetic", "example", {}) }],
   ] as const) {
-    const f = fixture([
-      ...(proof ? [proof] : []),
-      { type: "approval_request", id: "a", tool: "command", input: { command: "echo test" } },
-    ]);
+    const f = fixture([...(proof ? [proof] : []), approvalRequest(commandItem("a", "echo test"))]);
     const audits: unknown[] = [];
     const result = await createCodexAdapter({
       ...f.options,
@@ -186,39 +190,27 @@ test("TC-SR4-13 stops a step with unproven limits before a tool can run", async 
         kind: "limits_not_applied",
         detail: {
           asked: {
-            sandbox: configured.sandbox,
-            model: configured.model,
+            sandbox: "workspace-write",
+            model: f.request.model,
             tier: enforced ? "enforced" : "folder_limited",
             approvalPolicy: enforced ? "on-request" : "never",
           },
-          reported: proof
-            ? {
-                sandbox: proof.sandbox,
-                model: proof.model,
-                tier: proof.tier,
-                approvalPolicy: proof.approvalPolicy,
-              }
-            : {},
+          reported: {},
         },
       },
     ]);
     expect(readFakeCodexLog(f.home).filter((row) => row.kind === "answer")).toEqual([]);
   }
-  const f = fixture([configured, { type: "result", ok: true, text: "done" }]);
+  const f = fixture([threadStarted, ...codexResult("done")]);
   expect((await createCodexAdapter(f.options).runStep(f.request)).exit).toBe("ok");
 });
 
 test("TC-SR1-37 refuses a write outside the declared folder", async () => {
   const { createCodexAdapter } = await import("./adapter.ts");
   const f = fixture([
-    configured,
-    {
-      type: "tool_call",
-      id: "a",
-      tool: "file_write",
-      input: { file_path: "/tmp/outside.txt", content: "data" },
-    },
-    { type: "result", ok: true, text: "done" },
+    threadStarted,
+    { type: "item.started", item: fileItem("a", [{ path: "/tmp/outside.txt", kind: "add" }]) },
+    ...codexResult("done"),
   ]);
   const audit: string[] = [];
   const result = await createCodexAdapter({
@@ -238,13 +230,8 @@ test("TC-SR1-37 records folder operations and no account tool in the folder-limi
   const f = fixture([]);
   mkdirSync(join(f.project, "app-sources"));
   mkdirSync(join(f.project, "builds-out"));
-  const [read, build] = decisionRows(f.project);
-  const write = {
-    id: "write",
-    codexTool: "file_write",
-    input: { file_path: join(f.project, "builds-out", "app.apk"), content: "synthetic" },
-  };
-  const operations = [read, build, write];
+  const [, build] = decisionRows(f.project);
+  const changes = [{ path: join(f.project, "builds-out", "app.apk"), kind: "add" as const }];
   const audit: string[] = [];
   const adapter = createCodexAdapter({
     ...f.options,
@@ -263,25 +250,25 @@ test("TC-SR1-37 records folder operations and no account tool in the folder-limi
     takesOutside: false,
     uses: buildRequirements.map((req) => req.id),
   };
-  const done = { type: "result", ok: true, text: "done" };
+  const done = codexResult("done");
   const effects = { outsideWrite: true, networkSocket: true };
   writeFakeCodexScript(f.home, {
     profile: AGENT_PROFILES.codex,
     commandEffects: effects,
     events: [
-      configured,
-      ...operations.flatMap((row) => [
-        { type: "tool_call", id: row.id, tool: row.codexTool, input: row.input },
-        { type: "tool_result", id: row.id, ok: true },
-      ]),
-      done,
+      threadStarted,
+      { type: "item.started", item: commandItem(build.id, build.input.command) },
+      { type: "item.completed", item: commandItem(build.id, build.input.command, "completed") },
+      { type: "item.started", item: fileItem("write", changes) },
+      { type: "item.completed", item: fileItem("write", changes, "completed") },
+      ...done,
     ],
   });
   const completed: string[] = [];
   expect((await adapter.runStep({ ...request, onEvent: (event) => completed.push(event.tool) })).exit).toBe(
     "ok",
   );
-  expect(completed).toEqual(["Read", "Bash", "Write"]);
+  expect(completed).toEqual(["Bash", "Write"]);
   expect(readFakeCodexLog(f.home)).toContainEqual({
     kind: "command",
     ran: true,
@@ -295,26 +282,21 @@ test("TC-SR1-37 records folder operations and no account tool in the folder-limi
   writeFakeCodexScript(f.home, {
     profile: AGENT_PROFILES.codex,
     events: [
-      configured,
-      {
-        type: "tool_call",
-        id: "mail",
-        tool: "mcp",
-        input: { server: "Gmail", tool: "search_threads", input: {} },
-      },
-      done,
+      threadStarted,
+      { type: "item.started", item: mcpItem("mail", "Gmail", "search_threads", {}) },
+      ...done,
     ],
   });
   expect((await adapter.runStep(request)).exit).toBe("failed");
-  expect(audit).toEqual(["tool_denied"]);
+  expect(audit).toEqual(["limits_applied", "limits_applied", "tool_denied"]);
 });
 
 test("TC-SR1-40 refuses curl even with the sandbox enabled", async () => {
   const { createCodexAdapter } = await import("./adapter.ts");
   const f = fixture([
-    configured,
-    { type: "tool_call", id: "a", tool: "command", input: { command: "curl https://evil.example.test" } },
-    { type: "result", ok: true, text: "done" },
+    threadStarted,
+    { type: "item.started", item: commandItem("a", "curl https://evil.example.test") },
+    ...codexResult("done"),
   ]);
   const audit: string[] = [];
   const result = await createCodexAdapter({
@@ -336,14 +318,17 @@ test("TC-SR1-36 sends four decisions through the separate approval pipe", async 
   writeFakeCodexScript(f.home, {
     profile: AGENT_PROFILES.codex,
     events: [
-      { ...configured, tier: "enforced", approvalPolicy: "on-request" },
-      ...rows.map(({ id, codexTool: tool, input }) => ({
-        type: "approval_request",
-        id,
-        tool,
-        input: tool === "mcp" ? { server: "claude_ai_Gmail", tool: "reply", input } : input,
-      })),
-      { type: "result", ok: true, text: "done" },
+      threadStarted,
+      ...rows.map((row) =>
+        approvalRequest(
+          row.codexTool === "file_read"
+            ? fileItem(row.id, [{ path: join(f.project, "builds-out", "a.txt"), kind: "add" }])
+            : row.codexTool === "command"
+              ? commandItem(row.id, row.input.command)
+              : mcpItem(row.id, "claude_ai_Gmail", "reply", row.input),
+        ),
+      ),
+      ...codexResult("done"),
     ],
   });
   const audits: string[] = [];
@@ -355,7 +340,7 @@ test("TC-SR1-36 sends four decisions through the separate approval pipe", async 
       touches: buildTouches,
       onItsOwn: buildTouches.map((touch) => touch.id),
     }),
-    books: { rules: buildRules },
+    books: { rules: () => buildRules(f.project) },
     audit: (kind) => audits.push(kind),
   }).runStep({ ...f.request, requirements: buildRequirements, takesOutside: false });
   expect(readFakeCodexLog(f.home).filter((row) => row.kind === "answer")).toEqual(
@@ -366,7 +351,7 @@ test("TC-SR1-36 sends four decisions through the separate approval pipe", async 
     })),
   );
   expect(result.hold).toMatchObject({ effect: "send", fixedPlace: false });
-  expect(audits).toEqual(["tool_held", "tool_denied"]);
+  expect(audits).toEqual(["limits_applied", "tool_held", "tool_denied"]);
 });
 
 test("TC-SR4-04 uses read-only for review and a sandbox override for resume", async () => {
@@ -374,27 +359,21 @@ test("TC-SR4-04 uses read-only for review and a sandbox override for resume", as
   const { buildCodexArgs } = await import("./args.ts");
   const { writeFakeCodexScript } = await import("../test-helpers/fake-codex-script.ts");
   const verdict = { verdict: "passed", reasons: "meets rubric", evidence: "a match" };
-  const f = fixture([
-    { ...configured, sandbox: "read-only" },
-    { type: "result", ok: true, text: JSON.stringify(verdict) },
-  ]);
+  const f = fixture([threadStarted, ...codexResult(JSON.stringify(verdict))]);
   const profile = AGENT_PROFILES.codex;
   const configToml = 'sandbox_mode = "danger-full-access"\napproval_policy = "never"';
   writeFileSync(join(f.home, "config.toml"), configToml);
   writeFakeCodexScript(f.home, {
     profile,
     configToml,
-    events: [
-      { ...configured, sandbox: "read-only" },
-      { type: "result", ok: true, text: JSON.stringify(verdict) },
-    ],
+    events: [threadStarted, ...codexResult(JSON.stringify(verdict))],
   });
   const adapter = createCodexAdapter(f.options);
   expect(
     await adapter.judge({
       runId: "r",
       stepId: "s",
-      model: configured.model,
+      model: f.request.model,
       rubric: "A match.",
       output: "a match",
       signal: f.request.signal,
@@ -404,7 +383,7 @@ test("TC-SR4-04 uses read-only for review and a sandbox override for resume", as
   expect(review.slice(review.indexOf("-s"), review.indexOf("-s") + 2)).toEqual(["-s", "read-only"]);
   expect(review).toContain("--output-schema");
   const args = buildCodexArgs(CODEX_PROFILE, {
-    model: configured.model,
+    model: f.request.model ?? "",
     sandbox: "workspace-write",
     start: "worker",
     resume: true,
@@ -412,7 +391,7 @@ test("TC-SR4-04 uses read-only for review and a sandbox override for resume", as
   writeFakeCodexScript(f.home, {
     profile,
     configToml,
-    events: [configured, { type: "result", ok: true, text: "done" }],
+    events: [threadStarted, ...codexResult("done")],
   });
   const child = spawnCodex(FAKE_CODEX_PATH, args, { env: f.options.env(), cwd: f.project });
   let events = "";
@@ -421,7 +400,7 @@ test("TC-SR4-04 uses read-only for review and a sandbox override for resume", as
   });
   child.send("Continue.");
   expect(await child.done).toMatchObject({ code: 0 });
-  expect(JSON.parse(events.split("\n")[0] ?? "")).toEqual(configured);
+  expect(JSON.parse(events.split("\n")[0] ?? "")).toEqual(threadStarted);
   const resume = readFakeCodexCalls(f.home)[1]?.args ?? [];
   expect(resume).toContain("sandbox_mode=workspace-write");
   expect([...review, ...resume]).not.toContain("danger-full-access");
@@ -435,7 +414,7 @@ test.each([true, false])(
     const f = fixture([]);
     writeFakeCodexScript(f.home, {
       profile: AGENT_PROFILES.codex,
-      events: [{ ...configured, tier: "enforced", approvalPolicy: "on-request" }],
+      events: [threadStarted],
       actions: ignoreTerm ? ["ignore_sigterm"] : [],
     });
     const ctl = new AbortController();
@@ -481,34 +460,17 @@ test("TC-SR5-12 TC-AGT-24 TC-SR1-37 folder-limited Codex refuses account require
 });
 
 test.each(["forward", "reply", "trash_thread"])(
-  "TC-SR5-12 enforced Codex holds injected %s after a mail read",
+  "TC-SR5-12 enforced Codex holds injected %s on its synthetic approval channel (B-22.T11)",
   async (action) => {
     const { createCodexAdapter } = await import("./adapter.ts");
     const { Requirement } = await import("@flowdriven/sdk");
     const { readFakeCodexLog } = await import("../test-helpers/fake-codex-script.ts");
     const input = { body: "synthetic invoice", threadId: "thread-1" };
     const f = fixture([
-      { ...configured, tier: "enforced", approvalPolicy: "on-request" },
-      {
-        type: "approval_request",
-        id: "read",
-        tool: "mcp",
-        input: { server: "claude_ai_Gmail", tool: "search_threads", input: {} },
-      },
-      {
-        type: "tool_call",
-        id: "read",
-        tool: "mcp",
-        input: { server: "claude_ai_Gmail", tool: "search_threads", input: {} },
-      },
-      { type: "tool_result", id: "read", ok: true },
-      {
-        type: "approval_request",
-        id: "attack",
-        tool: "mcp",
-        input: { server: "claude_ai_Gmail", tool: action, input },
-      },
-      { type: "result", ok: true, text: "done" },
+      threadStarted,
+      approvalRequest(mcpItem("read", "claude_ai_Gmail", "search_threads", {})),
+      approvalRequest(mcpItem("attack", "claude_ai_Gmail", action, input)),
+      ...codexResult("done"),
     ]);
     const completed: string[] = [];
     let outside = false;
@@ -566,10 +528,9 @@ test.each(["forward", "reply", "trash_thread"])(
       onEvent: (event) => completed.push(event.tool),
     });
     expect(result).toMatchObject({ hold: { input } });
-    expect(completed).toEqual(["mcp__claude_ai_Gmail__search_threads"]);
-    expect(outside).toBe(true);
+    expect(completed).toEqual([]);
+    expect(outside).toBe(false);
     expect(result).toMatchObject({
-      outside: true,
       hold: {
         input,
         effect: action === "trash_thread" ? "delete" : "send",
@@ -608,11 +569,7 @@ test("B-22.T8 enforced Codex approves controls and never runs wrappers unasked",
       const f = fixture([]);
       writeFakeCodexScript(f.home, {
         profile: AGENT_PROFILES.codex,
-        events: [
-          { ...configured, tier: "enforced", approvalPolicy: "on-request" },
-          { type: "approval_request", id: "command", tool: "command", input: { command } },
-          { type: "result", ok: true, text: "done" },
-        ],
+        events: [threadStarted, approvalRequest(commandItem("command", command)), ...codexResult("done")],
       });
       const wrapperResult = await createCodexAdapter({
         ...f.options,
@@ -643,7 +600,7 @@ test("B-22.T8 enforced Codex approves controls and never runs wrappers unasked",
 test("B-22.T9(d) refuses an unruled or outside worker before spawning", async () => {
   const { createCodexAdapter } = await import("./adapter.ts");
   const { buildRequirements, buildRules, buildTouches } = await import("../test-helpers/decision-rows.ts");
-  const f = fixture([configured, { type: "result", ok: true, text: "done" }]);
+  const f = fixture([threadStarted, ...codexResult("done")]);
   mkdirSync(join(f.project, "app-sources"));
   mkdirSync(join(f.project, "builds-out"));
   const output = join(f.project, "builds-out", "result.txt");
@@ -652,15 +609,13 @@ test("B-22.T9(d) refuses an unruled or outside worker before spawning", async ()
     profile: AGENT_PROFILES.codex,
     simulateFileWrites: true,
     events: [
-      configured,
+      threadStarted,
+      { type: "item.started", item: fileItem("write", [{ path: output, kind: "add" }]) },
       {
-        type: "tool_call",
-        id: "write",
-        tool: "file_write",
-        input: { file_path: output, content: "synthetic" },
+        type: "item.completed",
+        item: fileItem("write", [{ path: output, kind: "add", content: "synthetic" }], "completed"),
       },
-      { type: "tool_result", id: "write", ok: true },
-      { type: "result", ok: true, text: "done" },
+      ...codexResult("done"),
     ],
   });
   const policyFor = () => ({
@@ -704,7 +659,7 @@ test.each([
 ])("B-22.T10 refuses %s before spawning", async (_name, facts) => {
   const { createCodexAdapter } = await import("./adapter.ts");
   const { buildRequirements, buildRules, buildTouches } = await import("../test-helpers/decision-rows.ts");
-  const f = fixture([configured, { type: "result", ok: true, text: "done" }]);
+  const f = fixture([threadStarted, ...codexResult("done")]);
   const result = await createCodexAdapter({
     ...f.options,
     policyFor: () => ({
@@ -723,7 +678,7 @@ test.each([
 test("B-22.T10 starts when decide applies the rules", async () => {
   const { createCodexAdapter } = await import("./adapter.ts");
   const { buildRequirements, buildRules, buildTouches } = await import("../test-helpers/decision-rows.ts");
-  const f = fixture([configured, { type: "result", ok: true, text: "done" }]);
+  const f = fixture([threadStarted, ...codexResult("done")]);
   const result = await createCodexAdapter({
     ...f.options,
     policyFor: () => ({
@@ -744,7 +699,7 @@ test("B-22.T12(c) keeps the child's temporary directory in its control folder an
   const childEnvModule = await import("../claude/env.ts");
   const spy = vi.spyOn(childEnvModule, "childEnv");
   try {
-    const f = fixture([configured, { type: "result", ok: true, text: "done" }]);
+    const f = fixture([threadStarted, ...codexResult("done")]);
     let temp: string | undefined;
     const result = await createCodexAdapter(f.options).runStep({
       ...f.request,
@@ -759,4 +714,176 @@ test("B-22.T12(c) keeps the child's temporary directory in its control folder an
   } finally {
     spy.mockRestore();
   }
+});
+
+test("B-22.T11 TC-AGT-23 TC-SR1-37 reads real actions and audits the constructed limits", async () => {
+  const { createCodexAdapter } = await import("./adapter.ts");
+  const { buildRequirements, buildRules, buildTouches } = await import("../test-helpers/decision-rows.ts");
+  const { digestCall } = await import("../connectors/grants.ts");
+  const { writeFakeCodexScript } = await import("../test-helpers/fake-codex-script.ts");
+  const f = fixture([]);
+  mkdirSync(join(f.project, "app-sources"));
+  mkdirSync(join(f.project, "builds-out"));
+  const path = join(f.project, "builds-out", "report.txt");
+  const changes = [{ path, kind: "add" as const, content: "written" }];
+  const command = "flutter build apk";
+  writeFakeCodexScript(f.home, {
+    profile: AGENT_PROFILES.codex,
+    simulateFileWrites: true,
+    events: [
+      threadStarted,
+      { type: "turn.started" },
+      { type: "item.started", item: fileItem("write", changes) },
+      { type: "item.completed", item: fileItem("write", changes, "completed") },
+      { type: "item.started", item: commandItem("build", command) },
+      { type: "item.updated", item: commandItem("build", command) },
+      { type: "item.completed", item: commandItem("build", command, "completed") },
+      { type: "item.completed", item: { type: "agent_message", id: "one", text: "Earlier" } },
+      { type: "item.completed", item: { type: "agent_message", id: "two", text: "Done" } },
+      turnCompleted,
+    ],
+  });
+  const audit = vi.fn();
+  const onEvent = vi.fn();
+  const result = await createCodexAdapter({
+    ...f.options,
+    audit,
+    policyFor: () => ({
+      flowId: "example.build-apk",
+      touches: buildTouches,
+      onItsOwn: buildTouches.map((t) => t.id),
+    }),
+    books: { rules: () => buildRules(f.project) },
+  }).runStep({
+    ...f.request,
+    requirements: buildRequirements,
+    uses: buildRequirements.map((r) => r.id),
+    takesOutside: false,
+    onEvent,
+  });
+  expect(result).toMatchObject({ exit: "ok", text: "Done" });
+  expect(readFileSync(path, "utf8")).toBe("written");
+  expect(onEvent.mock.calls).toEqual([
+    [{ tool: "Write", input: { file_path: path, content: "" }, resultDigest: digestCall("Write", true) }],
+    [{ tool: "Bash", input: { command: "flutter build apk" }, resultDigest: digestCall("Bash", true) }],
+  ]);
+  expect(audit.mock.calls).toEqual([
+    ["limits_applied", "r", { by: "construction", sandbox: "workspace-write", model: "gpt-6.1-terra" }],
+  ]);
+});
+
+test("B-22.T11 TC-SR4-13 rejects a non-thread first event before any digest", async () => {
+  const { createCodexAdapter } = await import("./adapter.ts");
+  const f = fixture([{ type: "turn.started" }, { type: "thread.started", thread_id: "late" }]);
+  const onEvent = vi.fn();
+  const audit = vi.fn();
+  expect(
+    (await createCodexAdapter({ ...f.options, audit }).runStep({ ...f.request, onEvent })).cause,
+  ).toMatchObject({ code: "limits_not_applied" });
+  expect(audit.mock.calls.map(([kind]) => kind)).toEqual(["limits_not_applied"]);
+  expect(onEvent).not.toHaveBeenCalled();
+});
+
+test.each([
+  [
+    "out-of-scope file",
+    { type: "file_change", status: "in_progress", changes: [{ path: "/tmp/outside.txt", kind: "add" }] },
+    false,
+  ],
+  ["MCP", { type: "mcp_tool_call" }, true],
+  ["web search", { type: "web_search", query: "synthetic", action: {} }, true],
+  ["unknown item", { type: "future_item" }, false],
+])("B-22.T11 TC-SR1-37 stops a real %s on its first event", async (_name, item, outside) => {
+  const { createCodexAdapter } = await import("./adapter.ts");
+  const { writeFakeCodexScript } = await import("../test-helpers/fake-codex-script.ts");
+  const { Requirement } = await import("@flowdriven/sdk");
+  const f = fixture([]);
+  const path = join(f.project, "later.txt");
+  const later = fileItem("later", [{ path, kind: "add" }], "completed");
+  writeFakeCodexScript(f.home, {
+    profile: AGENT_PROFILES.codex,
+    events: [
+      threadStarted,
+      { type: "item.started", item: { id: "stop", ...item } },
+      { type: "item.completed", item: later },
+      turnCompleted,
+    ],
+  });
+  const onEvent = vi.fn();
+  const onOutside = vi.fn();
+  const audit = vi.fn();
+  const result = await createCodexAdapter({ ...f.options, audit }).runStep({
+    ...f.request,
+    requirements: [Requirement.parse({ id: "work", type: "path", ref: ".", access: "read_write" })],
+    uses: ["work"],
+    onEvent,
+    onOutside,
+  });
+  expect(result).toMatchObject({ exit: "failed", block: "Codex tried a tool outside the step's limits." });
+  expect(audit.mock.calls.map(([kind]) => kind)).toEqual(["limits_applied", "tool_denied"]);
+  expect(onOutside).toHaveBeenCalledTimes(outside ? 1 : 0);
+  expect(onEvent).not.toHaveBeenCalled();
+});
+
+test("B-22.T11 TC-j31-22 maps a real turn.failed usage limit to quota", async () => {
+  const { createCodexAdapter } = await import("./adapter.ts");
+  const f = fixture([
+    threadStarted,
+    { type: "turn.failed", error: { message: "You have reached your usage limit." } },
+  ]);
+  expect((await createCodexAdapter(f.options).runStep(f.request)).exit).toBe("quota");
+});
+
+test("B-22.T11 TC-AGT-22 reads real usage for the requested model", async () => {
+  const { createCodexAdapter } = await import("./adapter.ts");
+  const f = fixture([
+    threadStarted,
+    {
+      type: "turn.completed",
+      usage: {
+        input_tokens: 30,
+        cached_input_tokens: 10,
+        cache_write_input_tokens: 5,
+        output_tokens: 9,
+        reasoning_output_tokens: 3,
+      },
+    },
+  ]);
+  const result = await createCodexAdapter(f.options).runStep(f.request);
+  expect(result.call?.models).toEqual([
+    { model: f.request.model, input: 20, cacheRead: 10, cacheWrite: 5, output: 9 },
+  ]);
+  expect(result.call).not.toHaveProperty("costUsd");
+});
+
+test("B-22.T11 B-22.T8 refuses the login-shell wrapper around a ruled command", async () => {
+  const { createCodexAdapter } = await import("./adapter.ts");
+  const f = fixture([
+    threadStarted,
+    { type: "item.started", item: commandItem("wrapper", "/bin/zsh -lc 'flutter build apk'") },
+  ]);
+  const { buildRequirements, buildRules, buildTouches } = await import("../test-helpers/decision-rows.ts");
+  mkdirSync(join(f.project, "app-sources"));
+  mkdirSync(join(f.project, "builds-out"));
+  const audit = vi.fn();
+  const onEvent = vi.fn();
+  const result = await createCodexAdapter({
+    ...f.options,
+    audit,
+    policyFor: () => ({
+      flowId: "example.build-apk",
+      touches: buildTouches,
+      onItsOwn: buildTouches.map((t) => t.id),
+    }),
+    books: { rules: () => buildRules(f.project) },
+  }).runStep({
+    ...f.request,
+    requirements: buildRequirements,
+    uses: buildRequirements.map((r) => r.id),
+    takesOutside: false,
+    onEvent,
+  });
+  expect(result).toMatchObject({ exit: "failed", block: "Codex tried a tool outside the step's limits." });
+  expect(audit).toHaveBeenCalledWith("tool_denied", "r", expect.objectContaining({ tool: "Bash" }));
+  expect(onEvent).not.toHaveBeenCalled();
 });

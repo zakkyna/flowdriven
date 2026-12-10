@@ -28,25 +28,14 @@ test.each(["step", "chat"] as const)(
     const { AGENT_CATALOG } = await import("../agents/catalog.ts");
     const { createCodexAdapter } = await import("../codex/adapter.ts");
     const { AGENT_PROFILES } = await import("../test-helpers/agent-profiles.ts");
-    const { FAKE_CODEX_PATH, makeFakeCodexHome, readFakeCodexCalls } = await import(
-      "../test-helpers/fake-codex-script.ts"
-    );
+    const { codexResult, threadStarted, FAKE_CODEX_PATH, makeFakeCodexHome, readFakeCodexCalls } =
+      await import("../test-helpers/fake-codex-script.ts");
     const catalog = AGENT_CATALOG.find((entry) => entry.id === "codex");
     if (!catalog) throw new Error("Missing Codex catalog entry.");
     const model = "gpt-6.1-sol";
     const home = makeFakeCodexHome({
       profile: AGENT_PROFILES.codex,
-      events: [
-        {
-          type: "configured",
-          sandbox: "workspace-write",
-          model,
-          approvalPolicy: "never",
-          tier: "folder_limited",
-          mcpServers: [],
-        },
-        { type: "result", ok: true, text: "{}" },
-      ],
+      events: [threadStarted, ...codexResult("{}")],
     });
     const synthetic = ["SYNTHETIC", "SECRET"].join("_");
     try {

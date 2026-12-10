@@ -38,7 +38,12 @@ import {
   readFakeCalls,
   writeFakeScript,
 } from "../test-helpers/fake-claude-script.ts";
-import { FAKE_CODEX_PATH, writeFakeCodexScript } from "../test-helpers/fake-codex-script.ts";
+import {
+  codexResult,
+  FAKE_CODEX_PATH,
+  threadStarted,
+  writeFakeCodexScript,
+} from "../test-helpers/fake-codex-script.ts";
 import { fillTimesheetInputs } from "../test-helpers/fill-timesheet.ts";
 import { gate } from "../test-helpers/flows.ts";
 import { createFakeNoticeSink } from "../test-helpers/notice-sink.ts";
@@ -12793,19 +12798,10 @@ test("TC-j20-62 uses one tool-free Codex chat call only when the catalog support
   writeFakeCodexScript(home, {
     profile,
     events: [
-      {
-        type: "configured",
-        sandbox: "workspace-write",
-        tier: "folder_limited",
-        model: "gpt-6.1-sol",
-        approvalPolicy: "never",
-        mcpServers: [],
-      },
-      {
-        type: "result",
-        ok: true,
-        text: JSON.stringify({ intent: "answer", flowIds: [], values: {}, reply: "Hello", language: "en" }),
-      },
+      threadStarted,
+      ...codexResult(
+        JSON.stringify({ intent: "answer", flowIds: [], values: {}, reply: "Hello", language: "en" }),
+      ),
     ],
   });
   try {
@@ -12987,19 +12983,8 @@ test("TC-j31-07 switching agents keeps the chat context and sandbox", async () =
     profile: AGENT_PROFILES.codex,
     signedIn: true,
     events: [
-      {
-        type: "configured",
-        sandbox: "workspace-write",
-        model: "gpt-6.1-sol",
-        approvalPolicy: "never",
-        tier: "folder_limited",
-        mcpServers: [],
-      },
-      {
-        type: "result",
-        ok: true,
-        text: JSON.stringify({ intent: "answer", reply: "Okay.", language: "en" }),
-      },
+      threadStarted,
+      ...codexResult(JSON.stringify({ intent: "answer", reply: "Okay.", language: "en" })),
     ],
   });
   const h = await createServiceHarness(dirname(tempPath()), {

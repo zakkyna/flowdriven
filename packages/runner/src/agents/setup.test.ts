@@ -22,8 +22,10 @@ import {
   writeFakeScript,
 } from "../test-helpers/fake-claude-script.ts";
 import {
+  codexResult,
   FAKE_CODEX_PATH,
   readFakeCodexCalls,
+  threadStarted,
   writeFakeCodexScript,
 } from "../test-helpers/fake-codex-script.ts";
 import { AGENT_CATALOG } from "./catalog.ts";
@@ -185,24 +187,15 @@ test("TC-j01-20 Codex setup and chat work without Claude Code", async () => {
       profile,
       signedIn: true,
       events: [
-        {
-          type: "configured",
-          sandbox: "workspace-write",
-          tier: "folder_limited",
-          model: "gpt-6.1-sol",
-          approvalPolicy: "never",
-          mcpServers: [],
-        },
-        {
-          type: "result",
-          ok: true,
-          text: JSON.stringify({
+        threadStarted,
+        ...codexResult(
+          JSON.stringify({
             intent: "status",
             flowIds: [],
             reply: "Nothing is running.",
             language: "en",
           }),
-        },
+        ),
       ],
     });
     f.timers[0]?.();

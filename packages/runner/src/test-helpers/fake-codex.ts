@@ -4,7 +4,7 @@
 import { spawn } from "node:child_process";
 import { appendFileSync, createReadStream, fstatSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { FakeCodexScript } from "./fake-codex-script.ts";
+import type { CodexEvent, FakeCodexScript } from "./fake-codex-script.ts";
 
 const home = process.env.HOME;
 if (!home) throw new Error("HOME is required");
@@ -50,26 +50,55 @@ if (args.length === 1 && args[0] === "--version") {
 } else if (isModels) {
   process.stdout.write(`${script.profile.models.join("\n")}\n`);
 } else if (isRun) {
-  const events = script.events ?? [];
-  if (script.simulateFileWrites) {
-    // Finish the simulated write before reporting it, so path checks see a stable file.
-    for (const event of events) {
-      const write = event as {
-        type?: string;
-        id?: string;
-        tool?: string;
-        input?: { file_path?: string; content?: string };
-      } | null;
-      if (write?.type !== "tool_call" || write.tool !== "file_write") continue;
-      const ran = events.some((item) => {
-        const reply = item as { type?: string; id?: string; ok?: boolean } | null;
-        return reply?.type === "tool_result" && reply.id === write.id && reply.ok === true;
-      });
-      if (ran && typeof write.input?.file_path === "string" && typeof write.input.content === "string")
-        writeFileSync(write.input.file_path, write.input.content);
+  const sandboxed = args.includes("workspace-write") || args.includes("sandbox_mode=workspace-write");
+  const commands = new Map<string, boolean>();
+  for (const value of script.events ?? []) {
+    // Fixtures can also send intentionally malformed lines.
+    let output = value;
+    const event = value as CodexEvent | null;
+    if (
+      event &&
+      typeof event === "object" &&
+      "item" in event &&
+      event.item?.type === "file_change" &&
+      Array.isArray(event.item.changes)
+    ) {
+      const { item } = event;
+      output = {
+        ...event,
+        item: {
+          ...item,
+          changes: item.changes.map(({ path, kind, content }) => {
+            if (
+              script.simulateFileWrites &&
+              event.type === "item.completed" &&
+              item.status === "completed" &&
+              typeof content === "string"
+            )
+              writeFileSync(path, content);
+            return { path, kind };
+          }),
+        },
+      };
     }
+    if (
+      (event?.type === "item.started" || event?.type === "item.completed") &&
+      event.item?.type === "command_execution"
+    ) {
+      commands.set(
+        event.item.id,
+        event.type === "item.completed" && event.item.status === "completed" && event.item.exit_code === 0,
+      );
+    }
+    process.stdout.write(`${JSON.stringify(output)}\n`);
   }
-  for (const event of events) process.stdout.write(`${JSON.stringify(event)}\n`);
+  for (const ran of commands.values()) {
+    const effects = script.commandEffects;
+    appendFileSync(
+      join(home, "fake-codex.calls.jsonl"),
+      `${JSON.stringify({ kind: "command", ran, sandboxed, blocked: !ran || (sandboxed && !!(effects?.outsideWrite || effects?.networkSocket)), effects })}\n`,
+    );
+  }
   let approvalAnswers = "";
   let approvalSocket = false;
   try {
@@ -96,23 +125,6 @@ if (args.length === 1 && args[0] === "--version") {
   }
   if (script.actions?.includes("ignore_sigterm") || script.actions?.includes("spawn_child"))
     await new Promise(() => setInterval(() => {}, 1000));
-  const sandboxed = args.includes("workspace-write") || args.includes("sandbox_mode=workspace-write");
-  for (const event of events) {
-    if (typeof event === "object" && event !== null && "type" in event && event.type === "tool_call") {
-      const toolEvent = event as { id?: string; tool?: string };
-      if (toolEvent.tool === "command") {
-        const ran = events.some((item) => {
-          const reply = item as { type?: string; id?: string; ok?: boolean } | null;
-          return reply?.type === "tool_result" && reply.id === toolEvent.id && reply.ok === true;
-        });
-        const effects = script.commandEffects;
-        appendFileSync(
-          join(home, "fake-codex.calls.jsonl"),
-          `${JSON.stringify({ kind: "command", ran, sandboxed, blocked: !ran || (sandboxed && !!(effects?.outsideWrite || effects?.networkSocket)), effects })}\n`,
-        );
-      }
-    }
-  }
 } else {
   process.stderr.write("fake-codex: unknown command");
   process.exitCode = 3;

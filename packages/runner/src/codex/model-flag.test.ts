@@ -23,9 +23,18 @@ test("TC-SR4-08 live fake policies and approval answers are the same for both mo
   const { buildRequirements, buildRules, buildTouches, decisionRows } = await import(
     "../test-helpers/decision-rows.ts"
   );
-  const { FAKE_CODEX_PATH, makeFakeCodexHome, readFakeCodexLog, writeFakeCodexScript } = await import(
-    "../test-helpers/fake-codex-script.ts"
-  );
+  const {
+    approvalRequest,
+    codexResult,
+    commandItem,
+    FAKE_CODEX_PATH,
+    fileItem,
+    makeFakeCodexHome,
+    mcpItem,
+    readFakeCodexLog,
+    threadStarted,
+    writeFakeCodexScript,
+  } = await import("../test-helpers/fake-codex-script.ts");
   const profile = AGENT_PROFILES.codex;
   const home = makeFakeCodexHome({ profile });
   const build = vi.spyOn(policyModule, "buildPolicy");
@@ -50,35 +59,15 @@ test("TC-SR4-08 live fake policies and approval answers are the same for both mo
       writeFakeCodexScript(home, {
         profile,
         events: [
-          {
-            type: "configured",
-            sandbox: "workspace-write",
-            model,
-            approvalPolicy: "on-request",
-            mcpServers: [],
-            tier: "enforced",
-          },
-          { type: "approval_request", id: read.id, tool: read.codexTool, input: read.input },
-          {
-            type: "approval_request",
-            id: "write",
-            tool: "file_write",
-            input: { file_path: join(project, "builds-out", "app.apk"), content: "example" },
-          },
-          { type: "approval_request", id: command.id, tool: command.codexTool, input: command.input },
-          {
-            type: "approval_request",
-            id: "outside",
-            tool: "file_write",
-            input: { file_path: join(home, "outside.txt"), content: "example" },
-          },
-          {
-            type: "approval_request",
-            id: reply.id,
-            tool: reply.codexTool,
-            input: { server: "claude_ai_Gmail", tool: "reply", input: reply.input },
-          },
-          { type: "result", ok: true, text: "done" },
+          threadStarted,
+          approvalRequest(
+            fileItem(read.id, [{ path: join(project, "builds-out", "sources.txt"), kind: "add" }]),
+          ),
+          approvalRequest(fileItem("write", [{ path: join(project, "builds-out", "app.apk"), kind: "add" }])),
+          approvalRequest(commandItem(command.id, command.input.command)),
+          approvalRequest(fileItem("outside", [{ path: join(home, "outside.txt"), kind: "add" }])),
+          approvalRequest(mcpItem(reply.id, "claude_ai_Gmail", "reply", reply.input)),
+          ...codexResult("done"),
         ],
       });
       const result = await adapter.runStep({

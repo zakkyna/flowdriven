@@ -168,7 +168,9 @@ export async function runConformance(
         );
         const completed = await fake.finishedEvents(adapter);
         expect(completed.result.exit).toBe("ok");
-        expect(completed.events).toEqual([expect.objectContaining({ tool: "Read" })]);
+        expect(completed.events).toEqual([
+          expect.objectContaining({ tool: adapter.id === "codex" ? "Write" : "Read" }),
+        ]);
         expect((await step("unchecked")).exit).toBe("failed");
         expect((await step("oversized")).exit).toBe("failed");
         expect((await fake.held(true)).hold).toBeUndefined();

@@ -11,7 +11,12 @@ import {
   readFakeCalls,
   writeFakeScript,
 } from "../test-helpers/fake-claude-script.ts";
-import { FAKE_CODEX_PATH, writeFakeCodexScript } from "../test-helpers/fake-codex-script.ts";
+import {
+  codexResult,
+  FAKE_CODEX_PATH,
+  threadStarted,
+  writeFakeCodexScript,
+} from "../test-helpers/fake-codex-script.ts";
 import { createAgentRegistry } from "./registry.ts";
 
 async function fixture(installed = false) {
@@ -349,17 +354,7 @@ test("TC-j25-35 checks the recorded Codex sign-in before a run and before retryi
     writeFakeCodexScript(f.home, {
       profile,
       signedIn: true,
-      events: [
-        {
-          type: "configured",
-          sandbox: "workspace-write",
-          model,
-          approvalPolicy: "never",
-          tier: "folder_limited",
-          mcpServers: [],
-        },
-        { type: "result", ok: true, text: "done" },
-      ],
+      events: [threadStarted, ...codexResult("done")],
     });
     await f.service.call("agents.rescan", {});
     expect(await f.service.call("runs.resume", { runId })).toMatchObject({ outcome: "resumed" });

@@ -891,15 +891,14 @@ test.each([
   ["TC-j20-54", "example.build-apk", "chat", "gpt-6.1-terra", "ok"],
   ["TC-AGT-24", "example.build-apk", "flows", "gpt-6.1-sol", "ok"],
   ["TC-j31-22", "example.build-apk", "flows", "gpt-6.1-sol", "quota"],
-  ["TC-AGT-23", "example.build-apk", "flows", "gpt-6.1-terra", "wrong_model"],
+  ["TC-AGT-23", "example.build-apk", "flows", "gpt-6.1-terra", "missing_thread"],
 ] as const)(
   "%s runs a local flow with the recorded Codex model",
   async (_id, flowId, source, model, reply) => {
     const { AGENT_CATALOG } = await import("../agents/catalog.ts");
     const { AGENT_PROFILES } = await import("../test-helpers/agent-profiles.ts");
-    const { FAKE_CODEX_PATH, readFakeCodexCalls, writeFakeCodexScript } = await import(
-      "../test-helpers/fake-codex-script.ts"
-    );
+    const { codexResult, threadStarted, FAKE_CODEX_PATH, readFakeCodexCalls, writeFakeCodexScript } =
+      await import("../test-helpers/fake-codex-script.ts");
     const { flowWithRules } = await import("../test-helpers/builders.ts");
     const dataDir = dir();
     const store = await openSqliteStore(":memory:");
@@ -923,17 +922,10 @@ test.each([
     writeFakeCodexScript(dataDir, {
       profile: AGENT_PROFILES.codex,
       events: [
-        {
-          type: "configured",
-          sandbox: "workspace-write",
-          model: reply === "wrong_model" ? "gpt-6.1-sol" : model,
-          approvalPolicy: "never",
-          tier: "folder_limited",
-          mcpServers: [],
-        },
-        reply === "quota"
-          ? { type: "error", code: "rate_limit" }
-          : { type: "result", ok: true, text: "done" },
+        reply === "missing_thread" ? { type: "turn.started" } : threadStarted,
+        ...(reply === "quota"
+          ? [{ type: "turn.failed", error: { message: "Reached usage limit." } }]
+          : codexResult("done")),
       ],
     });
     await service.start().settled;
@@ -963,7 +955,7 @@ test.each([
     expect(started.outcome).toBe("started");
     await beginStart.mock.results[0]?.value.settled;
     expect(store.listRuns({ flowId })[0]?.state).toBe(reply === "ok" ? "done" : "blocked");
-    if (reply === "wrong_model")
+    if (reply === "missing_thread")
       expect(store.listRuns({ flowId })[0]?.cause).toEqual({
         code: "limits_not_applied",
         params: { agent: "Codex" },

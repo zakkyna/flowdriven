@@ -19,10 +19,15 @@ import {
   writeFakeScript,
 } from "../test-helpers/fake-claude-script.ts";
 import {
+  approvalRequest,
+  codexResult,
+  commandItem,
   FAKE_CODEX_PATH,
+  fileItem,
   makeFakeCodexHome,
   readFakeCodexCalls,
   readFakeCodexLog,
+  threadStarted,
   writeFakeCodexScript,
 } from "../test-helpers/fake-codex-script.ts";
 import type { FakeCli, Scenario } from "./conformance.ts";
@@ -114,16 +119,9 @@ function fixture(id: "claude-code" | "codex"): {
         writeFakeCodexScript(home, {
           profile: AGENT_PROFILES.codex,
           events: [
-            {
-              type: "configured",
-              sandbox: "workspace-write",
-              model: models[0],
-              approvalPolicy: "on-request",
-              tier: "enforced",
-              mcpServers: [],
-            },
-            { type: "approval_request", id: "held", tool: "command", input },
-            { type: "result", ok: true, text: "done" },
+            threadStarted,
+            approvalRequest(commandItem("held", input.command)),
+            ...codexResult("done"),
           ],
         });
         const enforced = createCodexAdapter({
@@ -175,17 +173,13 @@ function fixture(id: "claude-code" | "codex"): {
         writeFakeCodexScript(home, {
           profile: AGENT_PROFILES.codex,
           events: [
+            threadStarted,
+            { type: "item.started", item: fileItem("write", [{ path: input.file_path, kind: "add" }]) },
             {
-              type: "configured",
-              sandbox: "read-only",
-              model: models[0],
-              approvalPolicy: "never",
-              tier: "folder_limited",
-              mcpServers: [],
+              type: "item.completed",
+              item: fileItem("write", [{ path: input.file_path, kind: "add" }], "completed"),
             },
-            { type: "tool_call", id: "read", tool: "file_read", input },
-            { type: "tool_result", id: "read", ok: true },
-            { type: "result", ok: true, text: "done" },
+            ...codexResult("done"),
           ],
         });
       else
@@ -201,7 +195,12 @@ function fixture(id: "claude-code" | "codex"): {
           ],
         });
       const events: import("../harness.ts").StepEvent[] = [];
-      const requirement = Requirement.parse({ id: "sources", type: "path", ref: "sources", access: "read" });
+      const requirement = Requirement.parse({
+        id: "sources",
+        type: "path",
+        ref: "sources",
+        access: id === "codex" ? "read_write" : "read",
+      });
       const result = await agent.runStep({
         ...request,
         model: models[0],
@@ -310,46 +309,35 @@ function fixture(id: "claude-code" | "codex"): {
                 outputs: scenario === "missing_output" ? {} : { report: "Built 1 APK" },
               };
       if (id === "codex") {
-        const proof = {
-          type: "configured",
-          sandbox: scenario === "judge" ? "read-only" : "workspace-write",
-          model,
-          approvalPolicy: "never",
-          tier: "folder_limited",
-          mcpServers: [],
-        };
-        const event =
+        const events =
           scenario === "oversized"
-            ? { type: "message", text: "x".repeat(9 * 1024 * 1024) }
+            ? [
+                {
+                  type: "item.completed",
+                  item: { type: "agent_message", id: "msg", text: "x".repeat(9 * 1024 * 1024) },
+                },
+              ]
             : scenario === "unchecked"
-              ? { type: "tool_call", id: "unchecked", tool: "command", input: { command: "echo hello" } }
+              ? [{ type: "item.started", item: commandItem("unchecked", "echo hello") }]
               : scenario === "missing_proof"
-                ? {
-                    type: "approval_request",
-                    id: "unproved",
-                    tool: "command",
-                    input: { command: "echo hello" },
-                  }
+                ? [approvalRequest(commandItem("unproved", "echo hello"))]
                 : scenario === "auth"
-                  ? { type: "error", code: "auth" }
+                  ? [{ type: "error", message: "Please sign in again." }]
                   : scenario === "quota"
-                    ? { type: "error", code: "rate_limit", resetsAt: "2026-11-11T11:00:00.000Z" }
-                    : {
-                        type: "result",
-                        ok: true,
-                        text:
-                          scenario === "outputs" ||
+                    ? [{ type: "turn.failed", error: { message: "Reached usage limit." } }]
+                    : codexResult(
+                        scenario === "outputs" ||
                           scenario === "missing_output" ||
                           scenario === "chat" ||
                           scenario === "judge"
-                            ? JSON.stringify(structured)
-                            : "Built 1 APK",
-                      };
+                          ? JSON.stringify(structured)
+                          : "Built 1 APK",
+                      );
         writeFakeCodexScript(home, {
           profile: AGENT_PROFILES.codex,
           events: [
-            ...(scenario === "missing_proof" ? [] : [proof]),
-            ...(scenario === "stop" || scenario === "stop_normal" ? [] : [event]),
+            ...(scenario === "missing_proof" ? [] : [threadStarted]),
+            ...(scenario === "stop" || scenario === "stop_normal" ? [] : events),
           ],
           actions:
             scenario === "stop"
@@ -450,14 +438,19 @@ test("TC-SR4-15 names the rule broken by a third adapter", async () => {
 });
 
 test.each(["claude-code", "codex"] as const)(
-  "TC-AGT-38 TC-j31-22 %s records its quota cause and reset",
+  "TC-AGT-38 TC-j31-22 %s records its quota cause and keeper wait",
   async (id) => {
     const { adapter, fake } = fixture(id);
     const result = await fake.flow("quota", adapter);
-    expect(result.run).toMatchObject({
-      state: "blocked",
-      cause: { code: "usage_limit", params: { agent: adapter.name, until: "2026-11-11T11:00:00.000Z" } },
+    // B-22.T11: the real Codex error has no reset, so the keeper uses its first back-off.
+    expect(result.run.state).toBe("blocked");
+    expect(result.run.cause).toEqual({
+      code: "usage_limit",
+      params:
+        id === "codex" ? { agent: adapter.name } : { agent: adapter.name, until: "2026-11-11T11:00:00.000Z" },
     });
-    expect(result.quota.rejectedUntil).toBeGreaterThan(0);
+    expect(result.quota.rejectedUntil).toBe(
+      Date.parse(id === "codex" ? "2026-11-11T09:15:00.000Z" : "2026-11-11T11:00:00.000Z"),
+    );
   },
 );

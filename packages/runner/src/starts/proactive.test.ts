@@ -1054,23 +1054,12 @@ test("TC-j28-22 TC-STR-27 TC-STR-22 whenItsTime last starts at once with source 
 
 test("TC-AGT-15 FlowDriven chats use saved mainAgent model, not agent isDefault, and stay fixed after main changes", async () => {
   const { AGENT_PROFILES } = await import("../test-helpers/agent-profiles.ts");
-  const { FAKE_CODEX_PATH, readFakeCodexCalls, writeFakeCodexScript } = await import(
-    "../test-helpers/fake-codex-script.ts"
-  );
+  const { codexResult, threadStarted, FAKE_CODEX_PATH, readFakeCodexCalls, writeFakeCodexScript } =
+    await import("../test-helpers/fake-codex-script.ts");
   const home = dirname(tempPath());
   writeFakeCodexScript(home, {
     profile: AGENT_PROFILES.codex,
-    events: [
-      {
-        type: "configured",
-        sandbox: "workspace-write",
-        model: "gpt-6.1-terra",
-        approvalPolicy: "never",
-        tier: "folder_limited",
-        mcpServers: [],
-      },
-      { type: "result", ok: true, text: "Done." },
-    ],
+    events: [threadStarted, ...codexResult("Done.")],
   });
   const brain = createFakeBrain([
     {
