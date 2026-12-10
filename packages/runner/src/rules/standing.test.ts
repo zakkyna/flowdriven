@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import { ruleOf } from "../test-helpers/policy-fixture.ts";
+import { WAIT } from "../test-helpers/wait.ts";
 
 test("TC-RUL-11 matches only the exact active rule and run version", async () => {
   const { matchRule } = await import("./standing.ts");
@@ -559,7 +560,7 @@ test("TC-j20-31 the chat line is posted and the approved run finishes", async ()
       approves: [callGrant("timesheet", tool, digestCall(tool, input))],
     });
     await service.call("approvals.resolve", { approvalId: row.id, decision: "always_allow" });
-    await vi.waitFor(() => expect(store.getRun(run.id)?.state).toBe("done"));
+    await vi.waitFor(() => expect(store.getRun(run.id)?.state).toBe("done"), WAIT);
     expect(store.listMessages("chat-rule")).toContainEqual(
       expect.objectContaining({ line: { key: "chat.alwaysAllowed", params: { flow: "Fill timesheet" } } }),
     );
@@ -1162,7 +1163,7 @@ test.each([
       subject: { kind: "improve", flowId: manifest.id },
     })) as { chatId: string };
     await h.call("chats.send", { chatId, text: "Change this flow" });
-    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1), WAIT);
     const draft = h.store.listDrafts(chatId)[0];
     if (!draft) throw new Error("Missing draft");
     const action = { chatId, messageId: draft.messageId, action: "save_change" };
@@ -1296,7 +1297,7 @@ test("TC-RUL-25 TC-SKL-13 skill text and a delete proposal cannot make a standin
     const { chatId } = (await h.call("skills.makeFlow", { skillId: "timesheet-skill" })) as {
       chatId: string;
     };
-    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1), WAIT);
     const draft = h.store.listDrafts(chatId)[0];
     if (!draft) throw new Error("Missing draft");
     expect(draft.lists.onItsOwn).toEqual([]);

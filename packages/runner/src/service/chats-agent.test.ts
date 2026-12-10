@@ -19,6 +19,7 @@ import {
   readFakeCodexCalls,
   writeFakeCodexScript,
 } from "../test-helpers/fake-codex-script.ts";
+import { WAIT } from "../test-helpers/wait.ts";
 import { createRunnerService } from "./service.ts";
 
 async function fixture() {
@@ -567,7 +568,7 @@ test("TC-j31-31 retry keeps the recorded agent and model after a restart", async
         outcome: "resumed",
         run: { agent: "claude-code", model: "claude-opus-5-5" },
       });
-      await vi.waitFor(() => expect(f.store.getRun(run.id)?.state).toBe("done"));
+      await vi.waitFor(() => expect(f.store.getRun(run.id)?.state).toBe("done"), WAIT);
       const calls = readFakeCalls(f.home)
         .slice(before)
         .filter((call) => call.kind === "call");

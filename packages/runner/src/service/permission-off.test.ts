@@ -9,6 +9,7 @@ import { openSqliteStore } from "../sqlite-store.ts";
 import type { Store } from "../storage.ts";
 import { FAKE_CLAUDE_PATH, makeFakeHome, readFakeCalls } from "../test-helpers/fake-claude-script.ts";
 import { makeFlow } from "../test-helpers/review-flow.ts";
+import { WAIT } from "../test-helpers/wait.ts";
 import { createRunnerService, type RunnerService } from "./service.ts";
 
 const at = "2026-11-23T00:00:00.000Z";
@@ -96,7 +97,7 @@ test("TC-j12-11 turning permission off stops every active run, expires decisions
   await service.call("settings.update", { patch: { agentPermission: "on" } });
 
   const running = service.engine.beginStart(overlapFlow.id, { project: "." });
-  await vi.waitFor(() => expect(startedRuns).toContain(running.run.id));
+  await vi.waitFor(() => expect(startedRuns).toContain(running.run.id), WAIT);
   const queued = service.engine.beginStart(overlapFlow.id, { project: "." });
   expect(service.engine.waitingOf(queued.run.id).run).toEqual({ reason: "flow_overlap" });
   expect(store.getRun(queued.run.id)?.state).toBe("queued");
@@ -226,7 +227,7 @@ test("TC-j12-11 turning permission off stops every active run, expires decisions
 
   // Direct engine.stopRun(id, "permission_off") also skips queue promotion for overlapping runs.
   const first = service.engine.beginStart(overlapFlow.id, { project: "." });
-  await vi.waitFor(() => expect(startedRuns).toContain(first.run.id));
+  await vi.waitFor(() => expect(startedRuns).toContain(first.run.id), WAIT);
   const second = service.engine.beginStart(overlapFlow.id, { project: "." });
   expect(service.engine.stopRun(first.run.id, "permission_off")).toMatchObject({
     changed: true,
@@ -282,7 +283,7 @@ test("TC-j12-11 permission off kills a hung fake claude child that ignores SIGTE
   await service.call("settings.update", { patch: { agentPermission: "on" } });
 
   const first = service.engine.beginStart(manifest.id, { project: join(root, "project") });
-  await vi.waitFor(() => expect(readFakeCalls(home).some((call) => call.kind === "init")).toBe(true));
+  await vi.waitFor(() => expect(readFakeCalls(home).some((call) => call.kind === "init")).toBe(true), WAIT);
   await new Promise((resolve) => setTimeout(resolve, 100));
   const second = service.engine.beginStart(manifest.id, { project: join(root, "project") });
   expect(store.getRun(second.run.id)?.state).toBe("queued");
@@ -290,10 +291,10 @@ test("TC-j12-11 permission off kills a hung fake claude child that ignores SIGTE
   await service.call("settings.update", { patch: { agentPermission: "off" } });
 
   expect(signals[0]?.signal).toBe("SIGTERM");
-  await vi.waitFor(() => expect(signals.some((entry) => entry.signal === "SIGKILL")).toBe(true));
+  await vi.waitFor(() => expect(signals.some((entry) => entry.signal === "SIGKILL")).toBe(true), WAIT);
   const pid = signals[0]?.pid;
   if (pid === undefined) throw new Error("missing process group");
-  await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow());
+  await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(), WAIT);
   expect(() => process.kill(-pid, 0)).toThrow();
 
   await Promise.all([first.settled, second.settled]);

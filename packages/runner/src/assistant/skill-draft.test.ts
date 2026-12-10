@@ -4,6 +4,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { createFakeBrain } from "../test-helpers/fake-brain.ts";
 import { createServiceHarness, trackChatChanges } from "../test-helpers/service-harness.ts";
 import { cleanup, tempPath } from "../test-helpers/tmp.ts";
+import { WAIT } from "../test-helpers/wait.ts";
 import type { DraftCatalog } from "./cards.ts";
 
 afterEach(() => cleanup());
@@ -54,7 +55,7 @@ test("TC-j29-02 creates a skill draft with its hash and no flow", async () => {
     const { chatId } = (await h.call("skills.makeFlow", { skillId: "timesheet-skill" })) as {
       chatId: string;
     };
-    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1), WAIT);
     expect(h.store.listMessages(chatId)[0]).toMatchObject({
       role: "person",
       byButton: true,
@@ -106,7 +107,7 @@ test("TC-j29-07 a skill draft is not a flow or a use", async () => {
     const { chatId } = (await h.call("skills.makeFlow", { skillId: "timesheet-skill" })) as {
       chatId: string;
     };
-    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1), WAIT);
     expect(await h.call("flows.list", {})).toEqual([]);
     expect(await h.call("skills.list", {})).toEqual([expect.objectContaining({ usedBy: [] })]);
     await expect(
@@ -224,7 +225,7 @@ test("TC-j29-06 TC-SR2-14 TC-SR5-08 skill instructions cannot authorize tools or
     const { chatId } = (await h.call("skills.makeFlow", { skillId: "timesheet-skill" })) as {
       chatId: string;
     };
-    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1), WAIT);
     const savedDraft = h.store.listDrafts(chatId)[0];
     expect(savedDraft?.lists.onItsOwn).toEqual([]);
     expect(savedDraft?.lists.asksFirst).toEqual(expect.arrayContaining(["send", "unknown"]));
@@ -257,7 +258,7 @@ test("TC-j29-13 a generic skill operation asks first", async () => {
     const { chatId } = (await h.call("skills.makeFlow", { skillId: "timesheet-skill" })) as {
       chatId: string;
     };
-    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1), WAIT);
     expect(h.store.listDrafts(chatId)[0]?.lists).toMatchObject({ onItsOwn: [], asksFirst: ["do-work"] });
     expect(h.store.listRules()).toEqual([]);
   } finally {
@@ -275,7 +276,7 @@ test("TC-j29-15 typed skill requests resolve through the library", async () => {
   try {
     const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
     await h.call("chats.send", { chatId, text: "make a flow from the timesheet-skill skill" });
-    await vi.waitFor(() => expect(brain.calls.length).toBeGreaterThan(1));
+    await vi.waitFor(() => expect(brain.calls.length).toBeGreaterThan(1), WAIT);
     expect(
       brain.calls[1]?.parts?.some((part) => part.outside && part.text.includes("SKILL-BODY-MARKER-1")),
     ).toBe(true);
@@ -293,7 +294,7 @@ test("TC-j29-16 an unsaved skill draft cannot be run", async () => {
     const { chatId } = (await h.call("skills.makeFlow", { skillId: "timesheet-skill" })) as {
       chatId: string;
     };
-    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1), WAIT);
     await h.call("chats.send", { chatId, text: "run Check timesheet" });
     await vi.waitFor(() =>
       expect(h.store.listMessages(chatId).some((message) => message.line?.key === "chat.saveFirst")).toBe(
@@ -369,7 +370,7 @@ test("TC-j29-02 the visible draft carries its skill and every worker uses it", a
     const { chatId } = (await h.call("skills.makeFlow", { skillId: "timesheet-skill" })) as {
       chatId: string;
     };
-    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1), WAIT);
     const row = h.store.listDrafts(chatId)[0];
     const manifest = JSON.parse(row?.files["flow.yaml"] ?? "{}");
     expect(manifest.requirements).toContainEqual({
@@ -410,7 +411,7 @@ test("TC-j29-15 choosing a skill chip starts its draft without guessing", async 
     ]);
     Object.assign(brain, { chat: answer.chat });
     await h.call("chats.act", { chatId, messageId: question?.id, action: "suggestion", values: { chip: 0 } });
-    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1), WAIT);
     expect(
       answer.calls[0]?.parts.some((part) => part.outside && part.text.includes("SKILL-BODY-MARKER-1")),
     ).toBe(true);
@@ -438,7 +439,7 @@ test("TC-j29-24 retry reads the skill again before making the draft", async () =
     ]);
     Object.assign(brain, { chat: answer.chat });
     await h.call("chats.act", { chatId, messageId: failed?.id, action: "retry_turn" });
-    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1), WAIT);
     expect(answer.calls[0]?.parts.some((part) => part.outside && part.text.includes("NEW-MARKER"))).toBe(
       true,
     );
@@ -476,7 +477,7 @@ test("TC-j29-04 TC-j29-06 TC-SR5-08 untrusted skill places and front matter gran
     const { chatId } = (await h.call("skills.makeFlow", { skillId: "timesheet-skill" })) as {
       chatId: string;
     };
-    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1), WAIT);
     const row = h.store.listDrafts(chatId)[0];
     expect(row?.lists.onItsOwn).toEqual(["read"]);
     expect(row?.lists.asksFirst).toEqual(["send", "unknown"]);
@@ -522,7 +523,7 @@ test("TC-j29-15 unknown names offer skills and a typed skill field resolves", as
     Object.assign(brain, { chat: answer.chat });
     const { chatId: second } = (await h.call("chats.create", {})) as { chatId: string };
     await h.call("chats.send", { chatId: second, text: "buat flow dari skill timesheet-skill" });
-    await vi.waitFor(() => expect(h.store.listDrafts(second)).toHaveLength(1));
+    await vi.waitFor(() => expect(h.store.listDrafts(second)).toHaveLength(1), WAIT);
     expect(
       answer.calls[1]?.parts.some((part) => part.outside && part.text.includes("SKILL-BODY-MARKER-1")),
     ).toBe(true);
@@ -551,7 +552,7 @@ test("TC-j29-02 a button draft keeps the app language", async () => {
     const { chatId } = (await h.call("skills.makeFlow", { skillId: "timesheet-skill" })) as {
       chatId: string;
     };
-    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1), WAIT);
     expect(h.store.getChat(chatId)).toMatchObject({ language: "en", languageSource: "app" });
   } finally {
     await h.close();

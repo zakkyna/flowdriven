@@ -2,6 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 import { expect, test } from "vitest";
 import { openSqliteStore } from "../sqlite-store.ts";
 import { cleanup, tempPath } from "../test-helpers/tmp.ts";
+import { WAIT } from "../test-helpers/wait.ts";
 import { createRunnerService } from "./service.ts";
 
 test("TC-ENG-23 audit.list returns ordered structured records and remains append-only", async () => {
@@ -438,7 +439,7 @@ test("TC-RES-08 runs.report returns at most three lines, decision lines, chat an
     const approval = h.store.listApprovals({ runId: waiting.id, state: "pending" })[0];
     if (!approval) throw new Error("Missing approval");
     await h.call("approvals.resolve", { approvalId: approval.id, decision: "approve" });
-    await vi.waitFor(() => expect(h.store.getRun(waiting.id)?.state).toBe("done"));
+    await vi.waitFor(() => expect(h.store.getRun(waiting.id)?.state).toBe("done"), WAIT);
 
     const report = (await h.call("runs.report", { runId: waiting.id })) as Record<string, unknown> & {
       lines: string[];

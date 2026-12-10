@@ -8,6 +8,7 @@ import type { Store } from "../storage.ts";
 import { approvedDecision } from "../test-helpers/builders.ts";
 import { setup } from "../test-helpers/engine.ts";
 import { makeGrant } from "../test-helpers/policy-fixture.ts";
+import { WAIT } from "../test-helpers/wait.ts";
 import { matchGrant } from "./decisions.ts";
 
 test("TC-j20-30 a changed call creates a second card while the first stays approved", async () => {
@@ -907,7 +908,7 @@ test("TC-j24-19 batch resumes each held loop item with its exact input once", as
     c.store.upsertItem({ ...item, status: "running" });
   }
   c.engine.beginDecideSimilar(ids, "send:local.batch:reply");
-  await vi.waitFor(() => expect(c.store.getRun(run.id)?.state).toBe("done"));
+  await vi.waitFor(() => expect(c.store.getRun(run.id)?.state).toBe("done"), WAIT);
   expect(ran).toEqual(["one", "two", "three"]);
 });
 
@@ -1097,7 +1098,7 @@ test("TC-j24-12 the chat line is posted and the approved run finishes", async ()
       approves: [callGrant("timesheet", tool, digestCall(tool, input))],
     });
     await service.call("approvals.resolve", { approvalId: row.id, decision: "always_allow" });
-    await vi.waitFor(() => expect(store.getRun(run.id)?.state).toBe("done"));
+    await vi.waitFor(() => expect(store.getRun(run.id)?.state).toBe("done"), WAIT);
     expect(store.listMessages("chat-rule")).toContainEqual(
       expect.objectContaining({ line: { key: "chat.alwaysAllowed", params: { flow: "Fill timesheet" } } }),
     );
@@ -2018,7 +2019,7 @@ test("TC-j24-39 decision audit and report record every path without secrets or r
       "[U+200B hidden character]",
     );
     await service.call("approvals.resolve", { approvalId: a1.id, decision: "approve" });
-    await vi.waitFor(() => expect(store.getRun(r1.id)?.state).toBe("done"));
+    await vi.waitFor(() => expect(store.getRun(r1.id)?.state).toBe("done"), WAIT);
     expect(await service.call("audit.list", { runId: r1.id })).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
@@ -2044,7 +2045,7 @@ test("TC-j24-39 decision audit and report record every path without secrets or r
     const a2 = store.listApprovals({ runId: r2.id, state: "pending" })[0];
     if (!a2) throw new Error("missing a2");
     await service.call("approvals.resolve", { approvalId: a2.id, decision: "reject" });
-    await vi.waitFor(() => expect(store.getRun(r2.id)?.state).toBe("done"));
+    await vi.waitFor(() => expect(store.getRun(r2.id)?.state).toBe("done"), WAIT);
     expect(await service.call("audit.list", { runId: r2.id })).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
@@ -2140,7 +2141,7 @@ test("TC-j24-39 decision audit and report record every path without secrets or r
     const a5 = store.listApprovals({ runId: r5.id, state: "pending" })[0];
     if (!a5) throw new Error("missing a5");
     await service.call("approvals.resolve", { approvalId: a5.id, decision: "approve" });
-    await vi.waitFor(() => expect(store.getRun(r5.id)?.state).toBe("done"));
+    await vi.waitFor(() => expect(store.getRun(r5.id)?.state).toBe("done"), WAIT);
     expect(await service.call("audit.list", { runId: r5.id })).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
@@ -3064,7 +3065,10 @@ test("TC-j20-48 rejected chain action skips tool, ends done, and posts youSaidNo
       chatId,
       text: "Run Build APK then Fill timesheet",
     })) as { messageId: string };
-    await vi.waitFor(() => expect(h.store.getMessage(messageId)?.turn).toMatchObject({ state: "done" }));
+    await vi.waitFor(
+      () => expect(h.store.getMessage(messageId)?.turn).toMatchObject({ state: "done" }),
+      WAIT,
+    );
 
     const chatBefore = (await h.call("chats.get", { chatId })) as {
       messages: Array<{ id: string; card?: { type: string } }>;
@@ -3073,7 +3077,7 @@ test("TC-j20-48 rejected chain action skips tool, ends done, and posts youSaidNo
     if (!planMsg) throw new Error("Missing plan card");
 
     await h.call("chats.act", { chatId, messageId: planMsg.id, action: "start" });
-    await vi.waitFor(() => expect(h.store.listApprovals({ state: "pending" })).toHaveLength(1));
+    await vi.waitFor(() => expect(h.store.listApprovals({ state: "pending" })).toHaveLength(1), WAIT);
     const approval = h.store.listApprovals({ state: "pending" })[0];
     if (!approval) throw new Error("Missing approval");
     const decisionTitle = "Submit this timesheet entry.";

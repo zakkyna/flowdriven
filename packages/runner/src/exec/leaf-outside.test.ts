@@ -11,6 +11,7 @@ import { flowWithRules } from "../test-helpers/builders.ts";
 import { setup } from "../test-helpers/engine.ts";
 import { createServiceHarness } from "../test-helpers/service-harness.ts";
 import { cleanup, tempPath } from "../test-helpers/tmp.ts";
+import { WAIT } from "../test-helpers/wait.ts";
 
 const stores: Store[] = [];
 afterEach(() => {
@@ -371,7 +372,7 @@ test("B-10.T8(a) marked run input marks steps that reference it or inputs as a w
       outsideInputs: ["customer"],
     });
     if (r1Cmd.outcome !== "started") throw new Error("r1Cmd did not start");
-    await vi.waitFor(() => expect(h.store.getRun(r1Cmd.runId)?.state).toBe("blocked"));
+    await vi.waitFor(() => expect(h.store.getRun(r1Cmd.runId)?.state).toBe("blocked"), WAIT);
     expect(h.store.getStep(r1Cmd.runId, "s1cmd")?.outside).toBe(true);
     expect(JSON.stringify(h.store.getStep(r1Cmd.runId, "s1cmd"))).toContain(COMMAND_STOP.outside);
     expect(commandsRun).toBe(0);
@@ -382,7 +383,7 @@ test("B-10.T8(a) marked run input marks steps that reference it or inputs as a w
       outsideInputs: ["customer"],
     });
     if (r1Hold.outcome !== "started") throw new Error("r1Hold did not start");
-    await vi.waitFor(() => expect(h.store.getRun(r1Hold.runId)?.state).toBe("waiting_approval"));
+    await vi.waitFor(() => expect(h.store.getRun(r1Hold.runId)?.state).toBe("waiting_approval"), WAIT);
     expect(h.store.getRun(r1Hold.runId)?.outsideInputs).toEqual(["customer"]);
     expect(h.store.getStep(r1Hold.runId, "s1hold")?.outside).toBe(true);
     const list1 = (await h.call("approvals.list", { runId: r1Hold.runId })) as Approval[];
@@ -395,7 +396,7 @@ test("B-10.T8(a) marked run input marks steps that reference it or inputs as a w
       outsideInputs: ["customer"],
     });
     if (r2.outcome !== "started") throw new Error("r2 did not start");
-    await vi.waitFor(() => expect(h.store.getRun(r2.runId)?.state).toBe("blocked"));
+    await vi.waitFor(() => expect(h.store.getRun(r2.runId)?.state).toBe("blocked"), WAIT);
     expect(h.store.getStep(r2.runId, "s2")?.outside).toBe(true);
     expect(JSON.stringify(h.store.getStep(r2.runId, "s2"))).toContain(COMMAND_STOP.outside);
     expect(commandsRun).toBe(0);
@@ -406,7 +407,7 @@ test("B-10.T8(a) marked run input marks steps that reference it or inputs as a w
       outsideInputs: ["customer"],
     });
     if (r3.outcome !== "started") throw new Error("r3 did not start");
-    await vi.waitFor(() => expect(h.store.getRun(r3.runId)?.state).toBe("waiting_approval"));
+    await vi.waitFor(() => expect(h.store.getRun(r3.runId)?.state).toBe("waiting_approval"), WAIT);
     expect(h.store.getStep(r3.runId, "s3cmd")?.outside).toBeUndefined();
     expect(h.store.getStep(r3.runId, "s3hold")?.outside).toBeUndefined();
     expect(commandsRun).toBe(1);

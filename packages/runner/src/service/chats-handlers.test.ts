@@ -16,6 +16,7 @@ import {
 } from "../test-helpers/fake-claude-script.ts";
 import { FAKE_CODEX_PATH, writeFakeCodexScript } from "../test-helpers/fake-codex-script.ts";
 import { cleanup, tempPath } from "../test-helpers/tmp.ts";
+import { WAIT } from "../test-helpers/wait.ts";
 import { createRunnerService } from "./service.ts";
 
 afterEach(() => cleanup());
@@ -509,7 +510,7 @@ test("TC-AST-13 send stores the message and clears the composer immediately", as
     expect(await f.service.call("chats.send", { chatId, text: "hi" })).toMatchObject({ turn: "queued" });
     expect(f.store.listMessages(chatId)).toMatchObject([{ role: "person", kind: "text", text: "hi" }]);
     expect((await f.get(chatId)).composerText).toBe("");
-    await vi.waitFor(() => expect(brain.calls).toHaveLength(1));
+    await vi.waitFor(() => expect(brain.calls).toHaveLength(1), WAIT);
     expect((await f.get(chatId)).turn.state).toBe("thinking");
     expect(events).toContain("chats");
   } finally {

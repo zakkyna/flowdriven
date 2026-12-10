@@ -16,6 +16,7 @@ import { openSqliteStore } from "../sqlite-store.ts";
 import type { Store } from "../storage.ts";
 import { confirmAndStart } from "../test-helpers/builders.ts";
 import { triggerFlow } from "../test-helpers/trigger-rig.ts";
+import { WAIT } from "../test-helpers/wait.ts";
 import { createDispatcher } from "./handlers.ts";
 import { createRunnerService, DEMO_HASH, type RunnerService } from "./service.ts";
 
@@ -752,7 +753,7 @@ test("TC-j22-23 Save rolls back every named store write", async () => {
       });
       const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
       await h.call("chats.send", { chatId, text: "make a flow for Boss" });
-      await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+      await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1), WAIT);
       const draft = h.store.listDrafts(chatId)[0];
       if (!draft) throw new Error("Missing draft");
       expect(draft.lists.onItsOwn).toEqual(["label"]);

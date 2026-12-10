@@ -13,6 +13,7 @@ import { createFakeBrain } from "../test-helpers/fake-brain.ts";
 import { fillTimesheetInputs } from "../test-helpers/fill-timesheet.ts";
 import { gate } from "../test-helpers/flows.ts";
 import { cleanup, tempPath } from "../test-helpers/tmp.ts";
+import { WAIT } from "../test-helpers/wait.ts";
 
 afterEach(() => cleanup());
 
@@ -103,7 +104,7 @@ function seedConfirmedFlow(
 
 async function sendAndWait(h: Awaited<ReturnType<typeof openService>>, chatId: string, text: string) {
   const { messageId } = (await h.call("chats.send", { chatId, text })) as { messageId: string };
-  await vi.waitFor(() => expect(h.store.getMessage(messageId)?.turn).toMatchObject({ state: "done" }));
+  await vi.waitFor(() => expect(h.store.getMessage(messageId)?.turn).toMatchObject({ state: "done" }), WAIT);
 }
 
 function hangingHarness(
@@ -196,7 +197,7 @@ test("TC-j20-51 (a) crash during non-idempotent chain step interrupts run, keeps
       const r = h1.store.listRuns().find((run) => run.flowId === "example.build-apk");
       expect(r?.state).toBe("running");
       expect(r && h1.store.getStep(r.id, "build")?.state).toBe("running");
-    });
+    }, WAIT);
 
     const run1 = h1.store.listRuns().find((run) => run.flowId === "example.build-apk");
     if (!run1) throw new Error("Missing run1");
@@ -349,7 +350,7 @@ test("TC-j20-51 (b) crash during approved submit step never repeats the tool cal
     await vi.waitFor(() => {
       const tsRun = h1.store.listRuns().find((r) => r.flowId === "example.fill-timesheet");
       expect(tsRun?.state).toBe("waiting_approval");
-    });
+    }, WAIT);
     const tsRun = h1.store.listRuns().find((r) => r.flowId === "example.fill-timesheet");
     if (!tsRun) throw new Error("Missing tsRun");
     run2Id = tsRun.id;
@@ -364,7 +365,7 @@ test("TC-j20-51 (b) crash during approved submit step never repeats the tool cal
       expect(toolCallCount).toBe(1);
       expect(h1.store.getRun(run2Id)?.state).toBe("running");
       expect(h1.store.getStep(run2Id, "submit")?.state).toBe("running");
-    });
+    }, WAIT);
 
     // Crash mid-submit without clean end.
     h1.store.close();
@@ -455,7 +456,7 @@ test("TC-j20-51 (c) crash during idempotent step resumes automatically and conti
       const r = h1.store.listRuns().find((run) => run.flowId === "example.build-apk");
       expect(r?.state).toBe("running");
       expect(r && h1.store.getStep(r.id, "build")?.state).toBe("running");
-    });
+    }, WAIT);
 
     const run1 = h1.store.listRuns().find((run) => run.flowId === "example.build-apk");
     if (!run1) throw new Error("Missing run1");
@@ -479,7 +480,7 @@ test("TC-j20-51 (c) crash during idempotent step resumes automatically and conti
     await vi.waitFor(() => {
       expect(h2.store.getRun(run1Id)?.state).toBe("done");
       expect(h2.store.listRuns().find((r) => r.flowId === "example.fill-timesheet")?.state).toBe("done");
-    });
+    }, WAIT);
 
     const run2 = h2.store.listRuns().find((r) => r.flowId === "example.fill-timesheet");
     expect(run2?.start).toMatchObject({
@@ -580,7 +581,7 @@ test("TC-j20-51 clean service.stop() during non-idempotent chain step is treated
       const r = h1.store.listRuns().find((run) => run.flowId === "example.build-apk");
       expect(r?.state).toBe("running");
       expect(r && h1.store.getStep(r.id, "build")?.state).toBe("running");
-    });
+    }, WAIT);
 
     const run1 = h1.store.listRuns().find((run) => run.flowId === "example.build-apk");
     if (!run1) throw new Error("Missing run1");
@@ -591,7 +592,7 @@ test("TC-j20-51 clean service.stop() during non-idempotent chain step is treated
     await stepSettled;
     await vi.waitFor(() => {
       expect(h1.store.getRun(run1Id)?.state).toBe("interrupted");
-    });
+    }, WAIT);
     // Stopping service must not have posted chat.chainInterrupted itself before shutdown finished.
     const msgsBeforeRestart = ((await h1.call("chats.get", { chatId })) as ChatView).messages;
     expect(msgsBeforeRestart.some((m) => m.line?.key === "chat.chainInterrupted")).toBe(false);

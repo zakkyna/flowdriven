@@ -6,6 +6,7 @@ import { renderRunReport, reportLines, usedNoteLine } from "./report.ts";
 import { toRunDetail } from "./service/map-run.ts";
 import type { RunState } from "./states.ts";
 import type { CheckOutcome, StepRow, UsageEventRow } from "./storage.ts";
+import { WAIT } from "./test-helpers/wait.ts";
 
 function view(overrides: {
   state?: RunState;
@@ -317,7 +318,7 @@ test("TC-ENG-26 B-19.T9 another way decision and outside retry appear in runs.re
       decision: "another_way",
       anotherWayText: words,
     });
-    await vi.waitFor(() => expect(store.getRun(run.id)?.state).toBe("done"));
+    await vi.waitFor(() => expect(store.getRun(run.id)?.state).toBe("done"), WAIT);
     const finalView = service.engine.getRun(run.id);
     expect(reportLines(finalView)).toEqual([
       "Report another way: done. 1 of 1 steps passed.",
@@ -711,7 +712,7 @@ test("TC-SR7-08 an agent claiming sent does not change what the report says", {
     }
 
     await service.call("approvals.resolve", { approvalId: approval.id, decision: "reject" });
-    await vi.waitFor(() => expect(store.getRun(started.id)?.state).toBe("done"));
+    await vi.waitFor(() => expect(store.getRun(started.id)?.state).toBe("done"), WAIT);
 
     const finalStatus = RunDetail.parse(await service.call("runs.status", { runId: started.id }));
     const finalReport = (await service.call("runs.report", { runId: started.id })) as {

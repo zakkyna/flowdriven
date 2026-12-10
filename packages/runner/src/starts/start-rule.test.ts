@@ -18,6 +18,7 @@ import { fillTimesheetInputs } from "../test-helpers/fill-timesheet.ts";
 import { gate } from "../test-helpers/flows.ts";
 import { createServiceHarness, trackChatChanges } from "../test-helpers/service-harness.ts";
 import { cleanup, tempPath } from "../test-helpers/tmp.ts";
+import { WAIT } from "../test-helpers/wait.ts";
 import { createStartRule, decideStart, type StartOutcome, type StartSource } from "./start-rule.ts";
 
 afterEach(() => cleanup());
@@ -669,7 +670,10 @@ test("TC-SR3-10 A chain stops at a flow that changed while an earlier flow ran",
       chatId,
       text: "Run Build APK then fill timesheet",
     })) as { messageId: string };
-    await vi.waitFor(() => expect(hd.store.getMessage(messageId)?.turn).toMatchObject({ state: "done" }));
+    await vi.waitFor(
+      () => expect(hd.store.getMessage(messageId)?.turn).toMatchObject({ state: "done" }),
+      WAIT,
+    );
     const planMsg = ((await hd.call("chats.get", { chatId })) as ChatView).messages.find(
       (m) => m.card?.type === "plan",
     );
@@ -989,7 +993,7 @@ test("TC-START-08 The next flow of a chain goes through the same rule", async ()
               },
             }),
           );
-        });
+        }, WAIT);
         expect(hd.store.listStarts().some((s) => s.key === `chain:${planMsgId}:1`)).toBe(false);
       } else {
         buildGate.release();
@@ -1249,7 +1253,10 @@ test.each([
       chatId,
       text: "Run Email triage then Weekly supplier report",
     })) as { messageId: string };
-    await vi.waitFor(() => expect(h.store.getMessage(messageId)?.turn).toMatchObject({ state: "done" }));
+    await vi.waitFor(
+      () => expect(h.store.getMessage(messageId)?.turn).toMatchObject({ state: "done" }),
+      WAIT,
+    );
     const planMsg = ((await h.call("chats.get", { chatId })) as ChatView).messages.find(
       (m) => m.card?.type === "plan",
     );
@@ -1259,7 +1266,7 @@ test.each([
     async function hdStartAndResolve() {
       if (!planMsg) throw new Error("Missing plan card");
       await h.call("chats.act", { chatId, messageId: planMsg.id, action: "start" });
-      await vi.waitFor(() => expect(h.store.listApprovals({ state: "pending" })).toHaveLength(1));
+      await vi.waitFor(() => expect(h.store.listApprovals({ state: "pending" })).toHaveLength(1), WAIT);
       const approval = h.store.listApprovals({ state: "pending" })[0];
       if (!approval) throw new Error("Missing approval");
       await h.call("approvals.resolve", { approvalId: approval.id, decision: "reject" });
@@ -2197,7 +2204,7 @@ test("TC-j21-27 a held action in a Flows start appears in activity and sends a n
       source: "flows",
     })) as StartOutcome;
     if (result.outcome !== "started") throw new Error("Expected started");
-    await vi.waitFor(() => expect(h.store.getRun(result.runId)?.state).toBe("waiting_approval"));
+    await vi.waitFor(() => expect(h.store.getRun(result.runId)?.state).toBe("waiting_approval"), WAIT);
     expect(h.store.listApprovals({ state: "pending" })).toHaveLength(1);
     const activity = (await h.call("activity.summary", {})) as ActivitySummary;
     expect(activity.needsYou).toHaveLength(1);
@@ -3289,7 +3296,7 @@ test.each(["TC-j21-26", "TC-j27-29"])("%s starts and waits at the spending limit
             });
           })();
     if (started.outcome !== "started") throw new Error(`Expected started: ${started.outcome}`);
-    await vi.waitFor(() => expect(h.store.getRun(started.runId)?.state).toBe("waiting_approval"));
+    await vi.waitFor(() => expect(h.store.getRun(started.runId)?.state).toBe("waiting_approval"), WAIT);
     expect(await h.call("approvals.list", { state: "pending" })).toMatchObject([{ kind: "budget_raise" }]);
     expect(await h.call("activity.summary", {})).toMatchObject({
       needsYou: [

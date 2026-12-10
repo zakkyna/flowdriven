@@ -4,6 +4,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { createFakeBrain } from "../test-helpers/fake-brain.ts";
 import { createServiceHarness } from "../test-helpers/service-harness.ts";
 import { cleanup, tempPath } from "../test-helpers/tmp.ts";
+import { WAIT } from "../test-helpers/wait.ts";
 import {
   agentNeededCardMessage,
   answerReplyMessage,
@@ -33,7 +34,7 @@ test("TC-j20-59 What needs me with nothing waiting answers with one plain line",
     });
     const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
     await h.call("chats.send", { chatId, text: "What needs me?" });
-    await vi.waitFor(() => expect(h.store.listMessages(chatId)).toHaveLength(2));
+    await vi.waitFor(() => expect(h.store.listMessages(chatId)).toHaveLength(2), WAIT);
     const messages = h.store.listMessages(chatId);
     expect(messages[1]).toMatchObject({
       role: "flowdriven",

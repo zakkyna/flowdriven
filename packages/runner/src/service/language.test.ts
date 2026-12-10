@@ -7,6 +7,7 @@ import { flowWithRules, seedSampleFlow } from "../test-helpers/builders.ts";
 import { createFakeBrain } from "../test-helpers/fake-brain.ts";
 import { createServiceHarness } from "../test-helpers/service-harness.ts";
 import { tempPath } from "../test-helpers/tmp.ts";
+import { WAIT } from "../test-helpers/wait.ts";
 import { createNotifier } from "./notify-wiring.ts";
 import { createRunnerService } from "./service.ts";
 
@@ -242,7 +243,10 @@ test("TC-I18N-34 runner posts Line codes only and fixed-text notices without sta
       chatId: c1,
       text: "run Fill timesheet 2 hours built the login page",
     })) as { messageId: string };
-    await vi.waitFor(() => expect(h.store.getMessage(sent.messageId)?.turn).toMatchObject({ state: "done" }));
+    await vi.waitFor(
+      () => expect(h.store.getMessage(sent.messageId)?.turn).toMatchObject({ state: "done" }),
+      WAIT,
+    );
 
     const asked = h.service.starts.request("example.fill-timesheet", "schedule", {
       slotAt: "2026-11-19T10:00:00.000Z",
@@ -250,7 +254,10 @@ test("TC-I18N-34 runner posts Line codes only and fixed-text notices without sta
     if (asked.outcome !== "asked") throw new Error("Expected proactive question");
 
     await h.call("flows.start", { flowId: "example.ask-sam", source: "flows" });
-    await vi.waitFor(() => expect(notices.some((notice) => notice.kind === "approval_waiting")).toBe(true));
+    await vi.waitFor(
+      () => expect(notices.some((notice) => notice.kind === "approval_waiting")).toBe(true),
+      WAIT,
+    );
 
     const lineKeys = new Set<string>(LINE_KEYS);
     for (const chatId of [c1, asked.chatId]) {

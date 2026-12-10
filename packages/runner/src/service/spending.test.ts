@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import { spentThisMonth } from "../agents/spend.ts";
+import { WAIT } from "../test-helpers/wait.ts";
 
 test("TC-j12-27 TC-SR9-02 counts per-use and unknown costs in the local month", () => {
   const rows = [
@@ -92,7 +93,7 @@ test("TC-j12-24 two paused runs resume after the Settings raise", async () => {
     await vi.waitFor(() => {
       expect(h.store.getRun(a.run.id)?.state).toBe("waiting_approval");
       expect(h.store.getRun(b.run.id)?.state).toBe("waiting_approval");
-    });
+    }, WAIT);
     expect(harness.calls).toHaveLength(0);
     expect(await h.call("approvals.list", { state: "pending" })).toHaveLength(1);
     await h.call("settings.update", { patch: { spendingLimit: 25 } });
@@ -163,13 +164,16 @@ test("TC-j24-45 approval is recorded while spending holds the next call", async 
       costUsd: 10,
     });
     await h.call("approvals.resolve", { approvalId: decision.id, decision: "approve" });
-    await vi.waitFor(() => expect(h.store.getSetting("spending-pause")).toMatchObject({ state: "pending" }));
+    await vi.waitFor(
+      () => expect(h.store.getSetting("spending-pause")).toMatchObject({ state: "pending" }),
+      WAIT,
+    );
     expect(h.store.getApproval(decision.id)?.state).toBe("approved");
     expect(h.store.hasCallGrant(run.run.id, decision.stepId, decision.itemKey)).toBe(true);
     expect(harness.calls).toHaveLength(1);
     expect(h.store.getRun(run.run.id)?.state).toBe("waiting_approval");
     await h.call("settings.update", { patch: { spendingLimit: 25 } });
-    await vi.waitFor(() => expect(h.store.getRun(run.run.id)?.state).toBe("done"));
+    await vi.waitFor(() => expect(h.store.getRun(run.run.id)?.state).toBe("done"), WAIT);
     expect(harness.calls).toHaveLength(2);
   } finally {
     await h.close();

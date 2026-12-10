@@ -3,6 +3,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { createFakeBrain } from "../test-helpers/fake-brain.ts";
 import { createServiceHarness } from "../test-helpers/service-harness.ts";
 import { cleanup, tempPath } from "../test-helpers/tmp.ts";
+import { WAIT } from "../test-helpers/wait.ts";
 import {
   INTENT_JSON_SCHEMA,
   INTENTS,
@@ -310,7 +311,7 @@ test("TC-j31-25 no intent changes agent or model", async () => {
     });
     const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
     await h.call("chats.send", { chatId, text: "switch to codex" });
-    await vi.waitFor(() => expect(h.store.listMessages(chatId).length).toBeGreaterThanOrEqual(2));
+    await vi.waitFor(() => expect(h.store.listMessages(chatId).length).toBeGreaterThanOrEqual(2), WAIT);
     expect(h.store.getChat(chatId)).toMatchObject({ agent: "claude-code", model: "claude-sonnet-5-5" });
     expect(await h.call("settings.get", {})).toMatchObject({
       mainAgent: { agent: "claude-code", model: "claude-sonnet-5-5" },

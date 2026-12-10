@@ -1,6 +1,7 @@
 import { screen, within } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import { renderApp, renderAppBoth } from "../../test/render";
+import { WAIT } from "../../test/wait.ts";
 
 test("TC-j25-05 run page shows the run and its steps without token counts", async () => {
   renderApp("#/activity/run-review-signin", {
@@ -112,8 +113,13 @@ test("TC-j25-08 sign in and continue resumes the run", async () => {
     },
   });
   (await screen.findByRole("button", { name: "Sign in and continue" })).click();
-  await vi.waitFor(() =>
-    expect(client.calls).toContainEqual({ operation: "runs.resume", input: { runId: "run-review-signin" } }),
+  await vi.waitFor(
+    () =>
+      expect(client.calls).toContainEqual({
+        operation: "runs.resume",
+        input: { runId: "run-review-signin" },
+      }),
+    WAIT,
   );
 });
 
@@ -328,8 +334,9 @@ test("TC-j25-45 repeating run shows both attempts and every note state", async (
   ])
     expect(screen.getByText(words)).toBeTruthy();
   screen.getByRole("button", { name: "Try again" }).click();
-  await vi.waitFor(() =>
-    expect(client.calls.filter((call) => call.operation === "runs.resume")).toHaveLength(1),
+  await vi.waitFor(
+    () => expect(client.calls.filter((call) => call.operation === "runs.resume")).toHaveLength(1),
+    WAIT,
   );
 });
 
@@ -353,8 +360,9 @@ test("TC-j25-47 waiting run shows its skipped start history", async () => {
 
 test("TC-SR7-07 run page reads the audit log in plain words", async () => {
   const { client } = renderApp("#/activity/run-apk-done", { scenario: "story-v2" });
-  await vi.waitFor(() =>
-    expect(client.calls).toContainEqual({ operation: "audit.list", input: { runId: "run-apk-done" } }),
+  await vi.waitFor(
+    () => expect(client.calls).toContainEqual({ operation: "audit.list", input: { runId: "run-apk-done" } }),
+    WAIT,
   );
 });
 
@@ -396,7 +404,7 @@ test("TC-j25-28 copies the exact report and selects it when clipboard access fai
     expect(report).toContain("Result: Finished");
     const copy = within(dialog).getByRole("button", { name: "Copy" });
     copy.click();
-    await vi.waitFor(() => expect(write).toHaveBeenCalledWith(report));
+    await vi.waitFor(() => expect(write).toHaveBeenCalledWith(report), WAIT);
     copy.click();
     expect(await within(dialog).findByText("Press Cmd+C to copy")).toBeTruthy();
     expect(window.getSelection()?.toString()).toBe(report);
@@ -484,7 +492,7 @@ test.each([
   });
   (await screen.findByRole("button", { name: label })).click();
   const input = operation.startsWith("agents.") ? { agentId: "codex" } : { runId: "run-supplier-blocked" };
-  await vi.waitFor(() => expect(client.calls).toContainEqual({ operation, input }));
+  await vi.waitFor(() => expect(client.calls).toContainEqual({ operation, input }), WAIT);
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
@@ -695,7 +703,7 @@ test("TC-j25-08 a missing requirement opens its flow", async () => {
     },
   });
   (await screen.findByRole("button", { name: "Fix it" })).click();
-  await vi.waitFor(() => expect(window.location.hash).toBe("#/flows/example.weekly-supplier-report"));
+  await vi.waitFor(() => expect(window.location.hash).toBe("#/flows/example.weekly-supplier-report"), WAIT);
 });
 
 test("TC-j25-08 a flow needing confirmation opens the confirm dialog", async () => {
@@ -735,8 +743,13 @@ test("TC-j25-12 expired sign-in wait offers Try again", async () => {
     },
   });
   (await screen.findByRole("button", { name: "Try again" })).click();
-  await vi.waitFor(() =>
-    expect(client.calls).toContainEqual({ operation: "runs.resume", input: { runId: "run-review-signin" } }),
+  await vi.waitFor(
+    () =>
+      expect(client.calls).toContainEqual({
+        operation: "runs.resume",
+        input: { runId: "run-review-signin" },
+      }),
+    WAIT,
   );
 });
 
@@ -765,11 +778,13 @@ test("TC-j25-08 Run again uses the earlier run as input", async () => {
     },
   });
   (await screen.findByRole("button", { name: "Run again" })).click();
-  await vi.waitFor(() =>
-    expect(client.calls).toContainEqual({
-      operation: "flows.start",
-      input: { flowId: "example.build-apk", source: "again", fromRunId: "run-apk-stopped" },
-    }),
+  await vi.waitFor(
+    () =>
+      expect(client.calls).toContainEqual({
+        operation: "flows.start",
+        input: { flowId: "example.build-apk", source: "again", fromRunId: "run-apk-stopped" },
+      }),
+    WAIT,
   );
 });
 
@@ -783,7 +798,7 @@ test("TC-j25-08 Run again opens the confirmation in chat", async () => {
     },
   });
   (await screen.findByRole("button", { name: "Run again" })).click();
-  await vi.waitFor(() => expect(window.location.hash).toMatch(/^#\/chat\//));
+  await vi.waitFor(() => expect(window.location.hash).toMatch(/^#\/chat\//), WAIT);
 });
 
 test("B-19.T10 / TC-SR7-07 names commands and folds repeated actions", async () => {

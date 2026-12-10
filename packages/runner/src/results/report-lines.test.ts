@@ -7,6 +7,7 @@ import { scriptedHarness } from "../scripted-harness.ts";
 import { flowWithRules, pendingDecision } from "../test-helpers/builders.ts";
 import { createServiceHarness } from "../test-helpers/service-harness.ts";
 import { cleanup, tempPath } from "../test-helpers/tmp.ts";
+import { WAIT } from "../test-helpers/wait.ts";
 import { decisionLines, lineForDecision, lineForRuleUse } from "./report-lines.ts";
 
 afterEach(() => cleanup());
@@ -170,7 +171,7 @@ test("TC-SR7-09 runs.report exposes honest decision lines for each resolution an
       [],
     );
     await h.call("approvals.resolve", { approvalId: ap1.id, decision: "approve" });
-    await vi.waitFor(() => expect(h.store.getRun(approveWaiting.id)?.state).toBe("done"));
+    await vi.waitFor(() => expect(h.store.getRun(approveWaiting.id)?.state).toBe("done"), WAIT);
     const approveReport = (await h.call("runs.report", { runId: approveWaiting.id })) as RunReport;
     expect(approveReport.decisionLines).toEqual([
       { key: "report.youApproved", params: { title: titleApprove } },
@@ -187,7 +188,7 @@ test("TC-SR7-09 runs.report exposes honest decision lines for each resolution an
       decision: "edit",
       editedText: "Edited reply body",
     });
-    await vi.waitFor(() => expect(h.store.getRun(editWaiting.id)?.state).toBe("done"));
+    await vi.waitFor(() => expect(h.store.getRun(editWaiting.id)?.state).toBe("done"), WAIT);
     const editReport = (await h.call("runs.report", { runId: editWaiting.id })) as RunReport;
     expect(editReport.decisionLines).toEqual([
       { key: "report.youApprovedEdited", params: { title: titleEdit } },
@@ -224,7 +225,7 @@ test("TC-SR7-09 runs.report exposes honest decision lines for each resolution an
     if (!ap4) throw new Error("Missing approval 4");
     h.store.updateApproval(ap4.id, { summary: titleReject });
     await h.call("approvals.resolve", { approvalId: ap4.id, decision: "reject" });
-    await vi.waitFor(() => expect(h.store.getRun(rejectWaiting.id)?.state).toBe("done"));
+    await vi.waitFor(() => expect(h.store.getRun(rejectWaiting.id)?.state).toBe("done"), WAIT);
     const rejectReport = (await h.call("runs.report", { runId: rejectWaiting.id })) as RunReport;
     expect(rejectReport.decisionLines).toEqual([{ key: "report.youSaidNo", params: { title: titleReject } }]);
 

@@ -13,6 +13,7 @@ import { createServiceHarness } from "../test-helpers/service-harness.ts";
 import { storeFaults } from "../test-helpers/store-faults.ts";
 import { withTimeZone } from "../test-helpers/time-zone.ts";
 import { cleanup, tempPath } from "../test-helpers/tmp.ts";
+import { WAIT } from "../test-helpers/wait.ts";
 import { createTriggerService } from "../triggers/service.ts";
 
 const flowId = "example.fill-timesheet";
@@ -135,7 +136,10 @@ test("TC-j27-26 a scheduled question resolves today to the slot, not to the answ
       chatId: asked.chatId,
       text: "2 hours, built the login page",
     })) as { messageId: string };
-    await vi.waitFor(() => expect(h.store.getMessage(messageId)?.turn).toMatchObject({ state: "done" }));
+    await vi.waitFor(
+      () => expect(h.store.getMessage(messageId)?.turn).toMatchObject({ state: "done" }),
+      WAIT,
+    );
     const run = h.store.listRuns()[0];
     expect(run).toMatchObject({
       inputs: { date: "2026-11-19", duration: 120, did: "built the login page" },
@@ -149,7 +153,7 @@ test("TC-j27-26 a scheduled question resolves today to the slot, not to the answ
         ]),
       }),
     );
-    await vi.waitFor(() => expect(h.store.getRun(run?.id ?? "")?.state).toBe("done"));
+    await vi.waitFor(() => expect(h.store.getRun(run?.id ?? "")?.state).toBe("done"), WAIT);
     expect(h.store.listMessages(asked.chatId)).toContainEqual(
       expect.objectContaining({
         kind: "result",
@@ -196,14 +200,20 @@ test("TC-j27-33 audit records chat and proactive starts with their source and no
       chatId,
       text: "run Fill timesheet 2 hours secret work note",
     })) as { messageId: string };
-    await vi.waitFor(() => expect(h.store.getMessage(m1.messageId)?.turn).toMatchObject({ state: "done" }));
+    await vi.waitFor(
+      () => expect(h.store.getMessage(m1.messageId)?.turn).toMatchObject({ state: "done" }),
+      WAIT,
+    );
     const asked = h.service.starts.request(flowId, "schedule", { slotAt: "2026-11-19T10:00:00.000Z" });
     if (asked.outcome !== "asked") throw new Error("Expected question");
     const m2 = (await h.call("chats.send", {
       chatId: asked.chatId,
       text: "1 hour another secret note",
     })) as { messageId: string };
-    await vi.waitFor(() => expect(h.store.getMessage(m2.messageId)?.turn).toMatchObject({ state: "done" }));
+    await vi.waitFor(
+      () => expect(h.store.getMessage(m2.messageId)?.turn).toMatchObject({ state: "done" }),
+      WAIT,
+    );
     const runs = h.store.listRuns();
     expect(runs).toHaveLength(2);
     const audits = h.store.listAudit().filter((entry) => entry.kind === "start_requested");
@@ -393,7 +403,10 @@ test("TC-j28-06 an answer starts the run on the chat agent and model", async () 
         chatId: asked.chatId,
         text: "3 hours, meeting with the client",
       })) as { messageId: string };
-      await vi.waitFor(() => expect(h.store.getMessage(messageId)?.turn).toMatchObject({ state: "done" }));
+      await vi.waitFor(
+        () => expect(h.store.getMessage(messageId)?.turn).toMatchObject({ state: "done" }),
+        WAIT,
+      );
       expect(h.store.listRuns()[0]).toMatchObject({
         start: { source: "proactive", questionId: asked.questionId },
         agent: { agent: "claude-code", model: selectedModel, choice: "chat" },
@@ -467,7 +480,10 @@ test("TC-j28-07 slot date wins near midnight in Asia/Bangkok even under another 
       chatId: asked.chatId,
       text: "2 hours, built the login page",
     })) as { messageId: string };
-    await vi.waitFor(() => expect(h.store.getMessage(messageId)?.turn).toMatchObject({ state: "done" }));
+    await vi.waitFor(
+      () => expect(h.store.getMessage(messageId)?.turn).toMatchObject({ state: "done" }),
+      WAIT,
+    );
     expect(h.store.listRuns()[0]?.inputs).toMatchObject({ date: "2026-11-19" });
   } finally {
     await h.close();
@@ -499,7 +515,10 @@ test("TC-j28-07 slot date wins near midnight in Asia/Bangkok even under another 
         chatId: asked.chatId,
         text: "today, 2 hours, built the login page",
       })) as { messageId: string };
-      await vi.waitFor(() => expect(h2.store.getMessage(messageId)?.turn).toMatchObject({ state: "done" }));
+      await vi.waitFor(
+        () => expect(h2.store.getMessage(messageId)?.turn).toMatchObject({ state: "done" }),
+        WAIT,
+      );
       expect(h2.store.listRuns()[0]?.inputs).toMatchObject({ date: "2026-11-19" });
     } finally {
       await h2.close();
@@ -665,7 +684,10 @@ test("TC-j28-22 TC-STR-27 TC-j28-09 tryNextRun and after reuse the waiting quest
       chatId,
       text: "2 hours, built the login page",
     })) as { messageId: string };
-    await vi.waitFor(() => expect(h2.store.getMessage(messageId)?.turn).toMatchObject({ state: "done" }));
+    await vi.waitFor(
+      () => expect(h2.store.getMessage(messageId)?.turn).toMatchObject({ state: "done" }),
+      WAIT,
+    );
     expect(h2.store.listRuns()[0]?.start?.source).toBe("after");
   } finally {
     await h2.close();
@@ -778,7 +800,10 @@ test("TC-j31-12 a chat made by FlowDriven starts with the main default", async (
       chatId: asked.chatId,
       text: "2 hours, built the login page",
     })) as { messageId: string };
-    await vi.waitFor(() => expect(h.store.getMessage(messageId)?.turn).toMatchObject({ state: "done" }));
+    await vi.waitFor(
+      () => expect(h.store.getMessage(messageId)?.turn).toMatchObject({ state: "done" }),
+      WAIT,
+    );
     expect(h.store.listRuns()[0]).toMatchObject({
       agent: { agent: "claude-code", model: "claude-sonnet-5-5", choice: "chat" },
     });
@@ -871,7 +896,10 @@ test("TC-j28-22 TC-STR-27 TC-STR-21 answer starts run on slot day and time, clea
       chatId: asked.chatId,
       text: "2 hours, built the login page",
     })) as { messageId: string };
-    await vi.waitFor(() => expect(h.store.getMessage(messageId)?.turn).toMatchObject({ state: "done" }));
+    await vi.waitFor(
+      () => expect(h.store.getMessage(messageId)?.turn).toMatchObject({ state: "done" }),
+      WAIT,
+    );
 
     const run = h.store.listRuns()[0];
     expect(run).toMatchObject({
@@ -1142,7 +1170,10 @@ test("TC-AGT-15 FlowDriven chats use saved mainAgent model, not agent isDefault,
       chatId: asked.chatId,
       text: "2 hours, built the login page",
     })) as { messageId: string };
-    await vi.waitFor(() => expect(h.store.getMessage(messageId)?.turn).toMatchObject({ state: "done" }));
+    await vi.waitFor(
+      () => expect(h.store.getMessage(messageId)?.turn).toMatchObject({ state: "done" }),
+      WAIT,
+    );
     const answeredStart = h.store
       .listStarts()
       .find((row) => row.flowId === flowId && row.source === "proactive" && row.outcome === "started");
@@ -1260,7 +1291,10 @@ test("TC-j27-24 a waiting question and composer text survive a restart and a res
       chatId,
       text: "2 hours, built the login page",
     })) as { messageId: string };
-    await vi.waitFor(() => expect(h2.store.getMessage(messageId)?.turn).toMatchObject({ state: "done" }));
+    await vi.waitFor(
+      () => expect(h2.store.getMessage(messageId)?.turn).toMatchObject({ state: "done" }),
+      WAIT,
+    );
     expect(h2.store.listRuns()).toMatchObject([
       {
         inputs: { duration: 120, did: "built the login page" },
@@ -1317,7 +1351,10 @@ test("TC-j28-30 an invalid answer keeps the question open and asks only for the 
       chatId: asked.chatId,
       text: "banana, built the login page, red",
     })) as { messageId: string };
-    await vi.waitFor(() => expect(h.store.getMessage(m1.messageId)?.turn).toMatchObject({ state: "done" }));
+    await vi.waitFor(
+      () => expect(h.store.getMessage(m1.messageId)?.turn).toMatchObject({ state: "done" }),
+      WAIT,
+    );
     expect(h.store.listQuestions().find((q) => q.id === asked.questionId)).toMatchObject({
       state: "open",
       given: { did: { type: "longtext", value: "built the login page" } },
@@ -1333,7 +1370,10 @@ test("TC-j28-30 an invalid answer keeps the question open and asks only for the 
     const m2 = (await h.call("chats.send", { chatId: asked.chatId, text: "17 hours" })) as {
       messageId: string;
     };
-    await vi.waitFor(() => expect(h.store.getMessage(m2.messageId)?.turn).toMatchObject({ state: "done" }));
+    await vi.waitFor(
+      () => expect(h.store.getMessage(m2.messageId)?.turn).toMatchObject({ state: "done" }),
+      WAIT,
+    );
     expect(h.store.listQuestions().find((q) => q.id === asked.questionId)?.state).toBe("open");
     expect(h.store.listRuns()).toEqual([]);
     const askCards2 = h.store.listMessages(asked.chatId).filter((m) => m.card?.type === "inputs_ask");
@@ -1345,7 +1385,10 @@ test("TC-j28-30 an invalid answer keeps the question open and asks only for the 
     const m3 = (await h.call("chats.send", { chatId: asked.chatId, text: "2 hours" })) as {
       messageId: string;
     };
-    await vi.waitFor(() => expect(h.store.getMessage(m3.messageId)?.turn).toMatchObject({ state: "done" }));
+    await vi.waitFor(
+      () => expect(h.store.getMessage(m3.messageId)?.turn).toMatchObject({ state: "done" }),
+      WAIT,
+    );
     const runs = h.store.listRuns();
     expect(runs).toHaveLength(1);
     expect(runs[0]?.inputs).toMatchObject({ duration: 120, did: "built the login page" });
@@ -1425,7 +1468,10 @@ test("TC-j28-31 a restart keeps the question and posts nothing new across ticks"
       chatId,
       text: "2 hours, built the login page",
     })) as { messageId: string };
-    await vi.waitFor(() => expect(h2.store.getMessage(messageId)?.turn).toMatchObject({ state: "done" }));
+    await vi.waitFor(
+      () => expect(h2.store.getMessage(messageId)?.turn).toMatchObject({ state: "done" }),
+      WAIT,
+    );
     expect(h2.store.listRuns()).toHaveLength(1);
     expect(sink.clears).toContain(`question:${questionId}`);
   } finally {
@@ -1535,7 +1581,10 @@ test("TC-j28-22 TC-STR-27 TC-j28-34 cancel closes the question, clears its notic
       chatId: firstQuestion.chatId,
       text: "cancel",
     })) as { messageId: string };
-    await vi.waitFor(() => expect(h.store.getMessage(messageId)?.turn).toMatchObject({ state: "done" }));
+    await vi.waitFor(
+      () => expect(h.store.getMessage(messageId)?.turn).toMatchObject({ state: "done" }),
+      WAIT,
+    );
 
     expect(h.store.listMessages(firstQuestion.chatId).at(-1)).toMatchObject({
       line: { key: "chat.questionCancelled" },
@@ -1668,7 +1717,7 @@ test("TC-j28-49 outside text in the same chat makes an after-question answer sho
     const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
     const started = h.service.starts.request(emailFlowId, "chat", { chatId });
     if (started.outcome !== "started") throw new Error("Expected started email triage");
-    await vi.waitFor(() => expect(h.store.getRun(started.runId)?.state).toBe("done"));
+    await vi.waitFor(() => expect(h.store.getRun(started.runId)?.state).toBe("done"), WAIT);
     await triggerFor(h).tick();
 
     const open = h.store.listQuestions().find((q) => q.flowId === flowId && q.state === "open");
@@ -1678,7 +1727,10 @@ test("TC-j28-49 outside text in the same chat makes an after-question answer sho
       chatId,
       text: "2 hours, built the login page",
     })) as { messageId: string };
-    await vi.waitFor(() => expect(h.store.getMessage(messageId)?.turn).toMatchObject({ state: "done" }));
+    await vi.waitFor(
+      () => expect(h.store.getMessage(messageId)?.turn).toMatchObject({ state: "done" }),
+      WAIT,
+    );
 
     expect(h.store.listRuns({ flowId })).toEqual([]);
     const askRunMsg = h.store.listMessages(chatId).find((m) => m.card?.type === "ask_run");
@@ -1846,7 +1898,10 @@ test("TC-j28-51 a waiting question and a run decision do not expire over 25 hour
       chatId: question.chatId,
       text: "2 hours, built the login page",
     })) as { messageId: string };
-    await vi.waitFor(() => expect(h.store.getMessage(messageId)?.turn).toMatchObject({ state: "done" }));
+    await vi.waitFor(
+      () => expect(h.store.getMessage(messageId)?.turn).toMatchObject({ state: "done" }),
+      WAIT,
+    );
     expect(h.store.listRuns({ flowId })).toMatchObject([
       {
         inputs: { date: "2026-11-19", duration: 120, did: "built the login page" },
@@ -1902,7 +1957,10 @@ test("TC-SR5-05 ok in a question chat holding outside text posts ask_run and sta
       chatId: asked.chatId,
       text: "ok, 8 hours, Feature work",
     })) as { messageId: string };
-    await vi.waitFor(() => expect(h.store.getMessage(messageId)?.turn).toMatchObject({ state: "done" }));
+    await vi.waitFor(
+      () => expect(h.store.getMessage(messageId)?.turn).toMatchObject({ state: "done" }),
+      WAIT,
+    );
 
     expect(h.store.listRuns()).toEqual([]);
     const askRunMsg = h.store.listMessages(asked.chatId).find((m) => m.card?.type === "ask_run");
@@ -1987,7 +2045,10 @@ test("TC-START-11 one waiting question per flow across schedule skip, tryNextRun
       chatId: chat3,
       text: "run Fill timesheet",
     })) as { messageId: string };
-    await vi.waitFor(() => expect(h.store.getMessage(messageId)?.turn).toMatchObject({ state: "done" }));
+    await vi.waitFor(
+      () => expect(h.store.getMessage(messageId)?.turn).toMatchObject({ state: "done" }),
+      WAIT,
+    );
 
     expect(h.store.listMessages(chat3)).toContainEqual(
       expect.objectContaining({

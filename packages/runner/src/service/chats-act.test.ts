@@ -4,6 +4,7 @@ import { seedSampleFlow } from "../test-helpers/builders.ts";
 import { createFakeBrain } from "../test-helpers/fake-brain.ts";
 import { createServiceHarness } from "../test-helpers/service-harness.ts";
 import { cleanup, tempPath } from "../test-helpers/tmp.ts";
+import { WAIT } from "../test-helpers/wait.ts";
 
 afterEach(() => cleanup());
 
@@ -38,7 +39,10 @@ test("TC-AST-23 suggestion posts the stored text and preserves chat language", a
     expect(h.store.listMessages(chatId)).toContainEqual(
       expect.objectContaining({ role: "person", text: "Every weekday at 17:00", fromChip: true }),
     );
-    await vi.waitFor(() => expect(h.store.listMessages(chatId).some((m) => m.role === "agent")).toBe(true));
+    await vi.waitFor(
+      () => expect(h.store.listMessages(chatId).some((m) => m.role === "agent")).toBe(true),
+      WAIT,
+    );
     expect(h.store.getChat(chatId)?.language).toBe("en");
     await expect(
       h.call("chats.act", { chatId, messageId: "msg-chip", action: "suggestion", values: { chip: 7 } }),
@@ -98,7 +102,7 @@ test("TC-AST-23 Line suggestion passes its key and parameters to the turn", asyn
       ],
     });
     await h.call("chats.act", { chatId, messageId: "msg-line", action: "suggestion", values: { chip: 0 } });
-    await vi.waitFor(() => expect(brain.calls).toHaveLength(1));
+    await vi.waitFor(() => expect(brain.calls).toHaveLength(1), WAIT);
     expect(h.store.listMessages(chatId)).toContainEqual(
       expect.objectContaining({
         role: "person",
@@ -345,7 +349,7 @@ test("TC-SR2-07 save_flow and decision cards obey caller, card-action, and idemp
     });
     const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
     await h.call("chats.send", { chatId, text: "make a flow" });
-    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1), WAIT);
     const draft = h.store.listDrafts(chatId)[0];
     if (!draft) throw new Error("Missing draft");
 

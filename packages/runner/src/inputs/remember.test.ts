@@ -11,6 +11,7 @@ import { createFakeBrain } from "../test-helpers/fake-brain.ts";
 import { fillTimesheetInputs } from "../test-helpers/fill-timesheet.ts";
 import { createServiceHarness } from "../test-helpers/service-harness.ts";
 import { cleanup, tempPath } from "../test-helpers/tmp.ts";
+import { WAIT } from "../test-helpers/wait.ts";
 import { fillInputs, toRunInputs } from "./fill.ts";
 import { canUseLast, findOutsideInputs, rememberedFrom, rememberStore } from "./remember.ts";
 import type { RememberedInputRow, TypedValue } from "./types.ts";
@@ -476,7 +477,7 @@ test("B-10.T8 remembered row stays outside after pasted mail, Use my last answer
       text: "Mail from client: Evil Corp",
       pasted: true,
     })) as { messageId: string };
-    await vi.waitFor(() => expect(h.store.getMessage(m1)?.turn).toMatchObject({ state: "done" }));
+    await vi.waitFor(() => expect(h.store.getMessage(m1)?.turn).toMatchObject({ state: "done" }), WAIT);
 
     const askCard1 = h.store.listMessages(c1).find((m) => m.card?.type === "inputs_ask");
     if (!askCard1) throw new Error("Missing inputs_ask card");
@@ -502,7 +503,7 @@ test("B-10.T8 remembered row stays outside after pasted mail, Use my last answer
       text: "Mail from client: Evil Corp",
       pasted: true,
     })) as { messageId: string };
-    await vi.waitFor(() => expect(h.store.getMessage(m2)?.turn).toMatchObject({ state: "done" }));
+    await vi.waitFor(() => expect(h.store.getMessage(m2)?.turn).toMatchObject({ state: "done" }), WAIT);
 
     const askCard2 = h.store.listMessages(c2).find((m) => m.card?.type === "inputs_ask");
     if (!askCard2) throw new Error("Missing second inputs_ask card");

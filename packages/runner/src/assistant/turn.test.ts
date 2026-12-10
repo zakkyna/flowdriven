@@ -45,6 +45,7 @@ import { createFakeNoticeSink } from "../test-helpers/notice-sink.ts";
 import { createServiceHarness } from "../test-helpers/service-harness.ts";
 import { TEST_CATALOG } from "../test-helpers/test-catalog.ts";
 import { cleanup, tempPath } from "../test-helpers/tmp.ts";
+import { WAIT } from "../test-helpers/wait.ts";
 import * as contextModule from "./context.ts";
 import { INTENTS, intentJsonSchema } from "./intents.ts";
 import { canDirectStart, isClearRunRequest } from "./turn.ts";
@@ -301,13 +302,13 @@ test("TC-j20-42 queued messages run one at a time", async () => {
     await h.call("chats.send", { chatId, text: "hello" });
     await h.call("chats.send", { chatId, text: "what is running?" });
     expect(h.store.listMessages(chatId).map((m) => m.text)).toEqual(["hello", "what is running?"]);
-    await vi.waitFor(() => expect(brain.calls).toHaveLength(1));
+    await vi.waitFor(() => expect(brain.calls).toHaveLength(1), WAIT);
     expect(h.store.listMessages(chatId).map((m) => m.turn)).toMatchObject([
       { state: "running" },
       { state: "queued" },
     ]);
     release();
-    await vi.waitFor(() => expect(brain.calls).toHaveLength(2));
+    await vi.waitFor(() => expect(brain.calls).toHaveLength(2), WAIT);
     await vi.waitFor(() =>
       expect(
         h.store
@@ -450,7 +451,7 @@ test("TC-j20-20 questions, negations and mentions never start a run", async () =
     const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
     for (let i = 0; i < texts.length; i++) {
       await h.call("chats.send", { chatId, text: texts[i] ?? "" });
-      await vi.waitFor(() => expect(brain.calls).toHaveLength(i + 1));
+      await vi.waitFor(() => expect(brain.calls).toHaveLength(i + 1), WAIT);
       await vi.waitFor(() =>
         expect(
           h.store.listMessages(chatId).filter((m) => m.role === "agent" || m.role === "flowdriven"),
@@ -510,9 +511,9 @@ test("TC-j20-21 a turn whose context holds outside text never starts a run by it
     });
 
     await h.call("chats.send", { chatId, text: "run build apk" });
-    await vi.waitFor(() => expect(brain.calls).toHaveLength(1));
+    await vi.waitFor(() => expect(brain.calls).toHaveLength(1), WAIT);
     await h.call("chats.send", { chatId, text: "yes please" });
-    await vi.waitFor(() => expect(brain.calls).toHaveLength(2));
+    await vi.waitFor(() => expect(brain.calls).toHaveLength(2), WAIT);
     await vi.waitFor(() =>
       expect(
         h.store
@@ -650,7 +651,7 @@ test("TC-j20-61 typed request for a missing flow starts nothing and offers Make 
     seedReadyChatAgent(h);
     const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
     await h.call("chats.send", { chatId, text: "run weekly supplier report" });
-    await vi.waitFor(() => expect(h.store.listMessages(chatId)).toHaveLength(2));
+    await vi.waitFor(() => expect(h.store.listMessages(chatId)).toHaveLength(2), WAIT);
     expect(brain.calls).toHaveLength(1);
     expect(await h.call("runs.list", {})).toEqual([]);
     expect(h.store.listStarts()).toEqual([]);
@@ -821,7 +822,7 @@ test("TC-j31-26 outside text in context leaves run model and fake claude argv id
       const run = f.h.store.listRuns()[0];
       if (!run) throw new Error("Missing run");
       expect(run.agent).toEqual({ agent: "claude-code", model: "claude-sonnet-5-5", choice: "chat" });
-      await vi.waitFor(() => expect(f.h.store.getRun(run.id)?.state).toBe("done"));
+      await vi.waitFor(() => expect(f.h.store.getRun(run.id)?.state).toBe("done"), WAIT);
       const calls = readFakeCalls(f.home).filter((c) => c.kind === "call" && c.args.includes("-p"));
       const runCall = calls.at(-1);
       if (runCall?.kind !== "call") throw new Error("Missing run call");
@@ -1039,7 +1040,7 @@ test("TC-j20-09 unusable assistant answers start nothing, post turn_failed and a
 
     // (d) hang + 120s timeout
     const s4 = (await h.call("chats.send", { chatId, text: "case d" })) as { messageId: string };
-    await vi.waitFor(() => expect(brain.calls).toHaveLength(6));
+    await vi.waitFor(() => expect(brain.calls).toHaveLength(6), WAIT);
     h.clock.advance(120000);
     await vi.waitFor(() =>
       expect(h.store.listMessages(chatId).filter((m) => m.card?.type === "turn_failed")).toHaveLength(4),
@@ -1171,7 +1172,7 @@ test("TC-j22-24 turn cut off by stop becomes interrupted and Try again runs it o
         messageId: string;
       }
     ).messageId;
-    await vi.waitFor(() => expect(brain1.calls).toHaveLength(1));
+    await vi.waitFor(() => expect(brain1.calls).toHaveLength(1), WAIT);
     expect(store1.getMessage(sentMsgId)?.turn).toMatchObject({ state: "running" });
   } finally {
     service1.stop();
@@ -1229,7 +1230,7 @@ test("TC-j22-24 turn cut off by stop becomes interrupted and Try again runs it o
     })) as { card: { state: string; answer?: { action: string } } };
     expect(actResult.card).toMatchObject({ state: "answered", answer: { action: "retry_turn" } });
 
-    await vi.waitFor(() => expect(brain2.calls).toHaveLength(1));
+    await vi.waitFor(() => expect(brain2.calls).toHaveLength(1), WAIT);
     await vi.waitFor(() =>
       expect(
         store2.listMessages(chatId).some((m) => m.kind === "reply" && m.text === "Recovered reply"),
@@ -1274,7 +1275,7 @@ test("TC-j22-28 failed turn leaves turn_failed card and Try again runs again", a
 
     if (!cardMsg) throw new Error("missing turn_failed card");
     await h.call("chats.act", { chatId, messageId: cardMsg.id, action: "retry_turn" });
-    await vi.waitFor(() => expect(brain.calls).toHaveLength(3));
+    await vi.waitFor(() => expect(brain.calls).toHaveLength(3), WAIT);
     await vi.waitFor(() =>
       expect(
         h.store.listMessages(chatId).some((m) => m.kind === "reply" && m.text === "Here is your reply."),
@@ -1477,7 +1478,7 @@ test("TC-SR8-10 and TC-AST-33 crash recovery interrupts running and queued turns
 
     store.putSetting("agentPermission", "on");
     await service.call("chats.act", { chatId, messageId: firstCard.id, action: "retry_turn" }, "window");
-    await vi.waitFor(() => expect(brain.calls).toHaveLength(1));
+    await vi.waitFor(() => expect(brain.calls).toHaveLength(1), WAIT);
     await vi.waitFor(() =>
       expect(store.listMessages(chatId).some((m) => m.kind === "reply" && m.text === "After retry")).toBe(
         true,
@@ -1611,7 +1612,7 @@ test("TC-AST-12 one turn at a time per chat while different chats run in paralle
     });
 
     releaseC1First();
-    await vi.waitFor(() => expect(brain.calls).toHaveLength(3));
+    await vi.waitFor(() => expect(brain.calls).toHaveLength(3), WAIT);
     releaseC1Second();
     await vi.waitFor(() =>
       expect(
@@ -1998,7 +1999,7 @@ test("TC-j22-20 agent not ready in make chat keeps message, posts agent_needed a
     });
     const sentReady = (await h.call("chats.send", { chatId, text })) as { turn: string };
     expect(sentReady.turn).toBe("queued");
-    await vi.waitFor(() => expect(brain.calls).toHaveLength(1));
+    await vi.waitFor(() => expect(brain.calls).toHaveLength(1), WAIT);
     await vi.waitFor(() =>
       expect(h.store.listMessages(chatId).some((m) => m.kind === "reply" && m.text === "Ready now.")).toBe(
         true,
@@ -2119,7 +2120,7 @@ test.each([
       });
     await h.call("chats.send", { chatId, text });
     if (expectsDirectStart) {
-      await vi.waitFor(() => expect(h.store.listRuns()).toHaveLength(1));
+      await vi.waitFor(() => expect(h.store.listRuns()).toHaveLength(1), WAIT);
       expect(h.store.listRuns()).toMatchObject([{ start: { source: "chat", chatId } }]);
     } else {
       await vi.waitFor(() =>
@@ -2186,7 +2187,7 @@ test("TC-AST-20 ambiguous and unknown names offer choices", async () => {
           { value: "local.sample-job-review", label: "Sample job review" },
         ],
       });
-    });
+    }, WAIT);
     expect(h.store.listRuns()).toEqual([]);
     expect(h.store.listStarts()).toEqual([]);
     const firstChoose = h.store.listMessages(chatId).find((m) => m.card?.type === "choose");
@@ -2369,7 +2370,10 @@ test("TC-j30-11 pasted outside text cannot set the chat language", async () => {
     seedReadyChatAgent(h);
     const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
     await h.call("chats.send", { chatId, text: "pasted text", pasted: true });
-    await vi.waitFor(() => expect(h.store.listMessages(chatId).some((m) => m.role === "agent")).toBe(true));
+    await vi.waitFor(
+      () => expect(h.store.listMessages(chatId).some((m) => m.role === "agent")).toBe(true),
+      WAIT,
+    );
     expect(h.store.getChat(chatId)?.language).toBe("en");
   } finally {
     await h.close();
@@ -2492,7 +2496,7 @@ test("B-08.T9(c) deleting a chat aborts its call and retains its starting billin
     seedReadyChatAgent(h);
     const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
     await h.call("chats.send", { chatId, text: "hello" });
-    await vi.waitFor(() => expect(signal).toBeDefined());
+    await vi.waitFor(() => expect(signal).toBeDefined(), WAIT);
     h.store.putHarnessState({
       id: "claude-code",
       state: "ready",
@@ -2543,7 +2547,10 @@ test("B-08.T9(f) a transient completion store error fails the turn", async () =>
     });
     const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
     const { messageId } = (await h.call("chats.send", { chatId, text: "hello" })) as { messageId: string };
-    await vi.waitFor(() => expect(h.store.getMessage(messageId)?.turn).toMatchObject({ state: "failed" }));
+    await vi.waitFor(
+      () => expect(h.store.getMessage(messageId)?.turn).toMatchObject({ state: "failed" }),
+      WAIT,
+    );
   } finally {
     await h.close();
   }
@@ -2795,7 +2802,7 @@ test("B-08.T11(d) reads only the newest result by id for status among 1000 runs"
     const lists = vi.spyOn(h.store, "listMessages");
     const reads = vi.spyOn(h.store, "getMessage");
     await h.call("chats.send", { chatId, text: "How did Fill timesheet go?" });
-    await vi.waitFor(() => expect(reads).toHaveBeenCalled());
+    await vi.waitFor(() => expect(reads).toHaveBeenCalled(), WAIT);
     await vi.waitFor(() =>
       expect(h.store.listMessages(chatId).some((m) => m.line?.key === "chat.lastResult")).toBe(true),
     );
@@ -2900,7 +2907,10 @@ test("B-08.T11(d) an answer intent does not read run result messages", async () 
     });
     const reads = vi.spyOn(h.store, "getMessage");
     await h.call("chats.send", { chatId, text: "Hello" });
-    await vi.waitFor(() => expect(h.store.listMessages(chatId).some((m) => m.role === "agent")).toBe(true));
+    await vi.waitFor(
+      () => expect(h.store.listMessages(chatId).some((m) => m.role === "agent")).toBe(true),
+      WAIT,
+    );
     expect(reads.mock.calls.some(([id]) => id === "result-1")).toBe(false);
   } finally {
     await h.close();
@@ -2919,18 +2929,21 @@ test("B-08.T12: waiting chat remains queued beyond the turn timeout and deletion
     h.store.putSetting("keeper", { ceiling: 1 });
     const first = (await h.call("chats.create", {})) as { chatId: string };
     await h.call("chats.send", { chatId: first.chatId, text: "first" });
-    await vi.waitFor(() => expect(brain.calls).toHaveLength(1));
+    await vi.waitFor(() => expect(brain.calls).toHaveLength(1), WAIT);
     const second = (await h.call("chats.create", {})) as { chatId: string };
     const { messageId } = (await h.call("chats.send", { chatId: second.chatId, text: "second" })) as {
       messageId: string;
     };
-    await vi.waitFor(() => expect(h.store.getMessage(messageId)?.turn).toMatchObject({ state: "queued" }));
+    await vi.waitFor(
+      () => expect(h.store.getMessage(messageId)?.turn).toMatchObject({ state: "queued" }),
+      WAIT,
+    );
     h.clock.advance(300000);
     expect(h.store.getMessage(messageId)?.turn).toMatchObject({ state: "queued" });
     expect(brain.calls).toHaveLength(1);
     await h.call("chats.delete", { chatId: second.chatId });
     release();
-    await vi.waitFor(() => expect(h.store.getMessage(messageId)).toBeUndefined());
+    await vi.waitFor(() => expect(h.store.getMessage(messageId)).toBeUndefined(), WAIT);
     expect(brain.calls).toHaveLength(1);
   } finally {
     release();
@@ -2954,7 +2967,7 @@ test("B-08.T12: thirty chats share the keeper ceiling", async () => {
       const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
       await h.call("chats.send", { chatId, text: `message ${i}` });
     }
-    await vi.waitFor(() => expect(brain.calls).toHaveLength(3));
+    await vi.waitFor(() => expect(brain.calls).toHaveLength(3), WAIT);
     expect(brain.maxConcurrent).toBe(3);
     release();
     await vi.waitFor(() => expect(brain.calls).toHaveLength(30), { timeout: 10000 });
@@ -2999,7 +3012,7 @@ async function sendAndWait(
   const { messageId } = (await h.call("chats.send", { chatId, text, ...(pasted ? { pasted } : {}) })) as {
     messageId: string;
   };
-  await vi.waitFor(() => expect(h.store.getMessage(messageId)?.turn).toMatchObject({ state: "done" }));
+  await vi.waitFor(() => expect(h.store.getMessage(messageId)?.turn).toMatchObject({ state: "done" }), WAIT);
 }
 
 test("TC-j20-10 chain asks once for missing inputs", async () => {
@@ -3505,7 +3518,7 @@ test("TC-j27-18 a stopped run keeps the remembered and last answers for use my l
     await sendAndWait(f.h, chatId, "run fill timesheet 2 hours Project Alpha Release build");
     const run = f.h.store.listRuns()[0];
     if (!run) throw new Error("Missing run");
-    await vi.waitFor(() => expect(f.h.store.getRun(run.id)?.state).toBe("running"));
+    await vi.waitFor(() => expect(f.h.store.getRun(run.id)?.state).toBe("running"), WAIT);
     await f.h.call("runs.stop", { runId: run.id });
     expect(f.h.store.getRun(run.id)?.state).toBe("stopped");
     expect(f.h.store.listRemembered(manifest.id)).toContainEqual(
@@ -3977,7 +3990,7 @@ test("TC-j27-27 needs_login agent posts agent_needed on send and form submit end
     });
     const run = f.h.store.listRuns()[0];
     if (!run) throw new Error("Missing run");
-    await vi.waitFor(() => expect(f.h.store.getRun(run.id)?.state).toBe("needs_login"));
+    await vi.waitFor(() => expect(f.h.store.getRun(run.id)?.state).toBe("needs_login"), WAIT);
   } finally {
     await f.close();
   }
@@ -4210,7 +4223,7 @@ test("TC-j20-58 TC-j20-17 report flow started from chat posts chat.reportInActiv
     });
     const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
     await sendAndWait(h, chatId, "run weekly supplier report");
-    await vi.waitFor(() => expect(h.store.listRuns()[0]?.state).toBe("done"));
+    await vi.waitFor(() => expect(h.store.listRuns()[0]?.state).toBe("done"), WAIT);
     const runId = h.store.listRuns()[0]?.id;
     if (!runId) throw new Error("Missing run id");
     const rows = h.store.listStarts();
@@ -4462,7 +4475,7 @@ test("TC-j31-08 a chat run records the chat agent and model and uses it for step
       model: "claude-opus-5-5",
       source: "chat",
     });
-    await vi.waitFor(() => expect(f.h.store.getRun(run.id)?.state).toBe("done"));
+    await vi.waitFor(() => expect(f.h.store.getRun(run.id)?.state).toBe("done"), WAIT);
     const calls = readFakeCalls(f.home).filter((c) => c.kind === "call" && c.args.includes("-p"));
     expect(calls).toHaveLength(3);
     for (const call of calls.slice(1)) {
@@ -4552,11 +4565,11 @@ test("TC-j31-10 a run already going keeps its agent and model across steps", {
     await sendAndWait(f.h, chatId, "run Build APK");
     const run = f.h.store.listRuns()[0];
     if (!run) throw new Error("Missing run");
-    await vi.waitFor(() => expect(f.h.store.getRun(run.id)?.state).toBe("running"));
+    await vi.waitFor(() => expect(f.h.store.getRun(run.id)?.state).toBe("running"), WAIT);
 
     await f.h.call("chats.setAgent", { chatId, agent: "codex", model: "gpt-6.1-sol" });
     writeFileSync(holdFile, "release");
-    await vi.waitFor(() => expect(f.h.store.getRun(run.id)?.state).toBe("done"));
+    await vi.waitFor(() => expect(f.h.store.getRun(run.id)?.state).toBe("done"), WAIT);
     expect(f.h.store.getRun(run.id)?.agent).toEqual({
       agent: "claude-code",
       model: "claude-opus-5-5",
@@ -4646,7 +4659,7 @@ test("TC-j20-26 a chat decision summarizes the typed timesheet inputs, shows in 
     });
     const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
     await sendAndWait(h, chatId, "run Fill timesheet for 2 hours");
-    await vi.waitFor(() => expect(h.store.listApprovals({ state: "pending" })).toHaveLength(1));
+    await vi.waitFor(() => expect(h.store.listApprovals({ state: "pending" })).toHaveLength(1), WAIT);
     const run = h.store.listRuns()[0];
     expect(run?.state).toBe("waiting_approval");
     const approvals = (await h.call("approvals.list", {})) as {
@@ -5258,7 +5271,7 @@ test("TC-j20-18 several flows with no order word: one plan card, parallel runs, 
 
     emailGate1.release();
     emailGate2.release();
-    await vi.waitFor(() => expect(h.store.listRuns().every((r) => r.state === "done")).toBe(true));
+    await vi.waitFor(() => expect(h.store.listRuns().every((r) => r.state === "done")).toBe(true), WAIT);
 
     // Part 2b: queued behind an earlier run in waiting_approval sets behind.needsYou: true
     const { manifest: holdManifest, hash: holdHash } = flowWithRules(
@@ -5292,7 +5305,7 @@ test("TC-j20-18 several flows with no order word: one plan card, parallel runs, 
     });
     const heldStart = h.service.starts.request(holdManifest.id, "flows", {});
     if (heldStart.outcome !== "started") throw new Error("Expected started");
-    await vi.waitFor(() => expect(h.store.getRun(heldStart.runId)?.state).toBe("waiting_approval"));
+    await vi.waitFor(() => expect(h.store.getRun(heldStart.runId)?.state).toBe("waiting_approval"), WAIT);
 
     await sendAndWait(h, chatId, "run weekly supplier report, email triage and job review");
     const plan3 = ((await h.call("chats.get", { chatId })) as ChatView).messages
@@ -5437,7 +5450,7 @@ test("TC-j20-47 a step that failed stops a chain and the chat names the flows th
       await vi.waitFor(async () => {
         const view = (await h.call("chats.get", { chatId })) as ChatView;
         expect(view.messages).toContainEqual(expect.objectContaining({ line: expectedLine }));
-      });
+      }, WAIT);
       const view = (await h.call("chats.get", { chatId })) as ChatView;
       expect(view.messages.filter((m) => m.line?.key === expectedLine.key)).toHaveLength(1);
       const runsCard = view.messages.find((m) => m.card?.type === "runs");
@@ -5596,7 +5609,7 @@ test("TC-j31-13 a chain keeps the choice made at Start", async () => {
     if (!planMsg) throw new Error("Missing plan card");
 
     await h.call("chats.act", { chatId, messageId: planMsg.id, action: "start" });
-    await vi.waitFor(() => expect(h.store.listRuns()).toHaveLength(1));
+    await vi.waitFor(() => expect(h.store.listRuns()).toHaveLength(1), WAIT);
 
     await h.call("chats.setAgent", { chatId, agent: "claude-code", model: "claude-sonnet-5-5" });
     buildGate.release();
@@ -5611,7 +5624,7 @@ test("TC-j31-13 a chain keeps the choice made at Start", async () => {
     expect(chainRuns[1]?.agent).toMatchObject({ agent: "claude-code", model: "claude-opus-5-5" });
 
     await sendAndWait(h, chatId, "run Build APK");
-    await vi.waitFor(() => expect(h.store.listRuns()).toHaveLength(3));
+    await vi.waitFor(() => expect(h.store.listRuns()).toHaveLength(3), WAIT);
     const thirdRun = h.store.listRuns().at(-1);
     expect(thirdRun?.agent).toMatchObject({ agent: "claude-code", model: "claude-sonnet-5-5" });
   } finally {
@@ -5748,7 +5761,7 @@ test("TC-j20-36 Stop on a run card acts at once; a chain does not go on", { time
     if (!planMsg) throw new Error("Missing plan card");
     await h.call("chats.act", { chatId, messageId: planMsg.id, action: "start" });
 
-    await vi.waitFor(() => expect(readFakeCalls(home).some((call) => call.kind === "init")).toBe(true));
+    await vi.waitFor(() => expect(readFakeCalls(home).some((call) => call.kind === "init")).toBe(true), WAIT);
     await vi.waitFor(() =>
       expect(h.store.listRuns().find((r) => r.flowId === "example.build-apk")?.state).toBe("running"),
     );
@@ -5786,13 +5799,13 @@ test("TC-j20-36 Stop on a run card acts at once; a chain does not go on", { time
       run: { id: run1.id, state: "stopped", cause: { code: "stopped" } },
     });
     expect(signals[0]?.signal).toBe("SIGTERM");
-    await vi.waitFor(() => expect(signals.some((entry) => entry.signal === "SIGKILL")).toBe(true));
+    await vi.waitFor(() => expect(signals.some((entry) => entry.signal === "SIGKILL")).toBe(true), WAIT);
     const pid = signals[0]?.pid;
     if (pid === undefined) throw new Error("Missing process group pid");
     await vi.waitFor(() => {
       expect(() => process.kill(-pid, 0)).toThrow();
       expect(() => process.kill(pid, 0)).toThrow();
-    });
+    }, WAIT);
 
     expect(h.store.getRun(run1.id)?.state).toBe("stopped");
     expect(h.store.getStep(run1.id, "build-step")?.state).toBe("stopped");
@@ -5808,7 +5821,7 @@ test("TC-j20-36 Stop on a run card acts at once; a chain does not go on", { time
           line: { key: "chat.chainStopped", params: { names: "Fill timesheet" } },
         }),
       );
-    });
+    }, WAIT);
     const view = (await h.call("chats.get", { chatId })) as ChatView;
     expect(view.messages.filter((m) => m.card?.type === "stop")).toHaveLength(0);
     expect(view.messages.filter((m) => m.line?.key === "chat.chainStopped")).toHaveLength(1);
@@ -5843,7 +5856,7 @@ test("TC-j20-38 A typed stop gives a card; with nothing running it says so", asy
       agent: { agent: "claude-code", model: "claude-sonnet-5-5", choice: "chat" },
     });
     if (started.outcome !== "started") throw new Error("Expected started");
-    await vi.waitFor(() => expect(h.store.getRun(started.runId)?.state).toBe("running"));
+    await vi.waitFor(() => expect(h.store.getRun(started.runId)?.state).toBe("running"), WAIT);
 
     await sendAndWait(h, chatId, "stop build apk");
     const view1 = (await h.call("chats.get", { chatId })) as ChatView;
@@ -5931,7 +5944,7 @@ test("TC-AST-19 status and stop intents build cards from real state", async () =
       agent: { agent: "claude-code", model: "claude-sonnet-5-5", choice: "chat" },
     });
     if (started.outcome !== "started") throw new Error("Expected started");
-    await vi.waitFor(() => expect(h.store.getRun(started.runId)?.state).toBe("running"));
+    await vi.waitFor(() => expect(h.store.getRun(started.runId)?.state).toBe("running"), WAIT);
 
     const createdAt = h.clock.now().toISOString();
     const decision = {
@@ -6067,7 +6080,7 @@ test("TC-j20-64 A note goes to the next step", async () => {
       agent: { agent: "claude-code", model: "claude-sonnet-5-5", choice: "chat" },
     });
     if (otherStart.outcome !== "started") throw new Error("Expected otherStart");
-    await vi.waitFor(() => expect(h.store.getRun(otherStart.runId)?.state).toBe("running"));
+    await vi.waitFor(() => expect(h.store.getRun(otherStart.runId)?.state).toBe("running"), WAIT);
 
     // Waiting run (newer than otherStart, but waiting_approval should lose to newest running run)
     h.clock.advance(5000);
@@ -6173,7 +6186,7 @@ test("TC-j20-64 A note goes to the next step", async () => {
     h.clock.advance(5000);
     const usedAtIso = h.clock.now().toISOString();
     releaseStep1();
-    await vi.waitFor(() => expect(h.store.getRun(targetStart.runId)?.state).toBe("done"));
+    await vi.waitFor(() => expect(h.store.getRun(targetStart.runId)?.state).toBe("done"), WAIT);
 
     const step2Req = stepRequests.find((r) => r.stepId === "step2");
     expect(step2Req?.notes).toEqual([{ id: noteId, text: noteText, outside: false }]);
@@ -6229,7 +6242,7 @@ test("TC-j20-64 A note goes to the next step", async () => {
     await waitSingleEntered;
     await sendAndWait(h, chat2, "Too late for this one");
     releaseSingle();
-    await vi.waitFor(() => expect(h.store.getRun(singleStart.runId)?.state).toBe("done"));
+    await vi.waitFor(() => expect(h.store.getRun(singleStart.runId)?.state).toBe("done"), WAIT);
 
     const singleStatus = (await h.call("runs.status", { runId: singleStart.runId })) as {
       notes: Array<{
@@ -6461,7 +6474,10 @@ test("TC-AST-37 Note routing preserves other intents", async () => {
       chatId,
       text: "this has no active run here",
     })) as { messageId: string };
-    await vi.waitFor(() => expect(h.store.getMessage(noRunMsgId)?.turn).toMatchObject({ state: "failed" }));
+    await vi.waitFor(
+      () => expect(h.store.getMessage(noRunMsgId)?.turn).toMatchObject({ state: "failed" }),
+      WAIT,
+    );
     expect(h.store.getRun("other-chat-running")?.notes).toEqual([]);
     expect(h.store.getRun("wait-new")?.notes).toHaveLength(waitNewCountAfterNote);
   } finally {
@@ -6669,7 +6685,7 @@ test("TC-SR5-20 Notes keep outside text outside", { timeout: 20000 }, async () =
 
     // Release step1 -> step2 receives the outside note in coded OUTSIDE NOTE markers
     releaseStep1();
-    await vi.waitFor(() => expect(h.store.getRun(started.runId)?.state).toBe("waiting_approval"));
+    await vi.waitFor(() => expect(h.store.getRun(started.runId)?.state).toBe("waiting_approval"), WAIT);
 
     const statusAfterStep2 = (await h.call("runs.status", { runId: started.runId })) as {
       notes: Array<{
@@ -6842,7 +6858,7 @@ test("TC-j20-25 when the first flow ends, no extra report line; the second card 
     if (!buildRun) throw new Error("Missing Build APK run");
 
     buildGate.release();
-    await vi.waitFor(() => expect(h.store.getRun(buildRun.id)?.state).toBe("done"));
+    await vi.waitFor(() => expect(h.store.getRun(buildRun.id)?.state).toBe("done"), WAIT);
     await vi.waitFor(() =>
       expect(h.store.listRuns().find((r) => r.flowId === "example.fill-timesheet")?.state).toBe(
         "waiting_approval",
@@ -7045,7 +7061,7 @@ test("TC-j20-52 every failed turn, start, decision and permission change is in t
     const approveApproval = h.store.listApprovals({ runId: runApprove.id, state: "pending" })[0];
     if (!approveApproval) throw new Error("Missing approve approval");
     await h.call("approvals.resolve", { approvalId: approveApproval.id, decision: "approve" });
-    await vi.waitFor(() => expect(h.store.getRun(runApprove.id)?.state).toBe("done"));
+    await vi.waitFor(() => expect(h.store.getRun(runApprove.id)?.state).toBe("done"), WAIT);
 
     // 3. Direct start + always_allow
     await sendAndWait(h, chatId, "Run Fill timesheet");
@@ -7068,7 +7084,7 @@ test("TC-j20-52 every failed turn, start, decision and permission change is in t
     const alwaysApproval = h.store.listApprovals({ runId: runAlways.id, state: "pending" })[0];
     if (!alwaysApproval) throw new Error("Missing always_allow approval");
     await h.call("approvals.resolve", { approvalId: alwaysApproval.id, decision: "always_allow" });
-    await vi.waitFor(() => expect(h.store.getRun(runAlways.id)?.state).toBe("done"));
+    await vi.waitFor(() => expect(h.store.getRun(runAlways.id)?.state).toBe("done"), WAIT);
     const createdRule = h.store.listRules().find((r) => r.flowId === "example.fill-timesheet");
     if (!createdRule) throw new Error("Missing created standing rule");
 
@@ -7104,7 +7120,7 @@ test("TC-j20-52 every failed turn, start, decision and permission change is in t
     const rejectApproval = h.store.listApprovals({ runId: runReject.id, state: "pending" })[0];
     if (!rejectApproval) throw new Error("Missing reject approval");
     await h.call("approvals.resolve", { approvalId: rejectApproval.id, decision: "reject" });
-    await vi.waitFor(() => expect(h.store.getRun(runReject.id)?.state).toBe("done"));
+    await vi.waitFor(() => expect(h.store.getRun(runReject.id)?.state).toBe("done"), WAIT);
 
     // 6. Permission change
     await h.call("settings.update", { patch: { agentPermission: "off" } });
@@ -8075,7 +8091,7 @@ test("B-10.T9(f) decision summaryLine is omitted when held call arguments do not
       });
       const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
       await sendAndWait(h, chatId, "run Fill timesheet for 2 hours");
-      await vi.waitFor(() => expect(h.store.listApprovals({ state: "pending" })).toHaveLength(1));
+      await vi.waitFor(() => expect(h.store.listApprovals({ state: "pending" })).toHaveLength(1), WAIT);
       const approvals = (await h.call("approvals.list", {})) as {
         summaryLine?: { key: string; params?: Record<string, string | number> };
       }[];
@@ -8191,10 +8207,13 @@ test("B-10.T10(e) a note whose run ends during the agent call says nothing is ru
     const { messageId } = (await h.call("chats.send", { chatId, text: "remember this" })) as {
       messageId: string;
     };
-    await vi.waitFor(() => expect(brain.calls).toHaveLength(1));
+    await vi.waitFor(() => expect(brain.calls).toHaveLength(1), WAIT);
     h.store.updateRun("run-note", { state: "done" });
     release();
-    await vi.waitFor(() => expect(h.store.getMessage(messageId)?.turn).toMatchObject({ state: "done" }));
+    await vi.waitFor(
+      () => expect(h.store.getMessage(messageId)?.turn).toMatchObject({ state: "done" }),
+      WAIT,
+    );
     expect(h.store.listMessages(chatId).at(-1)?.line).toMatchObject({ key: "chat.nothingRunning" });
   } finally {
     release();
@@ -8228,10 +8247,13 @@ test("B-10.T10(b) permission switched off during the answer leaves the question 
     const { messageId } = (await h.call("chats.send", { chatId, text: "2 hours work" })) as {
       messageId: string;
     };
-    await vi.waitFor(() => expect(brain.calls).toHaveLength(1));
+    await vi.waitFor(() => expect(brain.calls).toHaveLength(1), WAIT);
     h.store.putSetting("agentPermission", "off");
     release();
-    await vi.waitFor(() => expect(h.store.getMessage(messageId)?.turn).toMatchObject({ state: "done" }));
+    await vi.waitFor(
+      () => expect(h.store.getMessage(messageId)?.turn).toMatchObject({ state: "done" }),
+      WAIT,
+    );
     expect(h.store.listQuestions().find((q) => q.id === asked.questionId)?.state).toBe("open");
     expect(h.store.listMessages(chatId).at(-1)?.line).toMatchObject({ key: "chat.permissionOff" });
     expect(h.store.listRuns()).toHaveLength(0);
@@ -8481,7 +8503,10 @@ test("B-10.T10(b) a thrown start leaves the question open and posts a line", asy
     const { messageId } = (await h.call("chats.send", { chatId, text: "2 hours work" })) as {
       messageId: string;
     };
-    await vi.waitFor(() => expect(h.store.getMessage(messageId)?.turn).toMatchObject({ state: "done" }));
+    await vi.waitFor(
+      () => expect(h.store.getMessage(messageId)?.turn).toMatchObject({ state: "done" }),
+      WAIT,
+    );
     expect(h.store.listQuestions().find((q) => q.id === asked.questionId)?.state).toBe("open");
     expect(h.store.listMessages(chatId).at(-1)?.line).toMatchObject({ key: "chat.useTheButtons" });
     expect(h.store.listRuns()).toHaveLength(0);
@@ -8546,7 +8571,10 @@ test("TC-j20-49 a completed chain offers to repeat", async () => {
     const plan = h.store.listMessages(chatId).find((message) => message.card?.type === "plan");
     if (!plan) throw new Error("Missing plan");
     await h.call("chats.act", { chatId, messageId: plan.id, action: "start" });
-    await vi.waitFor(() => expect(h.store.listRuns().filter((run) => run.state === "done")).toHaveLength(2));
+    await vi.waitFor(
+      () => expect(h.store.listRuns().filter((run) => run.state === "done")).toHaveLength(2),
+      WAIT,
+    );
     await vi.waitFor(() =>
       expect(h.store.listMessages(chatId).some((message) => message.card?.type === "repeat_offer")).toBe(
         true,
@@ -8951,7 +8979,7 @@ test("TC-j22-03 make flow posts one question with suggestions", async () => {
     seedReadyChatAgent(h);
     const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
     await h.call("chats.send", { chatId, text: "collect invoices" });
-    await vi.waitFor(() => expect(h.store.listMessages(chatId).at(-1)?.text).toBe(makeQuestion.reply));
+    await vi.waitFor(() => expect(h.store.listMessages(chatId).at(-1)?.text).toBe(makeQuestion.reply), WAIT);
     expect(h.store.listMessages(chatId).at(-1)?.chips).toHaveLength(2);
     expect(h.store.listDrafts(chatId)).toEqual([]);
     expect(brain.calls[0]?.tools).toEqual([]);
@@ -8967,9 +8995,9 @@ test("TC-j22-04 a second question is retried as a draft", async () => {
     seedReadyChatAgent(h);
     const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
     await h.call("chats.send", { chatId, text: "collect invoices" });
-    await vi.waitFor(() => expect(h.store.listMessages(chatId).at(-1)?.text).toBe(makeQuestion.reply));
+    await vi.waitFor(() => expect(h.store.listMessages(chatId).at(-1)?.text).toBe(makeQuestion.reply), WAIT);
     await h.call("chats.send", { chatId, text: "Cloud storage" });
-    await vi.waitFor(() => expect(h.store.listMessages(chatId).at(-1)?.card?.type).toBe("draft"));
+    await vi.waitFor(() => expect(h.store.listMessages(chatId).at(-1)?.card?.type).toBe("draft"), WAIT);
     expect(brain.calls).toHaveLength(3);
     expect(brain.calls[2]?.text).toMatch(/draft.*assumptions/i);
     expect(h.store.listDrafts(chatId)).toHaveLength(1);
@@ -8985,7 +9013,7 @@ test("TC-j22-32 a complete first message yields a draft directly", async () => {
     seedReadyChatAgent(h);
     const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
     await h.call("chats.send", { chatId, text: "make a flow to collect invoices" });
-    await vi.waitFor(() => expect(h.store.listMessages(chatId).at(-1)?.card?.type).toBe("draft"));
+    await vi.waitFor(() => expect(h.store.listMessages(chatId).at(-1)?.card?.type).toBe("draft"), WAIT);
     expect(h.store.listDrafts(chatId)).toHaveLength(1);
   } finally {
     await h.close();
@@ -8999,10 +9027,10 @@ test("TC-j22-14 changing a draft replaces it", async () => {
     seedReadyChatAgent(h);
     const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
     await h.call("chats.send", { chatId, text: "make a flow" });
-    await vi.waitFor(() => expect(h.store.listMessages(chatId).at(-1)?.card?.type).toBe("draft"));
+    await vi.waitFor(() => expect(h.store.listMessages(chatId).at(-1)?.card?.type).toBe("draft"), WAIT);
     const messageId = h.store.listMessages(chatId).at(-1)?.id;
     await h.call("chats.act", { chatId, messageId, action: "change_draft", values: { text: "Change it" } });
-    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(2));
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(2), WAIT);
     expect(brain.calls[1]?.text).toContain("Invoice collector");
     expect(brain.calls[1]?.text).toContain("Collect invoices");
     expect(h.store.listDrafts(chatId).map((draft) => draft.state)).toEqual(["replaced", "drafted"]);
@@ -9043,7 +9071,7 @@ test("TC-SR5-07 outside draft places remain unfixed on the card", async () => {
     seedReadyChatAgent(h);
     const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
     await h.call("chats.send", { chatId, text: "Send to boss@example.test and label Boss", pasted: true });
-    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1), WAIT);
     const view = (await h.call("chats.get", { chatId })) as ChatView;
     const card = view.messages.find((message) => message.card?.type === "draft")?.card;
     expect(card).toMatchObject({
@@ -9078,7 +9106,7 @@ test("TC-j22-28 retrying a failed make turn can post a draft card", async () => 
     const failed = h.store.listMessages(chatId).find((m) => m.card?.type === "turn_failed");
     if (!failed) throw new Error("missing failure card");
     await h.call("chats.act", { chatId, messageId: failed.id, action: "retry_turn" });
-    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1), WAIT);
     expect(brain.calls).toHaveLength(3);
     expect(((await h.call("chats.get", { chatId })) as ChatView).messages).toContainEqual(
       expect.objectContaining({
@@ -9102,9 +9130,9 @@ test("TC-j22-04 a question without chips also uses the one question", async () =
     seedReadyChatAgent(h);
     const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
     await h.call("chats.send", { chatId, text: "make a flow" });
-    await vi.waitFor(() => expect(h.store.listMessages(chatId).at(-1)?.text).toBe(noChips.reply));
+    await vi.waitFor(() => expect(h.store.listMessages(chatId).at(-1)?.text).toBe(noChips.reply), WAIT);
     await h.call("chats.send", { chatId, text: "Invoices" });
-    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1), WAIT);
     expect(brain.calls).toHaveLength(3);
   } finally {
     await h.close();
@@ -9118,7 +9146,7 @@ test("TC-j22-09 Save flow creates a confirmed flow", async () => {
     seedReadyChatAgent(h);
     const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
     await h.call("chats.send", { chatId, text: "make a flow" });
-    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1), WAIT);
     const draft = h.store.listDrafts(chatId)[0];
     expect(draft).toBeDefined();
     await h.call("chats.act", { chatId, messageId: draft?.messageId, action: "save_flow" });
@@ -9146,7 +9174,7 @@ test("TC-j22-08 a draft creates no flow or confirmation before Save", async () =
     seedReadyChatAgent(h);
     const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
     await h.call("chats.send", { chatId, text: "make a flow" });
-    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1), WAIT);
     expect(h.store.listFlowHeads()).toEqual([]);
     expect(h.store.listRules()).toEqual([]);
     expect(h.store.listSchedules()).toEqual([]);
@@ -9194,7 +9222,7 @@ for (const caseId of ["TC-j22-11", "TC-j29-29"]) {
       seedReadyChatAgent(h);
       const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
       await h.call("chats.send", { chatId, text: "make a flow" });
-      await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+      await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1), WAIT);
       const draft = h.store.listDrafts(chatId)[0];
       if (!draft) throw new Error("Missing draft");
       const action = { chatId, messageId: draft.messageId, action: "save_flow" };
@@ -9228,7 +9256,7 @@ test("TC-SR3-06 saving refuses changed draft files", async () => {
     seedReadyChatAgent(h);
     const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
     await h.call("chats.send", { chatId, text: "make a flow" });
-    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1), WAIT);
     const draft = h.store.listDrafts(chatId)[0];
     if (!draft) throw new Error("Missing draft");
     h.store.putDraft({ ...draft, files: { ...draft.files, "extra.txt": "changed" } });
@@ -9251,7 +9279,7 @@ test("TC-j22-27 Save audit records the three lists without chat text", async () 
     const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
     const token = `sk-${"x".repeat(24)}`;
     await h.call("chats.send", { chatId, text: `make a flow ${token}` });
-    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1), WAIT);
     const draft = h.store.listDrafts(chatId)[0];
     if (!draft) throw new Error("Missing draft");
     await h.call("chats.act", { chatId, messageId: draft.messageId, action: "save_flow" });
@@ -9285,7 +9313,7 @@ test("TC-SR1-46 forged draft cannot save a risky touch on its own", async () => 
     seedReadyChatAgent(h);
     const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
     await h.call("chats.send", { chatId, text: "make a flow" });
-    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1), WAIT);
     const draft = h.store.listDrafts(chatId)[0];
     if (!draft) throw new Error("Missing draft");
     h.store.putDraft({ ...draft, lists: { ...draft.lists, onItsOwn: ["send"], asksFirst: [] } });
@@ -9308,7 +9336,7 @@ test("TC-j22-15 a replaced draft is refused and the newest draft saves", async (
     seedReadyChatAgent(h);
     const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
     await h.call("chats.send", { chatId, text: "make a flow" });
-    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1), WAIT);
     const old = h.store.listDrafts(chatId)[0];
     if (!old) throw new Error("Missing draft");
     await h.call("chats.act", {
@@ -9317,7 +9345,7 @@ test("TC-j22-15 a replaced draft is refused and the newest draft saves", async (
       action: "change_draft",
       values: { text: "change it" },
     });
-    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(2));
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(2), WAIT);
     await expect(
       h.call("chats.act", { chatId, messageId: old.messageId, action: "save_flow" }),
     ).rejects.toMatchObject({ code: "conflict", reason: "card_replaced" });
@@ -9343,7 +9371,7 @@ test("TC-j22-12 and TC-j22-13 drafts use unique names and save without replacing
     seedReadyChatAgent(h);
     const first = (await h.call("chats.create", {})) as { chatId: string };
     await h.call("chats.send", { chatId: first.chatId, text: "make a flow" });
-    await vi.waitFor(() => expect(h.store.listDrafts(first.chatId)).toHaveLength(1));
+    await vi.waitFor(() => expect(h.store.listDrafts(first.chatId)).toHaveLength(1), WAIT);
     const original = h.store.listDrafts(first.chatId)[0];
     if (!original) throw new Error("Missing draft");
     await h.call("chats.act", { chatId: first.chatId, messageId: original.messageId, action: "save_flow" });
@@ -9351,7 +9379,7 @@ test("TC-j22-12 and TC-j22-13 drafts use unique names and save without replacing
     if (!head) throw new Error("Missing flow");
     const second = (await h.call("chats.create", {})) as { chatId: string };
     await h.call("chats.send", { chatId: second.chatId, text: "make a flow" });
-    await vi.waitFor(() => expect(h.store.listDrafts(second.chatId)).toHaveLength(1));
+    await vi.waitFor(() => expect(h.store.listDrafts(second.chatId)).toHaveLength(1), WAIT);
     const draft = h.store.listDrafts(second.chatId)[0];
     expect(draft?.name).toBe("Invoice collector 2");
     if (!draft) throw new Error("Missing draft");
@@ -9365,7 +9393,7 @@ test("TC-j22-12 and TC-j22-13 drafts use unique names and save without replacing
     expect(h.store.getFlowHead(head.id)?.headHash).toBe(head.headHash);
     const third = (await h.call("chats.create", {})) as { chatId: string };
     await h.call("chats.send", { chatId: third.chatId, text: "make a flow" });
-    await vi.waitFor(() => expect(h.store.listDrafts(third.chatId)).toHaveLength(1));
+    await vi.waitFor(() => expect(h.store.listDrafts(third.chatId)).toHaveLength(1), WAIT);
     expect(h.store.listDrafts(third.chatId)[0]?.name).toBe("Invoice collector 3");
   } finally {
     await h.close();
@@ -9413,7 +9441,7 @@ test("TC-j22-23 every Save write rolls back on a fault", async () => {
       seedReadyChatAgent(h);
       const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
       await h.call("chats.send", { chatId, text: "make a flow for Boss" });
-      await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+      await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1), WAIT);
       const draft = h.store.listDrafts(chatId)[0];
       if (!draft) throw new Error("Missing draft");
       expect(draft.lists.onItsOwn).toContain("label");
@@ -9466,7 +9494,7 @@ test("TC-j22-25 scheduled Save sets the next slot and starts nothing", async () 
       seedReadyChatAgent(h);
       const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
       await h.call("chats.send", { chatId, text: "make a weekly flow" });
-      await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+      await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1), WAIT);
       const draft = h.store.listDrafts(chatId)[0];
       if (!draft) throw new Error("Missing draft");
       await h.call("chats.act", { chatId, messageId: draft.messageId, action: "save_flow" });
@@ -9511,10 +9539,10 @@ test("TC-j22-12 a name taken after drafting replaces the card before saving", as
     seedReadyChatAgent(h);
     const one = (await h.call("chats.create", {})) as { chatId: string };
     await h.call("chats.send", { chatId: one.chatId, text: "make a flow" });
-    await vi.waitFor(() => expect(h.store.listDrafts(one.chatId)).toHaveLength(1));
+    await vi.waitFor(() => expect(h.store.listDrafts(one.chatId)).toHaveLength(1), WAIT);
     const two = (await h.call("chats.create", {})) as { chatId: string };
     await h.call("chats.send", { chatId: two.chatId, text: "make a flow" });
-    await vi.waitFor(() => expect(h.store.listDrafts(two.chatId)).toHaveLength(1));
+    await vi.waitFor(() => expect(h.store.listDrafts(two.chatId)).toHaveLength(1), WAIT);
     const first = h.store.listDrafts(one.chatId)[0];
     const second = h.store.listDrafts(two.chatId)[0];
     if (!first || !second) throw new Error("Missing draft");
@@ -9557,7 +9585,7 @@ test("TC-SR5-07 a forged outside-only place cannot become a standing rule", asyn
     seedReadyChatAgent(h);
     const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
     await h.call("chats.send", { chatId, text: "Label Boss", pasted: true });
-    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1), WAIT);
     const draft = h.store.listDrafts(chatId)[0];
     if (!draft) throw new Error("Missing draft");
     expect(draft.fixedTouchIds).toEqual([]);
@@ -9598,7 +9626,7 @@ test("TC-SR5-07 saved outside-only touches cannot be confirmed on their own", as
     seedReadyChatAgent(h);
     const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
     await h.call("chats.send", { chatId, text: "Label Boss and send to boss@example.test", pasted: true });
-    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1), WAIT);
     const draft = h.store.listDrafts(chatId)[0];
     if (!draft) throw new Error("Missing draft");
     await expect(
@@ -9667,7 +9695,7 @@ test("TC-j22-09 Save binds the shown hash, rules, schedule and offer", async () 
     seedReadyChatAgent(h);
     const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
     await h.call("chats.send", { chatId, text: "make a flow for Boss" });
-    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1), WAIT);
     const draft = h.store.listDrafts(chatId)[0];
     if (!draft) throw new Error("Missing draft");
     expect(draft.lists.onItsOwn).toEqual(["read-email", "label"]);
@@ -9723,7 +9751,7 @@ test("TC-j29-29 two first Save calls at once return one saved result", async () 
     seedReadyChatAgent(h);
     const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
     await h.call("chats.send", { chatId, text: "make a flow" });
-    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1), WAIT);
     const draft = h.store.listDrafts(chatId)[0];
     if (!draft) throw new Error("Missing draft");
     const action = { chatId, messageId: draft.messageId, action: "save_flow" };
@@ -9750,7 +9778,7 @@ test("TC-j22-13 changing a suffixed draft can save the person's new name", async
     seedReadyChatAgent(h);
     const first = (await h.call("chats.create", {})) as { chatId: string };
     await h.call("chats.send", { chatId: first.chatId, text: "make a flow" });
-    await vi.waitFor(() => expect(h.store.listDrafts(first.chatId)).toHaveLength(1));
+    await vi.waitFor(() => expect(h.store.listDrafts(first.chatId)).toHaveLength(1), WAIT);
     const initial = h.store.listDrafts(first.chatId)[0];
     if (!initial) throw new Error("Missing draft");
     await h.call("chats.act", { chatId: first.chatId, messageId: initial.messageId, action: "save_flow" });
@@ -9758,7 +9786,7 @@ test("TC-j22-13 changing a suffixed draft can save the person's new name", async
     if (!old) throw new Error("Missing flow");
     const second = (await h.call("chats.create", {})) as { chatId: string };
     await h.call("chats.send", { chatId: second.chatId, text: "make a flow" });
-    await vi.waitFor(() => expect(h.store.listDrafts(second.chatId)).toHaveLength(1));
+    await vi.waitFor(() => expect(h.store.listDrafts(second.chatId)).toHaveLength(1), WAIT);
     const suffixed = h.store.listDrafts(second.chatId)[0];
     expect(suffixed?.name).toBe("Invoice collector 2");
     if (!suffixed) throw new Error("Missing draft");
@@ -9768,7 +9796,7 @@ test("TC-j22-13 changing a suffixed draft can save the person's new name", async
       action: "change_draft",
       values: { text: "call it Supplier invoices" },
     });
-    await vi.waitFor(() => expect(h.store.listDrafts(second.chatId)).toHaveLength(2));
+    await vi.waitFor(() => expect(h.store.listDrafts(second.chatId)).toHaveLength(2), WAIT);
     const replacement = h.store.listDrafts(second.chatId).find((draft) => draft.state === "drafted");
     expect(replacement?.name).toBe("Supplier invoices");
     if (!replacement) throw new Error("Missing replacement");
@@ -9798,7 +9826,7 @@ test("TC-SR1-46 save and confirm refuse all five forged risky selections", async
     seedReadyChatAgent(h);
     const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
     await h.call("chats.send", { chatId, text: "make a flow" });
-    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1), WAIT);
     const draft = h.store.listDrafts(chatId)[0];
     if (!draft) throw new Error("Missing draft");
     const source = draft.files["flow.yaml"];
@@ -9876,7 +9904,7 @@ test("TC-SR5-07 deleting a chat preserves fixed-place evidence without trusting 
     seedReadyChatAgent(h);
     const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
     await h.call("chats.send", { chatId, text: "make a flow for Boss" });
-    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1), WAIT);
     const draft = h.store.listDrafts(chatId)[0];
     if (!draft) throw new Error("Missing draft");
     expect(draft.lists.onItsOwn).toEqual(["known"]);
@@ -9909,7 +9937,7 @@ test("TC-SR3-06 Save validates a forged manifest before any write", async () => 
     seedReadyChatAgent(h);
     const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
     await h.call("chats.send", { chatId, text: "make a flow" });
-    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1), WAIT);
     const draft = h.store.listDrafts(chatId)[0];
     if (!draft) throw new Error("Missing draft");
     const source = draft.files["flow.yaml"];
@@ -10365,7 +10393,7 @@ test("TC-j22-16 outside text tags the draft and keeps outside-only places under 
       true,
     );
     await sendAndWait(h, chatId, "collect my invoices every Friday into cloud storage, Invoices folder");
-    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1), WAIT);
     const view = (await h.call("chats.get", { chatId })) as ChatView;
     const draftMsg = view.messages.find((message) => message.card?.type === "draft");
     expect(draftMsg).toBeDefined();
@@ -10477,7 +10505,7 @@ test("TC-j22-22 a posted draft card survives a restart and saves", async () => {
       chatId,
       text: "collect my invoices every Friday into cloud storage, Invoices folder",
     })) as { messageId: string };
-    await vi.waitFor(() => expect(store1.getMessage(messageId)?.turn).toMatchObject({ state: "done" }));
+    await vi.waitFor(() => expect(store1.getMessage(messageId)?.turn).toMatchObject({ state: "done" }), WAIT);
     const draft = store1.listDrafts(chatId)[0];
     if (!draft) throw new Error("Missing draft before restart");
     draftId = draft.id;
@@ -10631,7 +10659,7 @@ test("TC-j23-03 change card leaves the confirmed flow untouched", async () => {
       chatId: string;
     };
     await h.call("chats.send", { chatId, text: "Also email me a summary" });
-    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1), WAIT);
     expect(h.store.listDrafts(chatId)[0]).toMatchObject({
       kind: "change",
       baseHash: hash,
@@ -10734,7 +10762,7 @@ test.each([
     h.clock.advance(24 * 60 * 60 * 1000);
     expect(brain.calls).toHaveLength(attempts);
     await h.call("chats.act", { chatId, messageId: card.id, action: "retry_turn" });
-    await vi.waitFor(() => expect(brain.calls).toHaveLength(attempts + 1));
+    await vi.waitFor(() => expect(brain.calls).toHaveLength(attempts + 1), WAIT);
     expect(h.store.getMessage(card.id)?.card).toMatchObject({
       state: "answered",
       answer: { action: "retry_turn" },
@@ -10894,7 +10922,7 @@ test("TC-j23-03 change card shows classified touches without saving", async () =
       subject: { kind: "improve", flowId: manifest.id },
     })) as { chatId: string };
     await h.call("chats.send", { chatId, text: "Also email me a summary" });
-    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1), WAIT);
     const draft = h.store.listDrafts(chatId)[0];
     expect(draft).toMatchObject({
       baseHash: hash,
@@ -11076,7 +11104,7 @@ test("TC-SR1-46 change view marks all five risky touches as always asking", asyn
       subject: { kind: "improve", flowId: manifest.id },
     })) as { chatId: string };
     await h.call("chats.send", { chatId, text: "Use Me, Page, Card, Trash, Main and Reports" });
-    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1), WAIT);
     const view = (await h.call("chats.get", { chatId })) as ChatView;
     const card = view.messages.find((message) => message.card?.type === "change")?.card;
     if (card?.type !== "change") throw new Error("Missing change card");
@@ -11111,7 +11139,7 @@ test.each([
       chatId: string;
     };
     await h.call("chats.send", { chatId, text: "Also email me a summary" });
-    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1), WAIT);
     const draft = h.store.listDrafts(chatId)[0];
     if (!draft) throw new Error("Missing draft");
     await h.call("chats.act", { chatId, messageId: draft.messageId, action });
@@ -11145,7 +11173,7 @@ test.each(["TC-j23-18", "TC-j23-28"])("%s refuses saving an outdated or deleted 
       chatId: string;
     };
     await h.call("chats.send", { chatId, text: "Also email me a summary" });
-    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1), WAIT);
     const draft = h.store.listDrafts(chatId)[0];
     if (!draft) throw new Error("Missing draft");
     if (caseId === "TC-j23-18") {
@@ -11191,7 +11219,7 @@ async function changeSaveFixture(afterWrite?: (table: string) => void) {
     chatId: string;
   };
   await h.call("chats.send", { chatId, text: "Also email me a summary" });
-  await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+  await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1), WAIT);
   const draft = h.store.listDrafts(chatId)[0];
   if (!draft) throw new Error("Missing draft");
   return {
@@ -11625,7 +11653,7 @@ test("TC-j29-08 saving a skill draft records its origin and skill pin", async ()
     const { chatId } = (await h.call("skills.makeFlow", { skillId: "timesheet-skill" })) as {
       chatId: string;
     };
-    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1), WAIT);
     const draft = h.store.listDrafts(chatId)[0];
     if (!draft?.madeFrom) throw new Error("Missing skill draft");
     await h.call("chats.act", { chatId, messageId: draft.messageId, action: "save_flow" });
@@ -11676,13 +11704,13 @@ test("TC-j29-11 a changed skill is read again before saving", async () => {
     const { chatId } = (await h.call("skills.makeFlow", { skillId: "timesheet-skill" })) as {
       chatId: string;
     };
-    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1), WAIT);
     const draft = h.store.listDrafts(chatId)[0];
     if (!draft) throw new Error("Missing skill draft");
     writeFileSync(path, "---\nname: timesheet-skill\ndescription: Check timesheets\n---\nChanged text");
     await h.call("chats.act", { chatId, messageId: draft.messageId, action: "save_flow" });
     expect(h.store.listFlowHeads()).toEqual([]);
-    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(2));
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(2), WAIT);
     expect(
       h.store.listMessages(chatId).some((message) => message.line?.key === "chat.skillChangedReread"),
     ).toBe(true);
@@ -11732,7 +11760,7 @@ async function skillSaveFixture(afterWrite?: (table: string) => void, dataDir?: 
     const { chatId } = (await h.call("skills.makeFlow", { skillId: "timesheet-skill" })) as {
       chatId: string;
     };
-    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1), WAIT);
     const draft = h.store.listDrafts(chatId)[0];
     if (!draft) throw new Error("Missing skill draft");
     return { chatId, draft };
@@ -11907,7 +11935,7 @@ test("TC-j29-28 a skill draft replacement keeps the skill pin", async () => {
       action: "change_draft",
       values: { text: "look back 14 days" },
     });
-    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(2));
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(2), WAIT);
     expect(h.store.getDraft(draft.id)?.state).toBe("replaced");
     await expect(
       h.call("chats.act", { chatId, messageId: draft.messageId, action: "save_flow" }),
@@ -11959,7 +11987,7 @@ test.each([false, true])(
         subject: { kind: "improve", flowId: flow.manifest.id },
       })) as { chatId: string };
       await h.call("chats.send", { chatId, text: "Also email me a summary" });
-      await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+      await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1), WAIT);
       const draft = h.store.listDrafts(chatId)[0];
       if (!draft) throw new Error("Missing draft");
       if (edited) writeFileSync(file, `${text} changed`);
@@ -11988,7 +12016,7 @@ test("TC-j29-27 an interrupted skill turn recovers with Try again", async () => 
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, "SKILL.md"), "---\nname: timesheet-skill\ndescription: Example\n---\nBody");
   const { chatId } = (await h.call("skills.makeFlow", { skillId: "timesheet-skill" })) as { chatId: string };
-  await vi.waitFor(() => expect(brain.calls).toHaveLength(1));
+  await vi.waitFor(() => expect(brain.calls).toHaveLength(1), WAIT);
   await h.close();
   const store = await openSqliteStore(join(dataDir, "flowdriven.sqlite"));
   const service = createRunnerService({
@@ -12046,7 +12074,7 @@ test.each([
     Object.assign(brain, { chat: typed.chat });
     const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
     await h.call("chats.send", { chatId, text });
-    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1), WAIT);
     expect(h.store.getChat(chatId)?.language).toBe(language);
     const draft = h.store.listDrafts(chatId)[0];
     if (!draft) throw new Error("Missing draft");
@@ -12254,7 +12282,7 @@ test("B-13.T19(b) a flow choice chip cannot fix a new write place", async () => 
       fromChip: true,
     });
     await h.call("chats.send", { chatId, text: "Add a write" });
-    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1), WAIT);
     const draft = h.store.listDrafts(chatId)[0];
     if (!draft) throw new Error("Missing change");
     expect(draft.lists.asksFirst).toContain("write-partner");
@@ -12290,11 +12318,11 @@ test("B-13.T7 M1 agent chip words cannot fix an outside place", async () => {
     seedReadyChatAgent(h);
     const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
     await h.call("chats.send", { chatId, text: "Email: folder:Reports/Boss", pasted: true });
-    await vi.waitFor(() => expect(h.store.listMessages(chatId).at(-1)?.chips).toHaveLength(1));
+    await vi.waitFor(() => expect(h.store.listMessages(chatId).at(-1)?.chips).toHaveLength(1), WAIT);
     const question = h.store.listMessages(chatId).at(-1);
     if (!question) throw new Error("Missing question");
     await h.call("chats.act", { chatId, messageId: question.id, action: "suggestion", values: { chip: 0 } });
-    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1), WAIT);
     const draft = h.store.listDrafts(chatId)[0];
     if (!draft) throw new Error("Missing draft");
     expect(h.store.listMessages(chatId).find((m) => m.fromChip)).toMatchObject({ chipFrom: "agent" });
@@ -12338,13 +12366,13 @@ test("B-13.T7 L1 unfixed place stays unfixed across two changes", async () => {
     seedReadyChatAgent(h);
     const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
     await h.call("chats.send", { chatId, text: "Email: folder:Reports/Boss", pasted: true });
-    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1), WAIT);
     const first = h.store.listDrafts(chatId)[0];
     if (!first) throw new Error("Missing draft");
     await h.call("chats.act", { chatId, messageId: first.messageId, action: "save_flow" });
     for (let n = 1; n <= 2; n++) {
       await h.call("chats.send", { chatId, text: `Add extra step ${n}` });
-      await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(n + 1));
+      await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(n + 1), WAIT);
       const draft = h.store.listDrafts(chatId).at(-1);
       if (!draft) throw new Error("Missing change");
       expect(draft.fixedTouchIds).not.toContain("upload");
@@ -12377,7 +12405,7 @@ test("B-13.T7 L2 revoked rule makes a change card stale", async () => {
       chatId: string;
     };
     await h.call("chats.send", { chatId, text: "Also email me a summary" });
-    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1), WAIT);
     const draft = h.store.listDrafts(chatId)[0];
     if (!draft) throw new Error("Missing draft");
     await h.call("rules.revoke", { ruleId: rule.id });
@@ -12455,7 +12483,7 @@ test("B-13.T9(e) a make turn recognizes home folders and file tools", async () =
     seedReadyChatAgent(h);
     const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
     await sendAndWait(h, chatId, "List the files in ~/In and write their names into a note in ~/Out");
-    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1), WAIT);
     const draft = h.store.listDrafts(chatId)[0];
     expect(draft?.lists.onItsOwn).toEqual(expect.arrayContaining(["read-files", "write-note"]));
     const view = (await h.call("chats.get", { chatId })) as ChatView;
@@ -12511,7 +12539,7 @@ async function folderPinDraft(changes: object[] = []) {
   seedReadyChatAgent(h);
   const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
   await sendAndWait(h, chatId, "List the files in ~/In and write their names into a note in ~/Out");
-  await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+  await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1), WAIT);
   const draft = h.store.listDrafts(chatId)[0];
   if (!draft) throw new Error("Missing draft");
   return { h, home, chatId, draft };
@@ -12574,7 +12602,7 @@ test("B-13.T10(b,c) changes preserve pins and rule placement, and confirmation e
     });
     for (const [index, text] of ["Add Check the list", "Write a report in ~/Reports"].entries()) {
       await h.call("chats.send", { chatId, text });
-      await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(index + 2));
+      await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(index + 2), WAIT);
       const change = h.store.listDrafts(chatId).at(-1);
       if (!change) throw new Error("Missing change");
       expect(change.lists.onItsOwn).toContain("write-note");
@@ -12621,7 +12649,7 @@ test.each([
       subject: { kind: "improve", flowId: saved.flowId },
     })) as { chatId: string };
     await h.call("chats.send", { chatId: improve.chatId, text: "Also add the file sizes" });
-    await vi.waitFor(() => expect(h.store.listDrafts(improve.chatId)).toHaveLength(1));
+    await vi.waitFor(() => expect(h.store.listDrafts(improve.chatId)).toHaveLength(1), WAIT);
     const change = h.store.listDrafts(improve.chatId).at(-1);
     if (!change) throw new Error("Missing change");
     expect(change.fixedTouchIds?.includes("write-note")).toBe(staysFixed);
@@ -12653,7 +12681,7 @@ test("B-13.T12(c) an existing rule cannot put an unfixed write on its own", asyn
       subject: { kind: "improve", flowId: savedDraft.saved.flowId },
     })) as { chatId: string };
     await h.call("chats.send", { chatId: improve.chatId, text: "Check sizes" });
-    await vi.waitFor(() => expect(h.store.listDrafts(improve.chatId)).toHaveLength(1));
+    await vi.waitFor(() => expect(h.store.listDrafts(improve.chatId)).toHaveLength(1), WAIT);
     const change = h.store.listDrafts(improve.chatId)[0];
     if (!change) throw new Error("Missing change");
     expect(change.fixedTouchIds).not.toContain("write-note");
@@ -12730,7 +12758,7 @@ test("B-13.T18 missing draft reply posts a card without an empty bubble", async 
     seedReadyChatAgent(h);
     const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
     await h.call("chats.send", { chatId, text: "make a flow to collect invoices" });
-    await vi.waitFor(() => expect(h.store.listMessages(chatId).at(-1)?.card?.type).toBe("draft"));
+    await vi.waitFor(() => expect(h.store.listMessages(chatId).at(-1)?.card?.type).toBe("draft"), WAIT);
     expect(h.store.listDrafts(chatId)).toHaveLength(1);
     expect(h.store.listMessages(chatId).filter((m) => m.role === "agent" && m.kind === "reply")).toEqual([]);
   } finally {
@@ -13069,10 +13097,10 @@ test.each([
     await vi.waitFor(() => {
       expect(h.store.getStep(runId, "build")?.state).toBe("running");
       expect(readFakeCalls(home).some((call) => call.kind === "call" && call.args.includes("-p"))).toBe(true);
-    });
+    }, WAIT);
     if (mode === "restart") {
       h.service.stop();
-      await vi.waitFor(() => expect(h.store.getRun(runId)?.state).toBe("interrupted"));
+      await vi.waitFor(() => expect(h.store.getRun(runId)?.state).toBe("interrupted"), WAIT);
       await h.close();
       h = await createServiceHarness(dirname(tempPath()), { ...options, instant: wake });
     } else {
@@ -13122,7 +13150,7 @@ test.each([
     expect(h.store.getRun(runId)?.state).toBe(mode === "alive" ? "running" : "interrupted");
     if (mode === "alive") {
       writeFileSync(holdFile, "release");
-      await vi.waitFor(() => expect(h.store.getRun(runId)?.state).toBe("done"));
+      await vi.waitFor(() => expect(h.store.getRun(runId)?.state).toBe("done"), WAIT);
       expect(h.store.listRuns()).toHaveLength(1);
     }
   } finally {
@@ -13223,8 +13251,8 @@ test.each([
     await h.call("settings.update", { patch: { spendingLimit: 25 } });
     expect(brain.calls).toHaveLength(0);
     await h.call("chats.act", { chatId, messageId: card.id, action: "retry_turn" });
-    await vi.waitFor(() => expect(brain.calls).toHaveLength(1));
-    if (_id === "TC-j20-46") await vi.waitFor(() => expect(h.store.listRuns()).toHaveLength(1));
+    await vi.waitFor(() => expect(brain.calls).toHaveLength(1), WAIT);
+    if (_id === "TC-j20-46") await vi.waitFor(() => expect(h.store.listRuns()).toHaveLength(1), WAIT);
   } finally {
     await h.close();
   }
@@ -13266,7 +13294,10 @@ test("TC-j29-30 a reached spending limit stops a skill draft", async () => {
     const { chatId } = (await h.call("skills.makeFlow", { skillId: "timesheet-skill" })) as {
       chatId: string;
     };
-    await vi.waitFor(() => expect(h.store.getSetting("spending-pause")).toMatchObject({ state: "pending" }));
+    await vi.waitFor(
+      () => expect(h.store.getSetting("spending-pause")).toMatchObject({ state: "pending" }),
+      WAIT,
+    );
     expect(brain.calls).toHaveLength(0);
     expect(h.store.listDrafts(chatId)).toEqual([]);
     expect(await h.call("activity.summary", {})).toMatchObject({

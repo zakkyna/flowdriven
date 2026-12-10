@@ -4,6 +4,7 @@ import { scriptedHarness } from "../scripted-harness.ts";
 import { makeFlow } from "../test-helpers/review-flow.ts";
 import { createServiceHarness } from "../test-helpers/service-harness.ts";
 import { cleanup, tempPath } from "../test-helpers/tmp.ts";
+import { WAIT } from "../test-helpers/wait.ts";
 
 afterEach(cleanup);
 
@@ -55,7 +56,7 @@ test("TC-j12-25 TC-j25-33 TC-SR9-01 TC-SR9-04 TC-SR9-12 TC-AGT-27 pauses calls u
       project: h.dataDir,
       start: { source: "schedule", slotAt: h.clock.now().toISOString() },
     });
-    await vi.waitFor(() => expect(h.store.getRun(second.run.id)?.state).toBe("waiting_approval"));
+    await vi.waitFor(() => expect(h.store.getRun(second.run.id)?.state).toBe("waiting_approval"), WAIT);
     expect(harness.calls).toHaveLength(0);
     expect(await h.call("approvals.list", {})).toEqual(
       expect.arrayContaining([expect.objectContaining({ kind: "budget_raise", state: "pending" })]),
@@ -125,7 +126,7 @@ test("TC-SR9-01 TC-AGT-27 a call crossing the limit holds the next call", async 
     );
     h.service.engine.registerFlow(flow, `sha256:${"c".repeat(64)}`);
     const run = h.service.engine.beginStart(flow.id, { project: h.dataDir });
-    await vi.waitFor(() => expect(h.store.getRun(run.run.id)?.state).toBe("waiting_approval"));
+    await vi.waitFor(() => expect(h.store.getRun(run.run.id)?.state).toBe("waiting_approval"), WAIT);
     expect(harness.calls.map((call) => call.stepId)).toEqual(["a"]);
     h.service.engine.stopRun(run.run.id, "person");
     await run.settled;

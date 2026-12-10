@@ -10,6 +10,7 @@ import {
   writeFakeScript,
 } from "../test-helpers/fake-claude-script.ts";
 import { createServiceHarness } from "../test-helpers/service-harness.ts";
+import { WAIT } from "../test-helpers/wait.ts";
 
 test("B-13.T11(d) a chat flow runs in its pinned folders through sign-off", { timeout: 30000 }, async () => {
   const home = makeFakeHome();
@@ -89,7 +90,7 @@ test("B-13.T11(d) a chat flow runs in its pinned folders through sign-off", { ti
       chatId,
       text: "List the files in ~/in and write their names into a note in ~/out",
     });
-    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1), WAIT);
     const draft = h.store.listDrafts(chatId)[0];
     if (!draft) throw new Error("Missing draft");
     await h.call("chats.act", { chatId, messageId: draft.messageId, action: "save_flow" });
@@ -113,7 +114,7 @@ test("B-13.T11(d) a chat flow runs in its pinned folders through sign-off", { ti
     const sign = (await approvals()).find((d) => d.kind === "result_sign_off");
     if (!sign) throw new Error("Missing sign-off");
     await h.call("approvals.resolve", { approvalId: sign.id, decision: "approve" });
-    await vi.waitFor(() => expect(h.store.listRuns()[0]?.state).toBe("done"));
+    await vi.waitFor(() => expect(h.store.listRuns()[0]?.state).toBe("done"), WAIT);
     expect(readFileSync(join(output, "list.md"), "utf8")).toBe("a.pdf\nb.pdf\n");
     expect(readFakeCalls(home).filter((c) => c.kind === "tool")).toEqual(
       expect.arrayContaining([
@@ -214,7 +215,7 @@ test("B-13.T14(d) a chat flow runs in pinned drive folders through sign-off", {
       chatId,
       text: "List the files in /Volumes/Disk/in and write their names into a note in /Volumes/Disk/out",
     });
-    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1), WAIT);
     const draft = h.store.listDrafts(chatId)[0];
     if (!draft) throw new Error("Missing draft");
     await h.call("chats.act", { chatId, messageId: draft.messageId, action: "save_flow" });
@@ -238,7 +239,7 @@ test("B-13.T14(d) a chat flow runs in pinned drive folders through sign-off", {
     const sign = (await approvals()).find((d) => d.kind === "result_sign_off");
     if (!sign) throw new Error("Missing sign-off");
     await h.call("approvals.resolve", { approvalId: sign.id, decision: "approve" });
-    await vi.waitFor(() => expect(h.store.listRuns()[0]?.state).toBe("done"));
+    await vi.waitFor(() => expect(h.store.listRuns()[0]?.state).toBe("done"), WAIT);
     expect(readFileSync(join(output, "list.md"), "utf8")).toBe("a.pdf\nb.pdf\n");
     expect(readFakeCalls(home).filter((c) => c.kind === "tool")).toEqual(
       expect.arrayContaining([

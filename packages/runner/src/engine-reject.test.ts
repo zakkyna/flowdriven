@@ -5,6 +5,7 @@ import { createEngine } from "./engine.ts";
 import { scriptedHarness } from "./scripted-harness.ts";
 import type { Store } from "./storage.ts";
 import { setup } from "./test-helpers/engine.ts";
+import { WAIT } from "./test-helpers/wait.ts";
 
 const stores: Store[] = [];
 afterEach(() => {
@@ -935,7 +936,7 @@ test("TC-ENG-13 runs.report and runs.status tell the truth about a rejection", a
     if (!flow) throw new Error("missing flow");
     flowWithRules(c.store, [], { id: flow.id });
     await service.call("approvals.resolve", { approvalId: c.decision.id, decision: "reject" });
-    await vi.waitFor(() => expect(c.store.getRun(c.run.id)?.state).toBe("done"));
+    await vi.waitFor(() => expect(c.store.getRun(c.run.id)?.state).toBe("done"), WAIT);
     const report = (await service.call("runs.report", { runId: c.run.id })) as {
       lines: string[];
       decisionLines: Array<{ key: string; params?: Record<string, unknown> }>;

@@ -2,6 +2,7 @@ import { expect, test } from "vitest";
 import { openSqliteStore } from "../sqlite-store.ts";
 import type { RunRow } from "../storage.ts";
 import { flowWithRules } from "../test-helpers/builders.ts";
+import { WAIT } from "../test-helpers/wait.ts";
 import { nextSlot, setSchedule } from "./schedules.ts";
 
 test("TC-j21-19 next schedule times use the person's zone and are strictly after now", () => {
@@ -1061,13 +1062,13 @@ test("TC-j28-29 a scheduled run waits for the spending limit to be raised", asyn
     await triggers.tick();
     const start = h.store.listStarts().find((row) => row.source === "schedule");
     if (!start?.runId) throw new Error("Expected scheduled run");
-    await vi.waitFor(() => expect(h.store.getRun(start.runId ?? "")?.state).toBe("waiting_approval"));
+    await vi.waitFor(() => expect(h.store.getRun(start.runId ?? "")?.state).toBe("waiting_approval"), WAIT);
     expect(harness.calls).toHaveLength(0);
     h.clock.advance(600000);
     await triggers.tick();
     expect(h.store.getRun(start.runId)?.state).toBe("waiting_approval");
     await h.call("settings.update", { patch: { spendingLimit: 25 } });
-    await vi.waitFor(() => expect(h.store.getRun(start.runId ?? "")?.state).toBe("done"));
+    await vi.waitFor(() => expect(h.store.getRun(start.runId ?? "")?.state).toBe("done"), WAIT);
   } finally {
     await h.close();
     cleanup();

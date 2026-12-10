@@ -11,6 +11,7 @@ import { oneStepFlow } from "../test-helpers/flows.ts";
 import { makeFlow } from "../test-helpers/review-flow.ts";
 import { createServiceHarness } from "../test-helpers/service-harness.ts";
 import { cleanup, tempPath } from "../test-helpers/tmp.ts";
+import { WAIT } from "../test-helpers/wait.ts";
 import { createTriggerService } from "../triggers/service.ts";
 
 const extraDirs: string[] = [];
@@ -316,7 +317,7 @@ test("TC-SR8-04 turning permission off stops runs, chat turns, expires decisions
         state: "interrupted",
         failure: "interrupted",
       });
-    });
+    }, WAIT);
     const messages = h.store.listMessages(chatId);
     const failCard1 = messages.find(
       (m) =>

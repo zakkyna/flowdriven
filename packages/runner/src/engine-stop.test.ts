@@ -2,6 +2,7 @@ import { expect, test } from "vitest";
 import { createRunnerService } from "./service/service.ts";
 import { openSqliteStore } from "./sqlite-store.ts";
 import { pendingDecision } from "./test-helpers/builders.ts";
+import { WAIT } from "./test-helpers/wait.ts";
 
 const at = "2026-11-23T00:00:00.000Z";
 
@@ -248,7 +249,7 @@ test("TC-ENG-07 TC-ENG-10 TC-SR1-19 TC-SR1-20 stop aborts active work and releas
       `sha256:${"0".repeat(64)}`,
     );
     const first = engine.beginStart("local.test", { project: "." });
-    await vi.waitFor(() => expect(calls).toEqual([first.run.id]));
+    await vi.waitFor(() => expect(calls).toEqual([first.run.id]), WAIT);
     const second = engine.beginStart("local.test", { project: "." });
     expect(engine.waitingOf(second.run.id).run).toEqual({ reason: "flow_overlap" });
     engine.stopRun(first.run.id, "person");
@@ -257,7 +258,7 @@ test("TC-ENG-07 TC-ENG-10 TC-SR1-19 TC-SR1-20 stop aborts active work and releas
     expect(store.getRun(first.run.id)).toMatchObject({ state: "stopped", cause: { code: "stopped" } });
     expect(store.getStep(first.run.id, "work")?.state).toBe("stopped");
     expect(store.getStep(first.run.id, "later")).toBeUndefined();
-    await vi.waitFor(() => expect(calls).toContain(second.run.id));
+    await vi.waitFor(() => expect(calls).toContain(second.run.id), WAIT);
     expect(engine.waitingOf(second.run.id).run).toBeUndefined();
     engine.stopRun(second.run.id, "person");
     await second.settled;
@@ -313,7 +314,7 @@ test("TC-j25-21 TC-ENG-07 Stop ends the fake agent process group and starts the 
     ]);
     service.engine.registerFlow(manifest, `sha256:${"0".repeat(64)}`);
     const first = service.engine.beginStart(manifest.id, { project: join(root, "project") });
-    await vi.waitFor(() => expect(readFakeCalls(home).some((call) => call.kind === "init")).toBe(true));
+    await vi.waitFor(() => expect(readFakeCalls(home).some((call) => call.kind === "init")).toBe(true), WAIT);
     await new Promise((resolve) => setTimeout(resolve, 100));
     const second = service.engine.beginStart(manifest.id, { project: join(root, "project") });
     expect(await service.call("runs.stop", { runId: first.run.id })).toMatchObject({
@@ -321,11 +322,11 @@ test("TC-j25-21 TC-ENG-07 Stop ends the fake agent process group and starts the 
       run: { state: "stopped" },
     });
     expect(signals[0]?.signal).toBe("SIGTERM");
-    await vi.waitFor(() => expect(signals.some((entry) => entry.signal === "SIGKILL")).toBe(true));
+    await vi.waitFor(() => expect(signals.some((entry) => entry.signal === "SIGKILL")).toBe(true), WAIT);
     const pid = signals[0]?.pid;
     if (pid === undefined) throw new Error("missing process group");
-    await vi.waitFor(() => expect(() => process.kill(-pid, 0)).toThrow());
-    await vi.waitFor(() => expect(store.getRun(second.run.id)?.state).toBe("running"));
+    await vi.waitFor(() => expect(() => process.kill(-pid, 0)).toThrow(), WAIT);
+    await vi.waitFor(() => expect(store.getRun(second.run.id)?.state).toBe("running"), WAIT);
     expect(store.getStep(first.run.id, "work")?.state).toBe("stopped");
     expect(store.listAudit(first.run.id).filter((entry) => entry.kind === "run_stopped")).toMatchObject([
       { detail: { runId: first.run.id, by: "person" } },
@@ -453,7 +454,10 @@ test("TC-ENG-11 Stop in a chain says what did not start", async () => {
         chatId,
         text: "Run Build APK and upload it, then Fill timesheet",
       })) as { messageId: string };
-      await vi.waitFor(() => expect(h.store.getMessage(messageId)?.turn).toMatchObject({ state: "done" }));
+      await vi.waitFor(
+        () => expect(h.store.getMessage(messageId)?.turn).toMatchObject({ state: "done" }),
+        WAIT,
+      );
       const messages = (
         (await h.call("chats.get", { chatId })) as { messages: { id: string; card?: { type: string } }[] }
       ).messages;

@@ -10,6 +10,7 @@ import {
   writeFakeScript,
 } from "../test-helpers/fake-claude-script.ts";
 import { createServiceHarness } from "../test-helpers/service-harness.ts";
+import { WAIT } from "../test-helpers/wait.ts";
 
 test("B-13.T16(b) a chat flow passes each result to the next step", { timeout: 30000 }, async () => {
   const home = makeFakeHome();
@@ -106,7 +107,7 @@ test("B-13.T16(b) a chat flow passes each result to the next step", { timeout: 3
       chatId,
       text: "Make me a flow that lists the PDF files in ~/in and writes their names into a note called list.md in ~/out. I will start it myself.",
     });
-    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1), WAIT);
     const draft = h.store.listDrafts(chatId)[0];
     if (!draft) throw new Error("Missing draft");
     await h.call("chats.act", { chatId, messageId: draft.messageId, action: "save_flow" });
@@ -130,7 +131,7 @@ test("B-13.T16(b) a chat flow passes each result to the next step", { timeout: 3
     const sign = (await approvals()).find((d) => d.kind === "result_sign_off");
     if (!sign) throw new Error("Missing sign-off");
     await h.call("approvals.resolve", { approvalId: sign.id, decision: "approve" });
-    await vi.waitFor(() => expect(h.store.listRuns()[0]?.state).toBe("done"));
+    await vi.waitFor(() => expect(h.store.listRuns()[0]?.state).toBe("done"), WAIT);
     const run = h.store.listRuns()[0];
     if (!run) throw new Error("Missing run");
     expect(

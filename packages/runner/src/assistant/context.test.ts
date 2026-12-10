@@ -3,6 +3,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { createFakeBrain } from "../test-helpers/fake-brain.ts";
 import { createServiceHarness } from "../test-helpers/service-harness.ts";
 import { cleanup, tempPath } from "../test-helpers/tmp.ts";
+import { WAIT } from "../test-helpers/wait.ts";
 import { buildContext, type ContextInput, fixedPlaces, renderPrompt } from "./context.ts";
 
 afterEach(() => cleanup());
@@ -97,7 +98,7 @@ test("TC-j30-08 each turn uses the app language instruction", async () => {
       if (!chat) throw new Error("chat missing");
       h.store.putChat({ ...chat, language: "id" });
       await h.call("chats.send", { chatId, text: "hello" });
-      await vi.waitFor(() => expect(brain.calls).toHaveLength(1));
+      await vi.waitFor(() => expect(brain.calls).toHaveLength(1), WAIT);
       expect(brain.calls[0]?.text).toContain(
         `Answer in the language the person writes in. If you cannot tell, use ${name}.`,
       );
@@ -197,7 +198,7 @@ test("TC-SR5-01 turn records outside context and marks its reply", async () => {
     });
     const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
     await h.call("chats.send", { chatId, text: "pasted", pasted: true });
-    await vi.waitFor(() => expect(h.store.listMessages(chatId)).toHaveLength(2));
+    await vi.waitFor(() => expect(h.store.listMessages(chatId)).toHaveLength(2), WAIT);
     const [message, reply] = h.store.listMessages(chatId);
     expect(message?.turn).toMatchObject({ outsideInContext: true });
     expect(reply?.outside).toBe(true);
@@ -555,7 +556,7 @@ test("B-10.T7(c) open inputs questions and flow choice labels appear in context 
       pendingStart: { startId: "s-1", source: "chat", request: {} },
     });
     await h.call("chats.send", { chatId, text: "2 hours, Development" });
-    await vi.waitFor(() => expect(brain.calls).toHaveLength(1));
+    await vi.waitFor(() => expect(brain.calls).toHaveLength(1), WAIT);
     const callText = brain.calls[0]?.text ?? "";
     const qHeading =
       "## Open question: FlowDriven asked the person for these inputs and waits for the answer";

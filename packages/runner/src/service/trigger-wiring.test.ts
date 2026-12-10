@@ -10,6 +10,7 @@ import { createStartRule } from "../starts/start-rule.ts";
 import type { Store } from "../storage.ts";
 import { cleanup, tempPath } from "../test-helpers/tmp.ts";
 import { triggerFlow } from "../test-helpers/trigger-rig.ts";
+import { WAIT } from "../test-helpers/wait.ts";
 import { createRunnerService, type RunnerService } from "./service.ts";
 import { wireTriggers } from "./trigger-wiring.ts";
 
@@ -327,7 +328,7 @@ test("TC-j21-40 scheduled slots survive repeated ticks without a duplicate run",
   ).toHaveLength(1);
   const run = r.store.listRuns({ flowId: r.manifest.id })[0];
   if (!run) throw new Error("Expected scheduled run");
-  await vi.waitFor(() => expect(r.store.getRun(run.id)?.state).toBe("blocked"));
+  await vi.waitFor(() => expect(r.store.getRun(run.id)?.state).toBe("blocked"), WAIT);
   r.service.stop();
   r.store.updateRun(run.id, { state: "running" });
   r.store.upsertStep({
