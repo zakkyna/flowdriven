@@ -730,6 +730,7 @@ const en = {
         signInEnded: "Waiting for sign-in ended after 12 hours.",
         callHeld: "Waiting for your approval: {title}.",
         toolDenied: "This action was not allowed.",
+        limitsApplied: "The agent started inside the limits FlowDriven set.",
         limitsNotApplied: "The step did not run because the limits did not take effect.",
         unknownKind: "An action was recorded: {kind}.",
         command: "Ran a command: {command}",

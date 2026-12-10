@@ -82,6 +82,8 @@ export function auditLine(record: AuditLike, language = "en", zone = "UTC"): str
   if (kind === "rule_used")
     return t("report.doneByRule", { title: String(detail.title ?? "this action") }, language);
   if (kind === "tool_denied") return t("activity.auditLines.toolDenied", {}, language);
+  if (kind === "limits_applied" && detail.by === "construction")
+    return t("activity.auditLines.limitsApplied", {}, language);
   if (kind === "limits_not_applied") return t("activity.auditLines.limitsNotApplied", {}, language);
   return t("activity.auditLines.unknownKind", { kind }, language);
 }

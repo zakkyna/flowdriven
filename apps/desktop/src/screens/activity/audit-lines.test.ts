@@ -152,3 +152,21 @@ test("B-19.T10 / TC-SR7-07 names step actions in both languages", () => {
 test("B-19.T10 / TC-SR7-07 unknown action names its code", () => {
   expect(auditLine({ kind: "new_action", detail: {} }, "en")).toBe("An action was recorded: new_action.");
 });
+
+test("B-22.T15 / TC-SR7-07 names construction limits in English", () => {
+  expect(auditLine({ kind: "limits_applied", detail: { by: "construction" } }, "en")).toBe(
+    "The agent started inside the limits FlowDriven set.",
+  );
+});
+
+test("B-22.T15 / TC-SR7-07 names construction limits in Indonesian", () => {
+  expect(auditLine({ kind: "limits_applied", detail: { by: "construction" } }, "id")).toBe(
+    "Agen dimulai dalam batasan yang ditetapkan FlowDriven.",
+  );
+});
+
+test("B-22.T15 / TC-SR7-07 keeps unknown limits proof as an unknown action", () => {
+  const record = { kind: "limits_applied", detail: { by: "other" } };
+  expect(auditLine(record, "en")).toBe("An action was recorded: limits_applied.");
+  expect(auditLine(record, "id")).toBe("Tindakan tercatat: limits_applied.");
+});

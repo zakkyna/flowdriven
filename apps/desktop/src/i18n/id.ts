@@ -735,6 +735,7 @@ export default {
         signInEnded: "Waktu tunggu login berakhir setelah 12 jam.",
         callHeld: "Menunggu persetujuan Anda: {title}.",
         toolDenied: "Tindakan ini tidak diizinkan.",
+        limitsApplied: "Agen dimulai dalam batasan yang ditetapkan FlowDriven.",
         limitsNotApplied: "Langkah tidak berjalan karena batasan tidak diterapkan.",
         unknownKind: "Tindakan tercatat: {kind}.",
         command: "Menjalankan perintah: {command}",
