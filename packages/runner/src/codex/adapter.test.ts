@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { CODEX_PROFILE } from "./args.ts";
 
 test("TC-AGT-24 reports the folder-limited and enforced capability tiers", async () => {
@@ -574,3 +574,60 @@ test.each(["forward", "reply", "trash_thread"])(
     ]);
   },
 );
+
+test("B-22.T8 enforced Codex approves controls and never runs wrappers unasked", async () => {
+  const { createCodexAdapter } = await import("./adapter.ts");
+  const { readFakeCodexLog, writeFakeCodexScript } = await import("../test-helpers/fake-codex-script.ts");
+  const { wrapperControls, wrapperRequirements, wrapperRisks, wrapperRules, wrapperTouches } = await import(
+    "../test-helpers/decision-rows.ts"
+  );
+  const routing = await import("../router/route.ts");
+  const originalRouteAll = routing.routeAll;
+  const routeSpy = vi.spyOn(routing, "routeAll").mockImplementation((requirements, facts, catalog) =>
+    originalRouteAll(
+      requirements.map((requirement) =>
+        requirement.type === "cli_tool" ? { ...requirement, commands: ["ls"] } : requirement,
+      ),
+      facts,
+      catalog,
+    ),
+  );
+  try {
+    for (const [command, control] of [
+      ...wrapperControls.map((command) => [command, true] as const),
+      ...wrapperRisks.map((command) => [command, false] as const),
+    ]) {
+      const f = fixture([]);
+      writeFakeCodexScript(f.home, {
+        profile: AGENT_PROFILES.codex,
+        events: [
+          { ...configured, tier: "enforced", approvalPolicy: "on-request" },
+          { type: "approval_request", id: "command", tool: "command", input: { command } },
+          { type: "result", ok: true, text: "done" },
+        ],
+      });
+      const wrapperResult = await createCodexAdapter({
+        ...f.options,
+        profile: { ...CODEX_PROFILE, canAnswerApprovals: true },
+        policyFor: () => ({
+          flowId: "wrapper-flow",
+          touches: wrapperTouches,
+          onItsOwn: wrapperTouches.map((touch) => touch.id),
+        }),
+        books: { rules: wrapperRules },
+      }).runStep({ ...f.request, requirements: wrapperRequirements, takesOutside: false });
+      const log = readFakeCodexLog(f.home);
+      const answer = log.find((row) => row.kind === "answer");
+      if (control)
+        expect(answer, JSON.stringify({ command, wrapperResult })).toMatchObject({ decision: "approved" });
+      else expect(answer, JSON.stringify(command)).not.toMatchObject({ decision: "approved" });
+      if (!control)
+        expect(
+          log.filter((row) => row.kind === "command" && row.ran),
+          JSON.stringify(command),
+        ).toEqual([]);
+    }
+  } finally {
+    routeSpy.mockRestore();
+  }
+}, 120000);
