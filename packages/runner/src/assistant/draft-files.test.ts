@@ -207,6 +207,37 @@ test("B-13.T8(c) a new folder is given to every existing step", () => {
   ]);
 });
 
+test.each([
+  ["keeps", false],
+  ["restores", true],
+] as const)("B-13.T24(a) %s the only result check on the final write step", (_, misplaced) => {
+  const base = buildDraftFiles({ ...folderDraft, steps: ["Find PDFs", "Write list.md"] }, folderOptions);
+  const manifest = JSON.parse(base["flow.yaml"] ?? "");
+  if (misplaced) {
+    manifest.steps[0].checks = manifest.steps[1].checks;
+    manifest.steps[1].checks = [];
+  }
+
+  const files = buildChangeFiles(base, manifest, { addSteps: [{ title: "Find file sizes" }] }, folderOptions);
+  const parsed = parseManifest(JSON.parse(files["flow.yaml"] ?? ""));
+  if (!parsed.ok) throw new Error("invalid change manifest");
+  expect(parsed.manifest.steps.map((step) => step.title)).toEqual([
+    "Find PDFs",
+    "Find file sizes",
+    "Write list.md",
+  ]);
+  expect(
+    parsed.manifest.steps.map((step) =>
+      "checks" in step ? step.checks.filter((check) => check.type === "user") : [],
+    ),
+  ).toEqual([[], [], [expect.objectContaining({ type: "user", required: true })]]);
+  expect(
+    validateManifest(parsed.manifest, { files: new Set(Object.keys(files)) }).filter(
+      (issue) => issue.severity === "error",
+    ),
+  ).toEqual([]);
+});
+
 test("B-13.T14(b) drive folders become requirements and workers", () => {
   const files = buildDraftFiles(
     {

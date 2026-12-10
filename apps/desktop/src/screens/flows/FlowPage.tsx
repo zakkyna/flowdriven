@@ -215,7 +215,7 @@ export function FlowPage({ flowId, zone }: { flowId: string; zone?: string }): R
                 ))}
               </ul>
             ) : (
-              <p>{t("common.noRestrictions")}</p>
+              <p>{t(checkedSteps.length ? "chat.runsWithResultCheck" : "common.noRestrictions")}</p>
             )}
             <p className={styles.result}>
               <Icon name={flow.result.kind === "chat" ? "send" : "post"} />

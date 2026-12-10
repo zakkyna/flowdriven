@@ -591,3 +591,21 @@ test("B-13.T23 TC-j21-11 saved flow shows its required result check", async () =
   expect(within(section).getByText("You check the result of: Fill timesheet")).toBeTruthy();
   expect(within(section).queryByText("Nothing")).toBeNull();
 });
+
+test("B-13.T24(b) TC-j21-11 What it needs mentions the result check", async () => {
+  renderApp("#/flows/example.fill-timesheet", {
+    scenario: "story-v2",
+    setup(client) {
+      const flow = client.state.flows.find((item) => item.summary.id === "example.fill-timesheet");
+      const step = flow?.manifest.steps[0];
+      if (!flow || !step) throw new Error("fixture flow or step missing");
+      flow.inputs = [];
+      step.checks = [{ type: "user", summary: "Review result", required: true }];
+    },
+  });
+  const heading = await screen.findByRole("heading", { name: "What it needs" });
+  const section = heading.closest("section");
+  if (!section) throw new Error("missing section");
+  expect(within(section).queryByText("Nothing. It runs without asking you.")).toBeNull();
+  expect(within(section).getByText("It runs on its own and you check the result.")).toBeTruthy();
+});
