@@ -1126,6 +1126,7 @@ The register of decision 15 and `test-plan.md` section 1: an existing test whose
 
 | Existing file | What it pins today | The approved change | Task |
 |---|---|---|---|
+| `packages/runner/src/codex/adapter.test.ts` (TC-SR5-12, B-22.T16) | Synthetic approval holds injected mail actions; invalid wrappers stop | Also assert real mail reads stop and mark outside before injected actions, and restore the Bash denial audit on wrapper refusals | B-22.T20 |
 | `packages/runner/src/rules/read-only-command.test.ts` (B-22.T17) | Bare programs and relative operands return scoped paths | Assert rejection of the former spellings and exact paths for approved absolute forms, including find roots rather than expression operands (B-22.T18) | B-22.T18 |
 | `packages/runner/src/claude/decide.test.ts` (B-22.T17) | Bare and relative folder reads run by read | Hold the old forms and run absolute counterparts by read. Exercise never-touches, protected find descendants, symlinks and the outside-text lock with absolute commands (B-22.T18) | B-22.T18 |
 | `packages/runner/src/claude/adapter-commands.test.ts` (B-22.T17) | The Claude Code Bash call `ls` runs and records one allowed call | Hold `ls` and audit the hold. The absolute listing still runs without a held call and records one allowed call (B-22.T18) | B-22.T18 |

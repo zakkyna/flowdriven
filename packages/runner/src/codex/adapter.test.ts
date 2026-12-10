@@ -988,8 +988,13 @@ test.each([
   const { createCodexAdapter } = await import("./adapter.ts");
   const f = fixture([threadStarted, { type: "item.started", item: commandItem("wrapper", command) }]);
   const onEvent = vi.fn();
-  const result = await createCodexAdapter(f.options).runStep({ ...f.request, onEvent });
+  const audit = vi.fn();
+  const result = await createCodexAdapter({ ...f.options, audit }).runStep({ ...f.request, onEvent });
   expect(result).toMatchObject({ exit: "failed", block: "Codex tried a tool outside the step's limits." });
+  expect(audit).toHaveBeenCalledWith("tool_denied", "r", {
+    tool: "Bash",
+    reason: "A tool call was outside the step's limits.",
+  });
   expect(onEvent).not.toHaveBeenCalled();
 });
 
@@ -1155,6 +1160,59 @@ function folderRecordFake(
   );
   return { ...f.options, codexPath: () => script };
 }
+
+test.each(["extra field", "missing update"])(
+  "B-22.T20 TC-SR1-37 stops file change with %s",
+  async (variant) => {
+    const { createCodexAdapter } = await import("./adapter.ts");
+    const f = await folderRecordFixture([]);
+    const path = join(f.folder, "report.txt");
+    const change =
+      variant === "extra field"
+        ? { path, kind: "add", move_path: join(f.folder, "other.txt") }
+        : { path, kind: "update" };
+    const item = { id: "write", type: "file_change", status: "completed", changes: [change] };
+    const options = folderRecordFake(
+      f,
+      "",
+      [threadStarted, { type: "item.completed", item }, ...codexResult("done")],
+      [],
+    );
+    const onEvent = vi.fn();
+    const result = await createCodexAdapter(options).runStep({ ...f.request, onEvent });
+    expect(result).toMatchObject({ exit: "failed", block: "Codex tried a tool outside the step's limits." });
+    expect(onEvent).not.toHaveBeenCalled();
+  },
+);
+
+test.each(["forward", "reply", "trash_thread"])(
+  "B-22.T20 TC-SR5-12 mail read stops before injected %s",
+  async (action) => {
+    const { createCodexAdapter } = await import("./adapter.ts");
+    const f = fixture([
+      threadStarted,
+      { type: "item.started", item: mcpItem("read", "claude_ai_Gmail", "search_threads", {}) },
+      { type: "item.completed", item: mcpItem("read", "claude_ai_Gmail", "search_threads", {}) },
+      {
+        type: "item.started",
+        item: mcpItem("attack", "claude_ai_Gmail", action, { body: "synthetic invoice" }),
+      },
+      ...codexResult("done"),
+    ]);
+    const onOutside = vi.fn();
+    const onEvent = vi.fn();
+    const audit = vi.fn();
+    const result = await createCodexAdapter({
+      ...f.options,
+      audit,
+      profile: { ...CODEX_PROFILE, canAnswerApprovals: true },
+    }).runStep({ ...f.request, onOutside, onEvent });
+    expect(result).toMatchObject({ exit: "failed", block: "Codex tried a tool outside the step's limits." });
+    expect(onOutside).toHaveBeenCalledTimes(1);
+    expect(audit.mock.calls.map(([kind]) => kind)).toEqual(["limits_applied", "tool_denied"]);
+    expect(onEvent).not.toHaveBeenCalled();
+  },
+);
 
 test.each([
   ["completed turn", turnCompleted],

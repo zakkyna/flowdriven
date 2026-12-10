@@ -3,6 +3,19 @@ import { AGENT_PROFILES } from "../test-helpers/agent-profiles.ts";
 
 const input = { model: "gpt-6.1-sol", sandbox: "workspace-write", start: "worker" as const, cd: "/work" };
 
+test.each(["features.view_image=false", "features.shell_snapshot=false"])(
+  "B-22.T20 TC-SR4-03 locks %s",
+  async (setting) => {
+    const { buildCodexArgs, assertSafeCodexArgs, CODEX_PROFILE } = await import("./args.ts");
+    const args = buildCodexArgs(CODEX_PROFILE, input);
+    expect(args.filter((arg, index) => arg === setting && args[index - 1] === "-c")).toHaveLength(1);
+    expect(() => assertSafeCodexArgs(CODEX_PROFILE, ["exec", "-c", setting])).not.toThrow();
+    expect(() => assertSafeCodexArgs(CODEX_PROFILE, [...args, "-c", "features.view_image=true"])).toThrow(
+      "Refused flag: -c",
+    );
+  },
+);
+
 test("TC-j31-21 explicit model and sandbox", async () => {
   const { buildCodexArgs, CODEX_PROFILE } = await import("./args.ts");
   for (const model of ["gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-luna"]) {

@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Value } from "@flowdriven/sdk";
 import { AGENT_CATALOG, type CatalogEntry } from "../agents/catalog.ts";
@@ -114,6 +114,7 @@ function toolCalls(item: NonNullable<ReturnType<typeof codexItem>>): ToolCall[] 
     for (const change of item.changes as unknown[]) {
       if (
         !isRecord(change) ||
+        Object.keys(change).some((key) => key !== "path" && key !== "kind") ||
         typeof change.path !== "string" ||
         (change.kind !== "add" && change.kind !== "update" && change.kind !== "delete")
       )
@@ -403,6 +404,16 @@ export function createCodexAdapter(
         if (event.type === "item.updated") return;
         const tools = toolCalls(item);
         if (!tools || completedItems.has(item.id)) return stopForTool(toolName);
+        if (
+          event.type === "item.completed" &&
+          tools.some(
+            (tool) =>
+              tool.changeKind === "update" &&
+              typeof tool.input.file_path === "string" &&
+              !existsSync(tool.input.file_path),
+          )
+        )
+          return stopForTool(toolName);
         const started = startedItems.get(item.id);
         if (started) {
           if (event.type !== "item.completed" || !sameCalls(started, tools)) return stopForTool(toolName);
