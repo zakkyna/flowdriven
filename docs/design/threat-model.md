@@ -249,6 +249,7 @@ Spoofing, tampering. Actor: a malicious publisher. Assets: what a confirmed flow
 
 - Scenario: a listing says "Will read: your invoices" while the flow sends; a signed update adds a send; an input label asks for a password.
 - Mitigations: AD-18, F-19: installs arrive `new` with no rule or schedule; Confirm pre-selects only reads (FS-j26.S12); signature and revocation checks with the pinned key before install and each run; a listing that does not match the declared touches is refused (FS-j26.E7). SR-3: updates are never silent. SR-5: listing text is outside text; spec R13 keeps the own browser out at first. Size limits and YAML hardening (`loadFlowFolder`, `parse-yaml.ts`). "Scanning reduces risk. It does not prove a flow is safe."
+- Publish scan checklist (spec 14.5 static checks and pattern rules): secrets in instruction files; instructions that run things automatically; an MCP server started with `npx -y` or `@latest` without a pinned version; an MCP server that runs a shell; a hardcoded secret in an environment block; `${file}` interpolation in a hook; and `2>/dev/null` or `|| true` hiding an error. Whether each finding warns or rejects is decided when the marketplace server is built (B-28); the server is not in this repository.
 - Residual: harm inside what the person allowed; a leaked key (T-30).
 - Verification: SR-3: a hash differing from the signed one, or a revoked one, does not run. SR-1: an install has no rule or schedule. MKT: a bad signature gives "FlowDriven could not check this flow, so it was not installed."
 

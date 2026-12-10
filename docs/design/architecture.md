@@ -694,6 +694,8 @@ Research task first (B-22.T1; Chair step, no network): read only the local `--he
 
 `agents/conformance.ts` is one Vitest suite every adapter runs against its fake CLI: no refused flag ever; two models change only the model flag; prompt on stdin; minimal environment; chat calls use no tool; a failed start proof blocks; an unchecked tool result trips; a held call returns `hold`; sign-in states map to agent states; limit and sign-in failures map to `quota` and `auth`; Stop ends the group within the grace time; output limits hold. A third adapter must pass it.
 
+Passing the B-22.T5 conformance suite is necessary but not sufficient to raise a real agent's tier. The step plan names one sample flow; in a watched walk it must pass three consecutive runs on that agent version. One failure resets the count, and three passes selected from more attempts do not count. Raising a tier changes sandbox limits: ask the owner first and obtain one independent security review.
+
 ### 8.5 Models, the picker and sign-in
 
 - `agents.models {agentId}` returns the agent's list: Claude Code's aliases from the catalog (Opus 5.5 `mostCapable`, Sonnet 5.5 `fastCapable` and default, Haiku 5.5 `fastest`); Codex's own list if the CLI gives one, else the catalog (GPT-6.1 Sol `allRound` and default, GPT-6.1 Terra `carefulCoding`, GPT-6 Luna `fastest`).
@@ -707,6 +709,13 @@ Research task first (B-22.T1; Chair step, no network): read only the local `--he
 - Usage limits come from the agent (Claude Code `rate_limit_event`; Codex research): above the five-hour line one process at a time; above the seven-day line triggered runs wait and the person gets "Keep running triggered flows?" (`weekly_limit`); a rejection backs off 15, 30, 60 minutes; waiting runs show the reason (PU-08).
 - Busy fallback: for a start from any source but `chat`, if `busyFallback` is on and the main agent is busy (the keeper would wait for its usage limit, or it was rate limited), the run uses the other agent with its default model, only if that agent is `ready` and can run every step (section 7.7). Decided once per run and recorded; never mid-run.
 - Spending limit (Decided for V1, revisable, Q-03): counts only money charged per use. The month's spending is the sum of `cost_usd` of `usage_events` rows billed `per_use` or unknown (`data-model.md` 3.17); `plan` rows are bound by the agent's own limits. When it reaches `spendingLimit`, the runner writes the `spending-pause` setting and one `budget_raise` decision with no run, shown as one "Needs you" item (PU-08); runs whose next call bills per use or unknown wait, a chat turn on such an agent fails with `spending_limit`, and the pause ends when the person raises the limit in Settings (`limit_raised`) or the next local month begins; then the paused runs continue. A per-use call that reports no cost (Codex, until its research) is refused while a limit is set.
+
+
+### 8.6.1 Skill files written for agents
+
+Before FlowDriven writes a `SKILL.md` that another agent will load (export in spec 9.7, or the library and proposals in spec 21.6; none is built in V1), a check for that agent refuses an incompatible file and gives the reason. Front matter contains only keys that agent accepts. The reported Codex keys are `name`, `description`, `metadata`, `license` and `allowed-tools`; the run copy retains only `name` and `description` (R14). The name contains neither "claude" nor "anthropic". The description is one quoted line, never a block (`description: |`) or unquoted text containing a colon followed by a space. Skills a person already installed are read as today and are never refused by this check.
+
+The key list and name rule come from a third-party review and are unverified. Whoever plans the first step that writes skills checks them against each agent's own documentation first.
 
 ## 9. Starts
 

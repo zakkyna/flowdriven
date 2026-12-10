@@ -2202,7 +2202,7 @@ Each item is web research. Under the rule of two (17.4) it runs in a session tha
 - Telegram and Discord: bot terms, rate limits, message size, how a bot receives direct messages, and whether bot chats are end-to-end encrypted. Needed before the bots.
 - Which agents can call a local MCP server: Claude Code and Codex now; OpenCode, Hermes and OpenClaw later. Needed before MCP-server mode.
 - OpenClaw's workflow features and ACP support, Hermes Agent's current release, which agents speak ACP, and whether an ACP client can deny a tool call before it runs. Needed before the comparison of 22.5 and before a third adapter.
-- For OpenCode, Hermes, OpenClaw and Antigravity: install, sign-in, headless mode, per-run controls and vendor terms. Needed before their adapters, after the first release.
+- For OpenCode, Hermes, OpenClaw and Antigravity: install, sign-in, headless mode, per-run controls, vendor terms, and where each keeps skills, rules and hooks. Check the unverified leads `.kiro`, `.qwen`, `GEMINI.md` and `.agents/skills` against each agent's own documentation. Needed before their adapters, after the first release.
 
 ### 22.8 Open owner decisions this section depends on
 
