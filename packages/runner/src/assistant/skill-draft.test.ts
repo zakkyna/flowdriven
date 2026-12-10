@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
 import { createFakeBrain } from "../test-helpers/fake-brain.ts";
-import { createServiceHarness } from "../test-helpers/service-harness.ts";
+import { createServiceHarness, trackChatChanges } from "../test-helpers/service-harness.ts";
 import { cleanup, tempPath } from "../test-helpers/tmp.ts";
 import type { DraftCatalog } from "./cards.ts";
 
@@ -24,7 +24,13 @@ async function fixture(
   effectCatalog?: DraftCatalog,
 ) {
   const brain = createFakeBrain([{ answer, times: next ? 1 : 2 }, ...(next ? [{ answer: next }] : [])]);
-  const h = await createServiceHarness(dirname(tempPath()), { brain, mode: "live", effectCatalog });
+  const changes = trackChatChanges();
+  const h = await createServiceHarness(dirname(tempPath()), {
+    brain,
+    mode: "live",
+    effectCatalog,
+    markChanged: changes.markChanged,
+  });
   h.store.putSetting("agentPermission", "on");
   h.store.putSetting("mainAgent", { agent: "claude-code", model: "claude-sonnet-5-5" });
   h.store.putHarnessState({
@@ -39,7 +45,7 @@ async function fixture(
     join(dir, "SKILL.md"),
     "---\nname: timesheet-skill\ndescription: Check timesheets\nallowed-tools: Bash\n---\nSKILL-BODY-MARKER-1",
   );
-  return { h, brain, dir };
+  return { h, brain, dir, changes };
 }
 
 test("TC-j29-02 creates a skill draft with its hash and no flow", async () => {
@@ -74,12 +80,13 @@ test("TC-j29-02 creates a skill draft with its hash and no flow", async () => {
 });
 
 test("TC-j29-03 and TC-AST-30 send only skill text to a no-tool outside part", async () => {
-  const { h, brain } = await fixture();
+  const { h, brain, changes } = await fixture();
   try {
     const { chatId } = (await h.call("skills.makeFlow", { skillId: "timesheet-skill" })) as {
       chatId: string;
     };
-    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+    await changes.waitForTurn(h.store, chatId);
+    expect(h.store.listDrafts(chatId)).toHaveLength(1);
     expect(brain.calls).toHaveLength(1);
     expect(brain.calls[0]?.tools).toEqual([]);
     expect(brain.calls[0]?.text).toContain("Create a draft from the skill data below");

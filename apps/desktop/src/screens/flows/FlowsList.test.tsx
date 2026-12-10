@@ -23,7 +23,7 @@ test("TC-j21-01 list in both languages", async () => {
       ),
     ).toBeTruthy();
     expect(client.calls.some((c) => c.operation === "flows.list")).toBe(true);
-    expect(document.querySelectorAll("main article")).toHaveLength(5);
+    expect(await within(screen.getByRole("main")).findAllByRole("article")).toHaveLength(5);
   });
 });
 for (const id of ids.slice(1))

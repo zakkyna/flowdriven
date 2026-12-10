@@ -16,7 +16,7 @@ import { createFakeBrain } from "../test-helpers/fake-brain.ts";
 import { FAKE_CLAUDE_PATH, makeFakeHome, readFakeCalls } from "../test-helpers/fake-claude-script.ts";
 import { fillTimesheetInputs } from "../test-helpers/fill-timesheet.ts";
 import { gate } from "../test-helpers/flows.ts";
-import { createServiceHarness } from "../test-helpers/service-harness.ts";
+import { createServiceHarness, trackChatChanges } from "../test-helpers/service-harness.ts";
 import { cleanup, tempPath } from "../test-helpers/tmp.ts";
 import { createStartRule, decideStart, type StartOutcome, type StartSource } from "./start-rule.ts";
 
@@ -117,8 +117,10 @@ test("TC-SR4-09 chat and scheduled runs use their recorded models", { timeout: 3
   mkdirSync(bin);
   symlinkSync(FAKE_CLAUDE_PATH, join(bin, "claude"));
   const claudePath = join(bin, "claude");
+  const changes = trackChatChanges();
   const h = await createServiceHarness(dirname(tempPath()), {
     mode: "live",
+    markChanged: changes.markChanged,
     claudePath,
     env: { HOME: home, PATH: `${bin}:${process.env.PATH}` },
     agents: { extraDirs: [], claudePath },
@@ -154,6 +156,7 @@ test("TC-SR4-09 chat and scheduled runs use their recorded models", { timeout: 3
     });
     const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
     await h.call("chats.setAgent", { chatId, agent: "claude-code", model: "claude-opus-5-5" });
+    const beginStart = vi.spyOn(h.service.engine, "beginStart");
     const fromChat = h.service.starts.request(manifest.id, "chat", { chatId });
     const scheduled = h.service.starts.request(manifest.id, "schedule", {});
     if (fromChat.outcome !== "started" || scheduled.outcome !== "started")
@@ -168,10 +171,9 @@ test("TC-SR4-09 chat and scheduled runs use their recorded models", { timeout: 3
       model: "claude-sonnet-5-5",
       choice: "main",
     });
-    await vi.waitFor(() => {
-      expect(h.store.getRun(fromChat.runId)?.state).toBe("done");
-      expect(h.store.getRun(scheduled.runId)?.state).toBe("done");
-    });
+    await Promise.all(beginStart.mock.results.map(({ value }) => value.settled));
+    expect(h.store.getRun(fromChat.runId)?.state).toBe("done");
+    expect(h.store.getRun(scheduled.runId)?.state).toBe("done");
     const runCalls = readFakeCalls(home).filter((c) => c.kind === "call" && c.args.includes("-p"));
     expect(runCalls).toHaveLength(2);
     const [chatRunCall, schedRunCall] = runCalls;
@@ -180,10 +182,9 @@ test("TC-SR4-09 chat and scheduled runs use their recorded models", { timeout: 3
     expect(schedRunCall.args[schedRunCall.args.indexOf("--model") + 1]).toBe("claude-sonnet-5-5");
     expect(maskClaudeRunArgs(chatRunCall.args)).toEqual(maskClaudeRunArgs(schedRunCall.args));
 
-    await h.call("chats.send", { chatId, text: "hello" });
-    await vi.waitFor(() =>
-      expect(h.store.listMessages(chatId).some((m) => m.kind === "reply" && m.text === "Hi.")).toBe(true),
-    );
+    const { messageId } = (await h.call("chats.send", { chatId, text: "hello" })) as { messageId: string };
+    await changes.waitForTurn(h.store, chatId, messageId);
+    expect(h.store.listMessages(chatId).some((m) => m.kind === "reply" && m.text === "Hi.")).toBe(true);
     const allCalls = readFakeCalls(home).filter((c) => c.kind === "call" && c.args.includes("-p"));
     const turnCall = allCalls.at(-1);
     if (turnCall?.kind !== "call") throw new Error("Missing chat turn call");

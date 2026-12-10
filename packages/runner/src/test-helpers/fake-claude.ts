@@ -349,6 +349,7 @@ else if (command === "play") {
     else if (action.do === "pause") await new Promise((resolve) => setTimeout(resolve, Number(action.ms)));
     else if (action.do === "hold") {
       if (typeof action.file !== "string") throw new Error("Missing hold file");
+      if (action.reportReady) log({ kind: "holding", file: action.file, pid: process.pid });
       for (let i = 0; i < 2400 && !existsSync(action.file); i++)
         await new Promise((resolve) => setTimeout(resolve, 25));
       if (!existsSync(action.file)) throw new Error("Hold timed out");

@@ -50,7 +50,26 @@ if (args.length === 1 && args[0] === "--version") {
 } else if (isModels) {
   process.stdout.write(`${script.profile.models.join("\n")}\n`);
 } else if (isRun) {
-  for (const event of script.events ?? []) process.stdout.write(`${JSON.stringify(event)}\n`);
+  const events = script.events ?? [];
+  if (script.simulateFileWrites) {
+    // Finish the simulated write before reporting it, so path checks see a stable file.
+    for (const event of events) {
+      const write = event as {
+        type?: string;
+        id?: string;
+        tool?: string;
+        input?: { file_path?: string; content?: string };
+      } | null;
+      if (write?.type !== "tool_call" || write.tool !== "file_write") continue;
+      const ran = events.some((item) => {
+        const reply = item as { type?: string; id?: string; ok?: boolean } | null;
+        return reply?.type === "tool_result" && reply.id === write.id && reply.ok === true;
+      });
+      if (ran && typeof write.input?.file_path === "string" && typeof write.input.content === "string")
+        writeFileSync(write.input.file_path, write.input.content);
+    }
+  }
+  for (const event of events) process.stdout.write(`${JSON.stringify(event)}\n`);
   let approvalAnswers = "";
   let approvalSocket = false;
   try {
@@ -77,20 +96,10 @@ if (args.length === 1 && args[0] === "--version") {
   }
   if (script.actions?.includes("ignore_sigterm") || script.actions?.includes("spawn_child"))
     await new Promise(() => setInterval(() => {}, 1000));
-  const events = script.events ?? [];
   const sandboxed = args.includes("workspace-write") || args.includes("sandbox_mode=workspace-write");
   for (const event of events) {
     if (typeof event === "object" && event !== null && "type" in event && event.type === "tool_call") {
       const toolEvent = event as { id?: string; tool?: string };
-      if (toolEvent.tool === "file_write" && script.simulateFileWrites) {
-        const write = event as { id?: string; input?: { file_path?: string; content?: string } };
-        const ran = events.some((item) => {
-          const reply = item as { type?: string; id?: string; ok?: boolean } | null;
-          return reply?.type === "tool_result" && reply.id === write.id && reply.ok === true;
-        });
-        if (ran && typeof write.input?.file_path === "string" && typeof write.input.content === "string")
-          writeFileSync(write.input.file_path, write.input.content);
-      }
       if (toolEvent.tool === "command") {
         const ran = events.some((item) => {
           const reply = item as { type?: string; id?: string; ok?: boolean } | null;

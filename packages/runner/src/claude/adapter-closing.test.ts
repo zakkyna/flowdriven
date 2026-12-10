@@ -126,6 +126,15 @@ async function setup(
     adapter: createClaudeAdapter(options),
   };
 }
+async function runWhileClosing(t: Awaited<ReturnType<typeof setup>>) {
+  // Let the child finish the close handshake without advancing the fallback timer.
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    return await t.adapter.runStep(t.request);
+  } finally {
+    vi.useRealTimers();
+  }
+}
 const result: FakeAction = { do: "result", result: "done" };
 const read = (id = "read"): FakeAction => tool(id, "get_page_text", { tabId: 1001 });
 function capture() {
@@ -187,7 +196,7 @@ test("after a moved page the worker receives the withheld sentence plus Close ta
 }, async () => {
   const output = capture();
   const t = await setup(closingActions(close(), after(), result), moved);
-  expect(await t.adapter.runStep(t.request)).toMatchObject({ noRetry: STOP.moved });
+  expect(await runWhileClosing(t)).toMatchObject({ noRetry: STOP.moved });
   expect(received(output(), "read")).toEqual(textBlock(`${POST_TEXT.moved} Close tab 1001 now, then stop.`));
   expect(t.audits.filter((a) => a.kind === "page_withheld")).toEqual([
     expect.objectContaining({ detail: expect.objectContaining({ sentence: POST_TEXT.moved }) }),
@@ -199,7 +208,7 @@ test("after a challenge the worker receives the same close sentence and the page
 }, async () => {
   const output = capture();
   const t = await setup(closingActions(close(), after(), result), challenge);
-  expect(await t.adapter.runStep(t.request)).toMatchObject({ block: STOP.challenge });
+  expect(await runWhileClosing(t)).toMatchObject({ block: STOP.challenge });
   expect(received(output(), "read")).toEqual(
     textBlock(`${POST_TEXT.challenge} Close tab 1001 now, then stop.`),
   );
@@ -210,7 +219,7 @@ test("a close of the withheld tab is allowed by the present rules, and the child
   timeout: 20_000,
 }, async () => {
   const t = await setup(closingActions(close(), after(), result), moved);
-  await t.adapter.runStep(t.request);
+  await runWhileClosing(t);
   expect(calls(t.home)).toContainEqual(expect.objectContaining({ id: "close-1001", ran: true }));
   expect(calls(t.home)).not.toContainEqual(expect.objectContaining({ id: "after" }));
 });
@@ -230,7 +239,7 @@ test("while closing, a navigate, a second get_page_text, a tabs_create_mcp and a
     moved,
     5000,
   );
-  await t.adapter.runStep(t.request);
+  await runWhileClosing(t);
   const rows = denied(t.audits);
   expect(rows).toHaveLength(4);
   for (const name of [
@@ -253,7 +262,7 @@ test("a close of a tab this attempt never saw is refused with This tab is not on
   timeout: 20_000,
 }, async () => {
   const t = await setup(closingActions(close(9999), close(), after(), result), moved, 5000);
-  await t.adapter.runStep(t.request);
+  await runWhileClosing(t);
   expect(denied(t.audits)).toContainEqual(
     expect.objectContaining({ detail: expect.objectContaining({ reason: BROWSER_DENY.tab }) }),
   );
@@ -286,7 +295,7 @@ test("the outcome, its sentence and the audit rows are as before: noRetry The pa
   timeout: 20_000,
 }, async () => {
   const t = await setup(closingActions(close(), result), moved);
-  expect(await t.adapter.runStep(t.request)).toMatchObject({ noRetry: STOP.moved, text: STOP.moved });
+  expect(await runWhileClosing(t)).toMatchObject({ noRetry: STOP.moved, text: STOP.moved });
   expect(t.audits.filter((a) => a.kind === "page_withheld")).toEqual([
     expect.objectContaining({ detail: expect.objectContaining({ why: "moved", sentence: POST_TEXT.moved }) }),
   ]);
@@ -303,7 +312,7 @@ test("the tripwire accepts the extended withheld text as the runner's answer", {
   timeout: 20_000,
 }, async () => {
   const t = await setup(closingActions(close(), result), moved);
-  expect(await t.adapter.runStep(t.request)).toMatchObject({ noRetry: STOP.moved });
+  expect(await runWhileClosing(t)).toMatchObject({ noRetry: STOP.moved });
   expect(t.audits.filter((a) => a.kind === "tool_unchecked")).toHaveLength(0);
 });
 

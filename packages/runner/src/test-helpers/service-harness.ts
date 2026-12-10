@@ -1,5 +1,7 @@
+import { EventEmitter } from "node:events";
 import { mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
 import { join } from "node:path";
+import { isRecoverableTurn } from "../assistant/turn.ts";
 import { createRunnerService, type ServiceOptions } from "../service/service.ts";
 import { openSqliteStore } from "../sqlite-store.ts";
 import { createClock, createIdGenerator } from "./clock.ts";
@@ -104,4 +106,32 @@ export async function createServiceHarness(
     if (!options.dataDir) await rm(dataDir, { recursive: true, force: true });
     throw error;
   }
+}
+
+export function trackChatChanges() {
+  const changes = new EventEmitter();
+  return {
+    markChanged(topic: string) {
+      if (topic === "chats") changes.emit("change");
+    },
+    async waitForTurn(
+      store: Awaited<ReturnType<typeof openSqliteStore>>,
+      chatId: string,
+      messageId?: string,
+    ) {
+      const finished = () => {
+        const turn = (messageId ? store.getMessage(messageId) : store.listMessages(chatId)[0])?.turn;
+        return turn !== undefined && !isRecoverableTurn(turn);
+      };
+      if (finished()) return;
+      await new Promise<void>((resolve) => {
+        const observe = () => {
+          if (!finished()) return;
+          changes.off("change", observe);
+          resolve();
+        };
+        changes.on("change", observe);
+      });
+    },
+  };
 }

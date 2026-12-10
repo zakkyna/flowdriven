@@ -1,4 +1,12 @@
-import { existsSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  unwatchFile,
+  watchFile,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -24,7 +32,7 @@ export type FakeAction =
       write?: { path: string; text: string };
     }
   | { do: "pause"; ms: number }
-  | { do: "hold"; file: string }
+  | { do: "hold"; file: string; reportReady?: boolean }
   | {
       do: "rate_limit";
       status: string;
@@ -93,6 +101,7 @@ export type FakeCall =
   | { kind: "post"; id: string; name: string; hookExit: number | null; replaced: boolean }
   | { kind: "control"; subtype: string; restricted: boolean }
   | { kind: "init" }
+  | { kind: "holding"; file: string; pid: number }
   | { kind: "tool"; id: string; name: string; hookExit: number | null; ran: boolean };
 export const FAKE_CLAUDE_PATH = fileURLToPath(new URL("./fake-claude.ts", import.meta.url));
 export const FAKE_HELP =
@@ -136,4 +145,23 @@ export function readFakeCalls(home: string): FakeCall[] {
       }
       return call;
     });
+}
+
+export function waitForFakeCalls(home: string, ready: (calls: FakeCall[]) => boolean): Promise<void> {
+  const path = join(home, "fake-claude.calls.jsonl");
+  return new Promise((resolve, reject) => {
+    watchFile(path, { persistent: false, interval: 20 }, check);
+    check();
+
+    function check() {
+      try {
+        if (!ready(readFakeCalls(home))) return;
+        unwatchFile(path, check);
+        resolve();
+      } catch (error) {
+        unwatchFile(path, check);
+        reject(error);
+      }
+    }
+  });
 }

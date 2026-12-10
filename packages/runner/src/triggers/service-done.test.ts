@@ -248,7 +248,10 @@ test("TC-j21-16 FS-j21.E5 a chain stops at three flows and a cycle stops too", a
   expect(c.runsOf("local.x")).toHaveLength(2);
   expect(c.runsOf("local.y")).toHaveLength(2);
 });
-test("200 finished upstream runs: at most 50 are handled per tick and the daily cap of 24 holds, with one flood event", async () => {
+test("200 finished upstream runs: at most 50 are handled per tick and the daily cap of 24 holds, with one flood event", {
+  // This case completes 200 upstream runs before draining their downstream triggers.
+  timeout: 30_000,
+}, async () => {
   const r = await rig();
   r.enable(down, 0);
   for (let i = 0; i < 200; i++) await finish(r);

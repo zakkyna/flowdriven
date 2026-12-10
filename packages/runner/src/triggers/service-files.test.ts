@@ -156,7 +156,10 @@ test("a root swapped for a symlink to a folder outside the project, after enabli
   );
   expect(r.store.getTrigger(id, 0)?.lastFire?.outcome).toBe("refused");
 });
-test("500 changed files with max_items 1 and the default cap give 24 runs, 476 dropped and one flood event, and the next local day does not replay them", async () => {
+test("500 changed files with max_items 1 and the default cap give 24 runs, 476 dropped and one flood event, and the next local day does not replay them", {
+  // This case writes 500 files and scans after each change.
+  timeout: 30_000,
+}, async () => {
   const r = await rig(1);
   r.enable(id, 0);
   await r.svc.tick();

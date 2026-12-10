@@ -24,6 +24,7 @@ import {
   type FakePlay,
   makeFakeHome,
   readFakeCalls,
+  waitForFakeCalls,
   writeFakeScript,
 } from "../test-helpers/fake-claude-script.ts";
 import * as adapterModule from "./adapter.ts";
@@ -394,19 +395,38 @@ test("an over-long line kills the child, and a child that does not exit after it
 test("a child that ignores SIGTERM is killed after the grace when the step is aborted, and stop() ends every running step", {
   timeout: 20_000,
 }, async () => {
-  const t = setup(play([{ do: "ignore_sigterm" }, { do: "pause", ms: 30000 }]), { graceMs: 200 });
+  const signals = vi.fn((pid: number, signal: NodeJS.Signals) => process.kill(-pid, signal));
+  const t = setup(play([]), { graceMs: 200, killGroup: signals });
+  writeFakeScript(t.home, {
+    plays: [
+      play([{ do: "ignore_sigterm" }, { do: "hold", file: join(t.home, "release"), reportReady: true }]),
+    ],
+  });
+  const ready = (count: number) =>
+    waitForFakeCalls(t.home, (calls) => calls.filter((call) => call.kind === "holding").length === count);
   const controller = new AbortController();
   const pending = t.adapter.runStep({ ...t.request, signal: controller.signal });
-  await sleep(300);
-  controller.abort();
-  expect(await Promise.race([pending, sleep(3000).then(() => "timeout")])).toMatchObject({
-    text: "The step was aborted.",
-  });
-  await gone(pid(t.home));
+  await ready(1);
+  const firstPid = pid(t.home);
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    controller.abort();
+    await vi.advanceTimersByTimeAsync(199);
+    expect(signals.mock.calls).toEqual([[firstPid, "SIGTERM"]]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(signals.mock.calls).toEqual([
+      [firstPid, "SIGTERM"],
+      [firstPid, "SIGKILL"],
+    ]);
+    expect(await pending).toMatchObject({ text: "The step was aborted." });
+  } finally {
+    vi.useRealTimers();
+  }
+  await gone(firstPid);
   expect(readdirSync(t.controlRoot)).toEqual([]);
   const p1 = t.adapter.runStep(t.request),
     p2 = t.adapter.runStep({ ...t.request, runId: "r2" });
-  await until(() => pids(t.home).length === 3);
+  await ready(3);
   const before = pids(t.home);
   await t.adapter.stop?.();
   expect(await Promise.all([p1, p2])).toMatchObject([{ exit: "interrupted" }, { exit: "interrupted" }]);

@@ -957,9 +957,11 @@ test.each([
     });
     const chat =
       source === "chat" ? ((await service.call("chats.create", {})) as { chatId: string }) : undefined;
+    const beginStart = vi.spyOn(service.engine, "beginStart");
     const started = service.starts.request(flowId, source, { chatId: chat?.chatId });
     expect(started.outcome).toBe("started");
-    await expect.poll(() => store.listRuns({ flowId })[0]?.state).toBe(reply === "ok" ? "done" : "blocked");
+    await beginStart.mock.results[0]?.value.settled;
+    expect(store.listRuns({ flowId })[0]?.state).toBe(reply === "ok" ? "done" : "blocked");
     if (reply === "wrong_model")
       expect(store.listRuns({ flowId })[0]?.cause).toEqual({
         code: "limits_not_applied",
