@@ -889,6 +889,7 @@ A case moves only when its code, its file or the screen it checks belongs to ano
 
 | Case | First stated step | Now | Reason |
 |---|---|---|---|
+| j29-30 | B-24.T2 | B-24.T4 | The spending check for a skill draft is injected into chat turns in T4. |
 | SR4-08 (clauses b to e) | B-22.T3 | B-22.T4 | The adapter owns the policy, sandbox event and decisions; T3 checks the model argument. |
 | AGT-15 (Codex run clause) | B-12.T8 | B-22.T4 | The proactive chat and recorded start agent remain in T8; T4 executes that run with the Codex adapter. |
 | AGT-24 (refusal and chat line), SR1-37 (clause c) | B-22.T4 | B-22.T7 | T4 proves the adapter tiers and folder work; T7 checks the flow start and chat capability gates. |

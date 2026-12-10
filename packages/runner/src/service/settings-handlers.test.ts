@@ -368,3 +368,75 @@ test("TC-SR8-04 turning permission off stops runs, chat turns, expires decisions
     await h.close();
   }
 });
+
+test("TC-AGT-26 spending includes per-use and unknown costs in the local month", async () => {
+  const h = await createServiceHarness(dirname(tempPath()), {
+    instant: "2026-11-20T09:00:00Z",
+    zone: "Asia/Bangkok",
+  });
+  try {
+    for (const [billing, costUsd] of [
+      ["per_use", 3.25],
+      [undefined, 0.75],
+      ["plan", 12],
+    ] as const) {
+      h.store.addUsage({
+        at: "2026-11-19T00:00:00Z",
+        runId: "usage",
+        stepId: "step",
+        itemKey: "",
+        attempt: 1,
+        kind: "brain",
+        harness: "claude-code",
+        models: [],
+        turns: 1,
+        wallMs: 0,
+        queuedMs: 0,
+        exit: "ok",
+        billing,
+        costUsd,
+      });
+    }
+    expect(await h.call("settings.get", {})).toMatchObject({
+      spending: { month: "2026-11", spentUsd: 4, limitUsd: 10, state: "ok", allOnPlans: false },
+    });
+    h.store.putHarnessState({ id: "claude-code", state: "ready", billing: "plan" });
+    expect(await h.call("settings.get", {})).toMatchObject({ spending: { allOnPlans: true } });
+    h.store.addUsage({
+      at: "2026-11-19T00:00:00Z",
+      runId: "extra",
+      stepId: "step",
+      itemKey: "",
+      attempt: 1,
+      kind: "brain",
+      harness: "claude-code",
+      models: [],
+      turns: 1,
+      wallMs: 0,
+      queuedMs: 0,
+      exit: "ok",
+      billing: "per_use",
+      costUsd: 4,
+    });
+    expect(await h.call("settings.get", {})).toMatchObject({ spending: { spentUsd: 8, state: "warning" } });
+    h.store.addUsage({
+      at: "2026-11-19T00:00:00Z",
+      runId: "extra2",
+      stepId: "step",
+      itemKey: "",
+      attempt: 1,
+      kind: "brain",
+      harness: "claude-code",
+      models: [],
+      turns: 1,
+      wallMs: 0,
+      queuedMs: 0,
+      exit: "ok",
+      billing: "per_use",
+      costUsd: 2,
+    });
+    expect(await h.call("settings.get", {})).toMatchObject({ spending: { spentUsd: 10, state: "reached" } });
+  } finally {
+    await h.close();
+  }
+});

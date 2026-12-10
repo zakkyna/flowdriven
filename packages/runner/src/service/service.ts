@@ -65,6 +65,7 @@ import { commandReadiness } from "./readiness-commands.ts";
 import { nativeHostPath } from "./readiness-web.ts";
 import { createRunHandlers } from "./runs.ts";
 import { createSkillHandlers } from "./skills.ts";
+import { createSpendingGate } from "./spending.ts";
 import { wireTriggers } from "./trigger-wiring.ts";
 import { createWeekly } from "./weekly-limit.ts";
 
@@ -137,6 +138,7 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
   const store = observeStore(options.store, {
     onApproval: notifier.onApproval,
     onWeekly: notifier.onWeekly,
+    onSpending: notifier.onSpending,
     onRunState: (id, state) => {
       if (stopped) return;
       const run = options.store.getRun(id);
@@ -292,8 +294,14 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
     weekly,
     markChanged: options.markChanged,
   });
+  const spending = createSpendingGate({
+    store,
+    now,
+    zone: options.zone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
+  });
   const engine = createEngine({
     store,
+    spending,
     now,
     newId,
     dayOf,
@@ -493,6 +501,7 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
     options.languages,
     engine,
     () => chatHandlers?.abortTurns(),
+    options.zone,
   );
   const rules = createRuleHandlers(store, now);
   const runs = createRunHandlers(store, engine, (name) =>

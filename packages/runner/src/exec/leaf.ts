@@ -207,7 +207,19 @@ export async function runLeaf(
       };
     };
     arm();
+    const waitForSpending = async () => {
+      while (deps.spending?.check(run.agent?.agent ?? harness.id) === "paused") {
+        store.updateRun(run.id, { state: "waiting_approval", cause: { code: "spending_limit" } });
+        const resume = pauseLimit();
+        await deps.spending.opened(ctl.signal);
+        resume();
+        if (ctl.signal.aborted) throw new Error("Run stopped");
+        store.updateRun(run.id, { state: "running", cause: undefined });
+      }
+    };
     try {
+      if (step.do !== "builtin" && deps.spending?.check(run.agent?.agent ?? harness.id) === "paused")
+        await waitForSpending();
       if (replan && step.do !== "builtin") {
         const plan = await raceAbort(
           harness.replan({
@@ -249,6 +261,8 @@ export async function runLeaf(
         const pickTools = ask && "do" in ask && ask.do === "ask" ? ask.ask.approves : [];
         const approvedCalls = approvedCallsOf(store, run.id, step.id, itemKey);
         const rejectedCalls = rejectedCallsOf(store, run.id, step.id, itemKey);
+        if (replan && deps.spending?.check(run.agent?.agent ?? harness.id) === "paused")
+          await waitForSpending();
         result = await raceAbort(
           harness.runStep({
             runId: run.id,
@@ -574,7 +588,10 @@ export async function runLeaf(
               name: harness.name,
               runStep: (req) => harness.runStep(req),
               replan: (req) => harness.replan(req),
-              judge: (req) => harness.judge({ ...req, model: run.agent?.model, pauseLimit }),
+              judge: async (req) => {
+                await waitForSpending();
+                return harness.judge({ ...req, model: run.agent?.model, pauseLimit });
+              },
               probe: (req) => harness.probe(req),
             },
             signal: ctl.signal,

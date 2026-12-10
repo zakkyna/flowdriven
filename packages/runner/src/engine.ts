@@ -40,6 +40,7 @@ import type {
 import { localDay } from "./triggers/schedule.ts";
 export type EngineDeps = {
   store: Store;
+  spending?: import("./service/spending.ts").SpendingGate;
   harness: HarnessAdapter;
   harnessForRun?: (run: RunRow) => HarnessAdapter | undefined;
   now?: () => Date;
@@ -1211,6 +1212,7 @@ export function createEngine(input: EngineDeps): Engine {
       return beginDecide(id, decision).settled;
     },
     async sweepExpired() {
+      deps.spending?.sweep();
       sweep();
       const flows = new Set(
         store

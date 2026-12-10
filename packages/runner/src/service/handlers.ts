@@ -249,8 +249,9 @@ export function createSettingsHandlers(
   languages: readonly string[] = ["en"],
   engine?: Engine,
   abortTurns?: () => void,
+  zone?: string,
 ) {
-  const get = () => readSettings(store, now(), languages);
+  const get = () => readSettings(store, now(), languages, zone);
   return {
     get,
     update: ({ patch }: { patch: SettingsPatch }) => {
@@ -400,8 +401,11 @@ export function createDecisionHandlers(
               id: pause.id,
               kind: "budget_raise" as const,
               state: "pending" as const,
-              summary: "Spending limit reached",
-              payload: { kind: "text" as const, text: "Spending limit reached" },
+              summary: "Monthly limit reached. Raise it in Settings to continue.",
+              payload: {
+                kind: "text" as const,
+                text: "Monthly limit reached. Raise it in Settings to continue.",
+              },
               editable: false,
               createdAt: pause.reachedAt,
               canAlwaysAllow: false,

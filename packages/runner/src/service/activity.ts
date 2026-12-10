@@ -56,6 +56,31 @@ export function createActivityHandler(store: Store, engine: Engine) {
           return [];
         }
       });
+    const pause = store.getSetting("spending-pause");
+    if (
+      pause &&
+      typeof pause === "object" &&
+      !Array.isArray(pause) &&
+      typeof pause.id === "string" &&
+      typeof pause.reachedAt === "string" &&
+      pause.state === "pending"
+    ) {
+      const text = "Monthly limit reached. Raise it in Settings to continue.";
+      decisions.push({
+        kind: "decision",
+        decision: {
+          id: pause.id,
+          kind: "budget_raise",
+          state: "pending",
+          summary: text,
+          payload: { kind: "text", text },
+          editable: false,
+          createdAt: pause.reachedAt,
+          canAlwaysAllow: false,
+          stepWaiting: 0,
+        },
+      });
+    }
     const needsYou = [...questions, ...decisions];
     const rows = store.listRuns();
     const running = rows.filter((row) => isActive(row.state)).map(summary);
