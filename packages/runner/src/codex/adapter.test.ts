@@ -738,3 +738,25 @@ test("B-22.T10 starts when decide applies the rules", async () => {
   expect(result.exit).toBe("ok");
   expect(readFakeCodexCalls(f.home)).toHaveLength(1);
 });
+
+test("B-22.T12(c) keeps the child's temporary directory in its control folder and removes it", async () => {
+  const { createCodexAdapter } = await import("./adapter.ts");
+  const childEnvModule = await import("../claude/env.ts");
+  const spy = vi.spyOn(childEnvModule, "childEnv");
+  try {
+    const f = fixture([configured, { type: "result", ok: true, text: "done" }]);
+    let temp: string | undefined;
+    const result = await createCodexAdapter(f.options).runStep({
+      ...f.request,
+      onStart: () => {
+        temp = spy.mock.calls.at(-1)?.[0].TMPDIR;
+        expect(temp?.startsWith(`${f.options.controlRoot}/codex-`)).toBe(true);
+        expect(temp && existsSync(temp)).toBe(true);
+      },
+    });
+    expect(result.exit).toBe("ok");
+    expect(temp && existsSync(temp)).toBe(false);
+  } finally {
+    spy.mockRestore();
+  }
+});

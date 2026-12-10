@@ -169,3 +169,59 @@ test("TC-SR4-03 refuses sandbox overrides", async () => {
     );
   }
 });
+
+test("B-22.T12(a) locks tools on every start", async () => {
+  const { buildCodexArgs, assertSafeCodexArgs, CODEX_PROFILE } = await import("./args.ts");
+  const locks = [
+    "features.apps=false",
+    "features.browser_use=false",
+    "features.computer_use=false",
+    "features.image_generation=false",
+    "features.multi_agent=false",
+    "features.plugins=false",
+    "agents.enabled=false",
+    "web_search=disabled",
+    "sandbox_workspace_write.exclude_slash_tmp=true",
+    "approval_policy=never",
+  ];
+  for (const variant of [
+    { start: "worker" as const },
+    { start: "chat" as const },
+    { start: "judge" as const },
+    { start: "worker" as const, resume: true },
+  ]) {
+    const args = buildCodexArgs(CODEX_PROFILE, { ...input, ...variant });
+    for (const lock of locks)
+      expect(
+        args.filter((arg, i) => arg === lock && args[i - 1] === "-c"),
+        lock,
+      ).toHaveLength(1);
+    expect(args.join(" ")).not.toContain("network_access");
+    expect(() => assertSafeCodexArgs(CODEX_PROFILE, args)).not.toThrow();
+  }
+  const enforced = buildCodexArgs({ ...CODEX_PROFILE, canAnswerApprovals: true }, input);
+  expect(enforced).not.toContain("approval_policy=never");
+});
+
+test.each([
+  "--trust",
+  "--remote",
+  "--remote-auth-token-env",
+  "--oss",
+  "--local-provider",
+  "--worktree",
+  "-i",
+  "-o",
+  "--color",
+  "--strict-config",
+  "--thread-source",
+  "--cyber-access-program",
+  "prompt",
+])("B-22.T12(b) refuses %s", async (flag) => {
+  const { buildCodexArgs, assertSafeCodexArgs, CODEX_PROFILE } = await import("./args.ts");
+  const base = buildCodexArgs(CODEX_PROFILE, input);
+  expect(() => buildCodexArgs(CODEX_PROFILE, { ...input, extraArgs: [flag] })).toThrow(
+    `Refused flag: ${flag}`,
+  );
+  expect(() => assertSafeCodexArgs(CODEX_PROFILE, [...base, flag])).toThrow(`Refused flag: ${flag}`);
+});

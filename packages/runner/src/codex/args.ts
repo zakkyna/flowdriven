@@ -15,6 +15,8 @@ export type CodexArgsProfile = {
   refusedValues: string[];
   memoryOff?: MemoryOff;
   worker: { hooks: string[]; scoped: string[] };
+  locks: string[];
+  approvalLock: string;
 };
 export const CODEX_PROFILE: CodexArgsProfile = {
   canAnswerApprovals: false,
@@ -34,40 +36,62 @@ export const CODEX_PROFILE: CodexArgsProfile = {
   ],
   memoryOff: CODEX_MEMORY_OFF,
   worker: { hooks: [], scoped: [] },
+  approvalLock: "approval_policy=never",
+  locks: [
+    "features.apps=false",
+    "features.browser_use=false",
+    "features.computer_use=false",
+    "features.image_generation=false",
+    "features.multi_agent=false",
+    "features.plugins=false",
+    "agents.enabled=false",
+    "web_search=disabled",
+    "sandbox_workspace_write.exclude_slash_tmp=true",
+  ],
 };
-const refused = [
-  "--dangerously-bypass-approvals-and-sandbox",
-  "--yolo",
-  "--dangerously-skip-permissions",
-  "--trust-all-tools",
-  "--full-auto",
-  "-p",
-  "--profile",
-  "--enable",
-  "--disable",
-];
 export function assertSafeCodexArgs(profile: CodexArgsProfile, args: readonly string[]): void {
+  if (args.some((arg) => arg.includes("danger-full-access")))
+    throw new Error("Refused flag: danger-full-access");
+  const resume = args[0] === "exec" && args[1] === "resume";
+  if (args[0] !== "exec") throw new Error(`Refused flag: ${args[0] ?? ""}`);
   const allowed = new Set([
     "sandbox_mode=workspace-write",
     "sandbox_mode=read-only",
     ...Object.entries(profile.memoryOff?.settings ?? {}).map(([key, value]) => `${key}=${value}`),
     ...profile.worker.hooks,
     ...profile.worker.scoped,
+    ...profile.locks,
+    ...(profile.canAnswerApprovals ? [] : [profile.approvalLock]),
   ]);
+  const seen = new Set<string>();
   let sandboxCount = 0;
-  for (let i = 0; i < args.length; i++) {
+  for (let i = resume ? 2 : 1; i < args.length; i++) {
     const arg = args[i] ?? "";
-    for (const flag of [...refused, ...profile.refusedValues]) {
-      if (arg === flag || arg.startsWith(`${flag}=`) || (flag === "danger-full-access" && arg.includes(flag)))
-        throw new Error(`Refused flag: ${flag}`);
+    if (
+      ["--json", "--ignore-user-config", "--ignore-rules", "--skip-git-repo-check", "--ephemeral"].includes(
+        arg,
+      )
+    ) {
+      if (seen.has(arg)) throw new Error(`Refused flag: ${arg}`);
+      seen.add(arg);
+      continue;
     }
-    if (arg === "-s" || arg === "--sandbox" || arg.startsWith("--sandbox=")) {
-      if (++sandboxCount > 1) throw new Error(`Refused flag: ${arg}`);
+    if (!["-s", "-m", "-C", "--add-dir", "--output-schema", "-c"].includes(arg))
+      throw new Error(`Refused flag: ${arg}`);
+    const value = args[++i];
+    if (!value || value.startsWith("-")) throw new Error(`Refused flag: ${arg}`);
+    if (arg !== "-c" && arg !== "--add-dir") {
+      if (seen.has(arg)) throw new Error(`Refused flag: ${arg}`);
+      seen.add(arg);
     }
-    if (arg === "-c" || arg === "--config" || arg.startsWith("--config=")) {
-      const pair = arg.startsWith("--config=") ? arg.slice(9) : args[++i];
-      if (!pair || !allowed.has(pair)) throw new Error(`Refused flag: ${arg}`);
-      if (pair.startsWith("sandbox_mode=") && ++sandboxCount > 1) throw new Error(`Refused flag: ${arg}`);
+    if (arg === "-s" && (!["workspace-write", "read-only"].includes(value) || ++sandboxCount > 1))
+      throw new Error(`Refused flag: ${arg}`);
+    if (arg === "-m" && !/^[a-z][a-z0-9.-]{0,63}$/.test(value)) throw new Error(`Refused flag: ${arg}`);
+    if (arg === "-c") {
+      if (value.includes("network_access") || !allowed.has(value) || seen.has(value))
+        throw new Error(`Refused flag: ${arg}`);
+      seen.add(value);
+      if (value.startsWith("sandbox_mode=") && ++sandboxCount > 1) throw new Error(`Refused flag: ${arg}`);
     }
   }
 }
@@ -99,6 +123,8 @@ export function buildCodexArgs(
   if (input.resume) args.push("-c", `sandbox_mode=${sandbox}`);
   else args.push("--ephemeral", profile.sandboxFlag, sandbox);
   args.push(profile.modelFlag, input.model);
+  for (const pair of [...profile.locks, ...(profile.canAnswerApprovals ? [] : [profile.approvalLock])])
+    args.push("-c", pair);
   if (!input.resume) {
     if (input.cd !== undefined) args.push("-C", input.cd);
     for (const dir of input.addDirs ?? []) args.push("--add-dir", dir);

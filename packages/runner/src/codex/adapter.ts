@@ -187,7 +187,14 @@ export function createCodexAdapter(
         approvalPolicy: profile.canAnswerApprovals ? "on-request" : "never",
         tier: capability.tier,
       };
-      const child = spawnCodex(path, argv, { ...options, profile, cwd, env: options.env() });
+      const tempDir = join(dir, "tmp");
+      mkdirSync(tempDir, { mode: 0o700 });
+      const child = spawnCodex(path, argv, {
+        ...options,
+        profile,
+        cwd,
+        env: { ...options.env(), TMPDIR: tempDir },
+      });
       const started = nowMs();
       const call: CallInfo = { models: [], turns: 1, wallMs: 0, limits: [] };
       const reader = new LineReader();
