@@ -1877,26 +1877,72 @@ function shellReadPolicy(path = notes): Policy {
   };
 }
 
-test.each(["ls", "ls -la .", "cat notes/a.md", "grep -n TODO src/x.ts", "find . -name '*.md'"])(
-  "B-22.T17 Bash read runs inside a declared folder: %s",
-  (command) => {
-    const work = join(notes, "work");
-    mkdirSync(join(work, "notes"), { recursive: true });
-    writeFileSync(join(work, "notes/a.md"), "TODO");
-    expect(decide(shellReadPolicy(work), call("Bash", { command }))).toEqual({
+test("B-22.T18 Bash runs absolute reads inside a declared folder", () => {
+  const work = join(notes, "work");
+  mkdirSync(join(work, "sub"), { recursive: true });
+  mkdirSync(join(work, "notes"));
+  mkdirSync(join(work, "src"));
+  writeFileSync(join(work, "hello.txt"), "beta");
+  writeFileSync(join(work, "sub/n.md"), "notes");
+  writeFileSync(join(work, "notes/a.md"), "notes");
+  writeFileSync(join(work, "src/x.ts"), "TODO");
+  for (const command of [
+    "/bin/pwd",
+    `/bin/ls "${work}"`,
+    `/bin/ls -la "${work}"`,
+    `/bin/cat "${work}/hello.txt"`,
+    `/bin/cat "${work}/notes/a.md"`,
+    `/usr/bin/head -n 1 "${work}/sub/n.md"`,
+    `/usr/bin/wc -w "${work}/hello.txt"`,
+    `/usr/bin/grep -n beta "${work}/hello.txt"`,
+    `/usr/bin/grep -n TODO "${work}/src/x.ts"`,
+    `/usr/bin/find "${work}" -name '*.md'`,
+    `/usr/bin/find "${work}" -type f -name '*.md'`,
+  ]) {
+    expect.soft(decide(shellReadPolicy(work), call("Bash", { command })), command).toEqual({
       allow: true,
       outcome: "run",
       tool: "Bash",
       effect: "read",
       by: "read",
     });
-  },
-);
+  }
+});
+
+test("B-22.T18 Bash holds reads it cannot scope", () => {
+  const work = join(notes, "work");
+  mkdirSync(work);
+  writeFileSync(join(work, "a.md"), "x");
+  for (const command of [
+    "ls",
+    "/bin/ls",
+    "ls -la .",
+    `ls "${work}"`,
+    "cat notes/a.md",
+    "/bin/cat notes/a.md",
+    "grep -n TODO src/x.ts",
+    "find . -name '*.md'",
+    `rg x "${work}/a.md"`,
+    `/usr/bin/grep -n x "${work}"`,
+    `/usr/bin/grep -n x "${work}/missing.md"`,
+    `/usr/bin/head -n x "${work}/a.md"`,
+    `/bin/pwd "${work}"`,
+    `/usr/local/bin/cat "${work}/a.md"`,
+  ]) {
+    expect.soft(decide(shellReadPolicy(work), call("Bash", { command })), command).toMatchObject({
+      allow: false,
+      outcome: "hold",
+      effect: "run_command",
+      held: { input: { command }, outsideFlow: true },
+    });
+  }
+});
 
 test("B-22.T17 Bash reads keep the fixed refusals and hold other commands", () => {
   const p = shellReadPolicy();
   for (const command of [
     "cat /etc/hosts",
+    "/bin/cat /etc/hosts",
     "ls; rm x",
     "cat a > b",
     "sed -n 1p a",
@@ -1904,6 +1950,7 @@ test("B-22.T17 Bash reads keep the fixed refusals and hold other commands", () =
     "grep -r token .",
     "cat link/secret",
     "cat dangling",
+    `/bin/cat "${notes}/link/secret"`,
   ]) {
     expect(decide(p, call("Bash", { command })), command).toMatchObject({
       allow: false,
@@ -1923,6 +1970,7 @@ test("B-22.T17 Bash reads keep the fixed refusals and hold other commands", () =
     "cat *.md",
     "cat =ls",
     "cat .git/config",
+    `/bin/cat "${notes}/dangling"`,
   ]) {
     expect(decide(p, call("Bash", { command })), command).toMatchObject({
       allow: false,
@@ -1931,7 +1979,7 @@ test("B-22.T17 Bash reads keep the fixed refusals and hold other commands", () =
   }
 });
 
-test("B-22.T17 Bash checks each path and every implicit find target against the read policy", () => {
+test("B-22.T18 Bash checks each absolute path and every implicit find target against the read policy", () => {
   const blocked = join(notes, "blocked");
   mkdirSync(blocked);
   const p = shellReadPolicy();
@@ -1944,7 +1992,7 @@ test("B-22.T17 Bash checks each path and every implicit find target against the 
     list: "never",
     covers: [],
   });
-  for (const command of ["cat a blocked/b", "find . -name '*.md'"]) {
+  for (const command of [`/bin/cat "${notes}/a" "${blocked}/b"`, `/usr/bin/find "${notes}" -name '*.md'`]) {
     expect(decide(p, call("Bash", { command })), command).toMatchObject({
       allow: false,
       outcome: "hold",
@@ -1952,14 +2000,18 @@ test("B-22.T17 Bash checks each path and every implicit find target against the 
   }
   const work = join(notes, "work");
   mkdirSync(join(work, ".git"), { recursive: true });
-  expect(decide(shellReadPolicy(work), call("Bash", { command: "find . -name '*.md'" }))).toMatchObject({
+  expect(
+    decide(shellReadPolicy(work), call("Bash", { command: `/usr/bin/find "${work}" -name '*.md'` })),
+  ).toMatchObject({
     allow: false,
     outcome: "hold",
   });
 });
 
 test("B-22.T17 outside text keeps Bash locked", () => {
-  expect(decide({ ...shellReadPolicy(), noCommands: true }, call("Bash", { command: "ls" }))).toEqual({
+  expect(
+    decide({ ...shellReadPolicy(), noCommands: true }, call("Bash", { command: `/bin/ls "${notes}"` })),
+  ).toEqual({
     allow: false,
     outcome: "refuse",
     tool: "Bash",

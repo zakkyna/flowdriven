@@ -1,3 +1,4 @@
+import { Requirement } from "@flowdriven/sdk";
 import { expect, test, vi } from "vitest";
 import { CODEX_PROFILE } from "./args.ts";
 
@@ -989,4 +990,117 @@ test.each([
   const result = await createCodexAdapter(f.options).runStep({ ...f.request, onEvent });
   expect(result).toMatchObject({ exit: "failed", block: "Codex tried a tool outside the step's limits." });
   expect(onEvent).not.toHaveBeenCalled();
+});
+
+function codexReadFolder() {
+  const f = fixture([]);
+  mkdirSync(join(f.project, "sub"));
+  writeFileSync(join(f.project, "hello.txt"), "beta");
+  writeFileSync(join(f.project, "sub/n.md"), "notes");
+  return {
+    ...f,
+    options: {
+      ...f.options,
+      policyFor: () => ({
+        flowId: "local.test",
+        onItsOwn: ["read-folder"],
+        touches: [
+          {
+            id: "read-folder",
+            effect: "read" as const,
+            sentence: "Read the project",
+            rule: "runs_alone" as const,
+            covers: [],
+            place: { kind: "folder" as const, value: "project", label: "Project" },
+          },
+        ],
+      }),
+    },
+    request: {
+      ...f.request,
+      requirements: [Requirement.parse({ id: "project", type: "path", access: "read" })],
+      uses: ["project"],
+    },
+  };
+}
+
+function codexShellWrapper(command: string): string {
+  if (!command.includes(" ")) return `/bin/zsh -lc ${command}`;
+  return command.includes("'") ? `/bin/zsh -lc "${command}"` : `/bin/zsh -lc '${command}'`;
+}
+
+test("B-22.T18 Codex records direct and wrapped absolute reads", async () => {
+  const { createCodexAdapter } = await import("./adapter.ts");
+  const { digestCall } = await import("../connectors/grants.ts");
+  const { writeFakeCodexScript } = await import("../test-helpers/fake-codex-script.ts");
+  const f = codexReadFolder();
+  const reads = [
+    "/bin/pwd",
+    `/bin/ls ${f.project}`,
+    `/bin/cat ${f.project}/hello.txt`,
+    `/usr/bin/head -n 1 ${f.project}/sub/n.md`,
+    `/usr/bin/wc -w ${f.project}/hello.txt`,
+    `/usr/bin/grep -n beta ${f.project}/hello.txt`,
+    `/usr/bin/find ${f.project} -type f -name '*.md'`,
+  ];
+  writeFakeCodexScript(f.home, {
+    profile: AGENT_PROFILES.codex,
+    events: [
+      threadStarted,
+      ...reads.flatMap((read, index) =>
+        [read, codexShellWrapper(read)].map((command, form) => ({
+          type: "item.completed",
+          item: commandItem(`read-${index}-${form}`, command, "completed"),
+        })),
+      ),
+      ...codexResult("done"),
+    ],
+  });
+  const onEvent = vi.fn();
+  const result = await createCodexAdapter(f.options).runStep({ ...f.request, onEvent });
+  expect(result).toMatchObject({ exit: "ok", text: "done" });
+  expect(onEvent.mock.calls).toEqual(
+    reads.flatMap((command) =>
+      [command, command].map((inner) => [
+        { tool: "Bash", input: { command: inner }, resultDigest: digestCall("Bash", true) },
+      ]),
+    ),
+  );
+  expect(readFakeCodexCalls(f.home)[0]?.prompt).toContain("To read files, run one command per shell call");
+});
+
+test.each([false, true])("B-22.T18 Codex stops on unchecked reads (wrapped: %s)", async (wrapped) => {
+  const { createCodexAdapter } = await import("./adapter.ts");
+  const { writeFakeCodexScript } = await import("../test-helpers/fake-codex-script.ts");
+  const f = codexReadFolder();
+  for (const read of [
+    "ls",
+    "/bin/ls",
+    `ls ${f.project}`,
+    "cat notes/a.md",
+    "/bin/cat notes/a.md",
+    `rg x ${f.project}/a.md`,
+    `/usr/bin/grep -n x ${f.project}`,
+    `/usr/bin/grep -n x ${f.project}/missing.md`,
+    `/usr/bin/head -n x ${f.project}/a.md`,
+    `/bin/pwd ${f.project}`,
+    `/usr/local/bin/cat ${f.project}/a.md`,
+  ]) {
+    const command = wrapped ? codexShellWrapper(read) : read;
+    writeFakeCodexScript(f.home, {
+      profile: AGENT_PROFILES.codex,
+      events: [
+        threadStarted,
+        { type: "item.completed", item: commandItem("read", command, "completed") },
+        ...codexResult("done"),
+      ],
+    });
+    const onEvent = vi.fn();
+    const result = await createCodexAdapter(f.options).runStep({ ...f.request, onEvent });
+    expect.soft(result, read).toMatchObject({
+      exit: "failed",
+      block: "Codex tried a tool outside the step's limits.",
+    });
+    expect.soft(onEvent, read).not.toHaveBeenCalled();
+  }
 });

@@ -1,26 +1,28 @@
 import { opendirSync, statSync } from "node:fs";
-import { isAbsolute, join, resolve } from "node:path";
+import { basename, isAbsolute, join } from "node:path";
 import { hasParentPart } from "../claude/paths.ts";
 
 // Match complete option names. In particular, GNU tools can expand a long-option
 // prefix, and the short flags have different meanings in different programs.
 const options = new Map([
-  ["ls", /^(?:-[1aAdfghilnoqrstux]+|--(?:all|almost-all|directory|human-readable))$/],
-  ["cat", /^(?:-[AbEnstTuv]+|--(?:number|number-nonblank|show-all|show-ends|show-tabs|squeeze-blank))$/],
-  ["head", /^(?:-\d+|-[cn]\d*|-[qv]+|--(?:bytes|lines|quiet|silent|verbose))$/],
-  ["tail", /^(?:-\d+|-[cn]\d*|-[qv]+|--(?:bytes|lines|quiet|silent|verbose))$/],
-  ["wc", /^(?:-[cLlmw]+|--(?:bytes|chars|lines|max-line-length|words))$/],
+  ["/bin/ls", /^(?:-[1aAdfghilnoqrstux]+|--(?:all|almost-all|directory|human-readable))$/],
+  ["/bin/cat", /^(?:-[AbEnstTuv]+|--(?:number|number-nonblank|show-all|show-ends|show-tabs|squeeze-blank))$/],
+  ["/usr/bin/head", /^(?:-\d+|-[cn]\d*|-[qv]+|--(?:bytes|lines|quiet|silent|verbose))$/],
+  ["/usr/bin/tail", /^(?:-\d+|-[cn]\d*|-[qv]+|--(?:bytes|lines|quiet|silent|verbose))$/],
+  ["/usr/bin/wc", /^(?:-[cLlmw]+|--(?:bytes|chars|lines|max-line-length|words))$/],
   [
-    "grep",
+    "/usr/bin/grep",
     /^(?:-[bcEFHhilnqsvwx]+|--(?:count|extended-regexp|fixed-strings|ignore-case|line-number|no-filename|with-filename|invert-match|word-regexp|line-regexp|quiet|silent|only-matching))$/,
   ],
-  [
-    "rg",
-    /^(?:-[cFHhilnqsvwx]+|--(?:count|fixed-strings|ignore-case|line-number|no-filename|with-filename|invert-match|word-regexp|line-regexp|quiet|only-matching))$/,
-  ],
-  ["find", /^-(?:name|iname|type|print|print0|mindepth|maxdepth)$/],
-  ["stat", /^(?:-[flnqrsct]+|--(?:file-system|format|printf|terse))$/],
-  ["pwd", /^-[LP]$/],
+  ["/usr/bin/find", /^-(?:name|iname|type|print|print0|mindepth|maxdepth)$/],
+  ["/usr/bin/stat", /^(?:-[flnqrsct]+|--(?:file-system|format|printf|terse))$/],
+]);
+const findValues = new Map([
+  ["-name", /^[^/-][^/]*$/],
+  ["-iname", /^[^/-][^/]*$/],
+  ["-type", /^[fdl]$/],
+  ["-mindepth", /^\d+$/],
+  ["-maxdepth", /^\d+$/],
 ]);
 
 const wordParts = /(?:[A-Za-z0-9_./,:@%+=-]+|'[^']*'|"[^"]*")+/gy;
@@ -29,7 +31,7 @@ export function readOnlyCommand(
   command: string,
   cwd: string,
 ): { program: string; paths: string[]; findRoots: string[] } | undefined {
-  if (!isAbsolute(cwd) || /[^\x20-\x7e]|[;&|><`$~{}\\]/.test(command)) return undefined;
+  if (/[^\x20-\x7e]|[;&|><`$~{}\\]/.test(command)) return undefined;
   const words: string[] = [];
   const line = command.trim();
   for (let offset = 0; offset < line.length; ) {
@@ -43,34 +45,35 @@ export function readOnlyCommand(
     while (line[offset] === " ") offset++;
   }
   const [executable = "", ...args] = words;
-  const program = executable.replace(/^\/(?:usr\/)?bin\//, "");
-  const allowedOption = options.get(program);
+  if (executable === "/bin/pwd" && args.length === 0 && isAbsolute(cwd))
+    return { program: "pwd", paths: [cwd], findRoots: [] };
+  const allowedOption = options.get(executable);
   if (!allowedOption) return undefined;
-  let needsPattern = program === "grep" || program === "rg";
+  const program = basename(executable);
+  let needsPattern = program === "grep";
   let findExpression = false;
   const paths: string[] = [];
-  const findRoots: string[] = [];
-  for (const arg of args) {
+  for (let index = 0; index < args.length; index++) {
+    const arg = args[index] ?? "";
     if (arg.startsWith("-")) {
       if (!allowedOption.test(arg)) return undefined;
-      findExpression = true;
+      if (program === "find") {
+        findExpression = true;
+        const value = findValues.get(arg);
+        if (value && !value.test(args[++index] ?? "")) return undefined;
+      } else if ((program === "head" || program === "tail") && (arg === "-n" || arg === "-c")) {
+        if (!/^\d+$/.test(args[++index] ?? "")) return undefined;
+      }
     } else if (needsPattern) {
       if (arg.includes("/")) return undefined;
       needsPattern = false;
     } else {
-      // find treats these words as expressions even when the shell quoted them.
-      if (program === "find" && ["!", "(", ")", ","].includes(arg)) return undefined;
-      const path = resolve(cwd, arg);
-      paths.push(path);
-      if (program === "find" && !findExpression) findRoots.push(path);
+      if (!isAbsolute(arg) || findExpression) return undefined;
+      paths.push(arg);
     }
   }
-  // ripgrep searches directories recursively and can consult ignore files along
-  // the way. Only explicit file searches can be checked as individual reads.
-  if (program === "rg" && paths.length === 0) return undefined;
-  if (program === "find" && findRoots.length === 0) findRoots.push(cwd);
-  if ((paths.length === 0 || findRoots.includes(cwd)) && !paths.includes(cwd)) paths.push(cwd);
-  return { program, paths, findRoots };
+  if (paths.length === 0) return undefined;
+  return { program, paths, findRoots: program === "find" ? paths : [] };
 }
 
 export function readOnlyCommandInScope(
@@ -79,10 +82,12 @@ export function readOnlyCommandInScope(
 ): boolean {
   if (!command.paths.every(canRead)) return false;
   try {
-    if (["cat", "head", "tail", "wc", "grep", "rg"].includes(command.program)) {
+    if (command.program === "grep")
+      return command.paths.every((path) => statSync(path, { throwIfNoEntry: false })?.isFile() === true);
+    if (["cat", "head", "tail", "wc"].includes(command.program)) {
       return command.paths.every((path) => {
         const file = statSync(path, { throwIfNoEntry: false });
-        return !file || file.isFile() || (command.program !== "rg" && file.isDirectory());
+        return !file || file.isFile() || file.isDirectory();
       });
     }
     const directories = command.findRoots.filter((path) =>
