@@ -5,6 +5,7 @@ import {
   type JudgeRequest,
   type StepRequest,
 } from "../harness.ts";
+import { CostNotReportedError } from "../service/spending.ts";
 import type { ExitClass } from "../states.ts";
 import type { UsageEventRow } from "../storage.ts";
 import { KeeperAbortError } from "./keeper.ts";
@@ -25,6 +26,8 @@ type Deps = {
     harnessId: string;
     connectors: number;
   }) => number;
+  checkBeforeCall?: () => Promise<boolean>;
+  billingAtStart?: () => UsageEventRow["billing"];
   record: (row: UsageEventRow) => void;
 };
 export function createKeptHarness(deps: Deps): HarnessAdapter {
@@ -65,10 +68,14 @@ export function createKeptHarness(deps: Deps): HarnessAdapter {
     });
     resume?.();
     const startedAt = deps.nowMs();
+    let billing: UsageEventRow["billing"];
     let started = false;
     let call: CallInfo | undefined;
     let exit: ExitClass = "failed";
     try {
+      if (deps.checkBeforeCall && !(await deps.checkBeforeCall())) throw new CostNotReportedError();
+      if (req.signal.aborted) throw new KeeperAbortError();
+      billing = deps.billingAtStart?.();
       const result = await invoke((pid) => {
         started = true;
         slot.attach(pid);
@@ -95,6 +102,7 @@ export function createKeptHarness(deps: Deps): HarnessAdapter {
             attempt: "attempt" in req ? req.attempt : 0,
             kind,
             harness: inner.id,
+            ...(billing === undefined ? {} : { billing }),
             models: call?.models ?? [],
             turns: call?.turns ?? 0,
             wallMs: call?.wallMs ?? Math.max(0, deps.nowMs() - startedAt),
@@ -177,9 +185,12 @@ export function createKeptHarness(deps: Deps): HarnessAdapter {
               throw e;
             }
             try {
-              req.onAdmitted?.();
               if (req.signal.aborted || req.canCall?.() === false)
                 return { exit: "interrupted" as const, text: "", noCall: true as const };
+              if (deps.checkBeforeCall && !(await deps.checkBeforeCall())) throw new CostNotReportedError();
+              if (req.signal.aborted || req.canCall?.() === false)
+                return { exit: "interrupted" as const, text: "", noCall: true as const };
+              req.onAdmitted?.();
               const result = await inner.chat?.({
                 ...req,
                 onStart: (pid) => {

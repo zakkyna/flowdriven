@@ -1098,6 +1098,7 @@ The register of decision 15 and `test-plan.md` section 1: an existing test whose
 
 | Existing file | What it pins today | The approved change | Task |
 |---|---|---|---|
+| `packages/runner/src/starts/start-rule.test.ts` (TC-j12-19, TC-j31-14, TC-STR-29) | A ready Codex with unknown billing is selected as fallback | Give the fallback plan billing; keep all selection and chat assertions (B-24.T8) | B-24.T8 |
 | `packages/runner/src/assistant/context.test.ts` (B-13.T14(c)) | A one-name drive folder requires drive/name and cannot be identified by folder words | Require the full drive path or adjacent folder words (B-13.T20, FS-j22.E7) | B-13.T20 |
 | `packages/runner/src/assistant/context.test.ts`, `packages/runner/src/assistant/turn.test.ts` (B-13.T19) | A chip or typed bare folder name can identify the place | Use explicit folder words to retain the chip exclusion and typed-word checks (B-13.T20, FS-j22.E7) | B-13.T20 |
 | `packages/runner/src/service/agents-handlers.test.ts` (TC-AGT-04) | Codex ChatGPT sign-in has unknown billing | Require plan billing with the same status and capability checks (B-24.T6, data-model 3.17) | B-24.T6 |

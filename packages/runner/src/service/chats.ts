@@ -94,7 +94,7 @@ import { appLanguage, readSettings } from "./settings.ts";
 type ChatHandlerDeps = {
   store: Store;
   brain?: Brain;
-  checkSpending?: (agent: string) => "ok" | "paused" | "no_cost";
+  checkSpending?: (agent: string) => "ok" | "paused" | "no_cost" | Promise<"ok" | "paused" | "no_cost">;
   skillLibrary: ReturnType<typeof createSkillLibrary>;
   skillHome: string;
   home: string;
@@ -1933,6 +1933,8 @@ export function createChatHandlers({
         markChanged?.("chats");
       },
       onAdmitted() {
+        const billing = callAgent ? store.getHarnessState(callAgent)?.billing : undefined;
+        callBilling = billing === "plan" || billing === "per_use" ? billing : undefined;
         const message = store.listMessages(chatId).find((item) => item.id === messageId);
         if (message)
           store.putMessage({ ...message, turn: { ...(message.turn as object), state: "running" } });

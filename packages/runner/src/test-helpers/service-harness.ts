@@ -24,6 +24,7 @@ export async function createServiceHarness(
     notify?: ServiceOptions["notify"];
     clearNotice?: ServiceOptions["clearNotice"];
     turns?: ServiceOptions["turns"];
+    readBilling?: ServiceOptions["readBilling"];
     afterWrite?: (table: string) => void;
   } = {},
 ) {
@@ -53,6 +54,7 @@ export async function createServiceHarness(
       const service = createRunnerService({
         store,
         brain: options.brain,
+        readBilling: options.readBilling ?? (async (id) => store.getHarnessState(id)?.billing ?? "unknown"),
         ...(options.effectCatalog ? { effectCatalog: options.effectCatalog } : {}),
         harness: options.harness,
         claudePath: options.claudePath,

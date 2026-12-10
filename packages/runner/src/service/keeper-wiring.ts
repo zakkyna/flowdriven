@@ -1,6 +1,7 @@
 import { totalmem } from "node:os";
 import type { RunnerTopic } from "@flowdriven/contracts";
 import { DEFAULT_KEEPER, KeeperSettings } from "@flowdriven/contracts/v1";
+import { AGENT_CATALOG } from "../agents/catalog.ts";
 import type { HarnessAdapter } from "../harness.ts";
 import { HISTORY_RUNS } from "../keeper/constants.ts";
 import { defaultWeightMb, weightFromPeaks } from "../keeper/gate.ts";
@@ -30,6 +31,7 @@ export function wireKeeper(o: {
     answerOf(harnessId: string): "keep" | "hold" | undefined;
     onLimit(harnessId: string, window: QuotaWindow): void;
   };
+  checkBeforeCall?: (id: string) => Promise<boolean>;
   markChanged?: (topic: RunnerTopic) => void;
 }): {
   harness: HarnessAdapter;
@@ -147,10 +149,15 @@ export function wireKeeper(o: {
           }),
           defaultWeightMb({ harnessId: q.harnessId, connectors: q.connectors }),
         ),
-      record: (row) => {
-        const billing = store.getHarnessState(row.harness)?.billing;
-        store.addUsage({ ...row, ...(billing === "plan" || billing === "per_use" ? { billing } : {}) });
+      checkBeforeCall:
+        o.checkBeforeCall && AGENT_CATALOG.find((entry) => entry.id === inner.id)?.reportsCost === false
+          ? () => o.checkBeforeCall?.(inner.id) ?? Promise.resolve(false)
+          : undefined,
+      billingAtStart: () => {
+        const billing = store.getHarnessState(inner.id)?.billing;
+        return billing === "plan" || billing === "per_use" ? billing : undefined;
       },
+      record: (row) => store.addUsage(row),
     });
   const harness = keep(o.harness);
   const kept = new Map(adapters.slice(1).map((adapter) => [adapter.id, keep(adapter)]));

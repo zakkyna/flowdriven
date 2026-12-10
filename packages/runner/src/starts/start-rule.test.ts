@@ -3323,7 +3323,12 @@ test.each(["TC-j12-19", "TC-j31-14", "TC-STR-29"])(
     const { h, flow } = await b12Fixture();
     try {
       h.store.putSetting("busyFallback", true);
-      h.store.putHarnessState({ id: "codex", state: "ready", stateAt: h.clock.now().toISOString() });
+      h.store.putHarnessState({
+        id: "codex",
+        state: "ready",
+        stateAt: h.clock.now().toISOString(),
+        billing: "plan",
+      });
       const starts = createStartRule({
         store: h.store,
         engine: h.service.engine,
@@ -3561,3 +3566,28 @@ test("B-22.T9(b) refuses a start whose instructions take an outside input", asyn
     await h.close();
   }
 });
+
+test.each(["per_use", "unknown"] as const)(
+  "B-24.T8 does not fall back to an agent billed %s whose cost cannot be reported",
+  async (billing) => {
+    const { h, flow } = await b12Fixture();
+    try {
+      h.store.putSetting("busyFallback", true);
+      h.store.putHarnessState({ id: "codex", state: "ready", stateAt: h.clock.now().toISOString(), billing });
+      const starts = createStartRule({
+        store: h.store,
+        engine: h.service.engine,
+        projectDir: h.dataDir,
+        now: h.clock.now,
+        dayOf: (date) => date.toISOString().slice(0, 10),
+        newId: h.newId,
+        agentAtLimit: () => true,
+      });
+      const result = starts.request(flow.manifest.id, "schedule");
+      if (result.outcome !== "started") throw new Error("Expected a start");
+      expect(h.store.getRun(result.runId)?.agent).toMatchObject({ agent: "claude-code", choice: "main" });
+    } finally {
+      await h.close();
+    }
+  },
+);

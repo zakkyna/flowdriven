@@ -12,7 +12,7 @@ const cleanup: (() => void)[] = [];
 afterEach(() => {
   for (const close of cleanup.splice(0)) close();
 });
-async function rig() {
+async function rig(reportCall = false) {
   const store = await openSqliteStore(":memory:");
   const latch = gate();
   const marks: RunnerTopic[] = [];
@@ -21,7 +21,7 @@ async function rig() {
     name: "Claude Code",
     runStep: async () => {
       await latch.wait();
-      return OK;
+      return reportCall ? { ...OK, call: { models: [], turns: 1, wallMs: 1, limits: [] } } : OK;
     },
     judge: async () => ({ verdict: "passed", reasons: "ok", evidence: "" }),
     replan: async () => undefined,
@@ -220,5 +220,62 @@ test("TC-j31-22 extra Codex adapter reloads its quota and backs off independentl
     expect(keeper.quotaOf("claude-code").rejectedUntil).toBeUndefined();
   } finally {
     keeper.stop();
+  }
+});
+
+test("B-24.T8 retains billing from the start of a call", async () => {
+  const w = await rig(true);
+  w.store.createRun(w.run("billing"));
+  const row = { id: "claude-code", state: "ready" as const, stateAt: NOW };
+  w.store.putHarnessState({ ...row, billing: "plan" });
+  const pending = w.wired.harness.runStep(w.req("billing"));
+  await w.wired.keeper.settled();
+  w.store.putHarnessState({ ...row, billing: "per_use" });
+  w.gate.release();
+  await pending;
+  expect(w.store.listUsage({ runId: "billing" })).toMatchObject([{ billing: "plan" }]);
+});
+
+test("B-24.T8 rechecks billing after waiting for a keeper slot", async () => {
+  const w = await rig();
+  w.store.createRun(w.run("first"));
+  w.store.createRun(w.run("second"));
+  w.store.putSetting("keeper", { ceiling: 1 });
+  let allow = true;
+  let calls = 0;
+  const inner: HarnessAdapter = {
+    id: "codex",
+    name: "Codex",
+    runStep: async () => {
+      calls++;
+      await w.gate.wait();
+      return OK;
+    },
+    judge: async () => ({ verdict: "passed", reasons: "", evidence: "" }),
+    replan: async () => undefined,
+    probe: async () => ({ ok: true, detail: "" }),
+  };
+  const wired = wireKeeper({
+    store: w.store,
+    now: () => new Date(NOW),
+    harness: inner,
+    probes: w.wired.probes,
+    every: () => () => {},
+    checkBeforeCall: async () => allow,
+  });
+  try {
+    const first = wired.harness.runStep(w.req("first"));
+    await wired.keeper.settled();
+    const second = wired.harness.runStep(w.req("second"));
+    const rejected = expect(second).rejects.toThrow();
+    await wired.keeper.settled();
+    expect(calls).toBe(1);
+    allow = false;
+    w.gate.release();
+    await first;
+    await rejected;
+    expect(calls).toBe(1);
+  } finally {
+    wired.keeper.stop();
   }
 });

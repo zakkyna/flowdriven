@@ -7,6 +7,7 @@ import {
   truthy,
   type Value,
 } from "@flowdriven/sdk";
+import { AGENT_CATALOG } from "../agents/catalog.ts";
 import { defaultCommandRunner } from "../checks/command.ts";
 import { runChecks } from "../checks/run-checks.ts";
 import { STOP } from "../claude/browser-post.ts";
@@ -17,6 +18,7 @@ import type { StepResult } from "../harness.ts";
 import { usedNoteLine } from "../report.ts";
 import { validChoicePayload } from "../service/choice-payload.ts";
 import { toDecision } from "../service/map-decision.ts";
+import { AgentSignedOutError, CostNotReportedError } from "../service/spending.ts";
 import type { ApprovalRow, RunNote, RunRow, StepRow, Store } from "../storage.ts";
 import {
   anotherWayOf,
@@ -208,25 +210,39 @@ export async function runLeaf(
     };
     arm();
     let costNotReported = false;
+    let agentSignedOut = false;
+    const agentId = run.agent?.agent ?? harness.id;
+    const needsFreshBilling = AGENT_CATALOG.find((entry) => entry.id === agentId)?.reportsCost === false;
     const waitForSpending = async () => {
-      while (deps.spending?.check(run.agent?.agent ?? harness.id) === "paused") {
+      if (!deps.spending) return;
+      let status: "ok" | "paused" | "no_cost";
+      try {
+        status = await deps.spending.checkFresh(agentId);
+      } catch (error) {
+        if (error instanceof AgentSignedOutError) agentSignedOut = true;
+        throw error;
+      }
+      if (ctl.signal.aborted) throw new Error("Run stopped");
+      while (status === "paused") {
         store.updateRun(run.id, { state: "waiting_approval", cause: { code: "spending_limit" } });
         const resume = pauseLimit();
         await deps.spending.opened(ctl.signal);
         resume();
         if (ctl.signal.aborted) throw new Error("Run stopped");
         store.updateRun(run.id, { state: "running", cause: undefined });
+        status = await deps.spending.checkFresh(agentId);
+        if (ctl.signal.aborted) throw new Error("Run stopped");
       }
-      if (deps.spending?.check(run.agent?.agent ?? harness.id) === "no_cost") {
+      if (status === "no_cost") {
         costNotReported = true;
-        throw new Error("cost not reported");
+        throw new CostNotReportedError();
       }
     };
     try {
       if (
         step.do !== "builtin" &&
         deps.spending &&
-        deps.spending.check(run.agent?.agent ?? harness.id) !== "ok"
+        (needsFreshBilling || deps.spending.check(agentId) !== "ok")
       )
         await waitForSpending();
       if (replan && step.do !== "builtin") {
@@ -270,7 +286,7 @@ export async function runLeaf(
         const pickTools = ask && "do" in ask && ask.do === "ask" ? ask.ask.approves : [];
         const approvedCalls = approvedCallsOf(store, run.id, step.id, itemKey);
         const rejectedCalls = rejectedCallsOf(store, run.id, step.id, itemKey);
-        if (replan && deps.spending && deps.spending.check(run.agent?.agent ?? harness.id) !== "ok")
+        if (replan && deps.spending && (needsFreshBilling || deps.spending.check(agentId) !== "ok"))
           await waitForSpending();
         result = await raceAbort(
           harness.runStep({
@@ -599,7 +615,13 @@ export async function runLeaf(
               replan: (req) => harness.replan(req),
               judge: async (req) => {
                 await waitForSpending();
-                return harness.judge({ ...req, model: run.agent?.model, pauseLimit });
+                try {
+                  return await harness.judge({ ...req, model: run.agent?.model, pauseLimit });
+                } catch (error) {
+                  if (error instanceof CostNotReportedError) costNotReported = true;
+                  if (error instanceof AgentSignedOutError) agentSignedOut = true;
+                  throw error;
+                }
               },
               probe: (req) => harness.probe(req),
             },
@@ -674,7 +696,28 @@ export async function runLeaf(
         }
       }
     } catch (e) {
-      if (costNotReported) {
+      if (agentSignedOut || e instanceof AgentSignedOutError) {
+        Object.assign(attempt, { endedAt: now().toISOString(), exit: "auth" });
+        const cause = { code: "agent_signed_out" as const, params: { agent: agentId } };
+        const at = now().toISOString();
+        row.state = "failed";
+        row.note = "The harness needs you to sign in.";
+        save();
+        store.updateRun(run.id, {
+          state: "needs_login",
+          blockedReason: row.note,
+          cause,
+          needsLoginSince: at,
+        });
+        store.appendAudit({
+          at,
+          kind: "run_blocked",
+          runId: run.id,
+          detail: { runId: run.id, state: "needs_login", cause },
+        });
+        return "halt";
+      }
+      if (costNotReported || e instanceof CostNotReportedError) {
         block("Cost not reported");
         store.updateRun(run.id, { cause: { code: "cost_not_reported" } });
         return "halt";

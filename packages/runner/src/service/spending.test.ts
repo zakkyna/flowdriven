@@ -389,3 +389,92 @@ test.each([
     cleanup();
   }
 });
+
+test("B-24.T8 checks fresh billing instead of a stale plan", async () => {
+  const { openSqliteStore } = await import("../sqlite-store.ts");
+  const store = await openSqliteStore(":memory:");
+  try {
+    store.putHarnessState({ id: "codex", state: "ready", stateAt: "2026-11-20T00:00:00Z", billing: "plan" });
+    const gate = createSpendingGate({
+      store,
+      now: () => new Date("2026-11-20T00:00:00Z"),
+      zone: "UTC",
+      readBilling: async () => "per_use",
+    });
+    expect(await gate.checkFresh("codex")).toBe("no_cost");
+    expect(store.getHarnessState("codex")?.billing).toBe("per_use");
+    expect(store.getSetting("spending-pause")).toBeUndefined();
+  } finally {
+    store.close();
+  }
+});
+
+test("B-24.T8 fresh per-use billing blocks a stale-plan Codex run before any call", async () => {
+  const { dirname } = await import("node:path");
+  const { scriptedHarness } = await import("../scripted-harness.ts");
+  const { makeFlow } = await import("../test-helpers/review-flow.ts");
+  const { createServiceHarness } = await import("../test-helpers/service-harness.ts");
+  const { cleanup, tempPath } = await import("../test-helpers/tmp.ts");
+  const harness = { ...scriptedHarness({ steps: { work: { text: "ok" } } }), id: "codex" };
+  const h = await createServiceHarness(dirname(tempPath()), { harness, readBilling: async () => "per_use" });
+  try {
+    h.store.putSetting("agentPermission", "on");
+    h.store.putHarnessState({
+      id: "codex",
+      state: "ready",
+      stateAt: h.clock.now().toISOString(),
+      billing: "plan",
+    });
+    const flow = makeFlow([
+      { id: "work", do: "worker", instructions: "Work", checks: [{ type: "contains", pattern: "ok" }] },
+    ]);
+    const hash = `sha256:${"a".repeat(64)}`;
+    h.service.engine.registerFlow(flow, hash);
+    h.store.confirmFlow({
+      confirmation: {
+        flowId: flow.id,
+        hash,
+        at: h.clock.now().toISOString(),
+        by: "confirm_dialog",
+        onItsOwn: [],
+        pins: { skills: {}, folders: {} },
+      },
+      rules: [],
+    });
+    const run = h.service.engine.beginStart(flow.id, {
+      project: h.dataDir,
+      agent: { agent: "codex", model: "gpt-6.1-sol", choice: "main" },
+    });
+    await run.settled;
+    expect(h.store.getRun(run.run.id)).toMatchObject({
+      state: "blocked",
+      cause: { code: "cost_not_reported" },
+    });
+    expect(h.store.getHarnessState("codex")?.billing).toBe("per_use");
+    expect(harness.calls).toHaveLength(0);
+    expect(h.store.getSetting("spending-pause")).toBeUndefined();
+  } finally {
+    await h.close();
+    cleanup();
+  }
+});
+
+test("B-24.T8 an unreadable sign-in status clears stale plan billing", async () => {
+  const { openSqliteStore } = await import("../sqlite-store.ts");
+  const store = await openSqliteStore(":memory:");
+  try {
+    store.putHarnessState({ id: "codex", state: "ready", stateAt: "2026-11-20T00:00:00Z", billing: "plan" });
+    const gate = createSpendingGate({
+      store,
+      now: () => new Date("2026-11-20T00:00:00Z"),
+      zone: "UTC",
+      readBilling: async () => {
+        throw new Error("unreadable");
+      },
+    });
+    expect(await gate.checkFresh("codex")).toBe("no_cost");
+    expect(store.getHarnessState("codex")?.billing).toBe("unknown");
+  } finally {
+    store.close();
+  }
+});

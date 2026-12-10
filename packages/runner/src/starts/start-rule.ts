@@ -617,6 +617,7 @@ export function createStartRule(deps: StartRuleDeps) {
           const other = AGENT_CATALOG.find(
             (entry) =>
               entry.id !== resolvedAgent.agent &&
+              (entry.reportsCost || store.getHarnessState(entry.id)?.billing === "plan") &&
               store.getHarnessState(entry.id)?.state === "ready" &&
               canRun(
                 agentCapability(entry.id),

@@ -7,7 +7,7 @@ import type { Notice } from "@flowdriven/contracts";
 import { CONTRACT_VERSION, operations, RunnerError, type RunnerTopic } from "@flowdriven/contracts";
 import { FlowManifest } from "@flowdriven/sdk";
 import { AGENT_CATALOG } from "../agents/catalog.ts";
-import { createAgentRegistry, type RegistryOptions } from "../agents/registry.ts";
+import { type Billing, createAgentRegistry, type RegistryOptions, signInStatus } from "../agents/registry.ts";
 import { createAgentSetup, type SetupOptions } from "../agents/setup.ts";
 import { agentUsage } from "../agents/usage.ts";
 import type { DraftCatalog } from "../assistant/cards.ts";
@@ -66,7 +66,7 @@ import { commandReadiness } from "./readiness-commands.ts";
 import { nativeHostPath } from "./readiness-web.ts";
 import { createRunHandlers } from "./runs.ts";
 import { createSkillHandlers } from "./skills.ts";
-import { createSpendingGate } from "./spending.ts";
+import { CostNotReportedError, createSpendingGate } from "./spending.ts";
 import { wireTriggers } from "./trigger-wiring.ts";
 import { createWeekly } from "./weekly-limit.ts";
 
@@ -98,6 +98,7 @@ export type ServiceOptions = {
   skills?: { flowdrivenDir?: string; scan?: SkillScanner };
   scanTimeoutMs?: number;
   keeper?: { probes?: Probes; every?: Every };
+  readBilling?: (id: string) => Promise<Billing | "signed_out">;
   markChanged?: (topic: RunnerTopic) => void;
   notify?: (notice: Notice) => void;
   clearNotice?: (id: string) => void;
@@ -285,6 +286,24 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
     if (agentId === "claude-code") return hs?.adapter ?? chatClaudeAdapter;
     return agentId === "codex" && registry.pathFor("codex") ? codex : undefined;
   };
+  const spending = createSpendingGate({
+    store,
+    now,
+    zone: options.zone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
+    readBilling:
+      options.readBilling ??
+      (async (id) => {
+        const entry = AGENT_CATALOG.find((candidate) => candidate.id === id);
+        const path = registry.pathFor(id);
+        if (!entry || !path) return "unknown";
+        const status = await signInStatus(entry, path, {
+          env: options.env ?? process.env,
+          cwd: options.dataDir,
+          timeoutMs: options.agents?.timeoutMs,
+        });
+        return status.state === "needs_login" ? "signed_out" : status.billing;
+      }),
+  });
   const weekly = createWeekly({ store, now, recheck: () => wired?.keeper.recheck() });
   const wired = wireKeeper({
     store,
@@ -293,12 +312,10 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
     extra: [codex, chatClaudeAdapter].filter((adapter) => adapter !== undefined),
     ...options.keeper,
     weekly,
+    checkBeforeCall: async (id) =>
+      AGENT_CATALOG.find((entry) => entry.id === id)?.reportsCost !== false ||
+      (await spending.checkFresh(id)) !== "no_cost",
     markChanged: options.markChanged,
-  });
-  const spending = createSpendingGate({
-    store,
-    now,
-    zone: options.zone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
   });
   const engine = createEngine({
     store,
@@ -543,9 +560,16 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
             throw error;
           }
           try {
-            call.onAdmitted?.();
             if (signal.aborted || call.canCall?.() === false)
               return { exit: "interrupted", text: "", noCall: true };
+            if (
+              AGENT_CATALOG.find((entry) => entry.id === call.agent)?.reportsCost === false &&
+              (await spending.checkFresh(call.agent)) === "no_cost"
+            )
+              throw new CostNotReportedError();
+            if (signal.aborted || call.canCall?.() === false)
+              return { exit: "interrupted", text: "", noCall: true };
+            call.onAdmitted?.();
             return await (typeof suppliedBrain === "function"
               ? suppliedBrain(call)
               : suppliedBrain.chat(call));
@@ -572,7 +596,7 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
   };
   const chats = createChatHandlers({
     store,
-    checkSpending: (agent) => spending.check(agent),
+    checkSpending: (agent) => spending.checkFresh(agent),
     registry,
     brain,
     skillLibrary: library,

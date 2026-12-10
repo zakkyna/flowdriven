@@ -348,6 +348,7 @@ type AttemptInvokeResult =
   | { kind: "stopped" }
   | { kind: "interrupted_before_call" }
   | { kind: "no_adapter" }
+  | { kind: "no_cost" }
   | { kind: "timeout" }
   | { kind: "result"; exit: BrainExit; text: string; structured?: unknown; call?: BrainCallInfo };
 
@@ -435,7 +436,9 @@ async function invokeBrainAttempt(
       ...(raw.structured !== undefined ? { structured: raw.structured } : {}),
       ...(raw.call ? { call: raw.call } : {}),
     };
-  } catch {
+  } catch (error) {
+    if (error instanceof Error && error.name === "CostNotReportedError") return { kind: "no_cost" };
+    if (error instanceof Error && error.name === "AgentSignedOutError") return { kind: "no_adapter" };
     if (deps.isStopped()) return { kind: "stopped" };
     const wallMs = Math.max(0, deps.now().getTime() - startedAt);
     if (timedOut) {
@@ -494,6 +497,8 @@ function outcomeForInvokeError(
   if (res.kind === "interrupted_before_call") {
     return failedOutcome(prep, { state: "interrupted", attempts: priorAttempts, failure: "interrupted" });
   }
+  if (res.kind === "no_cost")
+    return failedOutcome(prep, { state: "failed", attempts: priorAttempts, failure: "spending_limit" });
   if (res.kind === "no_adapter") {
     return failedOutcome(prep, { state: "failed", attempts: priorAttempts, failure: "agent_failed" });
   }
@@ -544,7 +549,7 @@ async function runSingleTurn(
     onAttemptDone?: (usage: AttemptUsage) => void;
     startRequest?: TurnStartRequest;
     stopRun?: TurnStopRun;
-    checkSpending?: (agent: string) => "ok" | "paused" | "no_cost";
+    checkSpending?: (agent: string) => "ok" | "paused" | "no_cost" | Promise<"ok" | "paused" | "no_cost">;
   },
 ): Promise<TurnOutcome | undefined> {
   // Cancel words are accepted only as the whole typed English or Indonesian message.
@@ -590,8 +595,19 @@ async function runSingleTurn(
       },
     ],
   });
-  if (["paused", "no_cost"].includes(deps.checkSpending?.(prep.call.agent) ?? "ok")) {
-    return failedOutcome(prep, { state: "failed", attempts: 0, failure: "spending_limit" });
+  const spendingFailure = async (): Promise<"spending_limit" | "agent_failed" | undefined> => {
+    try {
+      return ["paused", "no_cost"].includes((await deps.checkSpending?.(prep.call.agent)) ?? "ok")
+        ? "spending_limit"
+        : undefined;
+    } catch (error) {
+      if (error instanceof Error && error.name === "AgentSignedOutError") return "agent_failed";
+      throw error;
+    }
+  };
+  const initialSpendingFailure = await spendingFailure();
+  if (initialSpendingFailure) {
+    return failedOutcome(prep, { state: "failed", attempts: 0, failure: initialSpendingFailure });
   }
   const first = await invokeBrainAttempt(brain, prep.call, 1, {
     ...deps,
@@ -621,8 +637,9 @@ async function runSingleTurn(
       ...prep.call,
       text: `${prep.call.text}\n${instruction}`,
     };
-    if (["paused", "no_cost"].includes(deps.checkSpending?.(prep.call.agent) ?? "ok")) {
-      return failedOutcome(prep, { state: "failed", attempts: 1, failure: "spending_limit" });
+    const retrySpendingFailure = await spendingFailure();
+    if (retrySpendingFailure) {
+      return failedOutcome(prep, { state: "failed", attempts: 1, failure: retrySpendingFailure });
     }
     const second = await invokeBrainAttempt(brain, retryCall, 2, {
       ...deps,
@@ -1016,7 +1033,7 @@ export function createTurns(
     timeoutMs?: number;
     startRequest?: TurnStartRequest;
     stopRun?: TurnStopRun;
-    checkSpending?: (agent: string) => "ok" | "paused" | "no_cost";
+    checkSpending?: (agent: string) => "ok" | "paused" | "no_cost" | Promise<"ok" | "paused" | "no_cost">;
   } = {},
 ) {
   const queues = new Map<string, Turn[]>();
