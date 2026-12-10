@@ -3395,6 +3395,44 @@ test("TC-j12-20 a chat start keeps its agent when fallback is enabled", async ()
   }
 });
 
+test.each([
+  { main: "codex", source: "main_default", expected: "codex", model: "gpt-6.1-sol", choice: "main" },
+  { main: "codex", source: "person", expected: "claude-code", model: "claude-sonnet-5-5", choice: "chat" },
+  {
+    main: "claude-code",
+    source: "main_default",
+    expected: "claude-code",
+    model: "claude-sonnet-5-5",
+    choice: "chat",
+  },
+] as const)(
+  "B-22.T26 main $main and chat source $source select $choice",
+  async ({ main, source, expected, model, choice }) => {
+    const { h, flow } = await b12Fixture();
+    try {
+      h.store.putSetting("mainAgent", {
+        agent: main,
+        model: main === "codex" ? "gpt-6.1-sol" : "claude-sonnet-5-5",
+      });
+      const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+      const chat = h.store.getChat(chatId);
+      if (!chat) throw new Error("Expected chat");
+      h.store.putChat({ ...chat, agent: "claude-code", model: "claude-sonnet-5-5", agentSource: source });
+      const result = h.service.starts.request(flow.manifest.id, "chat", { chatId });
+      if (result.outcome !== "started") throw new Error(`Expected a start: ${result.outcome}`);
+      expect(h.store.getRun(result.runId)?.agent).toMatchObject({ agent: expected, model, choice });
+      expect(h.store.listAudit()).toContainEqual(
+        expect.objectContaining({
+          kind: "start_requested",
+          detail: expect.objectContaining({ startId: result.startId, agent: expected, model, choice }),
+        }),
+      );
+    } finally {
+      await h.close();
+    }
+  },
+);
+
 test("TC-j12-19 a usage warning alone does not trigger fallback", async () => {
   const { openSqliteStore } = await import("../sqlite-store.ts");
   const dataDir = tempPath();
