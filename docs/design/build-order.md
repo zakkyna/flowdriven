@@ -1106,6 +1106,7 @@ The register of decision 15 and `test-plan.md` section 1: an existing test whose
 
 | Existing file | What it pins today | The approved change | Task |
 |---|---|---|---|
+| `packages/runner/src/report.test.ts` (TC-ENG-26, TC-SR7-08, FS-j25.P7) | A run without items includes a zero-count Items line and puts the attention line third | Keep the exact state and attention lines without the Items line (B-19.T9) | B-19.T9 |
 | `apps/desktop/src/screens/chat/DraftCard.test.tsx` (TC-j22-07) | Folder touch sentence alone | Require the sentence and full folder value (B-13.T22) | B-13.T22 |
 | `apps/desktop/src/i18n/translating-steps.test.ts` (TC-DOC-09, FS-j30.P7) | The guide test assumes exactly two existing languages | Use three fixture languages and retain the guide, translation and plural checks | B-31.T6 |
 | `packages/runner/src/starts/start-rule.test.ts` (TC-j12-19, TC-j31-14, TC-STR-29) | A ready Codex with unknown billing is selected as fallback | Give the fallback plan billing; keep all selection and chat assertions (B-24.T8) | B-24.T8 |

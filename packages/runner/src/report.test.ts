@@ -69,6 +69,31 @@ function view(overrides: {
     ...({ usage: overrides.usage } as { usage?: UsageEventRow[] }),
   };
 }
+test("B-19.T9: a run without loop items has only state and last lines", () => {
+  const base = view({});
+  const noLoop = {
+    ...base,
+    manifest: { ...base.manifest, steps: base.manifest.steps.filter((step) => !("for_each" in step)) },
+    items: [],
+  };
+  expect(reportLines(noLoop)).toEqual([
+    `Sample job review: done. ${noLoop.manifest.steps.length} of ${noLoop.manifest.steps.length} steps passed.`,
+    "Nothing needs your attention.",
+  ]);
+});
+test("B-19.T9: the written report has no Items line without loop items", () => {
+  const base = view({});
+  const noLoop = {
+    ...base,
+    manifest: { ...base.manifest, steps: base.manifest.steps.filter((step) => !("for_each" in step)) },
+    items: [],
+  };
+  expect(renderRunReport(noLoop)).not.toContain("Items:");
+});
+test("B-19.T9: the first summary line stays the same without items", () => {
+  const base = view({});
+  expect(reportLines({ ...base, items: [] })[0]).toBe("Sample job review: done. 4 of 4 steps passed.");
+});
 test("the three report lines for each state", () => {
   expect(reportLines(view({ state: "done" }))).toEqual([
     "Sample job review: done. 4 of 4 steps passed.",
@@ -232,7 +257,7 @@ test("TC-j24-39 TC-SR1-48 outside decisions and audit records appear in report l
   expect(md).not.toContain(String.fromCodePoint(0x200b));
 });
 
-test("TC-ENG-26 another way decision and outside retry appear in runs.report and audit markdown without text in audit", async () => {
+test("TC-ENG-26 B-19.T9 another way decision and outside retry appear in runs.report and audit markdown without text in audit", async () => {
   const { parseManifest } = await import("@flowdriven/sdk");
   const { digestCall } = await import("./connectors/grants.ts");
   const { scriptedHarness } = await import("./scripted-harness.ts");
@@ -296,7 +321,6 @@ test("TC-ENG-26 another way decision and outside retry appear in runs.report and
     const finalView = service.engine.getRun(run.id);
     expect(reportLines(finalView)).toEqual([
       "Report another way: done. 1 of 1 steps passed.",
-      "Items: 0 processed, 0 skipped as seen, 0 failed.",
       "Nothing needs your attention.",
     ]);
     expect(await service.call("runs.report", { runId: run.id })).toMatchObject({
@@ -671,7 +695,14 @@ test("TC-SR7-08 an agent claiming sent does not change what the report says", {
     expect(pendingStatus.answer).toBeUndefined();
     expect(pendingReport.decisionLines).toEqual([]);
     expect(pendingReport.lines[0]).toBe("Email triage: waiting approval. 0 of 1 steps passed.");
-    expect(pendingReport.lines[2]).toBe(`Waiting for you: ${title}`);
+    expect(pendingReport.lines).toEqual([
+      "Email triage: waiting approval. 0 of 1 steps passed.",
+      `Waiting for you: ${title}`,
+    ]);
+    const activity = (await service.call("runs.list", {})) as Array<{ id: string; reportFirstLine?: string }>;
+    expect(activity.find((run) => run.id === started.id)?.reportFirstLine).toBe(
+      "Email triage: waiting approval. 0 of 1 steps passed.",
+    );
     expect(pendingReport.result).toEqual({ kind: "report" });
     const pendingMd = renderRunReport(service.engine.getRun(started.id));
     for (const serialized of [JSON.stringify(pendingStatus), JSON.stringify(pendingReport), pendingMd]) {

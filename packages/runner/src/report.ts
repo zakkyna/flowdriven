@@ -58,7 +58,7 @@ export function escapeText(text: string, max = 200): string {
     );
   return [...escaped].length > max ? `${[...escaped].slice(0, max).join("")}...` : escaped;
 }
-export function reportLines(view: RunView): [string, string, string] {
+export function reportLines(view: RunView): [string, string] | [string, string, string] {
   const { run, manifest, steps, items, approvals } = view;
   const state = run.state.replaceAll("_", " ");
   const passed = manifest.steps.filter((s) =>
@@ -76,8 +76,10 @@ export function reportLines(view: RunView): [string, string, string] {
   } else if (run.state === "failed")
     last = `Failed: ${steps.find((s) => s.state === "failed" && s.note)?.note ?? run.blockedReason ?? "see the steps"}`;
   else last = `Not finished: ${state}.`;
+  const first = `${manifest.name}: ${state}. ${passed} of ${manifest.steps.length} steps passed.`;
+  if (items.length === 0) return [first, last];
   return [
-    `${manifest.name}: ${state}. ${passed} of ${manifest.steps.length} steps passed.`,
+    first,
     `Items: ${items.filter((i) => i.status === "passed").length} processed, ${items.filter((i) => i.note === "skipped: seen in an earlier run").length} skipped as seen, ${items.filter((i) => i.status === "failed").length} failed.`,
     last,
   ];
