@@ -3,9 +3,19 @@ import { afterEach, expect, test, vi } from "vitest";
 import { createFakeBrain } from "../test-helpers/fake-brain.ts";
 import { createServiceHarness } from "../test-helpers/service-harness.ts";
 import { cleanup, tempPath } from "../test-helpers/tmp.ts";
-import { buildContext, type ContextInput, renderPrompt } from "./context.ts";
+import { buildContext, type ContextInput, fixedPlaces, renderPrompt } from "./context.ts";
 
 afterEach(() => cleanup());
+test("B-13.T19(a) clicked flow names cannot fix a place", () => {
+  const place = "folder:~/Partner Drop";
+  const message = { role: "person", text: "Upload to Partner Drop", outside: false };
+  const input = { places: [place], knownAccounts: [] };
+  expect(fixedPlaces({ ...input, messages: [{ ...message, fromChip: true }] })).toEqual([]);
+  expect(fixedPlaces({ ...input, messages: [message] })).toEqual([place]);
+  expect(
+    fixedPlaces({ ...input, knownAccounts: [place], messages: [{ ...message, fromChip: true }] }),
+  ).toEqual([place]);
+});
 const base = (): ContextInput => ({
   chat: { id: "chat" },
   messages: [],

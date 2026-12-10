@@ -12201,6 +12201,74 @@ test("B-13.T6 invalid change draft returns not_understood", async () => {
   }
 });
 
+test("B-13.T19(b) a flow choice chip cannot fix a new write place", async () => {
+  const home = dirname(tempPath());
+  const brain = createFakeBrain([
+    { answer: { intent: "improve_flow", flow: "unknown", language: "en" } },
+    {
+      answer: {
+        intent: "improve_flow",
+        flow: "Upload to Partner Drop",
+        language: "en",
+        change: {
+          addTouches: [
+            { id: "write-partner", sentence: "Writes a file", tool: "Write", place: "folder:~/Partner Drop" },
+          ],
+        },
+      },
+    },
+  ]);
+  const h = await createServiceHarness(dirname(tempPath()), {
+    brain,
+    env: { HOME: home, PATH: "/usr/bin:/bin" },
+  });
+  try {
+    seedReadyChatAgent(h);
+    const { manifest } = seedConfirmedFlow(h, "example.upload", "Upload to Partner Drop", {
+      steps: [
+        {
+          id: "work",
+          title: "Upload",
+          do: "agent",
+          instructions: "Upload",
+          checks: [{ type: "user", required: true, summary: "Review" }],
+        },
+      ],
+    });
+    const flow = h.store.getFlow(manifest.id);
+    if (!flow) throw new Error("Missing flow");
+    h.store.putFlow({ ...flow, files: { ...flow.files, "flow.yaml": JSON.stringify(manifest) } });
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await h.call("chats.send", { chatId, text: "Improve the upload flow" });
+    await vi.waitFor(() =>
+      expect(h.store.listMessages(chatId).some((m) => m.line?.key === "chat.whichFlow")).toBe(true),
+    );
+    const question = h.store.listMessages(chatId).find((m) => m.line?.key === "chat.whichFlow");
+    if (!question) throw new Error("Missing question");
+    expect(question.chips).toEqual([expect.objectContaining({ label: { text: "Upload to Partner Drop" } })]);
+    await h.call("chats.act", { chatId, messageId: question.id, action: "suggestion", values: { chip: 0 } });
+    expect(h.store.listMessages(chatId).find((m) => m.fromChip)).toMatchObject({
+      text: "Upload to Partner Drop",
+      fromChip: true,
+    });
+    await h.call("chats.send", { chatId, text: "Add a write" });
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1));
+    const draft = h.store.listDrafts(chatId)[0];
+    if (!draft) throw new Error("Missing change");
+    expect(draft.lists.asksFirst).toContain("write-partner");
+    expect(draft.fixedTouchIds).not.toContain("write-partner");
+    const view = (await h.call("chats.get", { chatId })) as ChatView;
+    expect(view.messages.find((message) => message.card?.type === "change")?.card).toMatchObject({
+      draft: { lists: { asksFirst: [expect.objectContaining({ id: "write-partner" })] } },
+    });
+    await h.call("chats.act", { chatId, messageId: draft.messageId, action: "save_change" });
+    expect(h.store.getDraft(draft.id)?.saved).toBeDefined();
+    expect(h.store.listRules()).toEqual([]);
+  } finally {
+    await h.close();
+  }
+});
+
 test("B-13.T7 M1 agent chip words cannot fix an outside place", async () => {
   const answer = {
     ...makeAnswer,

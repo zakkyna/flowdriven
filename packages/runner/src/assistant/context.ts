@@ -252,7 +252,7 @@ export function fixedPlaces(input: {
         message.role === "person" &&
         !message.outside &&
         !message.pasted &&
-        message.chipFrom !== "agent" &&
+        !message.fromChip &&
         !message.sensitive &&
         match.test(message.text ?? ""),
     );
