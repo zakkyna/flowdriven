@@ -21,10 +21,12 @@ function moment(value: string, zone: string, language: string): string {
 }
 
 function safe(text: string, language: string): string {
-  return text.replace(
-    /\[U\+([0-9A-F]{4,6})\]/g,
-    (_match, code: string) => `[U+${code} ${t("text.hiddenCharacter", undefined, language)}]`,
-  );
+  return text
+    .replace(/\r\n|\n|\t/g, " ")
+    .replace(
+      /\[U\+([0-9A-F]{4,6})\]/g,
+      (_match, code: string) => `[U+${code} ${t("text.hiddenCharacter", undefined, language)}]`,
+    );
 }
 
 function ending(state: ExportParts["state"], language: string): string {
@@ -46,7 +48,7 @@ function result(state: ExportParts["state"], language: string): string {
 
 export function buildExportMarkdown(parts: ExportParts, { zone, language }: ExportOptions): string {
   const lines = [
-    `# ${parts.flowName}, ${moment(parts.startedAt, zone, language)}`,
+    `# ${safe(parts.flowName, language)}, ${moment(parts.startedAt, zone, language)}`,
     result(parts.state, language),
   ];
   if (parts.endedAt)

@@ -297,7 +297,7 @@ export function toRunDetail(
     return s.outputs.flatMap((o) => {
       const value = row?.outputs[o.id];
       if (value === undefined) return [];
-      const text = JSON.stringify(value);
+      const text = typeof value === "string" ? value : JSON.stringify(value);
       return [
         { id: `${s.id}.${o.id}`, type: o.type, value: text.length > 200 ? `${text.slice(0, 200)}...` : text },
       ];

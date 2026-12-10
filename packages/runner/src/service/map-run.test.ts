@@ -234,3 +234,17 @@ test("toRunSummary carries startWords, startedAfter and behind when supplied", (
     behind: { runId: "run-0", needsYou: true },
   });
 });
+
+test("TC-j25-05 outputs show text directly and other values as JSON", () => {
+  const v = view();
+  const step = v.steps.find((row) => row.stepId === "alerts");
+  if (!step) throw new Error("missing step");
+  step.outputs = { jobs: "a.pdf\nb.pdf" };
+  expect(map(v).outputs[0]?.value).toBe("a.pdf\nb.pdf");
+  step.outputs = { jobs: 42 };
+  expect(map(v).outputs[0]?.value).toBe("42");
+  step.outputs = { jobs: ["a", "b"] };
+  expect(map(v).outputs[0]?.value).toBe('["a","b"]');
+  step.outputs = { jobs: "x".repeat(201) };
+  expect(map(v).outputs[0]?.value).toBe(`${"x".repeat(200)}...`);
+});

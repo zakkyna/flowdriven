@@ -27,3 +27,8 @@ test("TC-SR6-03 masks the named patterns and leaves unlisted password text", () 
   const [part] = maskParts([{ text }], { secretValues: ["fake-secret"] });
   expect(part?.text).toBe("[hidden] [hidden] [hidden] [hidden] my password is correct horse battery");
 });
+
+test("TC-RES-12 preserves ordinary line breaks and tabs while marking controls", () => {
+  const text = `a\nb\r\nc\td\re${String.fromCodePoint(0x200b)}`;
+  expect(markHidden([{ text }])).toEqual([{ text: "a\nb\r\nc\td[U+000D]e[U+200B]" }]);
+});

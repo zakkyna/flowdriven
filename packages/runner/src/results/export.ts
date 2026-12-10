@@ -27,9 +27,10 @@ export function maskParts<T extends TextPart>(
 export function markHidden<T extends TextPart>(parts: readonly T[]): T[] {
   return parts.map((part) => ({
     ...part,
-    text: part.text.replace(
-      /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu,
-      (character) => `[U+${(character.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0")}]`,
+    text: part.text.replace(/\r\n|[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, (character) =>
+      character === "\r\n" || character === "\n" || character === "\t"
+        ? character
+        : `[U+${(character.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0")}]`,
     ),
   }));
 }

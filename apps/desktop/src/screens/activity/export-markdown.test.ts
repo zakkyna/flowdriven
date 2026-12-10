@@ -47,3 +47,11 @@ test("TC-RES-15 words unfinished endings without exposing codes", () => {
     expect(markdown).not.toContain(state);
   }
 });
+
+test("TC-RES-14 multiline report parts stay on safe bullet lines", () => {
+  const markdown = buildExportMarkdown(
+    { ...parts, summary: [{ text: "first\n# injected\r\n- item", outside: false }] },
+    { zone: "UTC", language: "en" },
+  );
+  expect(markdown).toContain("- first # injected - item");
+});

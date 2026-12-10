@@ -179,3 +179,61 @@ test("TC-j25-26 and TC-j25-27 export masked secret text and marked outside evide
     store.close();
   }
 });
+
+test("TC-j25-05 runs.status preserves step line breaks and marks hidden characters", async () => {
+  const store = await openSqliteStore(":memory:");
+  const service = createRunnerService({ store, dataDir: ".", mode: "demo" });
+  try {
+    const { demoFlow } = await import("../demo/demo-flow.ts");
+    const { manifest, files } = demoFlow();
+    const hash = `sha256:${"a".repeat(64)}`;
+    store.putFlow({
+      id: manifest.id,
+      hash,
+      version: manifest.version,
+      manifest,
+      files,
+      registeredAt: "2026-11-19T00:00:00.000Z",
+    });
+    store.createRun({
+      id: "run-lines",
+      flowId: manifest.id,
+      flowHash: hash,
+      flowVersion: manifest.version,
+      flowName: manifest.name,
+      state: "done",
+      project: ".",
+      inputs: {},
+      params: {},
+      requirements: [],
+      startedAt: "2026-11-19T02:00:00.000Z",
+    });
+    store.upsertStep({
+      runId: "run-lines",
+      stepId: "alerts",
+      itemKey: "",
+      state: "passed",
+      attempts: [],
+      outputs: {},
+      checks: [
+        {
+          type: "contains",
+          required: true,
+          summary: "evidence",
+          verdict: "passed",
+          evidence: `a.pdf\nb.pdf\r\nc.pdf\td${String.fromCodePoint(0x200b)}`,
+        },
+      ],
+    });
+    expect(await service.call("runs.status", { runId: "run-lines" })).toMatchObject({
+      steps: expect.arrayContaining([
+        expect.objectContaining({
+          checks: [expect.objectContaining({ evidence: "a.pdf\nb.pdf\r\nc.pdf\td[U+200B]" })],
+        }),
+      ]),
+    });
+  } finally {
+    service.stop();
+    store.close();
+  }
+});
