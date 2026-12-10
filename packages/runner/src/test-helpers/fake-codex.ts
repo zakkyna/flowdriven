@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // synthetic: written by hand, never recorded
 // Synthetic fake command, written by hand; no real agent output is recorded.
+import { spawn } from "node:child_process";
 import { appendFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { FakeCodexScript } from "./fake-codex-script.ts";
@@ -12,11 +13,22 @@ const args = process.argv.slice(2);
 const matches = (prefix: string[]) => prefix.length > 0 && prefix.every((value, i) => args[i] === value);
 const isStatus = args.length === script.profile.status.args.length && matches(script.profile.status.args);
 const isModels = args.length === script.profile.modelsCommand.length && matches(script.profile.modelsCommand);
-const isRun = matches(script.profile.run);
+const isRun = matches(script.profile.run) || matches(script.profile.resume);
+if (script.actions?.includes("ignore_sigterm")) process.on("SIGTERM", () => {});
+if (isRun && script.actions?.includes("spawn_child"))
+  spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
 let prompt: string | undefined;
 if (isRun) {
   prompt = "";
   for await (const chunk of process.stdin) prompt += String(chunk);
+}
+let approvalAnswers = "";
+if (isRun) {
+  try {
+    approvalAnswers = readFileSync(3, "utf8");
+  } catch {
+    approvalAnswers = "";
+  }
 }
 appendFileSync(
   join(home, "fake-codex.calls.jsonl"),
@@ -42,6 +54,29 @@ if (args.length === 1 && args[0] === "--version") {
   process.stdout.write(`${script.profile.models.join("\n")}\n`);
 } else if (isRun) {
   for (const event of script.events ?? []) process.stdout.write(`${JSON.stringify(event)}\n`);
+  for (const line of approvalAnswers.split("\n").filter(Boolean)) {
+    const answer = JSON.parse(line) as { type: string; id?: string; decision?: string };
+    if (
+      answer.type !== "approval_answer" ||
+      !answer.id ||
+      !["approved", "denied"].includes(answer.decision ?? "")
+    )
+      throw new Error("fake-codex: invalid approval answer");
+    appendFileSync(
+      join(home, "fake-codex.calls.jsonl"),
+      `${JSON.stringify({ kind: "answer", id: answer.id, decision: answer.decision })}\n`,
+    );
+  }
+  for (const event of script.events ?? []) {
+    if (typeof event === "object" && event !== null && "type" in event && event.type === "tool_call") {
+      const toolEvent = event as { tool?: string };
+      if (toolEvent.tool === "command")
+        appendFileSync(
+          join(home, "fake-codex.calls.jsonl"),
+          `${JSON.stringify({ kind: "command", ran: false, sandboxed: true, blocked: true })}\n`,
+        );
+    }
+  }
 } else {
   process.stderr.write("fake-codex: unknown command");
   process.exitCode = 3;
