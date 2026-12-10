@@ -1,5 +1,5 @@
 import { type FlowManifest, parseManifest } from "@flowdriven/sdk";
-import { agentCapability, canRun } from "../agents/capability.ts";
+import { activeTouches, agentCapability, canRun, outsideAtStart } from "../agents/capability.ts";
 import { AGENT_CATALOG } from "../agents/catalog.ts";
 import { runsCardMessage, startingLineMessage } from "../assistant/cards.ts";
 import type { Engine, StartOptions } from "../engine.ts";
@@ -550,7 +550,22 @@ export function createStartRule(deps: StartRuleDeps) {
                   .filter((run) => deps.dayOf(new Date(run.startedAt)) === deps.dayOf(new Date(at))).length >=
                 dailyLimit(manifest)
               ? "daily_limit"
-              : state === "confirmed" && !canRun(agentCapability(resolvedAgent.agent), manifest).ok
+              : state === "confirmed" &&
+                  !canRun(
+                    agentCapability(resolvedAgent.agent),
+                    manifest,
+                    activeTouches(store.listRules(), flowId),
+                    outsideAtStart(
+                      manifest,
+                      [...effectiveOutsideSet].filter((id) =>
+                        Object.hasOwn(
+                          (decision.kind === "start" && decision.useRemembered ? lastFill : baseFill).values,
+                          id,
+                        ),
+                      ),
+                      trigger,
+                    ),
+                  ).ok
                 ? "agent_cannot_be_limited"
                 : undefined;
         if (reason) {
@@ -603,7 +618,21 @@ export function createStartRule(deps: StartRuleDeps) {
             (entry) =>
               entry.id !== resolvedAgent.agent &&
               store.getHarnessState(entry.id)?.state === "ready" &&
-              canRun(agentCapability(entry.id), manifest).ok,
+              canRun(
+                agentCapability(entry.id),
+                manifest,
+                activeTouches(store.listRules(), flowId),
+                outsideAtStart(
+                  manifest,
+                  [...effectiveOutsideSet].filter((id) =>
+                    Object.hasOwn(
+                      (decision.kind === "start" && decision.useRemembered ? lastFill : baseFill).values,
+                      id,
+                    ),
+                  ),
+                  trigger,
+                ),
+              ).ok,
           );
           if (other) {
             const models = store.getHarnessState(other.id)?.models?.list;

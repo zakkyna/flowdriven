@@ -42,6 +42,7 @@ export type FakeCodexScript = {
   events?: unknown[];
   configToml?: string;
   commandEffects?: { outsideWrite: boolean; networkSocket: boolean };
+  simulateFileWrites?: boolean;
   actions?: ("spawn_child" | "ignore_sigterm")[];
 };
 export type FakeCodexCall = { kind: "call"; args: string[]; cwd: string; env: string[]; prompt?: string };

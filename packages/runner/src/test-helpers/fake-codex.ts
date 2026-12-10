@@ -2,7 +2,7 @@
 // synthetic: written by hand, never recorded
 // Synthetic fake command, written by hand; no real agent output is recorded.
 import { spawn } from "node:child_process";
-import { appendFileSync, createReadStream, fstatSync, readFileSync } from "node:fs";
+import { appendFileSync, createReadStream, fstatSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { FakeCodexScript } from "./fake-codex-script.ts";
 
@@ -82,6 +82,15 @@ if (args.length === 1 && args[0] === "--version") {
   for (const event of events) {
     if (typeof event === "object" && event !== null && "type" in event && event.type === "tool_call") {
       const toolEvent = event as { id?: string; tool?: string };
+      if (toolEvent.tool === "file_write" && script.simulateFileWrites) {
+        const write = event as { id?: string; input?: { file_path?: string; content?: string } };
+        const ran = events.some((item) => {
+          const reply = item as { type?: string; id?: string; ok?: boolean } | null;
+          return reply?.type === "tool_result" && reply.id === write.id && reply.ok === true;
+        });
+        if (ran && typeof write.input?.file_path === "string" && typeof write.input.content === "string")
+          writeFileSync(write.input.file_path, write.input.content);
+      }
       if (toolEvent.tool === "command") {
         const ran = events.some((item) => {
           const reply = item as { type?: string; id?: string; ok?: boolean } | null;

@@ -47,7 +47,15 @@ test("TC-SR4-13 rejects unasked MCP servers and a changed approval policy", asyn
   ).toBe(false);
 });
 
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach } from "vitest";
@@ -631,3 +639,61 @@ test("B-22.T8 enforced Codex approves controls and never runs wrappers unasked",
     routeSpy.mockRestore();
   }
 }, 120000);
+
+test("B-22.T9(d) refuses an unruled or outside worker before spawning", async () => {
+  const { createCodexAdapter } = await import("./adapter.ts");
+  const { buildRequirements, buildRules, buildTouches } = await import("../test-helpers/decision-rows.ts");
+  const f = fixture([configured, { type: "result", ok: true, text: "done" }]);
+  mkdirSync(join(f.project, "app-sources"));
+  mkdirSync(join(f.project, "builds-out"));
+  const output = join(f.project, "builds-out", "result.txt");
+  const { writeFakeCodexScript } = await import("../test-helpers/fake-codex-script.ts");
+  writeFakeCodexScript(f.home, {
+    profile: AGENT_PROFILES.codex,
+    simulateFileWrites: true,
+    events: [
+      configured,
+      {
+        type: "tool_call",
+        id: "write",
+        tool: "file_write",
+        input: { file_path: output, content: "synthetic" },
+      },
+      { type: "tool_result", id: "write", ok: true },
+      { type: "result", ok: true, text: "done" },
+    ],
+  });
+  const policyFor = () => ({
+    flowId: "example.build-apk",
+    hash: "hash",
+    touches: buildTouches,
+    onItsOwn: buildTouches.map((touch) => touch.id),
+  });
+  const request = {
+    ...f.request,
+    requirements: buildRequirements,
+    takesOutside: false,
+    uses: buildRequirements.map((req) => req.id),
+  };
+  const noRule = await createCodexAdapter({ ...f.options, policyFor, books: { rules: () => [] } }).runStep(
+    request,
+  );
+  expect(noRule.cause).toMatchObject({ code: "agent_cannot_be_limited" });
+  expect(existsSync(output)).toBe(false);
+  expect(readFakeCodexCalls(f.home)).toHaveLength(0);
+  const outside = await createCodexAdapter({
+    ...f.options,
+    policyFor,
+    books: { rules: () => buildRules(f.project) },
+  }).runStep({ ...request, takesOutside: true });
+  expect(outside.cause).toMatchObject({ code: "agent_cannot_be_limited" });
+  expect(existsSync(output)).toBe(false);
+  expect(readFakeCodexCalls(f.home)).toHaveLength(0);
+  const result = await createCodexAdapter({
+    ...f.options,
+    policyFor,
+    books: { rules: () => buildRules(f.project) },
+  }).runStep(request);
+  expect(result.exit, JSON.stringify(result)).toBe("ok");
+  expect(readFileSync(output, "utf8")).toBe("synthetic");
+});

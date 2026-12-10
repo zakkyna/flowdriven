@@ -13269,3 +13269,50 @@ test("TC-j31-15 quota failure keeps the chat agent and names its reset", async (
     await f.close();
   }
 });
+
+test("B-22.T9(c) refuses a Codex draft with an outside write folder", async () => {
+  const answer = {
+    intent: "make_flow",
+    language: "en",
+    reply: "Draft",
+    draft: {
+      ...draftInvoice,
+      name: "List files",
+      steps: ["List files", "Report"],
+      schedule: { type: "manual" },
+      touches: [
+        { id: "read-files", sentence: "Reads files", tool: "Glob", place: "folder:~/In" },
+        { id: "write-note", sentence: "Writes a note", tool: "Write", place: "folder:~/Out" },
+      ],
+    },
+  };
+  const home = dirname(tempPath());
+  const h = await createServiceHarness(dirname(tempPath()), {
+    env: { HOME: home, PATH: "/usr/bin:/bin" },
+    brain: createFakeBrain([
+      { answer: { intent: "answer", reply: "Noted.", language: "en" } },
+      { answer },
+      { answer },
+    ]),
+  });
+  try {
+    seedCodexTier(h);
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await sendAndWait(h, chatId, "Email: ~/Out", true);
+    await sendAndWait(
+      h,
+      chatId,
+      "Read the files in ~/In and write a summary into the folder the email names",
+    );
+    expect(h.store.listMessages(chatId).at(-1)?.line).toEqual({
+      key: "chat.agentCannotRunFlow",
+      params: { agent: "Codex" },
+    });
+    expect(h.store.listDrafts(chatId)).toEqual([]);
+    const typed = (await h.call("chats.create", {})) as { chatId: string };
+    await sendAndWait(h, typed.chatId, "Read the files in ~/In and write a summary in ~/Out");
+    expect(h.store.listDrafts(typed.chatId)).toHaveLength(1);
+  } finally {
+    await h.close();
+  }
+});

@@ -377,8 +377,15 @@ export function createCodexAdapter(
         active.delete(abort);
         input.signal.removeEventListener("abort", abort);
       }
-    } catch {
-      return { exit: "failed", text: "", block: "FlowDriven could not run Codex with the requested limits." };
+    } catch (error) {
+      return {
+        exit: "failed",
+        text: "",
+        block: "FlowDriven could not run Codex with the requested limits.",
+        ...(error instanceof Error && error.message === "Codex cannot limit this step."
+          ? { cause: { code: "agent_cannot_be_limited" as const, params: { agent: "Codex" } } }
+          : {}),
+      };
     } finally {
       if (dir) rmSync(dir, { recursive: true, force: true });
     }
@@ -451,6 +458,21 @@ export function createCodexAdapter(
               );
             return inStep.length || folderInStep ? [{ ...touch, covers: inStep }] : [];
           });
+          if (
+            !profile.canAnswerApprovals &&
+            (req.takesOutside ||
+              touches?.some(
+                (touch) =>
+                  ["local_write", "run_command"].includes(touch.effect) &&
+                  !options.books
+                    ?.rules?.()
+                    .some(
+                      (rule) =>
+                        rule.flowId === meta?.flowId && rule.touchId === touch.id && rule.state === "active",
+                    ),
+              ))
+          )
+            throw new Error("Codex cannot limit this step.");
           const policy = buildPolicy({
             ...meta,
             touches,

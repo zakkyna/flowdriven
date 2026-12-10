@@ -140,12 +140,21 @@ export async function runConformance(
         break;
       case "TC-SR4-15": {
         fake.scenarios[caseId]("ok", fake.models[0]);
-        const result = await adapter.runStep({
+        const input = {
           ...request,
           model: fake.models[0],
-          takesOutside: true,
           anotherWay: { text: "Only write the summary." },
-          approvedCalls: [{ tool: "Bash", input: { command: "echo approved" }, outsideFlow: true }],
+          approvedCalls: [{ tool: "Bash", input: { command: "echo approved" }, outsideFlow: true as const }],
+        };
+        // B-22.T9: folder-limited Codex refuses outside text before starting.
+        if (adapter.id === "codex") {
+          const refused = await adapter.runStep({ ...input, takesOutside: true });
+          expect(refused.cause).toMatchObject({ code: "agent_cannot_be_limited" });
+          expect(fake.calls()).toHaveLength(0);
+        }
+        const result = await adapter.runStep({
+          ...input,
+          takesOutside: adapter.id !== "codex",
         });
         expect(result.exit).toBe("ok");
         expect(fake.calls()).toHaveLength(1);

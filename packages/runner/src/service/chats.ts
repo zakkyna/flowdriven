@@ -17,7 +17,7 @@ import {
   validateManifest,
 } from "@flowdriven/sdk";
 import { contentHash, parseFlowYaml } from "@flowdriven/sdk/node";
-import { agentCapability, canRun } from "../agents/capability.ts";
+import { activeTouches, agentCapability, canRun, draftTouches } from "../agents/capability.ts";
 import { AGENT_CATALOG, type CatalogEntry } from "../agents/catalog.ts";
 import type { createAgentRegistry } from "../agents/registry.ts";
 import {
@@ -1153,7 +1153,11 @@ export function createChatHandlers({
           chat &&
           parsed?.ok &&
           flowState(store, target.flowId, skillHash) === "confirmed" &&
-          !canRun(agentCapability(chat.agent), parsed.manifest).ok
+          !canRun(
+            agentCapability(chat.agent),
+            parsed.manifest,
+            activeTouches(store.listRules(), target.flowId),
+          ).ok
         );
       });
       if (chat && blocked) {
@@ -2182,7 +2186,10 @@ export function createChatHandlers({
               : outcome.posted;
           const invalidDraft = (files: Record<string, string>): boolean => {
             const parsed = parseManifest(parseFlowYaml(files["flow.yaml"] ?? ""));
-            if (parsed.ok && !canRun(agentCapability(current.agent), parsed.manifest).ok) {
+            if (
+              parsed.ok &&
+              !canRun(agentCapability(current.agent), parsed.manifest, draftTouches(parsed.manifest)).ok
+            ) {
               posted.splice(0, posted.length, {
                 role: "flowdriven",
                 kind: "line",
@@ -3745,7 +3752,11 @@ export function createChatHandlers({
           return (
             parsed?.ok &&
             flowState(store, item.flowId, skillHash) === "confirmed" &&
-            !canRun(agentCapability(chat.agent), parsed.manifest).ok
+            !canRun(
+              agentCapability(chat.agent),
+              parsed.manifest,
+              activeTouches(store.listRules(), item.flowId),
+            ).ok
           );
         });
         if (blocked) {

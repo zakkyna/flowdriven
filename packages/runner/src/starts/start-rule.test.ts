@@ -3419,3 +3419,145 @@ test("TC-j12-19 a usage warning alone does not trigger fallback", async () => {
     await h.close();
   }
 });
+
+test("B-22.T9(b) refuses an asks-first write before starting Codex", async () => {
+  const { h } = await b12Fixture();
+  try {
+    h.store.putSetting("mainAgent", { agent: "codex", model: "gpt-6.1-sol" });
+    const flow = flowWithRules(
+      h.store,
+      [
+        {
+          id: "write",
+          sentence: "Write output",
+          effect: "local_write",
+          rule: "asks_first",
+          covers: ["Write"],
+          place: { kind: "folder", value: "out", label: "out" },
+        },
+      ],
+      {
+        id: "example.local-write",
+        requirements: [{ id: "out", type: "path" }],
+        steps: [{ id: "work", do: "worker", instructions: "Work.", checks: [] }],
+      },
+    );
+    h.store.confirmFlow({
+      confirmation: {
+        flowId: flow.manifest.id,
+        hash: flow.hash,
+        at: h.clock.now().toISOString(),
+        by: "confirm_dialog",
+        onItsOwn: [],
+        pins: { skills: {}, folders: {} },
+      },
+      rules: [],
+    });
+    expect(h.service.starts.request(flow.manifest.id, "flows", {})).toMatchObject({
+      outcome: "refused",
+      reason: "agent_cannot_be_limited",
+    });
+    expect(h.store.listRuns({ flowId: flow.manifest.id })).toEqual([]);
+  } finally {
+    await h.close();
+  }
+});
+
+test("B-22.T9(b) Codex starts ruled writes and busy fallback leaves asks-first writes on Claude", async () => {
+  const { h } = await b12Fixture();
+  try {
+    h.store.putSetting("busyFallback", true);
+    h.store.putHarnessState({
+      id: "codex",
+      state: "ready",
+      stateAt: h.clock.now().toISOString(),
+      billing: "plan",
+      models: {
+        list: AGENT_CATALOG.find((entry) => entry.id === "codex")?.models["0.166.0"] ?? [],
+        at: h.clock.now().toISOString(),
+        source: "catalog",
+      },
+    });
+    const touch = {
+      id: "write",
+      sentence: "Write output",
+      effect: "local_write" as const,
+      rule: "asks_first" as const,
+      covers: ["Write"],
+      place: { kind: "folder" as const, value: "out", label: "out" },
+    };
+    const make = (id: string, allowed: boolean) => {
+      const flow = flowWithRules(h.store, [touch], {
+        id,
+        name: id,
+        requirements: [{ id: "out", type: "path" }],
+        steps: [{ id: "work", do: "worker", instructions: "Work.", checks: [] }],
+      });
+      h.store.confirmFlow({
+        confirmation: {
+          flowId: id,
+          hash: flow.hash,
+          at: h.clock.now().toISOString(),
+          by: "confirm_dialog",
+          onItsOwn: allowed ? ["write"] : [],
+          pins: { skills: {}, folders: {} },
+        },
+        rules: allowed ? [{ flowId: id, touchId: "write", effect: "local_write", place: touch.place }] : [],
+      });
+      return flow;
+    };
+    const no = make("example.asks-write", false);
+    const yes = make("example.ruled-write", true);
+    const starts = createStartRule({
+      store: h.store,
+      engine: h.service.engine,
+      projectDir: h.dataDir,
+      now: h.clock.now,
+      dayOf: (date) => date.toISOString().slice(0, 10),
+      newId: h.newId,
+      agentAtLimit: () => true,
+    });
+    const first = starts.request(no.manifest.id, "flows");
+    const second = starts.request(yes.manifest.id, "flows");
+    if (first.outcome !== "started" || second.outcome !== "started") throw new Error("Expected starts");
+    expect(h.store.getRun(first.runId)?.agent).toMatchObject({ agent: "claude-code", choice: "main" });
+    expect(h.store.getRun(second.runId)?.agent).toMatchObject({ agent: "codex", choice: "busy_fallback" });
+    h.store.putSetting("mainAgent", { agent: "codex", model: "gpt-6.1-sol" });
+    expect(h.service.starts.request(yes.manifest.id, "flows", {}).outcome).toBe("started");
+  } finally {
+    await h.close();
+  }
+});
+
+test("B-22.T9(b) refuses a start whose instructions take an outside input", async () => {
+  const { h } = await b12Fixture();
+  try {
+    h.store.putSetting("mainAgent", { agent: "codex", model: "gpt-6.1-sol" });
+    const flow = flowWithRules(h.store, [], {
+      id: "example.outside-input",
+      name: "Outside input",
+      inputs: [{ id: "note", type: "text", label: "Note", required: true }],
+      requirements: [],
+      steps: [{ id: "work", do: "worker", instructions: "Read ${inputs.note}", checks: [] }],
+    });
+    h.store.confirmFlow({
+      confirmation: {
+        flowId: flow.manifest.id,
+        hash: flow.hash,
+        at: h.clock.now().toISOString(),
+        by: "confirm_dialog",
+        onItsOwn: [],
+        pins: { skills: {}, folders: {} },
+      },
+      rules: [],
+    });
+    const result = h.service.starts.request(flow.manifest.id, "flows", {
+      inputs: { note: { type: "text", value: "Outside" } },
+      outsideInputs: ["note"],
+    });
+    expect(result).toMatchObject({ outcome: "refused", reason: "agent_cannot_be_limited" });
+    expect(h.store.listRuns({ flowId: flow.manifest.id })).toEqual([]);
+  } finally {
+    await h.close();
+  }
+});
