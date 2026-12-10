@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "vitest";
-import { findPrivateTraces } from "./test/repo-rules";
+import { findBypassFlags, findPrivateTraces, findUnsafeCodexCommands } from "./test/repo-rules";
 import { makeTempRepo } from "./test/temp-repo";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -18,6 +18,7 @@ const folders = [
 const oldFakeScripts = new Set(["fake-claude.ts", "fake-claude-script.ts"]);
 const nonCliFakes = new Set(["fake-brain.ts", "fake-chrome.ts"]);
 const header = "// synthetic: written by hand, never recorded";
+const guidePaths = ["AGENTS.md", "CLAUDE.md", "README.md", "CONTRIBUTING.md", "docs/translating.md"];
 
 function filesUnder(folder: string): string[] {
   if (!existsSync(folder)) return [];
@@ -62,6 +63,61 @@ test("TC-REPO-11 detects private traces and accepts synthetic examples", () => {
   ];
   for (const value of rejected) expect(findPrivateTraces(value), value).not.toEqual([]);
   for (const value of allowed) expect(findPrivateTraces(value), value).toEqual([]);
+});
+
+test("TC-REPO-05 finds bypass flags and passes the real instruction files and guides", () => {
+  const rejected = [
+    "--dangerously" + "-skip-permissions",
+    "--dangerously" + "-bypass-approvals-and-sandbox",
+    "--yo" + "lo",
+    "--trust-all" + "-tools",
+    "danger" + "-full-access",
+    "bypass" + "Permissions",
+  ];
+  for (const flag of rejected) expect(findBypassFlags(`example ${flag}`)).toEqual([{ line: 1, flag }]);
+  expect(findBypassFlags("Never pass a permission-bypass flag.")).toEqual([]);
+  for (const path of guidePaths) {
+    if (existsSync(join(root, path)))
+      expect(findBypassFlags(readFileSync(join(root, path), "utf8")), path).toEqual([]);
+  }
+});
+
+test("TC-REPO-06 requires explicit sandbox settings for Codex commands in guides", () => {
+  const cases = [
+    ["codex exec -s workspace-write -m gpt-6.1-terra x", []],
+    ["codex exec resume -c sandbox_mode=workspace-write x", []],
+    ["codex exec -m gpt-6.1-terra x", [1]],
+    ["codex exec resume x", [1]],
+    ["codex exec -s read-only x", []],
+    ["codex exec -s danger" + "-full-access x", [1]],
+  ] as const;
+  for (const [text, lines] of cases)
+    expect(
+      findUnsafeCodexCommands(text).map(({ line }) => line),
+      text,
+    ).toEqual(lines);
+  for (const path of guidePaths) {
+    if (existsSync(join(root, path)))
+      expect(findUnsafeCodexCommands(readFileSync(join(root, path), "utf8")), path).toEqual([]);
+  }
+});
+
+test("TC-SR4-18 pins the dependency gate against an unlisted package and a changed lockfile hash", () => {
+  const packagePath = "apps/desktop/package.json";
+  const manifest = JSON.parse(readFileSync(join(root, packagePath), "utf8"));
+  manifest.dependencies = { ...manifest.dependencies, "left-pad-lookalike": "1.0.0" };
+  const packageResult = makeTempRepo({ [packagePath]: JSON.stringify(manifest) }, "dependency-gate.mjs");
+  expect(packageResult.status).toBe(1);
+  expect(packageResult.stdout).toContain(`${packagePath}: left-pad-lookalike is not on the allowlist`);
+
+  const allowlist = JSON.parse(readFileSync(join(root, "tools/checks/allowlist.json"), "utf8"));
+  allowlist.lockfileSha256 = "0".repeat(64);
+  const lockResult = makeTempRepo(
+    { "tools/checks/allowlist.json": JSON.stringify(allowlist) },
+    "dependency-gate.mjs",
+  );
+  expect(lockResult.status).toBe(1);
+  expect(lockResult.stdout).toContain("pnpm-lock.yaml: content does not match allowlist lockfileSha256");
 });
 
 test("TC-REPO-11 scans every fixture and test helper and requires synthetic fake scripts", () => {

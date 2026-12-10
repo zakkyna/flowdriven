@@ -25,3 +25,36 @@ export function findPrivateTraces(text: string): string[] {
   }
   return findings;
 }
+
+export function findBypassFlags(text: string): { line: number; flag: string }[] {
+  const findings: { line: number; flag: string }[] = [];
+  const patterns = [
+    /--dangerously-skip-permissions/g,
+    /--dangerously-bypass-approvals-and-sandbox/g,
+    /--yolo\b/g,
+    /--trust-all-tools/g,
+    /danger-full-access/g,
+    /bypassPermissions/g,
+  ];
+  for (const [index, line] of text.split("\n").entries()) {
+    for (const pattern of patterns) {
+      for (const match of line.matchAll(pattern)) findings.push({ line: index + 1, flag: match[0] });
+    }
+  }
+  return findings;
+}
+
+export function findUnsafeCodexCommands(text: string): { line: number; problem: string }[] {
+  const findings: { line: number; problem: string }[] = [];
+  for (const [index, line] of text.split("\n").entries()) {
+    if (!/\bcodex\s+exec\b/.test(line)) continue;
+    if (/-s\s+(?:workspace-write|read-only)\b/.test(line) || /sandbox_mode=workspace-write\b/.test(line)) {
+      if (/-s\s+danger-full-access\b/.test(line)) {
+        findings.push({ line: index + 1, problem: "permission-bypass flag" });
+      }
+      continue;
+    }
+    findings.push({ line: index + 1, problem: "sandbox not set explicitly to workspace-write or read-only" });
+  }
+  return findings;
+}
