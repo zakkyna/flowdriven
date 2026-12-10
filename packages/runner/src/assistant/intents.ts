@@ -764,7 +764,8 @@ export function parseIntentDetail(raw: unknown): ParseIntentDetailResult {
   if (typeof data.intent !== "string") return { ok: false, reason: "shape", field: "intent" };
   if (!INTENT_SET.has(data.intent)) return { ok: false, reason: "unknown_intent", field: "intent" };
   if (
-    (typeof data.reply !== "string" && !(data.intent === "improve_flow" && data.reply === undefined)) ||
+    (typeof data.reply !== "string" && !(data.intent !== "answer" && !Object.hasOwn(data, "reply"))) ||
+    (data.intent === "answer" && data.reply === "") ||
     (typeof data.reply === "string" && data.reply.length > 4000)
   ) {
     return { ok: false, reason: "shape", field: "reply" };

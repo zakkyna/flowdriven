@@ -3038,7 +3038,7 @@ test("TC-j20-10 chain asks once for missing inputs", async () => {
 test("TC-j20-24 cancel, question, status and answer preserve question state", async () => {
   for (const [text, answer, state] of [
     ["cancel", { intent: "fill_inputs", cancel: true, values: {}, reply: "", language: "en" }, "cancelled"],
-    ["what do you need?", { intent: "answer", reply: "", language: "en" }, "open"],
+    ["what do you need?", { intent: "answer", reply: "I need the details.", language: "en" }, "open"],
     ["what is running?", { intent: "status", reply: "", language: "en" }, "open"],
     [
       "2 hours, release build",
@@ -3652,7 +3652,7 @@ test("TC-j27-31 status and unrelated answers preserve an open question", async (
   const { h, chatId } = await inputsCase([
     inputStart,
     { intent: "status", reply: "", language: "en" },
-    { intent: "answer", reply: "", language: "en" },
+    { intent: "answer", reply: "I need the details.", language: "en" },
   ]);
   try {
     await sendAndWait(h, chatId, "fill timesheet");
@@ -7313,10 +7313,11 @@ test("B-10.T7(d) retry says which field was wrong in fixed words and never echoe
   }
 });
 
-test("B-10.T7(e) answer while a question is open posts reply first then chat.needsTheseDetails; empty reply posts only the line", async () => {
+test("B-10.T7(e), B-13.T18 answer while a question is open posts reply and rejects an empty answer", async () => {
   const { h, chatId } = await inputsCase([
     inputStart,
     { intent: "answer", reply: "Fill timesheet logs your hours.", language: "en" },
+    { intent: "answer", reply: "", language: "en" },
     { intent: "answer", reply: "", language: "en" },
   ]);
   try {
@@ -7332,11 +7333,15 @@ test("B-10.T7(e) answer while a question is open posts reply first then chat.nee
     expect(h.store.listRuns()).toEqual([]);
 
     const beforeEmpty = h.store.listMessages(chatId).length;
-    await sendAndWait(h, chatId, "hmm");
+    await h.call("chats.send", { chatId, text: "hmm" });
+    await vi.waitFor(() =>
+      expect(h.store.listMessages(chatId).at(-1)?.card).toMatchObject({
+        type: "turn_failed",
+        failure: "not_understood",
+      }),
+    );
     const afterEmpty = h.store.listMessages(chatId).slice(beforeEmpty + 1);
-    expect(afterEmpty).toMatchObject([
-      { role: "flowdriven", kind: "line", line: { key: "chat.needsTheseDetails" } },
-    ]);
+    expect(afterEmpty).toMatchObject([{ card: { type: "turn_failed", failure: "not_understood" } }]);
     expect(h.store.listQuestions()[0]?.state).toBe("open");
     expect(h.store.listRuns()).toEqual([]);
   } finally {
@@ -12596,6 +12601,39 @@ test("B-13.T15(b) improve refuses Library without a change card", async () => {
       line: { key: "chat.folderLibrary", params: { folder: "~/Library/x" } },
     });
     expect(h.store.listDrafts(improve.chatId)).toHaveLength(0);
+  } finally {
+    await h.close();
+  }
+});
+
+test("B-13.T18 missing draft reply posts a card without an empty bubble", async () => {
+  const brain = createFakeBrain([{ answer: { intent: "make_flow", language: "en", draft: makeDraft } }]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain });
+  try {
+    seedReadyChatAgent(h);
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await h.call("chats.send", { chatId, text: "make a flow to collect invoices" });
+    await vi.waitFor(() => expect(h.store.listMessages(chatId).at(-1)?.card?.type).toBe("draft"));
+    expect(h.store.listDrafts(chatId)).toHaveLength(1);
+    expect(h.store.listMessages(chatId).filter((m) => m.role === "agent" && m.kind === "reply")).toEqual([]);
+  } finally {
+    await h.close();
+  }
+});
+
+test("B-13.T18 missing answer reply fails as not understood", async () => {
+  const brain = createFakeBrain([{ answer: { intent: "answer", language: "en" }, times: 2 }]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain });
+  try {
+    seedReadyChatAgent(h);
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await h.call("chats.send", { chatId, text: "hello" });
+    await vi.waitFor(() =>
+      expect(h.store.listMessages(chatId).at(-1)?.card).toMatchObject({
+        type: "turn_failed",
+        failure: "not_understood",
+      }),
+    );
   } finally {
     await h.close();
   }

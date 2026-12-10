@@ -794,16 +794,18 @@ async function runSingleTurn(
         attempts,
         intent: intent.intent,
         ...(language ? { language } : {}),
-        posted: [
-          {
-            ...answerReplyMessage(intent.reply, prep.outsideInContext),
-            chips: intent.question.chips.map((text, index) => ({
-              kind: "suggestion" as const,
-              index,
-              label: { text },
-            })),
-          },
-        ],
+        posted: intent.reply
+          ? [
+              {
+                ...answerReplyMessage(intent.reply, prep.outsideInContext),
+                chips: intent.question.chips.map((text, index) => ({
+                  kind: "suggestion" as const,
+                  index,
+                  label: { text },
+                })),
+              },
+            ]
+          : [],
       };
     if (intent.draft)
       return {
@@ -993,7 +995,7 @@ async function runSingleTurn(
     attempts,
     intent: intent.intent,
     ...(language ? { language } : {}),
-    posted: [answerReplyMessage(intent.reply, prep.outsideInContext)],
+    posted: intent.reply ? [answerReplyMessage(intent.reply, prep.outsideInContext)] : [],
   };
 }
 

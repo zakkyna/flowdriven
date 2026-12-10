@@ -638,3 +638,36 @@ test("B-13.T9(b) tool enum and name reading", async () => {
     "files",
   ]);
 });
+
+test("B-13.T18 missing reply on a draft defaults to empty", () => {
+  const draft = {
+    name: "List",
+    summary: "List files",
+    steps: ["List"],
+    inputs: [],
+    result: { kind: "chat" },
+    schedule: { type: "manual" },
+    touches: [],
+  };
+  expect(parseIntentDetail({ intent: "make_flow", draft, language: "en" })).toMatchObject({
+    ok: true,
+    intent: { reply: "", draft },
+  });
+});
+
+test("B-13.T18 answer needs a nonempty reply and nonstring replies fail", () => {
+  for (const reply of [undefined, "", 3]) {
+    expect(parseIntentDetail({ intent: "answer", reply, language: "en" })).toEqual({
+      ok: false,
+      reason: "shape",
+      field: "reply",
+    });
+  }
+  for (const reply of [3, null, undefined]) {
+    expect(parseIntentDetail({ intent: "make_flow", reply, language: "en" })).toEqual({
+      ok: false,
+      reason: "shape",
+      field: "reply",
+    });
+  }
+});

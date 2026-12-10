@@ -1084,6 +1084,7 @@ The register of decision 15 and `test-plan.md` section 1: an existing test whose
 
 | Existing file | What it pins today | The approved change | Task |
 |---|---|---|---|
+| `packages/runner/src/assistant/draft-files.test.ts` (B-13.T16, B-13.T17), `packages/runner/src/assistant/turn.test.ts` (B-10.T7(e), TC-j20-24, TC-j27-31) | The old result instruction and an empty answer | Require the step action in the result instruction and reject an empty answer while keeping the question open; use nonempty answers in the question-state cases (B-13.T18, TC-j20-09) | B-13.T18 |
 | `apps/desktop/src/screens/activity/RunPage.test.tsx` (TC-SR8-08) | A single interrupted status label | The run and its sample step can both show the label; the no-sending-warning and retry checks remain (B-19.T7) | B-19.T7 |
 | `apps/desktop/src/screens/flows/FlowPage.test.tsx` (TC-j21-11) | Needs you heading always appears | Section order remains checked with permission off, which supplies a row (B-19.T7) | B-19.T7 |
 | `packages/runner/src/rules/standing.test.ts` (TC-j23-09) | Rename fixture proposes a folder inside the data folder | Place the fixture home outside the data folder, keeping all rule assertions (B-13.T15, TC-j23-09) | B-13.T15 |
