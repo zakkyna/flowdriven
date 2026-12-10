@@ -272,21 +272,51 @@ const flows = specs.map((spec, index) => {
     ],
     inputs: ownInputs,
     result: { kind: spec.result },
-    touches: touches
-      .map((touch) => ({
-        ...touch,
-        fixedPlace: "place" in touch,
-        alwaysAsks: ["send", "post", "delete"].includes(touch.effect),
-        declared: touch.rule,
-        list: touch.rule === "runs_alone" ? "on_its_own" : "asks_first",
-        ...(touch.id === "log-hours" ? { byRule: rule.id, list: "on_its_own" } : {}),
-        covers: undefined,
-        rule: undefined,
-      }))
-      .map(({ covers: _covers, rule: _rule, ...touch }) => touch),
+    touches: [
+      ...touches
+        .map((touch) => ({
+          ...touch,
+          fixedPlace: "place" in touch,
+          alwaysAsks: ["send", "post", "delete"].includes(touch.effect),
+          declared: touch.rule,
+          list: touch.rule === "runs_alone" ? "on_its_own" : "asks_first",
+          ...(touch.id === "log-hours" ? { byRule: rule.id, list: "on_its_own" } : {}),
+          covers: undefined,
+          rule: undefined,
+        }))
+        .map(({ covers: _covers, rule: _rule, ...touch }) => touch),
+      ...(spec.id === "example.fill-timesheet"
+        ? [
+            {
+              id: "create-entry",
+              sentence: "Creates a timesheet entry in Kimai",
+              effect: "change",
+              fixedPlace: true,
+              place: account,
+              alwaysAsks: false,
+              declared: "asks_first",
+              list: "asks_first",
+            },
+            {
+              id: "past-entries",
+              sentence: "Changes or deletes past entries",
+              effect: "delete",
+              fixedPlace: false,
+              alwaysAsks: true,
+              declared: "not_allowed",
+              list: "never",
+            },
+          ]
+        : []),
+    ],
     lists:
       spec.id === "example.fill-timesheet"
-        ? { ...lists, onItsOwn: [...lists.onItsOwn, "log-hours"], asksFirst: [] }
+        ? {
+            ...lists,
+            onItsOwn: [...lists.onItsOwn, "log-hours"],
+            asksFirst: ["create-entry"],
+            never: ["past-entries"],
+          }
         : lists,
     confirmLists: lists,
     rules: spec.id === "example.fill-timesheet" ? [rule] : [],
@@ -325,7 +355,56 @@ const runs = runSummaries.map((summary) =>
   RunDetail.parse({
     ...summary,
     inputs: [],
-    steps: [],
+    steps: (summary.state === "done"
+      ? ["passed", "passed"]
+      : summary.state === "failed"
+        ? ["passed", "failed"]
+        : summary.state === "running"
+          ? ["passed", "running", "pending"]
+          : summary.state === "waiting_approval"
+            ? ["passed", "waiting_approval"]
+            : [
+                summary.state === "interrupted"
+                  ? "interrupted"
+                  : summary.state === "stopped"
+                    ? "stopped"
+                    : "pending",
+              ]
+    ).map((state, index) => ({
+      stepId: `step-${index + 1}`,
+      title: index === 0 ? `Prepare ${summary.flowName}` : `Complete ${summary.flowName}`,
+      do: "worker",
+      state,
+      attempts: [],
+      maxAttempts: 1,
+      checks:
+        state === "passed"
+          ? [
+              {
+                type: "judge",
+                required: true,
+                summary: "Check the result",
+                verdict: "passed",
+                evidence: "Completed successfully",
+              },
+            ]
+          : [],
+      ...(state === "failed" ? { note: "The service could not complete the request." } : {}),
+    })),
+    ...(summary.state === "done" || summary.state === "failed"
+      ? {
+          report: {
+            runId: summary.id,
+            lines: [
+              summary.state === "done"
+                ? "The work completed successfully."
+                : "The service could not complete the request.",
+            ],
+            decisionLines: [],
+            result: { kind: "report" },
+          },
+        }
+      : {}),
     notes: [],
     skippedStarts: [],
     attemptLog: [],

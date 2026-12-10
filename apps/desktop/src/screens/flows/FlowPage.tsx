@@ -9,6 +9,7 @@ import { Icon } from "../../ui/icons";
 import { Page } from "../../ui/Page";
 import { StatusBadge, ToneIcon } from "../../ui/StatusBadge";
 import { useToast } from "../../ui/Toast";
+import draftStyles from "../chat/DraftCard.module.css";
 import { PermissionDialog } from "../settings/PermissionDialog";
 import { ConfirmDialog } from "./ConfirmDialog";
 import styles from "./FlowPage.module.css";
@@ -130,9 +131,9 @@ export function FlowPage({ flowId, zone }: { flowId: string; zone?: string }): R
             </span>
             {headerActions}
           </div>
-          <p className={styles.description}>
+          <div className={styles.description}>
             <SafeText text={flow.description || flow.summary.summary} links="text" />
-          </p>
+          </div>
           {flow.summary.madeFromSkill && (
             <p>
               {t("flows.skillSource")}{" "}
@@ -227,78 +228,91 @@ export function FlowPage({ flowId, zone }: { flowId: string; zone?: string }): R
                   <ToneIcon icon={icon} tone={tone} size={16} />
                   {t(label)}
                 </h2>
-                <ul>
-                  {flow.touches
-                    .filter((touch) => touch.list === list)
-                    .map((touch) => {
-                      const rule = rules.data?.find((item) => item.id === touch.byRule);
-                      return (
-                        <li key={touch.id}>
-                          <SafeText
-                            text={
-                              rule ? t("flows.allowedRule", { sentence: touch.sentence }) : touch.sentence
-                            }
-                            links="text"
-                          />
-                          {rule && (
-                            <Button
-                              variant="text"
-                              onClick={() => void action("rules.revoke", { ruleId: rule.id })}
-                            >
-                              {t("common.askMeAgain")}
-                            </Button>
-                          )}
-                        </li>
-                      );
-                    })}
-                </ul>
+                {flow.touches.some((touch) => touch.list === list) ? (
+                  <ul>
+                    {flow.touches
+                      .filter((touch) => touch.list === list)
+                      .map((touch) => {
+                        const rule = rules.data?.find((item) => item.id === touch.byRule);
+                        return (
+                          <li key={touch.id}>
+                            <SafeText
+                              text={
+                                rule ? t("flows.allowedRule", { sentence: touch.sentence }) : touch.sentence
+                              }
+                              links="text"
+                            />
+                            {rule && (
+                              <Button
+                                variant="text"
+                                onClick={() => void action("rules.revoke", { ruleId: rule.id })}
+                              >
+                                {t("common.askMeAgain")}
+                              </Button>
+                            )}
+                          </li>
+                        );
+                      })}
+                  </ul>
+                ) : (
+                  <p className={draftStyles.emptyLine}>{t("chat.nothing")}</p>
+                )}
               </section>
             ))}
           </div>
           <ScheduleSection flow={flow} zone={zone} />
-          <section className={styles.section}>
-            <h2>{t("activity.needsYou")}</h2>
-            {settings.data && settings.data.agentPermission !== "on" ? (
-              <div className={styles.row}>
-                <span>{t("flows.aiAgent")}</span>
-                <Button onClick={() => navigate({ screen: "settings" })}>{t("chat.openSettings")}</Button>
-              </div>
-            ) : main && (main.state === "needs_login" || main.state === "not_installed") ? (
-              <div className={styles.row}>
-                <span>{t("flows.aiAgent")}</span>
-                <Button
-                  onClick={() =>
-                    void action(main.state === "needs_login" ? "agents.signIn" : "agents.setUp", {
-                      agentId: main.id,
-                    })
-                  }
-                >
-                  {t(main.state === "needs_login" ? "chat.signInAgent" : "chat.setUpAgent", {
-                    name: main.name,
-                  })}
-                </Button>
-              </div>
-            ) : null}
-            {readiness.data?.items
-              .filter((item) => item.state !== "ok")
-              .map((item) => (
-                <div className={styles.row} key={item.requirementId}>
-                  <span>
-                    <SafeText text={item.detail ?? item.name} links="text" />
-                  </span>
+          {((settings.data && settings.data.agentPermission !== "on") ||
+            (main && main.state !== "ready") ||
+            readiness.data?.items.some((item) => item.state !== "ok")) && (
+            <section className={styles.section}>
+              <h2>{t("activity.needsYou")}</h2>
+              {settings.data && settings.data.agentPermission !== "on" ? (
+                <div className={styles.row}>
+                  <span>{t("flows.aiAgent")}</span>
+                  <Button onClick={() => navigate({ screen: "settings" })}>{t("chat.openSettings")}</Button>
+                </div>
+              ) : main && (main.state === "needs_login" || main.state === "not_installed") ? (
+                <div className={styles.row}>
+                  <span>{t("flows.aiAgent")}</span>
                   <Button
                     onClick={() =>
-                      void action("readiness.install", { flowId, requirementId: item.requirementId })
+                      void action(main.state === "needs_login" ? "agents.signIn" : "agents.setUp", {
+                        agentId: main.id,
+                      })
                     }
                   >
-                    {t(
-                      item.state === "needs_login" ? "flows.signInRequirement" : "flows.installRequirement",
-                      { name: item.name },
-                    )}
+                    {t(main.state === "needs_login" ? "chat.signInAgent" : "chat.setUpAgent", {
+                      name: main.name,
+                    })}
                   </Button>
                 </div>
-              ))}
-          </section>
+              ) : main && main.state !== "ready" ? (
+                <div className={styles.row}>
+                  <span>{t("flows.aiAgent")}</span>
+                  <StatusBadge kind="agent" code={main.state} />
+                </div>
+              ) : null}
+              {readiness.data?.items
+                .filter((item) => item.state !== "ok")
+                .map((item) => (
+                  <div className={styles.row} key={item.requirementId}>
+                    <span>
+                      <SafeText text={item.detail ?? item.name} links="text" />
+                    </span>
+                    <Button
+                      onClick={() =>
+                        void action("readiness.install", { flowId, requirementId: item.requirementId })
+                      }
+                    >
+                      {t(
+                        item.state === "needs_login" ? "flows.signInRequirement" : "flows.installRequirement",
+                        { name: item.name },
+                      )}
+                    </Button>
+                  </div>
+                ))}
+            </section>
+          )}
           <section className={styles.section}>
             <h2>{t("flows.recentActivity")}</h2>
             {runs.data?.length ? (

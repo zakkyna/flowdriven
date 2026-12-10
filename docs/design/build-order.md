@@ -1083,6 +1083,8 @@ The register of decision 15 and `test-plan.md` section 1: an existing test whose
 
 | Existing file | What it pins today | The approved change | Task |
 |---|---|---|---|
+| `apps/desktop/src/screens/activity/RunPage.test.tsx` (TC-SR8-08) | A single interrupted status label | The run and its sample step can both show the label; the no-sending-warning and retry checks remain (B-19.T7) | B-19.T7 |
+| `apps/desktop/src/screens/flows/FlowPage.test.tsx` (TC-j21-11) | Needs you heading always appears | Section order remains checked with permission off, which supplies a row (B-19.T7) | B-19.T7 |
 | `packages/runner/src/rules/standing.test.ts` (TC-j23-09) | Rename fixture proposes a folder inside the data folder | Place the fixture home outside the data folder, keeping all rule assertions (B-13.T15, TC-j23-09) | B-13.T15 |
 | `packages/runner/src/service/draft-folders.test.ts` (B-13.T9, B-13.T14) | Folder places return a string or null | Return a place or a reason key with the same folder checks (B-13.T15, FS-j22) | B-13.T15 |
 | `packages/runner/src/assistant/context.test.ts` (B-10.T7(a)(b)) | Standing prompt limits folders to home | State both home and other-drive folder forms, preserving the full prompt assertion (B-13.T14(c), FS-j22) | B-13.T14 |

@@ -631,3 +631,11 @@ test("TC-CON-43 suggestion on a message without a card posts its words", async (
   });
   expect(chat.chat.language).toBe(language);
 });
+
+test("B-19.T7(e) TC-j25-05 done sample has passed steps and a report", async () => {
+  const client = createFixtureRunnerClient({ scenario: "story-v2" });
+  const run = await client.call("runs.status", { runId: "run-apk-done" });
+  expect(run.steps.length).toBeGreaterThanOrEqual(2);
+  expect(run.steps.every((step) => step.state === "passed")).toBe(true);
+  expect(run.report).toBeDefined();
+});

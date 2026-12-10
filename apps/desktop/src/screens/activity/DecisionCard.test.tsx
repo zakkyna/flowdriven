@@ -215,3 +215,10 @@ test("TC-j30-38 decision actions appear in both languages", async () => {
     ).toBeTruthy();
   });
 });
+
+test("B-19.T7(b) TC-j24-03 hides the raw ASCII place id", async () => {
+  renderApp("#/activity", { scenario: "story-v2" });
+  const card = (await screen.findByText("Create the timesheet entry")).closest("article");
+  if (!card) throw new Error("Missing decision card");
+  expect(card.textContent).not.toContain("timesheet-account");
+});

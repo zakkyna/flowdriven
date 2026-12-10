@@ -459,7 +459,7 @@ test("TC-SR8-08 interrupted read-only step has no sending warning", async () => 
       run.cause = { code: "crash" };
     },
   });
-  expect(await screen.findByText("Stopped unexpectedly")).toBeTruthy();
+  expect((await screen.findAllByText("Stopped unexpectedly")).length).toBeGreaterThanOrEqual(1);
   expect(screen.queryByText(/This step may have sent/)).toBeNull();
   expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
 });

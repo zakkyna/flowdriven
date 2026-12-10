@@ -54,6 +54,9 @@ export function HeldPayload({
           {t("text.outsideTag")}
         </div>
       )}
+      {placeInfo && !placeInfo.ascii && (place?.kind === "site" || place?.kind === "address") && (
+        <SafeText text={placeInfo.raw} links="text" />
+      )}
       {placeInfo?.ascii && (
         <div className={styles.field}>
           <SafeText text={placeInfo.raw} links="text" />

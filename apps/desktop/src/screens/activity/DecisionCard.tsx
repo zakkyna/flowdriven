@@ -182,9 +182,6 @@ export function DecisionCard({
           <p className={styles.once}>{t("decision.once")}</p>
         </div>
       )}
-      {decision.place && Array.from(decision.place.value).every((char) => char.charCodeAt(0) < 128) && (
-        <SafeText text={decision.place.value} links="text" />
-      )}
       <HeldPayload
         payload={decision.payload}
         outside={decision.outside === true && !isOutsideFlow}

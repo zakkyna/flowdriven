@@ -1,5 +1,5 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { renderApp, renderAppBoth } from "../../test/render";
 
 test("TC-j21-11 flow page sections in both languages", async () => {
@@ -86,6 +86,7 @@ test("TC-j23-17 changed flow offers confirmation", async () => {
 test("TC-j21-11 content and section order", async () => {
   const { client } = renderApp("#/flows/example.fill-timesheet", {
     scenario: "story-v2",
+    permission: "off",
     setup(client) {
       const flow = client.state.flows.find((item) => item.summary.id === "example.fill-timesheet");
       if (!flow) throw new Error("fixture flow missing");
@@ -451,3 +452,57 @@ test("TC-j23-06 saving a change updates the flow page", async () => {
   expect(await within(asks).findByText("Email me a summary")).toBeTruthy();
   expect(screen.queryByText("Changed: confirm again")).toBeNull();
 });
+
+test("B-19.T7(a) TC-j21-11 description has valid HTML", async () => {
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    renderApp("#/flows/example.fill-timesheet", { scenario: "story-v2" });
+    await screen.findByText("Fill timesheet", { selector: "[class*='description'] *" });
+    expect(errors).not.toHaveBeenCalled();
+  } finally {
+    errors.mockRestore();
+  }
+});
+
+test("B-19.T7(c) TC-j21-11 ready flow has no needs-you section", async () => {
+  renderApp("#/flows/example.fill-timesheet", { scenario: "story-v2", permission: "on" });
+  await screen.findByRole("heading", { name: "Recent activity" });
+  expect(screen.queryByRole("heading", { name: "Needs you" })).toBeNull();
+});
+
+test("B-19.T7(d) TC-j21-11 empty lists say Nothing in both languages", async () => {
+  await renderAppBoth(
+    "#/flows/example.fill-timesheet",
+    {
+      scenario: "story-v2",
+      setup(client) {
+        const flow = client.state.flows.find((item) => item.summary.id === "example.fill-timesheet");
+        if (!flow) throw new Error("fixture flow missing");
+        flow.touches = [];
+      },
+    },
+    async ({ language }) => {
+      await screen.findByRole("heading", {
+        name: language === "en" ? "Does on its own" : "Dilakukan sendiri",
+      });
+      expect(screen.getAllByText(language === "en" ? "Nothing" : "Tidak ada")).toHaveLength(3);
+    },
+  );
+});
+
+test.each(["installing", "waiting_login", "unknown"] as const)(
+  "B-19.T7(c) TC-j21-11 agent %s remains visible",
+  async (state) => {
+    renderApp("#/flows/example.fill-timesheet", {
+      scenario: "story-v2",
+      permission: "on",
+      setup(client) {
+        const agent = client.state.agents.find((item) => item.id === "claude-code");
+        if (!agent) throw new Error("fixture agent missing");
+        agent.state = state;
+      },
+    });
+    await screen.findByRole("heading", { name: "Recent activity" });
+    expect(screen.getByRole("heading", { name: "Needs you" })).toBeTruthy();
+  },
+);
