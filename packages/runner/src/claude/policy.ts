@@ -183,12 +183,10 @@ export function buildPolicy(input: {
   }
   if (input.kind === "agent") return policy;
   const commands = input.requirements.filter((r) => r.type === "cli_tool");
-  if (
-    commands.length &&
-    (input.takesOutside !== false ||
-      input.requirements.some((r) => r.type === "web" || r.type === "mcp_server" || r.sensitive))
-  )
-    throw new Error(COMMAND_STOP.outside);
+  const commandsBlocked =
+    input.takesOutside !== false ||
+    input.requirements.some((r) => r.type === "web" || r.type === "mcp_server" || r.sensitive);
+  if (commands.length && commandsBlocked) throw new Error(COMMAND_STOP.outside);
   const paths = input.requirements.filter((requirement) => {
     if (requirement.type === "path") return true;
     if (requirement.type === "cli_tool") {
@@ -449,6 +447,18 @@ export function buildPolicy(input: {
   }
   if (policy.commands) {
     if (!first) throw new Error(COMMAND_STOP.noFolder);
+    policy.tools.push("Bash");
+  } else if (
+    first &&
+    !commandsBlocked &&
+    policy.touches?.some(
+      (touch) =>
+        touch.place?.kind === "folder" &&
+        isInside(touch.place.value, first.path) &&
+        (touch.effect === "read" || touch.effect === "local_write") &&
+        touch.list !== "never",
+    )
+  ) {
     policy.tools.push("Bash");
   }
   if (skillPath && !first) {

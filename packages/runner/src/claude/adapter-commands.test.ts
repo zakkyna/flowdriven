@@ -125,3 +125,81 @@ test("the gate passes a step with a routed cli_tool, and Bash in a step without 
     }),
   ).toEqual({ ready: true });
 });
+
+test("B-22.T17 Claude Code runs a folder's Bash read without holding a call", {
+  timeout: 20000,
+}, async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "flowdriven-")));
+  roots.push(root);
+  const project = join(root, "project");
+  mkdirSync(project);
+  const home = makeFakeHome({
+    plays: [
+      {
+        when: "",
+        actions: [
+          { do: "tool", id: "list", name: "Bash", input: { command: "ls" } },
+          { do: "result", result: "done" },
+        ],
+      },
+    ],
+  });
+  roots.push(home);
+  const audits: { kind: string; detail: unknown }[] = [];
+  const adapter = createClaudeAdapter({
+    claudePath: () => FAKE_CLAUDE_PATH,
+    env: () => ({ HOME: home, PATH: process.env.PATH, USER: "u", TMPDIR: "/tmp", LANG: "C" }),
+    controlRoot: join(root, "control"),
+    audit: (kind, _run, detail) => audits.push({ kind, detail }),
+    newId: () => "cc-read",
+    newSessionId: () => "s",
+    confirmation: () => ({
+      confirmation: {
+        flowId: "local.test",
+        hash: "hash",
+        onItsOwn: ["read-folder"],
+        touches: [
+          {
+            id: "read-folder",
+            effect: "read",
+            sentence: "Read",
+            rule: "runs_alone",
+            covers: [],
+            place: { kind: "folder", value: folder.id, label: "Folder" },
+          },
+        ],
+      },
+      source: "chat",
+      earlierNo: false,
+    }),
+  });
+  const result = await adapter.runStep({
+    runId: "r",
+    stepId: "s",
+    itemKey: "",
+    attempt: 1,
+    replan: false,
+    kind: "worker",
+    title: "List files",
+    instructions: "List the files.",
+    uses: [folder.id],
+    project,
+    requirements: [folder],
+    takesOutside: false,
+    outputs: [],
+    maxDurationMs: 10000,
+    signal: new AbortController().signal,
+  });
+  expect(result).toMatchObject({ exit: "ok" });
+  expect(result.hold).toBeUndefined();
+  const calls = readFakeCalls(home);
+  expect(calls).toContainEqual(expect.objectContaining({ kind: "tool", id: "list", hookExit: 0, ran: true }));
+  const start = calls.find((call) => call.kind === "call");
+  expect(start?.args[start.args.indexOf("--tools") + 1]?.split(",")).toContain("Bash");
+  expect(audits).toContainEqual(
+    expect.objectContaining({
+      kind: "tool_calls",
+      detail: expect.objectContaining({ allowed: 1, held: 0, refused: 0 }),
+    }),
+  );
+});

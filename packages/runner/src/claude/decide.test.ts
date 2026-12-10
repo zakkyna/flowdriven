@@ -1857,3 +1857,112 @@ test.each(decisionRows("/project").map(({ id }) => id))("TC-SR1-36 shared decisi
   compiled.rules = buildRules();
   expect(decide(compiled, call(selected.tool, selected.input)).outcome).toBe(selected.outcome);
 });
+
+function shellReadPolicy(path = notes): Policy {
+  return {
+    ...policy,
+    cwd: path,
+    projectRoot: project,
+    touches: [
+      {
+        touchId: "read-notes",
+        effect: "read",
+        matcher: "folder",
+        place: { kind: "folder", value: path, label: "Notes" },
+        fixedPlace: true,
+        list: "on_its_own",
+        covers: [],
+      },
+    ],
+  };
+}
+
+test.each(["ls", "ls -la .", "cat notes/a.md", "grep -n TODO src/x.ts", "find . -name '*.md'"])(
+  "B-22.T17 Bash read runs inside a declared folder: %s",
+  (command) => {
+    const work = join(notes, "work");
+    mkdirSync(join(work, "notes"), { recursive: true });
+    writeFileSync(join(work, "notes/a.md"), "TODO");
+    expect(decide(shellReadPolicy(work), call("Bash", { command }))).toEqual({
+      allow: true,
+      outcome: "run",
+      tool: "Bash",
+      effect: "read",
+      by: "read",
+    });
+  },
+);
+
+test("B-22.T17 Bash reads keep the fixed refusals and hold other commands", () => {
+  const p = shellReadPolicy();
+  for (const command of [
+    "cat /etc/hosts",
+    "ls; rm x",
+    "cat a > b",
+    "sed -n 1p a",
+    "echo hi",
+    "grep -r token .",
+    "cat link/secret",
+    "cat dangling",
+  ]) {
+    expect(decide(p, call("Bash", { command })), command).toMatchObject({
+      allow: false,
+      outcome: "hold",
+      effect: "run_command",
+      held: { input: { command }, outsideFlow: true },
+    });
+  }
+  for (const command of [
+    "cat ../x",
+    "find . -exec rm {} ;",
+    "rg --pre sh x",
+    "cat a | sh",
+    "cat $HOME/x",
+    "cat ~/x",
+    "find . -delete",
+    "cat *.md",
+    "cat =ls",
+    "cat .git/config",
+  ]) {
+    expect(decide(p, call("Bash", { command })), command).toMatchObject({
+      allow: false,
+      outcome: "refuse",
+    });
+  }
+});
+
+test("B-22.T17 Bash checks each path and every implicit find target against the read policy", () => {
+  const blocked = join(notes, "blocked");
+  mkdirSync(blocked);
+  const p = shellReadPolicy();
+  p.touches?.push({
+    touchId: "never-read",
+    effect: "read",
+    matcher: "folder",
+    place: { kind: "folder", value: blocked, label: "Blocked" },
+    fixedPlace: true,
+    list: "never",
+    covers: [],
+  });
+  for (const command of ["cat a blocked/b", "find . -name '*.md'"]) {
+    expect(decide(p, call("Bash", { command })), command).toMatchObject({
+      allow: false,
+      outcome: "hold",
+    });
+  }
+  const work = join(notes, "work");
+  mkdirSync(join(work, ".git"), { recursive: true });
+  expect(decide(shellReadPolicy(work), call("Bash", { command: "find . -name '*.md'" }))).toMatchObject({
+    allow: false,
+    outcome: "hold",
+  });
+});
+
+test("B-22.T17 outside text keeps Bash locked", () => {
+  expect(decide({ ...shellReadPolicy(), noCommands: true }, call("Bash", { command: "ls" }))).toEqual({
+    allow: false,
+    outcome: "refuse",
+    tool: "Bash",
+    reason: "A step that reads outside text cannot run commands. Run them in a step of their own.",
+  });
+});

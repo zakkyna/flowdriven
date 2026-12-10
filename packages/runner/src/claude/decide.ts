@@ -4,9 +4,10 @@ import { digestCall } from "../connectors/grants.ts";
 import { throwsMailAway } from "../connectors/label-rule.ts";
 import { asciiAddress, hasHiddenRecipients, hasMisspelledRecipients } from "../exec/held.ts";
 import type { HeldCall } from "../harness.ts";
-import { commandRefusal } from "../router/commands-route.ts";
+import { commandRefusal, unsafeShellLine } from "../router/commands-route.ts";
 import { matchGrant } from "../rules/decisions.ts";
 import { EFFECT_RANK, EFFECTS, type Effect, effectOf } from "../rules/effects.ts";
+import { readOnlyCommand, readOnlyCommandInScope } from "../rules/read-only-command.ts";
 import { matchRule } from "../rules/standing.ts";
 import type { CallGrant, RuleRow, Store } from "../storage.ts";
 import { BROWSER_DENY, type BrowserState, CHROME_PREFIX, decideBrowser } from "./browser.ts";
@@ -562,6 +563,31 @@ export function decide(
     policy.rejectedCalls?.some((row) => row.tool === name && row.digest === digestCall(name, input as Value))
   )
     return refuse("You said no to this, so it was not done.");
+  if (
+    name === "Bash" &&
+    !base.allow &&
+    base.reason === COMMAND_DENY.notDeclared &&
+    typeof input.command === "string"
+  ) {
+    const command = readOnlyCommand(input.command, policy.cwd);
+    if (
+      command &&
+      readOnlyCommandInScope(command, (file_path) => {
+        const resolved = resolveDeep(file_path);
+        if (
+          !resolved ||
+          unsafeShellLine(JSON.stringify(resolved), {
+            roots: policy.protectedRoots ?? [],
+            projectRoot: policy.projectRoot,
+          })
+        )
+          return false;
+        const read = decide(policy, { ...call, tool_name: "Read", tool_input: { file_path } });
+        return read.allow && read.by === "read";
+      })
+    )
+      return { allow: true, outcome: "run", tool: base.tool, effect: "read", by: "read" };
+  }
   let copy: Value;
   try {
     const encoded = JSON.stringify(input);
