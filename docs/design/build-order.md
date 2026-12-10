@@ -1095,6 +1095,7 @@ The register of decision 15 and `test-plan.md` section 1: an existing test whose
 
 | Existing file | What it pins today | The approved change | Task |
 |---|---|---|---|
+| `packages/runner/src/service/agents-handlers.test.ts` (TC-AGT-04) | Codex ChatGPT sign-in has unknown billing | Require plan billing with the same status and capability checks (B-24.T6, data-model 3.17) | B-24.T6 |
 | `packages/runner/src/agents/conformance.ts` (TC-SR4-15) | Folder-limited Codex accepts outside text in the prompt | Assert refusal before spawn, then retain the prompt and tool checks without outside text (B-22.T9, architecture 7.7) | B-22.T9 |
 | `packages/runner/src/engine-steps.test.ts`, `packages/runner/src/exec/leaf-hold.test.ts` | Quota blocks with a text reason | Also assert the structured usage limit cause (TC-j25-32, TC-SR9-09) | B-24.T1 |
 | `packages/runner/src/service/agents-handlers.test.ts` (TC-AGT-04), `packages/runner/src/codex/args.test.ts` (TC-AGT-44) | The Codex agent card is label-only | Require the folder-limited tier, account tools off and the existing memory gap (TC-AGT-24, AD-09) | B-22.T4 |

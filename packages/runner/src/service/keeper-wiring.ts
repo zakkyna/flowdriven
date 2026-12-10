@@ -147,7 +147,10 @@ export function wireKeeper(o: {
           }),
           defaultWeightMb({ harnessId: q.harnessId, connectors: q.connectors }),
         ),
-      record: (row) => store.addUsage(row),
+      record: (row) => {
+        const billing = store.getHarnessState(row.harness)?.billing;
+        store.addUsage({ ...row, ...(billing === "plan" || billing === "per_use" ? { billing } : {}) });
+      },
     });
   const harness = keep(o.harness);
   const kept = new Map(adapters.slice(1).map((adapter) => [adapter.id, keep(adapter)]));

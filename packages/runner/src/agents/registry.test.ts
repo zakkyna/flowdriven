@@ -391,3 +391,20 @@ test("TC-j25-32 agent usage reports a live quota rejection", async () => {
     f.close();
   }
 });
+
+test("B-24.T6 Codex ChatGPT sign-in is billed on a plan and sign-out is unknown", async () => {
+  const f = await fixture();
+  try {
+    symlinkSync(FAKE_CODEX_PATH, join(f.bin, "codex"));
+    writeFakeCodexScript(f.home, { profile: AGENT_PROFILES.codex, signedIn: true });
+    expect(await f.service.call("agents.rescan", {})).toMatchObject({
+      agents: [{}, { state: "ready", billing: "plan" }],
+    });
+    writeFakeCodexScript(f.home, { profile: AGENT_PROFILES.codex, signedIn: false });
+    expect(await f.service.call("agents.rescan", {})).toMatchObject({
+      agents: [{}, { state: "needs_login", billing: "unknown" }],
+    });
+  } finally {
+    f.close();
+  }
+});

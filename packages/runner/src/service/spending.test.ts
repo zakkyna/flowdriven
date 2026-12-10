@@ -176,3 +176,81 @@ test("TC-j24-45 approval is recorded while spending holds the next call", async 
     cleanup();
   }
 });
+
+test.each([
+  ["plan", 0],
+  ["per_use", 4],
+] as const)("TC-j12-27 TC-SR9-02 B-24.T6 records %s billing for a kept call", async (billing, spentUsd) => {
+  const { dirname } = await import("node:path");
+  const { scriptedHarness } = await import("../scripted-harness.ts");
+  const { createServiceHarness } = await import("../test-helpers/service-harness.ts");
+  const { cleanup, tempPath } = await import("../test-helpers/tmp.ts");
+  const { wireKeeper } = await import("./keeper-wiring.ts");
+  const harness = scriptedHarness({ steps: { work: { text: "ok" } } });
+  const runStep = harness.runStep;
+  harness.runStep = async (req) => ({
+    ...(await runStep(req)),
+    call: { models: [], turns: 1, wallMs: 1, limits: [], costUsd: 4 },
+  });
+  const h = await createServiceHarness(dirname(tempPath()), {
+    harness,
+    instant: "2026-11-20T09:00:00Z",
+    zone: "UTC",
+  });
+  const wired = wireKeeper({
+    store: h.store,
+    now: h.clock.now,
+    harness,
+    every: () => () => {},
+    probes: {
+      refresh: async () => {},
+      availableMb: () => 8000,
+      pressureLevel: () => 1,
+      groupRssMb: () => undefined,
+      totalMb: () => 16000,
+    },
+  });
+  try {
+    h.store.putHarnessState({
+      id: harness.id,
+      state: "ready",
+      stateAt: h.clock.now().toISOString(),
+      billing,
+    });
+    h.store.createRun({
+      id: "run",
+      flowId: "flow",
+      flowHash: "hash",
+      flowVersion: "1.0.0",
+      state: "running",
+      project: h.dataDir,
+      inputs: {},
+      params: {},
+      requirements: [],
+      startedAt: h.clock.now().toISOString(),
+    });
+    await wired.harness.runStep({
+      runId: "run",
+      stepId: "work",
+      itemKey: "",
+      attempt: 1,
+      replan: false,
+      kind: "worker",
+      title: "Work",
+      instructions: "Work",
+      uses: [],
+      project: h.dataDir,
+      requirements: [],
+      outputs: [],
+      maxDurationMs: 1000,
+      signal: new AbortController().signal,
+    });
+    expect(h.store.listUsage({ runId: "run" })).toMatchObject([{ billing, costUsd: 4 }]);
+    expect(await h.call("settings.get", {})).toMatchObject({ spending: { spentUsd } });
+    expect(h.store.getSetting("spending-pause")).toBeUndefined();
+  } finally {
+    wired.keeper.stop();
+    await h.close();
+    cleanup();
+  }
+});

@@ -96,7 +96,9 @@ export async function signInStatus(
         // Codex commonly reports status as plain text.
       }
       const billing: Billing =
-        method === "subscription" || method === "claude.ai"
+        (status.code === 0 && status.stdout.replace(/\r?\n$/, "") === "Logged in using ChatGPT") ||
+        method === "subscription" ||
+        method === "claude.ai"
           ? "plan"
           : method === "api_key"
             ? "per_use"
