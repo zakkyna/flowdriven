@@ -281,3 +281,68 @@ test("B-13.T21 change shows the draft's checked result", async () => {
   });
   expect(await screen.findByText("You check the result of: Review result")).toBeTruthy();
 });
+
+test("B-13.T22 change shows complete paths for read and write folders", async () => {
+  renderApp("#/chat/c1", {
+    scenario: "story-v2",
+    setup(client) {
+      const chat = client.state.chats.find((item) => item.chat.id === "c1");
+      if (!chat) throw new Error("Missing chat");
+      chat.messages.push({
+        id: "folder-change",
+        seq: 999,
+        at: "2026-11-20T03:00:00.000Z",
+        role: "flowdriven",
+        kind: "card",
+        outside: false,
+        card: {
+          type: "change",
+          state: "open",
+          draft: {
+            id: "folder-change-draft",
+            kind: "change",
+            state: "drafted",
+            name: "Folders",
+            nameAdjusted: false,
+            steps: [],
+            inputs: [],
+            result: "chat",
+            schedule: { type: "manual", whenItsTime: "ask", needsAnswers: false, canUseLast: false },
+            lists: {
+              onItsOwn: [
+                {
+                  id: "read",
+                  sentence: "Reads the in folder",
+                  effect: "read",
+                  place: { kind: "folder", value: "~/fd-walk-test/in", label: "in" },
+                  fixedPlace: true,
+                  alwaysAsks: false,
+                  declared: "runs_alone",
+                  list: "on_its_own",
+                },
+              ],
+              asksFirst: [
+                {
+                  id: "write",
+                  sentence: "Writes the out folder",
+                  effect: "local_write",
+                  place: { kind: "folder", value: "~/fd-walk-test/out", label: "out" },
+                  fixedPlace: false,
+                  alwaysAsks: false,
+                  declared: "asks_first",
+                  list: "asks_first",
+                },
+              ],
+              never: [],
+            },
+            outside: false,
+            assumptions: [],
+            changes: [],
+          },
+        },
+      });
+    },
+  });
+  expect(await screen.findByText("Reads the in folder ~/fd-walk-test/in")).toBeTruthy();
+  expect(screen.getByText("Writes the out folder ~/fd-walk-test/out")).toBeTruthy();
+});

@@ -388,7 +388,14 @@ export function createChatHandlers({
                 store,
               )
             : undefined;
-          const touches = detail?.touches ?? [];
+          const touches = (detail?.touches ?? []).map((touch) => {
+            if (touch.place?.kind !== "folder" || !parsed?.ok) return touch;
+            const place = touch.place;
+            const requirement = parsed.manifest.requirements.find(
+              (item) => item.type === "path" && item.id === place.value,
+            );
+            return requirement?.ref ? { ...touch, place: { ...place, value: requirement.ref } } : touch;
+          });
           const base =
             draft.flowId && draft.baseHash ? store.getFlow(draft.flowId, draft.baseHash) : undefined;
           const baseTouches =

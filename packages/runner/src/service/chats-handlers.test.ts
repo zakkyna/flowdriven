@@ -1316,3 +1316,67 @@ test("B-13.T21 draft cards mark required user checks only", async () => {
     f.close();
   }
 });
+
+test("B-13.T22 draft view carries full paths for read and write folders", async () => {
+  const f = await fixture();
+  try {
+    const { buildDraftFiles } = await import("../assistant/draft-files.ts");
+    const { EFFECTS } = await import("../rules/effects.ts");
+    const { chatId } = await f.create();
+    const lists = { onItsOwn: ["read"], asksFirst: ["write"], never: [] };
+    const files = buildDraftFiles(
+      {
+        name: "Folders",
+        summary: "Folders",
+        steps: ["List", "Report"],
+        inputs: [],
+        touches: [
+          { id: "read", sentence: "Reads the in folder", tool: "Glob", place: "folder:~/fd-walk-test/in" },
+          {
+            id: "write",
+            sentence: "Writes the out folder",
+            tool: "Write",
+            place: "folder:~/fd-walk-test/out",
+          },
+        ],
+        result: { kind: "chat" },
+        schedule: { type: "manual" },
+      },
+      { flowId: "example.folders", catalog: EFFECTS, lists },
+    );
+    const at = "2026-11-23T00:00:00.000Z";
+    f.store.putDraft({
+      id: "folder-draft",
+      chatId,
+      messageId: "folder-card",
+      kind: "new_flow",
+      state: "drafted",
+      createdAt: at,
+      updatedAt: at,
+      files,
+      hash: `sha256:${"a".repeat(64)}`,
+      name: "Folders",
+      nameAdjusted: false,
+      lists,
+      outside: false,
+      assumptions: [],
+    });
+    const draftCard = { type: "draft", state: "open" as const, draftId: "folder-draft" };
+    f.store.putMessage({
+      id: "folder-card",
+      chatId,
+      seq: 1,
+      at,
+      role: "flowdriven",
+      kind: "card",
+      outside: false,
+      card: draftCard,
+    });
+    const card = (await f.get(chatId)).messages.find((m) => m.id === "folder-card")?.card;
+    if (card?.type !== "draft") throw new Error("missing draft card");
+    expect(card.draft.lists.onItsOwn[0]?.place?.value).toBe("~/fd-walk-test/in");
+    expect(card.draft.lists.asksFirst[0]?.place?.value).toBe("~/fd-walk-test/out");
+  } finally {
+    f.close();
+  }
+});

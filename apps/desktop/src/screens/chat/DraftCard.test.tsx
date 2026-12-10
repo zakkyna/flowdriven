@@ -206,7 +206,7 @@ function seedDraftChat(
   });
 }
 
-test("TC-j22-07 draft card is readable and shows saved and replaced states", async () => {
+test("TC-j22-07 B-13.T22 draft card is readable and shows saved and replaced states", async () => {
   renderApp("#/chat/chat-make-1", {
     scenario: "story-v2",
     setup(client) {
@@ -246,7 +246,9 @@ test("TC-j22-07 draft card is readable and shows saved and replaced states", asy
   if (onOwnSection) {
     expect(within(onOwnSection).getByText("Reads your email for invoices")).toBeTruthy();
     expect(
-      within(onOwnSection).getByText("Saves the spreadsheet in cloud storage, Invoices folder"),
+      within(onOwnSection).getByText(
+        "Saves the spreadsheet in cloud storage, Invoices folder cloud-storage:Invoices",
+      ),
     ).toBeTruthy();
   }
 
@@ -605,4 +607,68 @@ test("B-13.T21 empty asks list remains visible without checked steps", async () 
 
 test("B-13.T21 Indonesian result-check words exist", () => {
   expect(t("chat.youCheckResult", { step: "Tinjau" }, "id")).toBe("Anda memeriksa hasil dari: Tinjau");
+});
+
+test("B-13.T22 draft shows folder paths once and leaves other touches unchanged", async () => {
+  renderApp("#/chat/folder-draft", {
+    scenario: "story-v2",
+    setup(client) {
+      seedDraftChat(
+        client,
+        "folder-draft",
+        invoiceDraft({
+          lists: {
+            onItsOwn: [
+              {
+                id: "read",
+                sentence: "Reads the in folder",
+                effect: "read",
+                place: { kind: "folder", value: "~/fd-walk-test/in", label: "in" },
+                fixedPlace: true,
+                alwaysAsks: false,
+                declared: "runs_alone",
+                list: "on_its_own",
+              },
+              {
+                id: "already",
+                sentence: "Reads ~/fd-walk-test/already",
+                effect: "read",
+                place: { kind: "folder", value: "~/fd-walk-test/already", label: "already" },
+                fixedPlace: true,
+                alwaysAsks: false,
+                declared: "runs_alone",
+                list: "on_its_own",
+              },
+              {
+                id: "no-place",
+                sentence: "Reads the message",
+                effect: "read",
+                fixedPlace: false,
+                alwaysAsks: false,
+                declared: "runs_alone",
+                list: "on_its_own",
+              },
+            ],
+            asksFirst: [
+              {
+                id: "write",
+                sentence: "Writes the out folder",
+                effect: "local_write",
+                place: { kind: "folder", value: "~/fd-walk-test/out", label: "out" },
+                fixedPlace: false,
+                alwaysAsks: false,
+                declared: "asks_first",
+                list: "asks_first",
+              },
+            ],
+            never: [],
+          },
+        }),
+      );
+    },
+  });
+  expect(await screen.findByText("Reads the in folder ~/fd-walk-test/in")).toBeTruthy();
+  expect(screen.getByText("Writes the out folder ~/fd-walk-test/out")).toBeTruthy();
+  expect(screen.getByText("Reads ~/fd-walk-test/already")).toBeTruthy();
+  expect(screen.getByText("Reads the message")).toBeTruthy();
 });

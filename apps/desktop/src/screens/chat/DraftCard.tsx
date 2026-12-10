@@ -95,12 +95,17 @@ export function TouchList({
               </li>
             );
           })}
-          {touches.map((touch) => (
-            <li key={touch.id} className={styles.listItem}>
-              <SafeText text={renderNeverSentence(touch, t)} links="text" />
-              {isNew?.(touch) && <span>{t("status.new")}</span>}
-            </li>
-          ))}
+          {touches.map((touch) => {
+            const sentence = renderNeverSentence(touch, t);
+            const path = touch.place?.kind === "folder" ? touch.place.value : undefined;
+            const text = path && !sentence.includes(path) ? `${sentence} ${path}` : sentence;
+            return (
+              <li key={touch.id} className={styles.listItem}>
+                <SafeText text={text} links="text" />
+                {isNew?.(touch) && <span>{t("status.new")}</span>}
+              </li>
+            );
+          })}
         </ul>
       ) : (
         <p className={styles.emptyLine}>{t("chat.nothing")}</p>
