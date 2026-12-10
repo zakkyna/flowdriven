@@ -111,6 +111,8 @@ export function findSecretLiterals(text: string): Array<{ line: number; problem:
 export function checkDocs(root: string): DocsFinding[] {
   const packageJson = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as {
     scripts?: Record<string, unknown>;
+    engines?: { node?: string };
+    packageManager?: string;
   };
   const scripts = packageJson.scripts ?? {};
   const findings: DocsFinding[] = [];
@@ -119,6 +121,14 @@ export function checkDocs(root: string): DocsFinding[] {
     if (!existsSync(fullPath)) continue;
     const text = readFileSync(fullPath, "utf8");
     const visibleLines = documentLines(text);
+    if (file === "README.md") {
+      const nodeVersion = packageJson.engines?.node?.match(/\d+\.\d+\.\d+/)?.[0];
+      if (nodeVersion && !new RegExp(`Node ${nodeVersion.replaceAll(".", "\\.")} or later`).test(text))
+        findings.push({ file, line: 1, problem: "Node version differs from package.json engines" });
+      const pnpmVersion = packageJson.packageManager?.match(/^pnpm@(\d+\.\d+\.\d+)/)?.[1];
+      if (pnpmVersion && !new RegExp(`pnpm ${pnpmVersion.replaceAll(".", "\\.")}`).test(text))
+        findings.push({ file, line: 1, problem: "pnpm version differs from package.json packageManager" });
+    }
     for (const { line, text: sourceLine } of visibleLines) {
       const plain = stripInlineCode(sourceLine);
       if (/\/(?:Users|Volumes|home)\/[^\s)`]+|\b[A-Z]:\\Users\\[^\s)`]+|~\/[^\s)`]+/.test(plain)) {

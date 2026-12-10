@@ -1,4 +1,6 @@
+import { spawnSync } from "node:child_process";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -95,6 +97,100 @@ test("TC-DOC-04 checks paths in code spans and the available real guides", () =>
   );
   const repositoryRoot = join(import.meta.dirname, "../../..");
   expect(checkDocs(repositoryRoot)).toEqual([]);
+});
+
+test("TC-DOC-05 the guides contain the planned sections and contributor rules", () => {
+  const root = join(import.meta.dirname, "../../..");
+  const readme = readFileSync(join(root, "README.md"), "utf8");
+  const contributing = readFileSync(join(root, "CONTRIBUTING.md"), "utf8");
+  const translation = readFileSync(join(root, "docs/translating.md"), "utf8");
+  for (const heading of ["Requirements", "Quickstart", "The gate", "Where to go next", "Licences"])
+    expect(readme).toContain(`## ${heading}`);
+  for (const command of [
+    "pnpm install --frozen-lockfile",
+    "pnpm dev:web",
+    "pnpm start",
+    "pnpm format",
+    "pnpm check",
+  ])
+    expect(readme).toContain(command);
+  for (const section of [
+    "How work flows",
+    "Picking work",
+    "The test-first loop",
+    "Rules that matter most",
+    "Safety-critical areas",
+    "Commits and pull requests",
+    "Using an AI agent",
+    "Contribution terms",
+    "Reporting a security problem",
+  ])
+    expect(contributing).toMatch(new RegExp(`^\\d+\\. ${section}$`, "m"));
+  for (const heading of ["Rules that matter most", "Using an AI agent"]) {
+    const section = contributing.split(/\n(?=\d+\. )/).find((part) => part.includes(heading)) ?? "";
+    expect(section).toMatch(/(?:bypass[^\n]*Codex|Codex[^\n]*bypass)[^\n]*workspace-write/i);
+    expect(section).toMatch(/outside text[^\n]*(?:data|instructions)/i);
+    expect(section).toMatch(/rule of two/i);
+    expect(section).toMatch(/never sign off[^\n]*person/i);
+    expect(section).toContain("AGENTS.md");
+  }
+  expect(readme).toContain("CONTRIBUTING.md");
+  expect(readme).toContain("docs/design/README.md");
+  expect(readme).toContain("docs/translating.md");
+  expect(translation).toBeTruthy();
+});
+
+test("TC-DOC-06 checks README tool versions against package.json", () => {
+  const root = join(import.meta.dirname, "../../..");
+  expect(checkDocs(root)).toEqual([]);
+  withTempRepo(
+    {
+      "package.json": JSON.stringify({ engines: { node: ">=24.14.0" }, packageManager: "pnpm@10.9.0" }),
+      "README.md": "Node 22 and pnpm 9\n",
+    },
+    (tempRoot) =>
+      expect(checkDocs(tempRoot)).toEqual([
+        { file: "README.md", line: 1, problem: "Node version differs from package.json engines" },
+        { file: "README.md", line: 1, problem: "pnpm version differs from package.json packageManager" },
+      ]),
+  );
+});
+
+test("TC-DOC-12 a hidden character in guides fails the hidden-character scan", () => {
+  const root = join(import.meta.dirname, "../../..");
+  const scannerFiles = [
+    "tools/checks/hidden-chars.mjs",
+    "tools/checks/lib/ranges.mjs",
+    "tools/checks/lib/repo-files.mjs",
+  ];
+  const gitShim =
+    "#!/bin/sh\ncase \"$*\" in *--others*) printf 'docs/translating.md\\0docs/other.md\\0' ;; *) exit 0 ;; esac\n";
+  withTempRepo(
+    {
+      ...Object.fromEntries(scannerFiles.map((path) => [path, readFileSync(join(root, path), "utf8")])),
+      "bin/git": gitShim,
+      "docs/translating.md": `one\ntwo\nStep one${String.fromCodePoint(0x202e)}two\n`,
+      "docs/other.md": `one\nline${String.fromCodePoint(0xa0)}two\n`,
+    },
+    (tempRoot) => {
+      chmodSync(join(tempRoot, "bin/git"), 0o755);
+      const path = `${join(tempRoot, "bin")}:${process.env.PATH ?? ""}`;
+      const bad = spawnSync(process.execPath, ["tools/checks/hidden-chars.mjs"], {
+        cwd: tempRoot,
+        encoding: "utf8",
+        env: { ...process.env, PATH: path },
+      });
+      expect(bad.status).toBe(1);
+      expect(bad.stdout + bad.stderr).toContain("docs/translating.md:3:9 U+202E bidi-control");
+      expect(bad.stdout + bad.stderr).toMatch(/docs\/other\.md:2:\d+ U\+00A0 space/);
+    },
+  );
+  const clean = spawnSync(process.execPath, ["tools/checks/hidden-chars.mjs"], {
+    cwd: root,
+    encoding: "utf8",
+  });
+  expect(clean.status).toBe(0);
+  expect(clean.stdout).not.toMatch(/^(?:README|CONTRIBUTING|docs\/translating)\.md:/m);
 });
 
 test("TC-DOC-10 rejects private paths, links and addresses but allows package and reserved examples", () => {
