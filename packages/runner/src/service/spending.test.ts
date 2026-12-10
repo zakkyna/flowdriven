@@ -254,3 +254,138 @@ test.each([
     cleanup();
   }
 });
+
+test.each(["per_use", "unknown"] as const)(
+  "B-24.T7 blocks %s Codex and its retry without a call or pause",
+  async (billing) => {
+    const { dirname } = await import("node:path");
+    const { vi } = await import("vitest");
+    const { scriptedHarness } = await import("../scripted-harness.ts");
+    const { makeFlow } = await import("../test-helpers/review-flow.ts");
+    const { createServiceHarness } = await import("../test-helpers/service-harness.ts");
+    const { cleanup, tempPath } = await import("../test-helpers/tmp.ts");
+    const harness = { ...scriptedHarness({ steps: { work: { text: "ok" } } }), id: "codex" };
+    const h = await createServiceHarness(dirname(tempPath()), { harness });
+    try {
+      h.store.putSetting("agentPermission", "on");
+      h.store.putHarnessState({
+        id: "codex",
+        state: "ready",
+        stateAt: h.clock.now().toISOString(),
+        ...(billing === "per_use" ? { billing } : {}),
+      });
+      const flow = makeFlow([
+        { id: "work", do: "worker", instructions: "Work", checks: [{ type: "contains", pattern: "ok" }] },
+      ]);
+      h.service.engine.registerFlow(flow, `sha256:${"a".repeat(64)}`);
+      h.store.confirmFlow({
+        confirmation: {
+          flowId: flow.id,
+          hash: `sha256:${"a".repeat(64)}`,
+          at: h.clock.now().toISOString(),
+          by: "confirm_dialog",
+          onItsOwn: [],
+          pins: { skills: {}, folders: {} },
+        },
+        rules: [],
+      });
+      const run = h.service.engine.beginStart(flow.id, {
+        project: h.dataDir,
+        agent: { agent: "codex", model: "gpt-6.1-sol", choice: "main" },
+      });
+      await run.settled;
+      expect(h.store.getRun(run.run.id)).toMatchObject({
+        state: "blocked",
+        cause: { code: "cost_not_reported" },
+      });
+      expect(harness.calls).toHaveLength(0);
+      expect(h.store.getSetting("spending-pause")).toBeUndefined();
+      await h.call("runs.resume", { runId: run.run.id });
+      await vi.waitFor(() =>
+        expect(h.store.getRun(run.run.id)).toMatchObject({
+          state: "blocked",
+          cause: { code: "cost_not_reported" },
+        }),
+      );
+      expect(harness.calls).toHaveLength(0);
+      expect(h.store.getSetting("spending-pause")).toBeUndefined();
+    } finally {
+      await h.close();
+      cleanup();
+    }
+  },
+);
+
+test("B-24.T7 gate permits plan Codex and paid Claude but refuses unknown-cost Codex before pausing", () => {
+  const settings = new Map<string, unknown>();
+  const states = new Map([
+    ["codex", { billing: "per_use" }],
+    ["claude-code", { billing: "per_use" }],
+  ]);
+  const store = {
+    getSetting: (key: string) => settings.get(key),
+    putSetting: (key: string, value: unknown) => settings.set(key, value),
+    getHarnessState: (id: string) => states.get(id),
+    listUsage: () => [],
+  } as unknown as Store;
+  const gate = createSpendingGate({ store, now: () => new Date("2026-11-20T00:00:00Z"), zone: "UTC" });
+  expect(gate.check("codex")).toBe("no_cost");
+  expect(settings.has("spending-pause")).toBe(false);
+  expect(gate.check("claude-code")).toBe("ok");
+  states.set("codex", { billing: "plan" });
+  expect(gate.check("codex")).toBe("ok");
+});
+
+test.each([
+  ["codex", "plan"],
+  ["claude-code", "per_use"],
+] as const)("B-24.T7 allows %s billed %s to run", async (agent, billing) => {
+  const { dirname } = await import("node:path");
+  const { scriptedHarness } = await import("../scripted-harness.ts");
+  const { makeFlow } = await import("../test-helpers/review-flow.ts");
+  const { createServiceHarness } = await import("../test-helpers/service-harness.ts");
+  const { cleanup, tempPath } = await import("../test-helpers/tmp.ts");
+  const harness = { ...scriptedHarness({ steps: { work: { text: "ok" } } }), id: agent };
+  const execute = harness.runStep;
+  harness.runStep = async (req) => ({
+    ...(await execute(req)),
+    call: { models: [], turns: 1, wallMs: 1, limits: [], costUsd: 4 },
+  });
+  const h = await createServiceHarness(dirname(tempPath()), {
+    harness,
+    mode: agent === "codex" ? "live" : "demo",
+    zone: "UTC",
+  });
+  try {
+    h.store.putSetting("agentPermission", "on");
+    h.store.putHarnessState({ id: agent, state: "ready", stateAt: h.clock.now().toISOString(), billing });
+    const flow = makeFlow([
+      { id: "work", do: "worker", instructions: "Work", checks: [{ type: "contains", pattern: "ok" }] },
+    ]);
+    const hash = `sha256:${"a".repeat(64)}`;
+    h.service.engine.registerFlow(flow, hash);
+    h.store.confirmFlow({
+      confirmation: {
+        flowId: flow.id,
+        hash,
+        at: h.clock.now().toISOString(),
+        by: "confirm_dialog",
+        onItsOwn: [],
+        pins: { skills: {}, folders: {} },
+      },
+      rules: [],
+    });
+    const run = h.service.engine.beginStart(flow.id, {
+      project: h.dataDir,
+      ...(agent === "codex" ? { agent: { agent, model: "gpt-6.1-sol", choice: "main" as const } } : {}),
+    });
+    await run.settled;
+    expect(h.store.getRun(run.run.id)?.state).toBe("done");
+    expect(harness.calls).toHaveLength(1);
+    expect(await h.call("settings.get", {})).toMatchObject({ spending: { spentUsd: 0 } });
+    expect(h.store.getSetting("spending-pause")).toBeUndefined();
+  } finally {
+    await h.close();
+    cleanup();
+  }
+});

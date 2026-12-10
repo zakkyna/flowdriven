@@ -544,7 +544,7 @@ async function runSingleTurn(
     onAttemptDone?: (usage: AttemptUsage) => void;
     startRequest?: TurnStartRequest;
     stopRun?: TurnStopRun;
-    checkSpending?: (agent: string) => "ok" | "paused";
+    checkSpending?: (agent: string) => "ok" | "paused" | "no_cost";
   },
 ): Promise<TurnOutcome | undefined> {
   // Cancel words are accepted only as the whole typed English or Indonesian message.
@@ -590,7 +590,7 @@ async function runSingleTurn(
       },
     ],
   });
-  if (deps.checkSpending?.(prep.call.agent) === "paused") {
+  if (["paused", "no_cost"].includes(deps.checkSpending?.(prep.call.agent) ?? "ok")) {
     return failedOutcome(prep, { state: "failed", attempts: 0, failure: "spending_limit" });
   }
   const first = await invokeBrainAttempt(brain, prep.call, 1, {
@@ -621,7 +621,7 @@ async function runSingleTurn(
       ...prep.call,
       text: `${prep.call.text}\n${instruction}`,
     };
-    if (deps.checkSpending?.(prep.call.agent) === "paused") {
+    if (["paused", "no_cost"].includes(deps.checkSpending?.(prep.call.agent) ?? "ok")) {
       return failedOutcome(prep, { state: "failed", attempts: 1, failure: "spending_limit" });
     }
     const second = await invokeBrainAttempt(brain, retryCall, 2, {
@@ -1016,7 +1016,7 @@ export function createTurns(
     timeoutMs?: number;
     startRequest?: TurnStartRequest;
     stopRun?: TurnStopRun;
-    checkSpending?: (agent: string) => "ok" | "paused";
+    checkSpending?: (agent: string) => "ok" | "paused" | "no_cost";
   } = {},
 ) {
   const queues = new Map<string, Turn[]>();

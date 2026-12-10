@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { AGENT_CATALOG } from "../agents/catalog.ts";
 import { localMonth, spentThisMonth } from "../agents/spend.ts";
 import type { Store } from "../storage.ts";
 
@@ -22,9 +23,10 @@ export function createSpendingGate({ store, now, zone }: { store: Store; now: ()
     raised();
   };
   return {
-    check(agentId: string): "ok" | "paused" {
+    check(agentId: string): "ok" | "paused" | "no_cost" {
       sweep();
       if (store.getHarnessState(agentId)?.billing === "plan") return "ok";
+      if (AGENT_CATALOG.find((entry) => entry.id === agentId)?.reportsCost === false) return "no_cost";
       const limit = Number(store.getSetting("spendingLimit") ?? 10);
       const date = now();
       if (spentThisMonth(store.listUsage(), date, zone) < limit) return "ok";

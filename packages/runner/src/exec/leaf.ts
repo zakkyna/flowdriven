@@ -207,6 +207,7 @@ export async function runLeaf(
       };
     };
     arm();
+    let costNotReported = false;
     const waitForSpending = async () => {
       while (deps.spending?.check(run.agent?.agent ?? harness.id) === "paused") {
         store.updateRun(run.id, { state: "waiting_approval", cause: { code: "spending_limit" } });
@@ -216,9 +217,17 @@ export async function runLeaf(
         if (ctl.signal.aborted) throw new Error("Run stopped");
         store.updateRun(run.id, { state: "running", cause: undefined });
       }
+      if (deps.spending?.check(run.agent?.agent ?? harness.id) === "no_cost") {
+        costNotReported = true;
+        throw new Error("cost not reported");
+      }
     };
     try {
-      if (step.do !== "builtin" && deps.spending?.check(run.agent?.agent ?? harness.id) === "paused")
+      if (
+        step.do !== "builtin" &&
+        deps.spending &&
+        deps.spending.check(run.agent?.agent ?? harness.id) !== "ok"
+      )
         await waitForSpending();
       if (replan && step.do !== "builtin") {
         const plan = await raceAbort(
@@ -261,7 +270,7 @@ export async function runLeaf(
         const pickTools = ask && "do" in ask && ask.do === "ask" ? ask.ask.approves : [];
         const approvedCalls = approvedCallsOf(store, run.id, step.id, itemKey);
         const rejectedCalls = rejectedCallsOf(store, run.id, step.id, itemKey);
-        if (replan && deps.spending?.check(run.agent?.agent ?? harness.id) === "paused")
+        if (replan && deps.spending && deps.spending.check(run.agent?.agent ?? harness.id) !== "ok")
           await waitForSpending();
         result = await raceAbort(
           harness.runStep({
@@ -597,6 +606,7 @@ export async function runLeaf(
             signal: ctl.signal,
             runCommand: deps.runCommand ?? defaultCommandRunner(),
           });
+          if (costNotReported) throw new Error("cost not reported");
           const failed = row.checks.find((c) => c.required && c.verdict === "failed");
           if (timedOut) failure = "time limit exceeded";
           else if (failed) failure = failed.evidence ?? failed.summary;
@@ -664,6 +674,11 @@ export async function runLeaf(
         }
       }
     } catch (e) {
+      if (costNotReported) {
+        block("Cost not reported");
+        store.updateRun(run.id, { cause: { code: "cost_not_reported" } });
+        return "halt";
+      }
       failure =
         stuck !== undefined
           ? stuck.note

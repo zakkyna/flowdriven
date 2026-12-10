@@ -4,6 +4,7 @@ export type CatalogEntry = {
   memoryOff?: MemoryOff;
   id: AgentId;
   toolFreeChat: boolean;
+  reportsCost: boolean;
   name: string;
   maker: string;
   binary: string;
@@ -29,6 +30,7 @@ export const AGENT_CATALOG: CatalogEntry[] = [
   {
     id: "claude-code",
     toolFreeChat: true,
+    reportsCost: true,
     memoryOff: CLAUDE_MEMORY_OFF,
     name: "Claude Code",
     maker: "Anthropic",
@@ -52,6 +54,7 @@ export const AGENT_CATALOG: CatalogEntry[] = [
   {
     id: "codex",
     toolFreeChat: false,
+    reportsCost: false,
     memoryOff: CODEX_MEMORY_OFF,
     name: "Codex",
     maker: "OpenAI",

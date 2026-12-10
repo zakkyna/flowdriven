@@ -13316,3 +13316,35 @@ test("B-22.T9(c) refuses a Codex draft with an outside write folder", async () =
     await h.close();
   }
 });
+
+test("B-24.T7 paid Codex chat fails without a brain call or spending pause", async () => {
+  const brain = createFakeBrain([]);
+  const h = await createServiceHarness(dirname(tempPath()), {
+    brain,
+    agents: {
+      catalog: AGENT_CATALOG.map((entry) =>
+        entry.id === "codex" ? { ...entry, toolFreeChat: true } : entry,
+      ),
+    },
+  });
+  try {
+    seedCodexTier(h);
+    h.store.putHarnessState({
+      id: "codex",
+      state: "ready",
+      stateAt: h.clock.now().toISOString(),
+      billing: "per_use",
+    });
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await h.call("chats.send", { chatId, text: "hello" });
+    await vi.waitFor(() =>
+      expect(h.store.listMessages(chatId).find((m) => m.card?.type === "turn_failed")?.card).toMatchObject({
+        failure: "spending_limit",
+      }),
+    );
+    expect(brain.calls).toHaveLength(0);
+    expect(h.store.getSetting("spending-pause")).toBeUndefined();
+  } finally {
+    await h.close();
+  }
+});

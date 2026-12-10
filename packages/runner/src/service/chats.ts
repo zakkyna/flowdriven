@@ -94,7 +94,7 @@ import { appLanguage, readSettings } from "./settings.ts";
 type ChatHandlerDeps = {
   store: Store;
   brain?: Brain;
-  checkSpending?: (agent: string) => "ok" | "paused";
+  checkSpending?: (agent: string) => "ok" | "paused" | "no_cost";
   skillLibrary: ReturnType<typeof createSkillLibrary>;
   skillHome: string;
   home: string;

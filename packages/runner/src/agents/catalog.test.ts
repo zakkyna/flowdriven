@@ -25,3 +25,10 @@ test("Claude Code's model ids are full names, the ones its --model flag takes", 
   expect(ids).not.toEqual([]);
   for (const id of ids) expect(id).toMatch(/^claude-(opus|sonnet|haiku)-[0-9]+-[0-9]+$/);
 });
+
+test("B-24.T7 catalog identifies agents that report cost", () => {
+  expect(AGENT_CATALOG.map(({ id, reportsCost }) => [id, reportsCost])).toEqual([
+    ["claude-code", true],
+    ["codex", false],
+  ]);
+});
