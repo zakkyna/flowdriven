@@ -440,6 +440,8 @@ export function createCodexAdapter(
               ))
           )
             throw new Error("Codex cannot limit this step.");
+          if (!profile.canAnswerApprovals && req.takesOutside)
+            throw new Error("Codex cannot limit this step.");
           const meta = options.policyFor?.(req.runId);
           const covers = new Set(
             req.requirements.flatMap((requirement) => {
@@ -458,21 +460,6 @@ export function createCodexAdapter(
               );
             return inStep.length || folderInStep ? [{ ...touch, covers: inStep }] : [];
           });
-          if (
-            !profile.canAnswerApprovals &&
-            (req.takesOutside ||
-              touches?.some(
-                (touch) =>
-                  ["local_write", "run_command"].includes(touch.effect) &&
-                  !options.books
-                    ?.rules?.()
-                    .some(
-                      (rule) =>
-                        rule.flowId === meta?.flowId && rule.touchId === touch.id && rule.state === "active",
-                    ),
-              ))
-          )
-            throw new Error("Codex cannot limit this step.");
           const policy = buildPolicy({
             ...meta,
             touches,
@@ -503,6 +490,41 @@ export function createCodexAdapter(
             startedAt: meta?.startedAt,
           });
           policy.cwd = policy.folders.find((folder) => folder.write)?.path ?? policy.cwd;
+          if (
+            !profile.canAnswerApprovals &&
+            (req.takesOutside ||
+              policy.touches?.some((touch) => {
+                if (touch.effect !== "local_write" && touch.effect !== "run_command") return false;
+                if (!touch.place) return true;
+                const tool = touch.effect === "local_write" ? "Write" : "Bash";
+                const input =
+                  tool === "Write"
+                    ? { file_path: join(touch.place.value, "flowdriven-check"), content: "" }
+                    : { command: touch.place.value };
+                const result = decide(
+                  policy,
+                  {
+                    hook_event_name: "PreToolUse",
+                    session_id: policy.sessionId,
+                    tool_name: tool,
+                    tool_use_id: touch.touchId,
+                    tool_input: input,
+                  },
+                  undefined,
+                  undefined,
+                  { rules: options.books?.rules?.() },
+                );
+                return (
+                  !result.allow ||
+                  result.by !== "rule" ||
+                  !result.ruleId ||
+                  !options.books
+                    ?.rules?.()
+                    .some((rule) => rule.id === result.ruleId && rule.touchId === touch.touchId)
+                );
+              }))
+          )
+            throw new Error("Codex cannot limit this step.");
           const prompt = buildPrompt({
             instructions: req.instructions,
             outputs: req.outputs,

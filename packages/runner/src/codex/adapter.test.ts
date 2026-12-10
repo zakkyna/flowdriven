@@ -697,3 +697,44 @@ test("B-22.T9(d) refuses an unruled or outside worker before spawning", async ()
   expect(result.exit, JSON.stringify(result)).toBe("ok");
   expect(readFileSync(output, "utf8")).toBe("synthetic");
 });
+
+test.each([
+  ["rule created after the run", { startedAt: "2026-11-22T00:00:00Z" }],
+  ["earlier denial in the run", { earlierNo: true }],
+])("B-22.T10 refuses %s before spawning", async (_name, facts) => {
+  const { createCodexAdapter } = await import("./adapter.ts");
+  const { buildRequirements, buildRules, buildTouches } = await import("../test-helpers/decision-rows.ts");
+  const f = fixture([configured, { type: "result", ok: true, text: "done" }]);
+  const result = await createCodexAdapter({
+    ...f.options,
+    policyFor: () => ({
+      flowId: "example.build-apk",
+      hash: "hash",
+      touches: buildTouches,
+      onItsOwn: buildTouches.map((touch) => touch.id),
+      ...facts,
+    }),
+    books: { rules: () => buildRules(f.project) },
+  }).runStep({ ...f.request, requirements: buildRequirements, takesOutside: false });
+  expect(result.cause).toEqual({ code: "agent_cannot_be_limited", params: { agent: "Codex" } });
+  expect(readFakeCodexCalls(f.home)).toHaveLength(0);
+});
+
+test("B-22.T10 starts when decide applies the rules", async () => {
+  const { createCodexAdapter } = await import("./adapter.ts");
+  const { buildRequirements, buildRules, buildTouches } = await import("../test-helpers/decision-rows.ts");
+  const f = fixture([configured, { type: "result", ok: true, text: "done" }]);
+  const result = await createCodexAdapter({
+    ...f.options,
+    policyFor: () => ({
+      flowId: "example.build-apk",
+      hash: "hash",
+      startedAt: "2026-11-24T00:00:00Z",
+      touches: buildTouches,
+      onItsOwn: buildTouches.map((touch) => touch.id),
+    }),
+    books: { rules: () => buildRules(f.project) },
+  }).runStep({ ...f.request, requirements: buildRequirements, takesOutside: false });
+  expect(result.exit).toBe("ok");
+  expect(readFakeCodexCalls(f.home)).toHaveLength(1);
+});
