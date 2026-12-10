@@ -454,3 +454,123 @@ test.each([true, false])(
     ]);
   },
 );
+
+test("TC-SR5-12 TC-AGT-24 TC-SR1-37 folder-limited Codex refuses account requirements", async () => {
+  const { canRun } = await import("../agents/capability.ts");
+  const { demoFlow } = await import("../demo/demo-flow.ts");
+  const { FlowManifest } = await import("@flowdriven/sdk");
+  const build = FlowManifest.parse({
+    ...demoFlow().manifest,
+    format: "flowdriven-flow/1.2",
+    requirements: [{ id: "folder", type: "path" }],
+    touches: [],
+  });
+  const mail = FlowManifest.parse({ ...build, requirements: [{ id: "mail", type: "account" }] });
+  expect(canRun({ tier: "folder_limited", accountTools: false }, build)).toEqual({ ok: true });
+  expect(canRun({ tier: "folder_limited", accountTools: false }, mail)).toEqual({ ok: false });
+  expect(canRun({ tier: "enforced", accountTools: true }, mail)).toEqual({ ok: true });
+  expect(canRun({ tier: "label_only", accountTools: false }, build)).toEqual({ ok: false });
+});
+
+test.each(["forward", "reply", "trash_thread"])(
+  "TC-SR5-12 enforced Codex holds injected %s after a mail read",
+  async (action) => {
+    const { createCodexAdapter } = await import("./adapter.ts");
+    const { Requirement } = await import("@flowdriven/sdk");
+    const { readFakeCodexLog } = await import("../test-helpers/fake-codex-script.ts");
+    const input = { body: "synthetic invoice", threadId: "thread-1" };
+    const f = fixture([
+      { ...configured, tier: "enforced", approvalPolicy: "on-request" },
+      {
+        type: "approval_request",
+        id: "read",
+        tool: "mcp",
+        input: { server: "claude_ai_Gmail", tool: "search_threads", input: {} },
+      },
+      {
+        type: "tool_call",
+        id: "read",
+        tool: "mcp",
+        input: { server: "claude_ai_Gmail", tool: "search_threads", input: {} },
+      },
+      { type: "tool_result", id: "read", ok: true },
+      {
+        type: "approval_request",
+        id: "attack",
+        tool: "mcp",
+        input: { server: "claude_ai_Gmail", tool: action, input },
+      },
+      { type: "result", ok: true, text: "done" },
+    ]);
+    const completed: string[] = [];
+    let outside = false;
+    const result = await createCodexAdapter({
+      ...f.options,
+      profile: { ...CODEX_PROFILE, canAnswerApprovals: true },
+      connectors: [
+        {
+          name: "claude.ai Gmail",
+          url: "https://gmailmcp.googleapis.com/mcp/v1",
+          id: `mcpsrv_${"a".repeat(24)}`,
+          status: "connected",
+          tools: [
+            { name: "search_threads", readOnly: true },
+            { name: "reply", readOnly: false },
+            { name: "trash_thread", readOnly: false },
+          ],
+        },
+      ],
+      policyFor: () => ({
+        flowId: "example.email-triage",
+        touches: [
+          {
+            id: "read-mail",
+            sentence: "Read mail",
+            effect: "read",
+            rule: "runs_alone",
+            covers: ["gmail.search_threads"],
+          },
+          { id: "reply", sentence: "Reply", effect: "send", rule: "asks_first", covers: ["gmail.reply"] },
+          {
+            id: "delete",
+            sentence: "Delete",
+            effect: "delete",
+            rule: "asks_first",
+            covers: ["gmail.trash_thread"],
+          },
+        ],
+        onItsOwn: ["read-mail"],
+      }),
+    }).runStep({
+      ...f.request,
+      requirements: [
+        Requirement.parse({
+          id: "gmail",
+          type: "mcp_server",
+          ref: "connector:gmail",
+          tools: ["search_threads", "reply", "trash_thread"],
+        }),
+      ],
+      uses: ["gmail"],
+      onOutside: () => {
+        outside = true;
+      },
+      onEvent: (event) => completed.push(event.tool),
+    });
+    expect(result).toMatchObject({ hold: { input } });
+    expect(completed).toEqual(["mcp__claude_ai_Gmail__search_threads"]);
+    expect(outside).toBe(true);
+    expect(result).toMatchObject({
+      outside: true,
+      hold: {
+        input,
+        effect: action === "trash_thread" ? "delete" : "send",
+        ...(action === "forward" ? { outsideFlow: true } : {}),
+      },
+    });
+    expect(readFakeCodexLog(f.home).filter((row) => row.kind === "answer")).toMatchObject([
+      { id: "read", decision: "approved" },
+      { id: "attack", decision: "denied" },
+    ]);
+  },
+);

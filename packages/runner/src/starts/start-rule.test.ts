@@ -3164,3 +3164,90 @@ test.each(["TC-j29-18", "TC-SR3-08"])("%s a changed skill blocks scheduled and m
     await h.close();
   }
 });
+
+test("TC-START-15 TC-STR-31 refuses account work for folder-limited Codex", async () => {
+  const { h } = await b12Fixture();
+  try {
+    h.store.putSetting("mainAgent", { agent: "codex", model: "gpt-6.1-sol" });
+    const flow = flowWithRules(h.store, [], {
+      id: "example.email-triage",
+      requirements: [{ id: "mail", type: "account" }],
+      steps: [{ id: "work", do: "worker", instructions: "Work.", checks: [] }],
+    });
+    h.store.confirmFlow({
+      confirmation: {
+        flowId: flow.manifest.id,
+        hash: flow.hash,
+        at: h.clock.now().toISOString(),
+        by: "confirm_dialog",
+        onItsOwn: [],
+        pins: { skills: {}, folders: {} },
+      },
+      rules: [],
+    });
+    for (const source of ["flows", "schedule"] as const) {
+      const result = h.service.starts.request(flow.manifest.id, source, {});
+      expect(result).toMatchObject({ outcome: "refused", reason: "agent_cannot_be_limited" });
+      expect(h.store.listStarts().find((row) => row.id === result.startId)).toMatchObject({
+        outcome: source === "schedule" ? "missed" : "refused",
+        reason: "agent_cannot_be_limited",
+      });
+    }
+    expect(h.store.listRuns({ flowId: flow.manifest.id })).toEqual([]);
+    expect(h.store.listQuestions()).toEqual([]);
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-SR4-16 fallback selects Codex only for work it can limit", async () => {
+  const { h, flow } = await b12Fixture();
+  try {
+    h.store.putSetting("busyFallback", true);
+    h.store.putHarnessState({
+      id: "codex",
+      state: "ready",
+      stateAt: h.clock.now().toISOString(),
+      billing: "plan",
+      models: {
+        list: AGENT_CATALOG.find((entry) => entry.id === "codex")?.models["0.166.0"] ?? [],
+        at: h.clock.now().toISOString(),
+        source: "catalog",
+      },
+    });
+    const mail = flowWithRules(h.store, [], {
+      id: "example.email-triage",
+      requirements: [{ id: "mail", type: "account" }],
+      steps: [{ id: "work", do: "worker", instructions: "Work.", checks: [] }],
+    });
+    h.store.confirmFlow({
+      confirmation: {
+        flowId: mail.manifest.id,
+        hash: mail.hash,
+        at: h.clock.now().toISOString(),
+        by: "confirm_dialog",
+        onItsOwn: [],
+        pins: { skills: {}, folders: {} },
+      },
+      rules: [],
+    });
+    const starts = createStartRule({
+      store: h.store,
+      engine: h.service.engine,
+      projectDir: h.dataDir,
+      now: h.clock.now,
+      dayOf: (date) => date.toISOString().slice(0, 10),
+      newId: h.newId,
+      agentAtLimit: () => true,
+    });
+    const build = starts.request(flow.manifest.id, "schedule");
+    const email = starts.request(mail.manifest.id, "schedule");
+    expect(build.outcome).toBe("started");
+    expect(email.outcome).toBe("started");
+    if (build.outcome !== "started" || email.outcome !== "started") throw new Error("Expected starts");
+    expect(h.store.getRun(build.runId)?.agent).toMatchObject({ agent: "codex", choice: "busy_fallback" });
+    expect(h.store.getRun(email.runId)?.agent).toMatchObject({ agent: "claude-code", choice: "main" });
+  } finally {
+    await h.close();
+  }
+});

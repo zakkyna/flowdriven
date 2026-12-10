@@ -1,4 +1,6 @@
 import { type FlowManifest, parseManifest } from "@flowdriven/sdk";
+import { agentCapability, canRun } from "../agents/capability.ts";
+import { AGENT_CATALOG } from "../agents/catalog.ts";
 import { runsCardMessage, startingLineMessage } from "../assistant/cards.ts";
 import type { Engine, StartOptions } from "../engine.ts";
 import { EngineError } from "../errors.ts";
@@ -75,6 +77,7 @@ export type StartDecision =
 
 export type StartRuleDeps = {
   store: Store;
+  agentAtLimit?: (agent: string) => boolean;
   skillHash?: SkillHash;
   engine: Engine;
   projectDir: string;
@@ -532,6 +535,12 @@ export function createStartRule(deps: StartRuleDeps) {
 
         const startId = newId("start");
 
+        const chatForAgent = source === "chat" && context.chatId ? store.getChat(context.chatId) : undefined;
+        let resolvedAgent: StartAgent =
+          context.agent ??
+          (chatForAgent
+            ? { agent: chatForAgent.agent, model: chatForAgent.model, choice: "chat" }
+            : { ...resolveMainAgent(store), choice: "main" });
         const reason =
           decision.kind === "refuse"
             ? decision.reason
@@ -540,7 +549,9 @@ export function createStartRule(deps: StartRuleDeps) {
                   .filter((run) => deps.dayOf(new Date(run.startedAt)) === deps.dayOf(new Date(at))).length >=
                 dailyLimit(manifest)
               ? "daily_limit"
-              : undefined;
+              : state === "confirmed" && !canRun(agentCapability(resolvedAgent.agent), manifest).ok
+                ? "agent_cannot_be_limited"
+                : undefined;
         if (reason) {
           if (source === "schedule" && !trigger && schedule && reason === "daily_limit") {
             const day = deps.dayOf(new Date(at));
@@ -578,6 +589,31 @@ export function createStartRule(deps: StartRuleDeps) {
             outcome: { outcome: "refused", startId, reason },
             created: true,
           };
+        }
+
+        if (
+          source !== "chat" &&
+          resolvedAgent.choice === "main" &&
+          state === "confirmed" &&
+          store.getSetting("busyFallback") === true &&
+          deps.agentAtLimit?.(resolvedAgent.agent)
+        ) {
+          const other = AGENT_CATALOG.find(
+            (entry) =>
+              entry.id !== resolvedAgent.agent &&
+              store.getHarnessState(entry.id)?.state === "ready" &&
+              canRun(agentCapability(entry.id), manifest).ok,
+          );
+          if (other) {
+            const models = store.getHarnessState(other.id)?.models?.list;
+            const catalogModels = Object.values(other.models).at(-1) ?? [];
+            const model =
+              models?.find((item) => item.isDefault)?.id ??
+              models?.[0]?.id ??
+              catalogModels.find((item) => item.isDefault)?.id ??
+              catalogModels[0]?.id;
+            if (model) resolvedAgent = { agent: other.id, model, choice: "busy_fallback" };
+          }
         }
 
         if (source === "schedule" && context.slotAt && !trigger && schedule && schedule.type !== "after") {
@@ -1079,12 +1115,6 @@ export function createStartRule(deps: StartRuleDeps) {
         const filled = decision.kind === "start" && decision.useRemembered ? lastFill : baseFill;
         const runInputs = toRunInputs(filled.values);
         const startOutsideInputs = [...effectiveOutsideSet].filter((id) => Object.hasOwn(filled.values, id));
-        const chatForAgent = source === "chat" && context.chatId ? store.getChat(context.chatId) : undefined;
-        const resolvedAgent: StartAgent =
-          context.agent ??
-          (chatForAgent
-            ? { agent: chatForAgent.agent, model: chatForAgent.model, choice: "chat" }
-            : { ...resolveMainAgent(store), choice: "main" });
 
         const needsChat =
           ["schedule", "after", "try_next", "proactive"].includes(source) &&

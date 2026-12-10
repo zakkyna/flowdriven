@@ -22,7 +22,7 @@ import { createEngine, type Engine } from "../engine.ts";
 import { EngineError } from "../errors.ts";
 import { resolveExtraFolder } from "../folders/extra.ts";
 import type { HarnessAdapter } from "../harness.ts";
-import { defaultWeightMb } from "../keeper/gate.ts";
+import { admit, defaultWeightMb } from "../keeper/gate.ts";
 import { KeeperAbortError } from "../keeper/keeper.ts";
 import type { Probes, Slot } from "../keeper/types.ts";
 import { routeAll } from "../router/route.ts";
@@ -58,7 +58,7 @@ import {
   type HandlerContext,
 } from "./handlers.ts";
 import { createKeepAwake } from "./keep-awake.ts";
-import { type Every, wireKeeper } from "./keeper-wiring.ts";
+import { type Every, readKeeperSettings, wireKeeper } from "./keeper-wiring.ts";
 import { toRunSummary } from "./map-run.ts";
 import { createNotifier, observeStore } from "./notify-wiring.ts";
 import { commandReadiness } from "./readiness-commands.ts";
@@ -355,6 +355,35 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
     now,
     dayOf,
     newId,
+    agentAtLimit: (agent) => {
+      const settings = readKeeperSettings(store);
+      const running = wired.keeper.snapshot().rows.filter((row) => row.state === "running");
+      const result = admit({
+        ticket: {
+          runId: "fallback",
+          stepId: "fallback",
+          itemKey: "",
+          kind: "worker",
+          harnessId: agent,
+          cls: 2,
+          underWay: false,
+          runStartedAt: now().toISOString(),
+          weightMb: 0,
+        },
+        running,
+        claimedMb: 0,
+        quota: wired.keeper.quotaOf(agent),
+        weeklyAnswer: weekly.answerOf(agent),
+        config: {
+          ceiling: Number.MAX_SAFE_INTEGER,
+          reserveMb: 0,
+          fiveHourLine: settings.quotaLines.fiveHour,
+          sevenDayLine: settings.quotaLines.sevenDay,
+        },
+        nowMs: now().getTime(),
+      });
+      return !result.ok && result.waiting.reason === "quota";
+    },
     languages: options.languages ?? ["en"],
     zone: options.zone,
     onQuestion: notifier.onQuestion,

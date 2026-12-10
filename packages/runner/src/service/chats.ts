@@ -17,6 +17,7 @@ import {
   validateManifest,
 } from "@flowdriven/sdk";
 import { contentHash, parseFlowYaml } from "@flowdriven/sdk/node";
+import { agentCapability, canRun } from "../agents/capability.ts";
 import { AGENT_CATALOG, type CatalogEntry } from "../agents/catalog.ts";
 import type { createAgentRegistry } from "../agents/registry.ts";
 import {
@@ -722,12 +723,17 @@ export function createChatHandlers({
         outside: false,
         language,
         line: {
+          ...(outcome.outcome === "refused" && outcome.reason === "agent_cannot_be_limited"
+            ? { params: { agent: agentDisplayName(chat.agent) } }
+            : {}),
           key:
-            outcome.outcome === "refused" && outcome.reason === "permission_off"
-              ? "chat.permissionOff"
-              : outcome.outcome === "needs_confirmation"
-                ? "chat.useTheButtons"
-                : "chat.needsTheseDetails",
+            outcome.outcome === "refused" && outcome.reason === "agent_cannot_be_limited"
+              ? "chat.agentCannotRunFlow"
+              : outcome.outcome === "refused" && outcome.reason === "permission_off"
+                ? "chat.permissionOff"
+                : outcome.outcome === "needs_confirmation"
+                  ? "chat.useTheButtons"
+                  : "chat.needsTheseDetails",
         },
       });
       return;
@@ -1128,6 +1134,28 @@ export function createChatHandlers({
     targetQuestionId?: string,
     clearedNotices?: string[],
   ) => {
+    if (intent.intent !== "fill_inputs") {
+      const chat = store.getChat(chatId);
+      const blocked = intent.flows.find((target) => {
+        const flow = store.getFlow(target.flowId);
+        const parsed = flow ? parseManifest(flow.manifest) : undefined;
+        return (
+          chat &&
+          parsed?.ok &&
+          flowState(store, target.flowId, skillHash) === "confirmed" &&
+          !canRun(agentCapability(chat.agent), parsed.manifest).ok
+        );
+      });
+      if (chat && blocked) {
+        const outcome = attemptStart(chat, blocked.flowId, "chat", {
+          chatId,
+          messageId,
+          agent: { agent: chat.agent, model: chat.model, choice: "chat" },
+        });
+        if (outcome) postStart(chat, outcome, {}, [], language);
+        return [];
+      }
+    }
     const open =
       targetQuestionId !== undefined
         ? store
@@ -2144,6 +2172,16 @@ export function createChatHandlers({
               : outcome.posted;
           const invalidDraft = (files: Record<string, string>): boolean => {
             const parsed = parseManifest(parseFlowYaml(files["flow.yaml"] ?? ""));
+            if (parsed.ok && !canRun(agentCapability(current.agent), parsed.manifest).ok) {
+              posted.splice(0, posted.length, {
+                role: "flowdriven",
+                kind: "line",
+                outside: false,
+                language: outcome.language ?? current.language,
+                line: { key: "chat.agentCannotRunFlow", params: { agent: agentDisplayName(current.agent) } },
+              });
+              return true;
+            }
             const issues = parsed.ok
               ? validateManifest(parsed.manifest, { files: new Set(Object.keys(files)) }).filter(
                   (issue) => issue.severity === "error",
@@ -3686,6 +3724,31 @@ export function createChatHandlers({
           throw new RunnerError("not_allowed", "Permission is off.", { reason: "permission_off" });
         }
         const before = new Set(store.listMessages(chat.id).map((message) => message.id));
+        const blocked = planCard.items.find((item) => {
+          const flow = store.getFlow(item.flowId);
+          const parsed = flow ? parseManifest(flow.manifest) : undefined;
+          return (
+            parsed?.ok &&
+            flowState(store, item.flowId, skillHash) === "confirmed" &&
+            !canRun(agentCapability(chat.agent), parsed.manifest).ok
+          );
+        });
+        if (blocked) {
+          const outcome = attemptStart(chat, blocked.flowId, "chat", {
+            chatId: chat.id,
+            messageId: cardMsg.id,
+            agent: { agent: chat.agent, model: chat.model, choice: "chat" },
+          });
+          if (outcome) postStart(chat, outcome, {}, [], chat.language);
+          markChanged?.("chats");
+          return {
+            card: CardView.parse(planCard),
+            posted: store
+              .listMessages(chat.id)
+              .filter((message) => !before.has(message.id))
+              .map((message) => message.id),
+          };
+        }
         const at = now().toISOString();
         const startedAgent = { agent: chat.agent, model: chat.model, choice: "chat" as const };
         const starts: ReturnType<NonNullable<TurnStartRequest>>[] = [];

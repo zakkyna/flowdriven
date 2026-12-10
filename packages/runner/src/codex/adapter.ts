@@ -83,6 +83,7 @@ type Options = Pick<SpawnOptions, "graceMs" | "killGroup" | "profile"> & {
   controlRoot: string;
   audit: (kind: string, runId: string, detail: Value) => void;
   catalog?: CatalogEntry;
+  connectors?: Parameters<typeof buildPolicy>[0]["connectors"];
   policyFor?: (runId: string) => PolicyInput;
   books?: { grants?: GrantBook; rules?: () => RuleRow[] };
   recordRule?: (input: Parameters<typeof recordRuleUse>[1]) => void;
@@ -148,6 +149,7 @@ export function createCodexAdapter(
     timeout: number;
     setup: (cwd: string) => { prompt: string; policy?: Policy; schema?: object };
     onEvent?: StepRequest["onEvent"];
+    onOutside?: () => void;
     recordRule?: (ruleId: string, tool: string) => void;
   }): Promise<Result> {
     if (stopped || input.signal.aborted) return { exit: "interrupted", text: "" };
@@ -189,6 +191,7 @@ export function createCodexAdapter(
       const started = nowMs();
       const call: CallInfo = { models: [], turns: 1, wallMs: 0, limits: [] };
       const reader = new LineReader();
+      const connectorState = { calls: 0, granted: (_grant: string) => false };
       const pending = new Map<string, NonNullable<ReturnType<typeof toolCall>>>();
       const answered = new Set<string>();
       const matchesApproval = (tool: NonNullable<ReturnType<typeof toolCall>>) => {
@@ -254,7 +257,7 @@ export function createCodexAdapter(
                     tool_input: tool.input,
                   },
                   undefined,
-                  undefined,
+                  connectorState,
                   { grants: options.books?.grants, rules: options.books?.rules?.() },
                 )
               : undefined;
@@ -264,6 +267,7 @@ export function createCodexAdapter(
               if (checked.ruleId) input.recordRule?.(checked.ruleId, checked.tool);
               if (checked.grant)
                 options.books?.grants?.useGrant(checked.grant, new Date(nowMs()).toISOString());
+              if (tool.tool.startsWith("mcp__")) connectorState.calls++;
               pending.set(tool.id, tool);
             } else if (checked && !checked.allow && checked.held && !held) {
               held = checked.held;
@@ -290,6 +294,7 @@ export function createCodexAdapter(
           const tool = pending.get(event.id);
           if (tool) {
             pending.delete(event.id);
+            if (event.ok === true && tool.tool.startsWith("mcp__")) input.onOutside?.();
             input.onEvent?.({
               tool: tool.tool,
               input: tool.input,
@@ -396,6 +401,7 @@ export function createCodexAdapter(
       for (const abort of active) abort();
     },
     async runStep(req) {
+      let outside = false;
       const result = await run({
         id: req.runId,
         mode: "worker",
@@ -404,6 +410,10 @@ export function createCodexAdapter(
         onStart: req.onStart,
         timeout: req.maxDurationMs,
         onEvent: req.onEvent,
+        onOutside: () => {
+          outside = true;
+          req.onOutside?.();
+        },
         recordRule: (ruleId, tool) =>
           options.recordRule?.({
             ruleId,
@@ -447,7 +457,12 @@ export function createCodexAdapter(
             kind: "worker",
             project: req.project,
             requirements: req.requirements,
-            routes: routeAll(req.requirements, { hooks: true, chrome: false }),
+            routes: routeAll(req.requirements, {
+              hooks: true,
+              chrome: false,
+              connectors: options.connectors,
+            }),
+            connectors: options.connectors,
             controlRoot: options.controlRoot,
             controlCwd: cwd,
             sessionId: req.runId,
@@ -479,11 +494,12 @@ export function createCodexAdapter(
           return { prompt, policy, schema: outputSchema(req.outputs) };
         },
       });
-      if (result.exit !== "ok" || !req.outputs.length) return { ...result, outputs: {} };
+      if (result.exit !== "ok" || !req.outputs.length)
+        return { ...result, outputs: {}, ...(outside ? { outside: true } : {}) };
       const parsed = readOutputs(result.structured, req.outputs);
       return parsed
-        ? { ...result, text: parsed.report, outputs: parsed.outputs }
-        : { ...result, exit: "failed", outputs: {} };
+        ? { ...result, text: parsed.report, outputs: parsed.outputs, ...(outside ? { outside: true } : {}) }
+        : { ...result, exit: "failed", outputs: {}, ...(outside ? { outside: true } : {}) };
     },
     async chat(req) {
       if (!catalog.toolFreeChat || req.canCall?.() === false)

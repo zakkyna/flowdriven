@@ -12710,3 +12710,193 @@ test("TC-j20-62 uses one tool-free Codex chat call only when the catalog support
     rmSync(home, { recursive: true, force: true });
   }
 });
+
+function seedCodexTier(h: Awaited<ReturnType<typeof createServiceHarness>>) {
+  seedReadyChatAgent(h);
+  h.store.putHarnessState({
+    id: "claude-code",
+    state: "ready",
+    stateAt: h.clock.now().toISOString(),
+    billing: "plan",
+    models: {
+      list: AGENT_CATALOG.find((entry) => entry.id === "claude-code")?.models["2.1.318"] ?? [],
+      at: h.clock.now().toISOString(),
+      source: "catalog",
+    },
+  });
+  h.store.putSetting("mainAgent", { agent: "codex", model: "gpt-6.1-sol" });
+  h.store.putHarnessState({
+    id: "codex",
+    state: "ready",
+    stateAt: h.clock.now().toISOString(),
+    billing: "plan",
+  });
+}
+
+test.each(["TC-j20-55", "TC-j31-27", "TC-SR1-38"])("%s refuses mail in a Codex chat", async () => {
+  const brain = createFakeBrain([
+    {
+      times: 2,
+      answer: {
+        intent: "run",
+        flows: [{ flowId: "example.email-triage", values: {} }],
+        reply: "",
+        language: "en",
+      },
+    },
+  ]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain });
+  try {
+    seedCodexTier(h);
+    const flow = flowWithRules(h.store, [], {
+      id: "example.email-triage",
+      name: "Email triage",
+      requirements: [{ id: "mail", type: "account" }],
+      steps: [{ id: "work", do: "worker", instructions: "Work.", checks: [] }],
+    });
+    h.store.confirmFlow({
+      confirmation: {
+        flowId: flow.manifest.id,
+        hash: flow.hash,
+        at: h.clock.now().toISOString(),
+        by: "confirm_dialog",
+        onItsOwn: [],
+        pins: { skills: {}, folders: {} },
+      },
+      rules: [],
+    });
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await sendAndWait(h, chatId, "Run Email triage");
+    expect(h.store.listMessages(chatId).at(-1)?.line).toEqual({
+      key: "chat.agentCannotRunFlow",
+      params: { agent: "Codex" },
+    });
+    expect(h.store.listMessages(chatId).filter((m) => m.kind === "card")).toEqual([]);
+    expect(h.store.listRuns()).toEqual([]);
+    expect(h.store.getChat(chatId)?.agent).toBe("codex");
+    await h.call("chats.setAgent", { chatId, agent: "claude-code", model: "claude-sonnet-5-5" });
+    await sendAndWait(h, chatId, "Run Email triage");
+    expect(h.store.listRuns()).toHaveLength(1);
+    expect(h.store.listRuns()[0]?.agent?.agent).toBe("claude-code");
+  } finally {
+    await h.close();
+  }
+});
+
+test.each([
+  ["TC-j22-31", { intent: "make_flow", language: "en", draft: makeDraft }],
+  ["TC-j23-27", { intent: "improve_flow", flow: "Fill timesheet", language: "en", change: improveChange }],
+] as const)("%s refuses an account-tool draft", async (_id, answer) => {
+  const h = await createServiceHarness(dirname(tempPath()), {
+    brain: createFakeBrain([{ answer, times: 2 }]),
+    effectCatalog: TEST_CATALOG,
+  });
+  try {
+    seedCodexTier(h);
+    seedSampleFlow(h.store, "example.fill-timesheet");
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await sendAndWait(h, chatId, "Make a flow with email");
+    expect(h.store.listMessages(chatId).at(-1)?.line).toEqual({
+      key: "chat.agentCannotRunFlow",
+      params: { agent: "Codex" },
+    });
+    expect(h.store.listDrafts(chatId)).toEqual([]);
+    expect(h.store.listMessages(chatId).filter((m) => m.kind === "card")).toEqual([]);
+    await h.call("chats.setAgent", { chatId, agent: "claude-code", model: "claude-sonnet-5-5" });
+    await sendAndWait(h, chatId, "Make a flow with email");
+    expect(h.store.listDrafts(chatId)).toHaveLength(1);
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-j29-26 refuses a skill draft that uses account tools", async () => {
+  const answer = { intent: "make_flow_from_skill", language: "en", reply: "Draft ready", draft: makeDraft };
+  const h = await createServiceHarness(dirname(tempPath()), {
+    brain: createFakeBrain([{ answer }]),
+    effectCatalog: TEST_CATALOG,
+    mode: "live",
+  });
+  try {
+    seedCodexTier(h);
+    const dir = join(h.dataDir, ".claude/skills/timesheet-skill");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "SKILL.md"), "---\nname: timesheet-skill\ndescription: Example\n---\nBody");
+    const { chatId } = (await h.call("skills.makeFlow", { skillId: "timesheet-skill" })) as {
+      chatId: string;
+    };
+    await vi.waitFor(() =>
+      expect(h.store.listMessages(chatId).some((m) => m.line?.key === "chat.agentCannotRunFlow")).toBe(true),
+    );
+    expect(h.store.listDrafts(chatId)).toEqual([]);
+    expect(h.store.listMessages(chatId).filter((m) => m.kind === "card")).toEqual([]);
+  } finally {
+    await h.close();
+  }
+});
+
+test("TC-j31-07 switching agents keeps the chat context and sandbox", async () => {
+  const { readFakeCodexCalls } = await import("../test-helpers/fake-codex-script.ts");
+  const home = makeFakeHome({
+    plays: [
+      {
+        when: "",
+        actions: [{ do: "result", structured: { intent: "answer", reply: "Okay.", language: "en" } }],
+      },
+    ],
+  });
+  const bin = join(home, "bin");
+  mkdirSync(bin);
+  symlinkSync(FAKE_CLAUDE_PATH, join(bin, "claude"));
+  symlinkSync(FAKE_CODEX_PATH, join(bin, "codex"));
+  writeFakeCodexScript(home, {
+    profile: AGENT_PROFILES.codex,
+    signedIn: true,
+    events: [
+      {
+        type: "configured",
+        sandbox: "workspace-write",
+        model: "gpt-6.1-sol",
+        approvalPolicy: "never",
+        tier: "folder_limited",
+        mcpServers: [],
+      },
+      {
+        type: "result",
+        ok: true,
+        text: JSON.stringify({ intent: "answer", reply: "Okay.", language: "en" }),
+      },
+    ],
+  });
+  const h = await createServiceHarness(dirname(tempPath()), {
+    env: { HOME: home, PATH: `${bin}:${process.env.PATH}` },
+    agents: {
+      claudePath: join(bin, "claude"),
+      codexPath: join(bin, "codex"),
+      catalog: AGENT_CATALOG.map((entry) => ({ ...entry, toolFreeChat: true })),
+    },
+  });
+  try {
+    h.store.putSetting("agentPermission", "on");
+    await h.call("agents.rescan", {});
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await sendAndWait(h, chatId, "First question");
+    await sendAndWait(h, chatId, "Second question");
+    await h.call("chats.setAgent", { chatId, agent: "codex", model: "gpt-6.1-sol" });
+    await sendAndWait(h, chatId, "what is running?");
+    expect(h.store.listMessages(chatId).some((m) => m.line?.key === "chat.agentChanged")).toBe(true);
+    const calls = readFakeCodexCalls(home).filter((call) => call.args[0] === "exec");
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.prompt).toContain("First question");
+    expect(calls[0]?.prompt).toContain("Second question");
+    expect(calls[0]?.prompt).toContain("what is running?");
+    expect(calls[0]?.args).toEqual(expect.arrayContaining(["-s", "workspace-write", "-m", "gpt-6.1-sol"]));
+    expect(calls[0]?.args).not.toContain("resume");
+    expect(
+      readFakeCalls(home).filter((call) => call.kind === "call" && call.args.includes("-p")),
+    ).toHaveLength(2);
+  } finally {
+    await h.close();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
