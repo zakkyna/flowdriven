@@ -2,22 +2,28 @@ import { randomUUID } from "node:crypto";
 import {
   type FlowManifest,
   hasErrors,
+  hasHiddenText,
   type Requirement,
   type Value,
   validateManifest,
 } from "@flowdriven/sdk";
 import type { CommandRunner } from "./checks/command.ts";
-import { pickKeyUsable } from "./connectors/grants.ts";
+import { createGrantBook, digestCall, pickKeyUsable } from "./connectors/grants.ts";
 import { EngineError } from "./errors.ts";
 import { runAsk } from "./exec/ask.ts";
 import { createChain } from "./exec/chain.ts";
+import { anotherWayOf, skippedDependency } from "./exec/held.ts";
 import { runLeaf } from "./exec/leaf.ts";
+import { effectiveLimits } from "./exec/limits.ts";
 import { runLoop } from "./exec/loop.ts";
 import { ownTextHash } from "./exec/own-text.ts";
 import { createRecovery } from "./exec/recovery.ts";
-import { makeScope } from "./exec/scope.ts";
+import { itemScope, makeScope } from "./exec/scope.ts";
 import type { HarnessAdapter } from "./harness.ts";
+import { saveRememberedAtStart } from "./inputs/remember.ts";
 import type { Waiting } from "./keeper/types.ts";
+import { postRunResult } from "./results/answer.ts";
+import { lineForDecision } from "./results/report-lines.ts";
 import type { Routed } from "./router/types.ts";
 import type { ApprovalState, RunState } from "./states.ts";
 import type {
@@ -25,6 +31,7 @@ import type {
   AuditEntry,
   FlowRow,
   ItemRow,
+  RunNote,
   RunRow,
   StepRow,
   Store,
@@ -33,7 +40,9 @@ import type {
 import { localDay } from "./triggers/schedule.ts";
 export type EngineDeps = {
   store: Store;
+  spending?: import("./service/spending.ts").SpendingGate;
   harness: HarnessAdapter;
+  harnessForRun?: (run: RunRow) => HarnessAdapter | undefined;
   now?: () => Date;
   dayOf?: (date: Date) => string;
   newId?: (prefix: string) => string;
@@ -41,10 +50,14 @@ export type EngineDeps = {
   routeOf?: (requirements: Requirement[]) => Routed[];
   readiness?: (
     m: FlowManifest,
-    ctx?: { flowId: string; hash: string },
+    ctx?: { flowId: string; hash: string; agent?: string },
   ) => { ready: boolean; reason?: string };
+  siteCheck?: (site: string) => "signed_in" | "signed_out" | "unknown";
+  agentCheck?: (agentId: string) => Promise<"signed_in" | "signed_out">;
+  permissionCheck?: () => boolean;
   runCommand?: CommandRunner;
   keepAwake?: (pid: number) => void;
+  clearNotice?: (id: string) => void;
   queue?: { waitingOf(runId: string): { stepId: string; itemKey: string; waiting: Waiting }[] };
 };
 export type ResolvedDeps = EngineDeps & {
@@ -52,12 +65,18 @@ export type ResolvedDeps = EngineDeps & {
   dayOf: (date: Date) => string;
   newId: (prefix: string) => string;
   builtins: NonNullable<EngineDeps["builtins"]>;
+  active: Map<string, Set<AbortController>>;
 };
 export type StartOptions = {
   project: string;
   inputs?: Record<string, Value>;
   params?: Record<string, Value>;
   trigger?: { kind: string; payload?: Value; index?: number };
+  outsideInputs?: string[];
+  agent?: RunRow["agent"];
+  language?: string;
+  start?: RunRow["start"];
+  flowName?: string;
 };
 export type RunView = {
   run: RunRow;
@@ -69,14 +88,25 @@ export type RunView = {
   waiting?: ReturnType<Engine["waitingOf"]>;
   usage?: UsageEventRow[];
 };
-export type Begun = { run: RunRow; settled: Promise<RunRow> };
+export type Begun = {
+  run: RunRow;
+  settled: Promise<RunRow>;
+  ready?: Promise<{ outcome: "resumed" | "still_stuck"; run: RunRow }>;
+};
 export interface Engine {
   beginStart(flowId: string, options: StartOptions): Begun;
   beginAnswer(approvalId: string, answer: { picks: string[] }): Begun;
-  beginDecide(approvalId: string, decision: "approve" | "reject"): Begun;
+  beginDecide(
+    approvalId: string,
+    decision: "approve" | "reject" | "edit" | "always_allow" | "another_way",
+    edit?: { text: string; subject?: string },
+    via?: "window" | "phone",
+  ): Begun;
+  beginDecideSimilar(ids: string[], group: string): void;
   beginResume(runId: string): Begun;
-  beginRecover(): { runs: RunRow[]; settled: Promise<RunRow[]> };
+  beginRecover(): { runs: RunRow[]; interrupted: RunRow[]; settled: Promise<RunRow[]> };
   sweepExpired(): Promise<void>;
+  stopRun(runId: string, by: "person" | "flow_deleted" | "permission_off"): { run: RunRow; changed: boolean };
   shutdown(): void;
   registerFlow(manifest: FlowManifest, hash: string, files?: Record<string, string>): FlowRow;
   startRun(flowId: string, options: StartOptions): Promise<RunRow>;
@@ -93,6 +123,7 @@ export interface Engine {
 export function createEngine(input: EngineDeps): Engine {
   const deps: ResolvedDeps = {
     ...input,
+    active: new Map(),
     now: input.now ?? (() => new Date()),
     dayOf: input.dayOf ?? localDay,
     newId: input.newId ?? ((prefix) => `${prefix}-${randomUUID()}`),
@@ -101,30 +132,76 @@ export function createEngine(input: EngineDeps): Engine {
   const { store, now } = deps;
   const chain = createChain();
   const overlapping = new Set<string>();
+  const skipPromote = new Set<string>();
+  const deferredByFlow = new Map<
+    string,
+    Array<{ run: RunRow; task: () => Promise<RunRow>; resolve: (row: RunRow) => void }>
+  >();
   let stopping = false;
   function assertRunning() {
     if (stopping) throw new EngineError("unavailable", "The engine is stopping.");
   }
+  function promoteDeferred(flowId: string) {
+    if (stopping || !deferredByFlow.has(flowId) || chain.pending(flowId)) return;
+    try {
+      if (store.listRuns({ flowId }).some((r) => r.state === "waiting_approval")) return;
+    } catch {
+      return;
+    }
+    const list = deferredByFlow.get(flowId);
+    if (!list?.length) return;
+    while (list.length > 0) {
+      const entry = list.shift();
+      if (!entry) break;
+      if (list.length === 0) deferredByFlow.delete(flowId);
+      if (store.getRun(entry.run.id)?.state === "stopped" || skipPromote.delete(entry.run.id)) {
+        overlapping.delete(entry.run.id);
+        entry.resolve(runById(entry.run.id));
+        continue;
+      }
+      const begun = enqueue(entry.run, entry.task);
+      void begun.settled.then(entry.resolve);
+      return;
+    }
+  }
   function enqueue(run: RunRow, task: () => Promise<RunRow>): Begun {
     if (chain.pending(run.flowId)) overlapping.add(run.id);
-    return {
-      run,
-      settled: chain.enqueue(
-        run.flowId,
-        () => {
-          overlapping.delete(run.id);
-          return task();
-        },
-        () => {
-          overlapping.delete(run.id);
-          try {
-            return store.getRun(run.id) ?? run;
-          } catch {
-            return run;
-          }
-        },
-      ),
-    };
+    const settled = chain.enqueue(
+      run.flowId,
+      () => {
+        overlapping.delete(run.id);
+        return store.getRun(run.id)?.state === "stopped" || skipPromote.delete(run.id)
+          ? Promise.resolve(runById(run.id))
+          : task();
+      },
+      () => {
+        overlapping.delete(run.id);
+        try {
+          return store.getRun(run.id) ?? run;
+        } catch {
+          return run;
+        }
+      },
+    );
+    void settled.finally(() => {
+      promoteDeferred(run.flowId);
+    });
+    return { run, settled };
+  }
+  function enqueueOrDefer(run: RunRow, task: () => Promise<RunRow>): Begun {
+    const waitingEarlier = store
+      .listRuns({ flowId: run.flowId })
+      .some((r) => r.id !== run.id && r.state === "waiting_approval");
+    if (waitingEarlier || deferredByFlow.has(run.flowId)) {
+      overlapping.add(run.id);
+      const list = deferredByFlow.get(run.flowId) ?? [];
+      deferredByFlow.set(run.flowId, list);
+      const settled = new Promise<RunRow>((resolve) => {
+        list.push({ run, task, resolve });
+      });
+      return { run, settled };
+    }
+    return enqueue(run, task);
   }
   function waitingOf(runId: string): ReturnType<Engine["waitingOf"]> {
     const steps = deps.queue?.waitingOf(runId) ?? [];
@@ -143,52 +220,42 @@ export function createEngine(input: EngineDeps): Engine {
     if (!flow) throw new EngineError("not_found", "Flow not found.");
     return flow;
   };
+  function finishWaitingNotes(notes: RunNote[] | undefined): RunNote[] | undefined {
+    if (!notes?.some((note) => note.state === "waiting")) return undefined;
+    return notes.map((note) => (note.state === "waiting" ? { ...note, state: "not_used" as const } : note));
+  }
+  function completeRun(runId: string, manifest: FlowManifest) {
+    const at = now().toISOString();
+    store.transaction(() => {
+      const current = store.getRun(runId);
+      if (!current || current.state === "stopped") return;
+      const notes = finishWaitingNotes(current.notes);
+      store.updateRun(runId, {
+        state: "done",
+        endedAt: at,
+        ...(notes ? { notes } : {}),
+      });
+      postRunResult(store, runById(runId), manifest, {
+        now: () => new Date(at),
+        newId: deps.newId,
+      });
+    });
+  }
   function sweep(flowId?: string) {
-    for (const a of store
-      .listApprovals({ state: "pending" })
-      .filter(
-        (a) =>
-          a.expiresAt <= now().toISOString() &&
-          (flowId === undefined || store.getRun(a.runId)?.flowId === flowId),
-      )
-      .sort((a, b) => a.expiresAt.localeCompare(b.expiresAt))) {
-      store.updateApproval(a.id, { state: "expired", resolvedAt: a.expiresAt });
-      const row = store.getStep(a.runId, a.stepId, a.itemKey);
-      if (a.kind === "ask") {
-        if (row && a.onExpiry === "end") {
-          store.upsertStep({
-            ...row,
-            state: "passed",
-            outputs: { choice: [] },
-            note: "nothing picked: the choice expired",
-          });
-          const manifest = flowFor(runById(a.runId)).manifest as FlowManifest;
-          const index = manifest.steps.findIndex((step) => step.id === a.stepId);
-          for (const step of manifest.steps.slice(index + 1)) {
-            if (!store.getStep(a.runId, step.id))
-              store.upsertStep({
-                runId: a.runId,
-                stepId: step.id,
-                itemKey: "",
-                state: "skipped",
-                attempts: [],
-                outputs: {},
-                checks: [],
-                note: "skipped: the run ended at an expired choice",
-              });
-          }
-          store.updateRun(a.runId, { state: "done", endedAt: a.expiresAt });
-        } else {
-          if (row) store.upsertStep({ ...row, state: "failed", note: "The approval expired." });
-          store.updateRun(a.runId, { state: "failed", endedAt: a.expiresAt });
-        }
+    for (const run of store.listRuns({ flowId, state: "needs_login" })) {
+      if (!run.needsLoginSince || now().getTime() - Date.parse(run.needsLoginSince) < 12 * 60 * 60 * 1000)
         continue;
-      }
-      if (row) store.upsertStep({ ...row, state: "failed", note: "The approval expired after 24 hours." });
-      store.updateRun(a.runId, { state: "failed", endedAt: a.expiresAt });
+      store.updateRun(run.id, { state: "blocked" });
+      store.appendAudit({
+        at: now().toISOString(),
+        kind: "run_blocked",
+        runId: run.id,
+        detail: { runId: run.id, state: "blocked", ...(run.cause ? { cause: run.cause } : {}) },
+      });
     }
   }
   function blockError(runId: string, error: unknown): RunRow {
+    if (store.getRun(runId)?.state === "stopped") return runById(runId);
     const message = (error instanceof Error ? error.message : String(error)).slice(0, 200);
     store.updateRun(runId, { state: "blocked", blockedReason: `Internal error: ${message}` });
     store.appendAudit({ at: now().toISOString(), kind: "run_error", runId, detail: { message } });
@@ -196,13 +263,36 @@ export function createEngine(input: EngineDeps): Engine {
   }
   async function walk(run: RunRow): Promise<RunRow> {
     try {
+      const harness = deps.harnessForRun ? deps.harnessForRun(runById(run.id)) : deps.harness;
+      if (!harness) {
+        store.updateRun(run.id, { state: "blocked", cause: { code: "agent_not_set_up" } });
+        return runById(run.id);
+      }
+      const runDeps = { ...deps, harness };
       const manifest = flowFor(run).manifest as FlowManifest;
       for (const step of manifest.steps) {
+        if (runById(run.id).state === "stopped") return runById(run.id);
         const row = store.getStep(run.id, step.id);
         if (row?.state === "passed" || row?.state === "skipped") continue;
+        const dependency = skippedDependency(step, "", store.listSteps(run.id));
+        if (dependency) {
+          const previous = manifest.steps.find((candidate) => candidate.id === dependency.stepId);
+          store.upsertStep({
+            runId: run.id,
+            stepId: step.id,
+            itemKey: "",
+            state: "skipped",
+            attempts: [],
+            outputs: {},
+            checks: [],
+            skipped: { because: "needs_skipped_result", stepId: dependency.stepId },
+            note: `Skipped because ${previous?.title ?? dependency.stepId} was not done.`,
+          });
+          continue;
+        }
         if ("for_each" in step) {
           const outcome = await runLoop(step, {
-            deps,
+            deps: runDeps,
             run: runById(run.id),
             manifest,
             scope: makeScope(runById(run.id), store.listSteps(run.id), manifest, store.listItems(run.id)),
@@ -212,7 +302,7 @@ export function createEngine(input: EngineDeps): Engine {
         }
         if (step.do === "ask") {
           const outcome = runAsk(step, {
-            deps,
+            deps: runDeps,
             run: runById(run.id),
             manifest,
             scope: makeScope(runById(run.id), store.listSteps(run.id), manifest, store.listItems(run.id)),
@@ -233,14 +323,14 @@ export function createEngine(input: EngineDeps): Engine {
                     note: "skipped: the run ended at a choice with no options",
                   });
               }
-              store.updateRun(run.id, { state: "done", endedAt: now().toISOString() });
+              completeRun(run.id, manifest);
             }
             return runById(run.id);
           }
           continue;
         }
         const outcome = await runLeaf(step, {
-          deps,
+          deps: runDeps,
           run: runById(run.id),
           manifest,
           scope: makeScope(runById(run.id), store.listSteps(run.id), manifest, store.listItems(run.id)),
@@ -248,7 +338,7 @@ export function createEngine(input: EngineDeps): Engine {
         });
         if (outcome === "halt" || outcome === "failed") return runById(run.id);
       }
-      store.updateRun(run.id, { state: "done", endedAt: now().toISOString() });
+      if (runById(run.id).state !== "stopped") completeRun(run.id, manifest);
       return runById(run.id);
     } catch (error) {
       return blockError(run.id, error);
@@ -256,16 +346,23 @@ export function createEngine(input: EngineDeps): Engine {
   }
   async function checkAndWalk(run: RunRow): Promise<RunRow> {
     try {
+      if (runById(run.id).state === "stopped") return runById(run.id);
+      if (deps.harnessForRun && !deps.harnessForRun(runById(run.id))) {
+        store.updateRun(run.id, { state: "blocked", cause: { code: "agent_not_set_up" } });
+        return runById(run.id);
+      }
       store.updateRun(run.id, { state: "checking" });
       const ready = deps.readiness?.(flowFor(run).manifest as FlowManifest, {
         flowId: run.flowId,
         hash: run.flowHash,
+        agent: run.agent?.agent,
       });
+      if (runById(run.id).state === "stopped") return runById(run.id);
       if (ready && !ready.ready) {
         store.updateRun(run.id, { state: "blocked", blockedReason: ready.reason ?? "Not ready." });
         return runById(run.id);
       }
-      store.updateRun(run.id, { state: "running" });
+      store.updateRun(run.id, { state: "running", cause: undefined });
       return await walk(runById(run.id));
     } catch (error) {
       return blockError(run.id, error);
@@ -274,7 +371,7 @@ export function createEngine(input: EngineDeps): Engine {
   const recovery = createRecovery({
     deps,
     checkAndWalk,
-    enqueue,
+    enqueue: enqueueOrDefer,
     assertRunning,
     sweep,
     blockError,
@@ -282,6 +379,8 @@ export function createEngine(input: EngineDeps): Engine {
   });
   function beginStart(flowId: string, options: StartOptions): Begun {
     assertRunning();
+    if (store.getFlowHead(flowId)?.deletedAt)
+      throw new EngineError("not_found", "Flow not found.", "flow_deleted");
     const flow = store.getFlow(flowId);
     if (!flow) throw new EngineError("not_found", "Flow not found.");
     const manifest = flow.manifest as FlowManifest;
@@ -328,6 +427,9 @@ export function createEngine(input: EngineDeps): Engine {
     for (const decl of manifest.inputs)
       if (decl.required && !Object.hasOwn(inputs, decl.id))
         throw new EngineError("invalid_input", `Missing input ${decl.id}.`);
+    const outsideInputs = options.outsideInputs?.length
+      ? [...new Set(options.outsideInputs.filter((id) => Object.hasOwn(inputs, id)))]
+      : [];
     const run: RunRow = {
       id: deps.newId("run"),
       flowId,
@@ -336,24 +438,36 @@ export function createEngine(input: EngineDeps): Engine {
       state: "queued",
       project: options.project,
       inputs,
+      ...(outsideInputs.length ? { outsideInputs } : {}),
       params: Object.fromEntries(entries),
       ...(options.trigger ? { trigger: options.trigger } : {}),
       requirements: structuredClone(manifest.requirements),
       ...(deps.routeOf ? { routes: structuredClone(deps.routeOf(manifest.requirements)) } : {}),
       startedAt: now().toISOString(),
+      ...(options.agent ? { agent: options.agent } : {}),
+      ...(options.language ? { language: options.language } : {}),
+      ...(options.start ? { start: options.start } : {}),
+      ...(options.flowName ? { flowName: options.flowName } : {}),
     };
     const day = deps.dayOf(now());
     const key = `runs:${flowId}`;
-    if (kind !== "manual" && store.counter(key, day) >= (manifest.limits?.max_runs_per_day ?? 24)) {
+    if (kind !== "manual" && store.counter(key, day) >= effectiveLimits(manifest).dailyRuns) {
       store.appendAudit({ at: now().toISOString(), kind: "run_dropped", detail: { flowId, day } });
       throw new EngineError("not_allowed", "Daily run limit reached.");
     }
     store.transaction(() => {
       store.purgeSeen(new Date(now().getTime() - 30 * 86400000).toISOString());
       store.createRun(run);
+      if (options.start?.source !== "again") {
+        saveRememberedAtStart(store, flowId, manifest.inputs, inputs, {
+          runId: run.id,
+          savedAt: run.startedAt,
+          outsideInputs,
+        });
+      }
       if (kind !== "manual") store.increment(key, day);
     });
-    return enqueue(run, () => checkAndWalk(run));
+    return enqueueOrDefer(run, () => checkAndWalk(run));
   }
   function beginAnswer(id: string, answer: { picks: string[] }): Begun {
     assertRunning();
@@ -361,8 +475,13 @@ export function createEngine(input: EngineDeps): Engine {
     const a = store.getApproval(id);
     if (!a) throw new EngineError("not_found", "Approval not found.");
     if (a.kind !== "ask") throw new EngineError("invalid_input", "Not a choice.");
-    if (a.state === "expired") throw new EngineError("not_allowed", "This approval expired.");
-    if (a.state !== "pending") throw new EngineError("not_allowed", "This decision was already made.");
+    if (a.state === "expired")
+      throw new EngineError("conflict", "This approval expired.", { reason: "decision_expired" });
+    if (a.state !== "pending")
+      throw new EngineError("conflict", "This decision was already made.", {
+        reason: "already_answered",
+        params: { via: a.resolvedVia ?? "window" },
+      });
     const run = runById(a.runId);
     if (run.state !== "waiting_approval")
       throw new EngineError("not_allowed", "This run is no longer waiting for approval.");
@@ -387,20 +506,40 @@ export function createEngine(input: EngineDeps): Engine {
         throw new EngineError("invalid_input", "Invalid choice option.");
       return { key: option.key, item: option.item };
     });
+    if (answer.picks.length > a.maxPick)
+      throw new EngineError("invalid_input", "Too many picks.", {
+        reason: "too_many_picks",
+        params: { max: a.maxPick },
+      });
     if (
       !Array.isArray(answer.picks) ||
       answer.picks.some((pick) => typeof pick !== "string" || !options.some((o) => o.key === pick)) ||
       new Set(answer.picks).size !== answer.picks.length
     )
-      throw new EngineError("invalid_input", "Invalid picks.");
-    if (answer.picks.length > a.maxPick) throw new EngineError("invalid_input", "Too many picks.");
+      throw new EngineError("invalid_input", "Invalid picks.", { reason: "unknown_pick" });
     const row = store.getStep(run.id, a.stepId);
     if (!row) throw new EngineError("not_found", "Step not found.");
     const at = now().toISOString();
     store.transaction(() => {
-      store.updateApproval(id, { state: "approved", picks: answer.picks, resolvedAt: at });
+      store.updateApproval(id, {
+        state: "approved",
+        picks: answer.picks,
+        resolvedAt: at,
+        resolvedVia: "window",
+      });
       for (const tool of a.approves)
-        for (const pick of answer.picks) if (pickKeyUsable(pick)) store.addGrant(run.id, tool, pick);
+        for (const pick of answer.picks)
+          if (pickKeyUsable(pick))
+            store.putCallGrant({
+              runId: run.id,
+              stepId: "*",
+              itemKey: pick,
+              tool,
+              digest: "*",
+              kind: "pick",
+              createdAt: at,
+              approvalId: id,
+            });
       store.upsertStep({
         ...row,
         state: "passed",
@@ -412,59 +551,465 @@ export function createEngine(input: EngineDeps): Engine {
         runId: run.id,
         detail: { approvalId: id, picks: answer.picks },
       });
+      store.appendAudit({
+        at,
+        kind: "decision_made",
+        runId: run.id,
+        detail: { approvalId: id, decision: "answer", via: "window" },
+      });
       store.updateRun(run.id, { state: "running" });
     });
     const updated = runById(run.id);
     return enqueue(updated, () => walk(updated));
   }
-  function beginDecide(id: string, decision: "approve" | "reject"): Begun {
+  function beginDecide(
+    id: string,
+    decision: "approve" | "reject" | "edit" | "always_allow" | "another_way",
+    edit?: { text: string; subject?: string },
+    via: "window" | "phone" = "window",
+    deferred?: Array<() => void>,
+  ): Begun {
+    const schedule = (run: RunRow, task: () => Promise<RunRow>): Begun => {
+      if (!deferred) return enqueue(run, task);
+      deferred.push(() => {
+        enqueue(run, task);
+      });
+      return { run, settled: Promise.resolve(run) };
+    };
+    const continueStep = (run: RunRow, a: ApprovalRow, stopIfRemaining: boolean): Begun => {
+      const remaining = store
+        .listApprovals({ runId: run.id, state: "pending" })
+        .filter((item) => item.stepId === a.stepId).length;
+      if (remaining && stopIfRemaining) {
+        store.updateRun(run.id, { state: "waiting_approval" });
+        const updated = runById(run.id);
+        return { run: updated, settled: Promise.resolve(updated) };
+      }
+      if (remaining) {
+        store.updateRun(run.id, { state: "waiting_approval" });
+        const updated = runById(run.id);
+        return schedule(updated, async () => {
+          const manifest = flowFor(updated).manifest as FlowManifest;
+          const loop = manifest.steps.find(
+            (step) => "for_each" in step && step.steps.some((nested) => nested.id === a.stepId),
+          );
+          const item = store
+            .listItems(run.id)
+            .find((entry) => entry.key === a.itemKey && entry.loopId === loop?.id);
+          const nested =
+            loop && "for_each" in loop ? loop.steps.find((step) => step.id === a.stepId) : undefined;
+          if (!loop || !("for_each" in loop) || !item || !nested) return runById(run.id);
+          const scope = makeScope(updated, store.listSteps(run.id), manifest, store.listItems(run.id));
+          const outcome = await runLeaf(nested, {
+            deps,
+            run: updated,
+            manifest,
+            itemKey: a.itemKey,
+            keepWaiting: true,
+            scope: itemScope(scope, loop, item.item, store.listSteps(run.id), item.key),
+          });
+          if (outcome === "passed" && loop.steps.at(-1)?.id === nested.id)
+            store.transaction(() => {
+              store.upsertItem({ ...item, status: "passed" });
+              if (loop.key !== undefined)
+                store.markSeen(updated.flowId, loop.id, item.key, now().toISOString());
+            });
+          if (outcome === "passed" || outcome === "skipped")
+            store.updateRun(run.id, { state: "waiting_approval" });
+          return runById(run.id);
+        });
+      }
+      const updated = runById(run.id);
+      return schedule(updated, () => walk(updated));
+    };
     assertRunning();
     sweep();
     const a = store.getApproval(id);
     if (!a) throw new EngineError("not_found", "Approval not found.");
-    if (a.kind !== "result_sign_off" && a.kind !== "risky_action")
+    if (
+      decision !== "another_way" &&
+      a.kind !== "result_sign_off" &&
+      a.kind !== "risky_action" &&
+      a.kind !== "outside_flow"
+    )
       throw new EngineError("invalid_input", "Not a result sign-off.");
-    if (a.state === "expired") throw new EngineError("not_allowed", "This approval expired.");
-    if (a.state !== "pending") throw new EngineError("not_allowed", "This approval was already decided.");
+    if (a.state === "expired")
+      throw new EngineError("conflict", "This approval expired.", { reason: "decision_expired" });
+    if (a.state !== "pending")
+      throw new EngineError("conflict", "This approval was already decided.", {
+        reason: "already_answered",
+        params: { via: a.resolvedVia ?? "window" },
+      });
     const run = runById(a.runId);
     if (run.state !== "waiting_approval")
       throw new EngineError("not_allowed", "Run is not waiting for approval.");
-    if (decision !== "approve" && decision !== "reject")
+    if (
+      decision !== "approve" &&
+      decision !== "reject" &&
+      decision !== "edit" &&
+      decision !== "always_allow" &&
+      decision !== "another_way"
+    )
       throw new EngineError("invalid_input", "Invalid decision.");
+    if (decision === "another_way") {
+      if (via !== "window")
+        throw new EngineError("not_allowed", "Caller is not allowed.", { reason: "caller_not_allowed" });
+      if (a.kind !== "result_sign_off" && a.kind !== "risky_action" && a.kind !== "outside_flow")
+        throw new EngineError("invalid_input", "Another way is not allowed for this decision.", {
+          reason: "another_way_not_allowed",
+        });
+      const text = edit?.text;
+      if (text === undefined || !text.trim())
+        throw new EngineError("invalid_input", "Write the text first.", { reason: "empty_text" });
+      if (text.length > 4000)
+        throw new EngineError("invalid_input", "Keep it under 4,000 characters.", {
+          reason: "text_too_long",
+        });
+      if (hasHiddenText(text) || /\p{Cf}/u.test(text))
+        throw new EngineError("invalid_input", "Remove hidden characters.", {
+          reason: "hidden_characters",
+        });
+    }
+    let editedCall: { tool: string; input: Value; digest: string } | undefined;
+    if (decision === "edit") {
+      const call = a.call;
+      if (
+        a.kind !== "risky_action" ||
+        !call ||
+        !edit ||
+        !call.input ||
+        typeof call.input !== "object" ||
+        Array.isArray(call.input)
+      )
+        throw new EngineError("invalid_input", "Only text can be edited.", { reason: "edit_not_allowed" });
+      const input = call.input;
+      for (const text of [edit.text, edit.subject]) {
+        if (text === undefined) continue;
+        if (!text.trim())
+          throw new EngineError("invalid_input", "Write the text first.", { reason: "empty_text" });
+        if (hasHiddenText(text) || /\p{Cf}/u.test(text))
+          throw new EngineError("invalid_input", "Remove hidden characters.", {
+            reason: "hidden_characters",
+          });
+      }
+      const payload = a.payload;
+      if (
+        !payload ||
+        typeof payload !== "object" ||
+        Array.isArray(payload) ||
+        (payload.kind !== "email" && payload.kind !== "text") ||
+        (edit.subject !== undefined && !Object.hasOwn(input, "subject"))
+      )
+        throw new EngineError("invalid_input", "Only text can be edited.", { reason: "edit_not_allowed" });
+      const bodyKey =
+        typeof input.body === "string" ? "body" : typeof input.text === "string" ? "text" : undefined;
+      if (!bodyKey)
+        throw new EngineError("invalid_input", "Only text can be edited.", { reason: "edit_not_allowed" });
+      const next = {
+        ...input,
+        [bodyKey]: edit.text,
+        ...(edit.subject === undefined ? {} : { subject: edit.subject }),
+      };
+      editedCall = { tool: call.tool, input: next, digest: digestCall(call.tool, next) };
+    }
     const row = store.getStep(a.runId, a.stepId, a.itemKey);
     if (!row) throw new EngineError("not_found", "Step not found.");
     const at = now().toISOString();
-    if (a.kind === "risky_action") {
+    const manifest = flowFor(run).manifest as FlowManifest;
+    const touch =
+      manifest.format === "flowdriven-flow/1.2"
+        ? manifest.touches?.find((t) => t.id === a.touchId)
+        : undefined;
+    if (decision === "always_allow" && a.kind === "outside_flow")
+      throw new EngineError("not_allowed", "Outside calls can only be approved once.", {
+        reason: "outside_flow_once",
+      });
+    if (
+      decision === "always_allow" &&
+      (a.kind !== "risky_action" ||
+        a.effect !== "change" ||
+        !a.fixedPlace ||
+        a.outside ||
+        !a.place ||
+        !["account", "folder"].includes(a.place.kind) ||
+        !touch ||
+        touch.effect !== "change" ||
+        touch.place?.kind !== a.place.kind ||
+        touch.place.value !== a.place.value)
+    )
+      throw new EngineError("not_allowed", "The place is not fixed.", { reason: "place_not_fixed" });
+    if (a.kind === "risky_action" || a.kind === "outside_flow") {
+      if (decision === "another_way") {
+        const text = edit?.text ?? "";
+        store.transaction(() => {
+          store.updateApproval(id, {
+            state: "another_way",
+            anotherWayText: text,
+            resolvedAt: at,
+            resolvedVia: via,
+          });
+          store.appendAudit({
+            at,
+            kind: "decision_made",
+            runId: run.id,
+            detail: { approvalId: id, decision: "another_way", via },
+          });
+          store.upsertStep({
+            ...row,
+            state: "pending",
+            attempts: [
+              ...row.attempts,
+              {
+                number: row.attempts.length + 1,
+                replan: false,
+                worker: deps.harness.name,
+                startedAt: a.createdAt,
+                endedAt: at,
+                exit: "failed",
+                anotherWay: true,
+              },
+            ],
+          });
+          const line = lineForDecision({
+            state: "another_way",
+            title: a.summary,
+            outside: a.outside,
+            kind: a.kind,
+            resolvedVia: via,
+            anotherWayText: text,
+          });
+          store.updateRun(run.id, {
+            state: "running",
+            ...(line ? { decisionLines: [...(store.getRun(run.id)?.decisionLines ?? []), line] } : {}),
+          });
+        });
+        return continueStep(run, a, false);
+      }
       store.transaction(() => {
-        store.updateApproval(id, { state: decision === "approve" ? "approved" : "rejected", resolvedAt: at });
-        if (decision === "approve") for (const entry of a.approves) store.addGrant(run.id, entry, a.itemKey);
+        const rule =
+          decision === "always_allow" && a.place && touch
+            ? store.makeRule({
+                flowId: run.flowId,
+                touchId: touch.id,
+                effect: "change",
+                place: a.place,
+                sentence: touch.sentence,
+                createdAt: at,
+                createdBy: "always_allow",
+                approvalId: a.id,
+              })
+            : undefined;
+        if (rule) {
+          store.appendAudit({
+            at,
+            kind: "rule_created",
+            runId: run.id,
+            detail: {
+              ruleId: rule.id,
+              flowId: run.flowId,
+              touchId: rule.touchId,
+              effect: rule.effect,
+              placeKind: rule.place.kind,
+              by: "always_allow",
+              runId: run.id,
+              stepId: a.stepId,
+            },
+          });
+          if (a.chatId)
+            store.putMessage({
+              id: deps.newId("message"),
+              chatId: a.chatId,
+              seq: Math.max(0, ...store.listMessages(a.chatId).map((m) => m.seq)) + 1,
+              at,
+              role: "flowdriven",
+              kind: "line",
+              outside: false,
+              line: { key: "chat.alwaysAllowed", params: { flow: manifest.name } },
+            });
+        }
+        store.updateApproval(id, {
+          state:
+            decision === "always_allow"
+              ? "allowed_always"
+              : decision === "edit"
+                ? "approved_edited"
+                : decision === "approve"
+                  ? "approved"
+                  : "rejected",
+          ...(rule ? { ruleId: rule.id } : {}),
+          resolvedAt: at,
+          resolvedVia: via,
+          ...(editedCall && edit
+            ? { editedText: edit.text, editedSubject: edit.subject, editedDigest: editedCall.digest }
+            : {}),
+        });
+        if (decision !== "reject")
+          for (const entry of a.approves) {
+            const separator = entry.indexOf("#");
+            if (separator < 0) continue;
+            const qualified = entry.slice(0, separator);
+            const full = qualified.indexOf(".mcp__");
+            store.putCallGrant({
+              runId: run.id,
+              stepId: a.stepId,
+              itemKey: a.itemKey,
+              tool:
+                a.kind === "outside_flow" && a.call
+                  ? a.call.tool
+                  : full < 0
+                    ? qualified
+                    : qualified.slice(full + 1),
+              digest: editedCall?.digest ?? entry.slice(separator + 1),
+              kind: deferred ? "similar" : "approve",
+              createdAt: at,
+              approvalId: id,
+            });
+          }
         store.appendAudit({
           at,
-          kind: decision === "approve" ? "call_approved" : "call_rejected",
+          kind: decision !== "reject" ? "call_approved" : "call_rejected",
           runId: run.id,
           detail: { approvalId: id, stepId: a.stepId, itemKey: a.itemKey, tool: a.call?.tool ?? "" },
         });
-        if (decision === "approve") {
+        store.appendAudit({
+          at,
+          kind: "decision_made",
+          runId: run.id,
+          detail: { approvalId: id, decision, via },
+        });
+        if (decision !== "reject") {
+          const nextState =
+            decision === "always_allow"
+              ? "allowed_always"
+              : decision === "edit"
+                ? "approved_edited"
+                : "approved";
+          const line = lineForDecision({
+            state: nextState,
+            title: a.summary,
+            outside: a.outside,
+            kind: a.kind,
+            resolvedVia: via,
+          });
+          if (line) {
+            store.updateRun(run.id, {
+              decisionLines: [...(store.getRun(run.id)?.decisionLines ?? []), line],
+            });
+          }
           store.upsertStep({ ...row, state: "pending" });
           store.updateRun(run.id, { state: "running" });
         } else {
-          store.upsertStep({ ...row, state: "failed", note: "You rejected this call." });
-          if (a.itemKey) {
+          store.upsertStep(
+            a.kind === "outside_flow"
+              ? { ...row, state: "pending" }
+              : { ...row, state: "skipped", skipped: { because: "rejected", approvalId: id } },
+          );
+          if (a.itemKey && a.kind !== "outside_flow") {
             const item = store.listItems(run.id).find((i) => i.key === a.itemKey && i.status === "running");
-            if (item) store.upsertItem({ ...item, status: "failed" });
+            if (item)
+              store.upsertItem({
+                ...item,
+                status: "skipped",
+                skipped: { because: "rejected", approvalId: id },
+              });
           }
-          store.updateRun(run.id, { state: "failed", endedAt: at });
-          for (const pending of store.listApprovals({ runId: run.id, state: "pending" }))
-            store.updateApproval(pending.id, { state: "expired", resolvedAt: at });
+          const line = lineForDecision({
+            state: "rejected",
+            title: a.summary,
+            outside: a.outside,
+            kind: a.kind,
+            resolvedVia: via,
+          });
+          store.updateRun(run.id, {
+            state: "running",
+            ...(line ? { decisionLines: [...(store.getRun(run.id)?.decisionLines ?? []), line] } : {}),
+          });
         }
       });
-      const updated = runById(run.id);
-      return decision === "approve"
-        ? enqueue(updated, () => walk(updated))
-        : { run: updated, settled: Promise.resolve(updated) };
+      return continueStep(run, a, decision === "reject" && a.kind !== "outside_flow");
     }
+    if (decision === "edit")
+      throw new EngineError("invalid_input", "Only text can be edited.", { reason: "edit_not_allowed" });
     store.transaction(() => {
-      store.updateApproval(id, { state: decision === "approve" ? "approved" : "rejected", resolvedAt: at });
+      if (decision === "another_way") {
+        const text = edit?.text ?? "";
+        store.updateApproval(id, {
+          state: "another_way",
+          anotherWayText: text,
+          resolvedAt: at,
+          resolvedVia: via,
+        });
+        store.appendAudit({
+          at,
+          kind: "decision_made",
+          runId: run.id,
+          detail: { approvalId: id, decision: "another_way", via },
+        });
+        const attempt = row.attempts.at(-1);
+        if (attempt) {
+          attempt.endedAt ??= at;
+          attempt.exit = "failed";
+          attempt.anotherWay = true;
+        } else {
+          row.attempts.push({
+            number: 1,
+            replan: false,
+            worker: deps.harness.name,
+            startedAt: a.createdAt,
+            endedAt: at,
+            exit: "failed",
+            anotherWay: true,
+          });
+        }
+        row.state = "pending";
+        row.outputs = {};
+        row.checks = [];
+        delete row.ownerApproved;
+        store.upsertStep(row);
+        const line = lineForDecision({
+          state: "another_way",
+          title: a.summary,
+          outside: a.outside,
+          kind: a.kind,
+          resolvedVia: via,
+          anotherWayText: text,
+        });
+        store.updateRun(run.id, {
+          state: "running",
+          ...(line ? { decisionLines: [...(store.getRun(run.id)?.decisionLines ?? []), line] } : {}),
+        });
+        return;
+      }
+      store.updateApproval(id, {
+        state: decision === "approve" ? "approved" : "rejected",
+        resolvedAt: at,
+        resolvedVia: via,
+      });
+      store.appendAudit({
+        at,
+        kind: "decision_made",
+        runId: run.id,
+        detail: { approvalId: id, decision, via },
+      });
+      if (decision === "approve") {
+        const outsideAnotherWay = anotherWayOf(store, run.id, a.stepId, a.itemKey, { outsideOnly: true });
+        const approvedLine = lineForDecision({
+          state: "approved",
+          title: a.summary,
+          outside: a.outside,
+          kind: a.kind,
+          resolvedVia: via,
+        });
+        store.updateRun(run.id, {
+          decisionLines: [
+            ...(store.getRun(run.id)?.decisionLines ?? []),
+            ...(approvedLine ? [approvedLine] : []),
+            ...(outsideAnotherWay === undefined
+              ? []
+              : [{ key: "report.didAnotherWay", params: { text: outsideAnotherWay } }]),
+          ],
+        });
+      }
       if (decision === "approve") {
         const attempt = row.attempts.at(-1);
         if (attempt) attempt.exit = "ok";
@@ -496,23 +1041,34 @@ export function createEngine(input: EngineDeps): Engine {
         store.upsertStep(row);
         store.updateRun(run.id, { state: "running" });
       } else {
-        const attempt = row.attempts.at(-1);
-        if (attempt) attempt.exit = "failed";
-        row.state = "failed";
+        row.state = "skipped";
+        row.skipped = { because: "rejected", approvalId: id };
         store.upsertStep(row);
         if (a.itemKey) {
           const item = store.listItems(run.id).find((i) => i.key === a.itemKey && i.status === "running");
-          if (item) store.upsertItem({ ...item, status: "failed" });
+          if (item)
+            store.upsertItem({
+              ...item,
+              status: "skipped",
+              skipped: { because: "rejected", approvalId: id },
+            });
         }
-        store.updateRun(run.id, { state: "failed", endedAt: at });
-        for (const pending of store.listApprovals({ runId: run.id, state: "pending" }))
-          store.updateApproval(pending.id, { state: "expired", resolvedAt: at });
+        const rejectedLine = lineForDecision({
+          state: "rejected",
+          title: a.summary,
+          outside: a.outside,
+          kind: a.kind,
+          resolvedVia: via,
+        });
+        store.updateRun(run.id, {
+          state: "running",
+          ...(rejectedLine
+            ? { decisionLines: [...(store.getRun(run.id)?.decisionLines ?? []), rejectedLine] }
+            : {}),
+        });
       }
     });
-    const updated = runById(run.id);
-    return decision === "approve"
-      ? enqueue(updated, () => walk(updated))
-      : { run: updated, settled: Promise.resolve(updated) };
+    return continueStep(run, a, decision !== "another_way");
   }
   return {
     registerFlow(manifest, hash, files = {}) {
@@ -533,13 +1089,119 @@ export function createEngine(input: EngineDeps): Engine {
         files,
         registeredAt: now().toISOString(),
       };
-      store.putFlow(row);
+      store.transaction(() => {
+        store.putFlow(row);
+        const head = store.getFlowHead(row.id);
+        if (head && !head.deletedAt && head.headHash !== hash)
+          store.putFlowHead({
+            ...head,
+            headHash: hash,
+            origin: head.origin.kind === "demo" ? head.origin : { kind: "import" },
+            updatedAt: row.registeredAt,
+          });
+      });
       return row;
+    },
+    stopRun(runId, by) {
+      const run = runById(runId);
+      if (["done", "failed", "stopped"].includes(run.state)) return { run, changed: false };
+      const pending = store.listApprovals({ runId, state: "pending" });
+      const at = now().toISOString();
+      const cause =
+        by === "permission_off" ? ({ code: "permission_off" } as const) : ({ code: "stopped" } as const);
+      store.transaction(() => {
+        const current = store.getRun(runId);
+        const notes = finishWaitingNotes(current?.notes);
+        store.updateRun(runId, {
+          state: "stopped",
+          stoppedBy: by,
+          cause,
+          endedAt: at,
+          ...(notes ? { notes } : {}),
+        });
+        for (const step of store.listSteps(runId)) {
+          if (step.state === "running" || step.state === "retrying" || step.state === "waiting_approval")
+            store.upsertStep({ ...step, state: "stopped" });
+        }
+        const stoppedLines = pending.flatMap((approval) => {
+          const resolvedVia = by === "permission_off" ? "permission_off" : "stop";
+          store.updateApproval(approval.id, {
+            state: "expired",
+            resolvedVia,
+            resolvedAt: at,
+          });
+          store.appendAudit({
+            at,
+            kind: "decision_expired",
+            runId,
+            detail: { approvalId: approval.id, runId, why: by === "person" ? "stop" : by },
+          });
+          const line = lineForDecision({
+            state: "expired",
+            title: approval.summary,
+            outside: approval.outside,
+            kind: approval.kind,
+            resolvedVia,
+          });
+          return line ? [line] : [];
+        });
+        if (stoppedLines.length > 0) {
+          store.updateRun(runId, {
+            decisionLines: [...(store.getRun(runId)?.decisionLines ?? []), ...stoppedLines],
+          });
+        }
+        store.appendAudit({ at, kind: "run_stopped", runId, detail: { runId, by } });
+      });
+      if (by === "permission_off") {
+        for (const id of overlapping) {
+          if (store.getRun(id)?.flowId === run.flowId) skipPromote.add(id);
+        }
+      }
+      for (const controller of deps.active.get(runId) ?? []) controller.abort();
+      for (const approval of pending) deps.clearNotice?.(`approval:${approval.id}`);
+      overlapping.delete(runId);
+      const deferredList = deferredByFlow.get(run.flowId);
+      if (deferredList) {
+        const idx = deferredList.findIndex((entry) => entry.run.id === runId);
+        if (idx !== -1) {
+          const [removed] = deferredList.splice(idx, 1);
+          if (deferredList.length === 0) deferredByFlow.delete(run.flowId);
+          removed?.resolve(runById(runId));
+        }
+      }
+      if (by !== "permission_off") promoteDeferred(run.flowId);
+      return { run: runById(runId), changed: true };
     },
     beginStart,
     beginAnswer,
     beginDecide,
+    beginDecideSimilar(ids, group) {
+      const deferred: Array<() => void> = [];
+      store.transaction(() => {
+        const first = store.getApproval(ids[0] ?? "");
+        if (!first) throw new EngineError("not_found", "Approval not found.");
+        if (runById(first.runId).state !== "waiting_approval")
+          throw new EngineError("not_allowed", "Run is not waiting for approval.");
+        for (const id of ids) {
+          store.updateRun(first.runId, { state: "waiting_approval" });
+          beginDecide(id, "approve", undefined, "window", deferred);
+        }
+        store.appendAudit({
+          at: now().toISOString(),
+          kind: "decisions_batch",
+          runId: first.runId,
+          detail: { runId: first.runId, group, approvalIds: ids },
+        });
+      });
+      for (const start of deferred) start();
+    },
     ...recovery,
+    beginResume(runId) {
+      return recovery.beginResume(runId);
+    },
+    async resumeRun(runId) {
+      return recovery.resumeRun(runId);
+    },
     async startRun(flowId, options) {
       return beginStart(flowId, options).settled;
     },
@@ -550,6 +1212,8 @@ export function createEngine(input: EngineDeps): Engine {
       return beginDecide(id, decision).settled;
     },
     async sweepExpired() {
+      deps.spending?.sweep();
+      sweep();
       const flows = new Set(
         store
           .listApprovals({ state: "pending" })
@@ -576,13 +1240,26 @@ export function createEngine(input: EngineDeps): Engine {
       if (stopping) return;
       stopping = true;
       chain.stop();
+      for (const list of deferredByFlow.values()) {
+        for (const entry of list) {
+          overlapping.delete(entry.run.id);
+          try {
+            entry.resolve(store.getRun(entry.run.id) ?? entry.run);
+          } catch {
+            entry.resolve(entry.run);
+          }
+        }
+      }
+      deferredByFlow.clear();
       try {
         deps.harness.stop?.();
       } catch {}
     },
     isApproved(runId, tool, itemKey) {
       const state = store.getRun(runId)?.state;
-      return (state === "running" || state === "retrying") && store.hasGrant(runId, tool, itemKey);
+      return (
+        (state === "running" || state === "retrying") && createGrantBook(store).has(runId, tool, itemKey)
+      );
     },
     waitingOf,
     getRun(id) {

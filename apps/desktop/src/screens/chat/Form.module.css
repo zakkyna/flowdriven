@@ -1,0 +1,119 @@
+.card {
+  width: 560px;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: var(--space-4);
+  margin-top: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-l);
+  background: var(--surface-panel);
+  overflow-wrap: anywhere;
+}
+.card h3 {
+  margin: 0;
+  font-size: var(--text-read);
+  font-weight: 600;
+}
+.instructions {
+  margin: var(--space-2) 0 0;
+  color: var(--text-muted);
+}
+.card fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+.field {
+  display: grid;
+  gap: var(--space-1);
+  margin: var(--space-3) 0;
+}
+.field label {
+  font-weight: 500;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.field input,
+.field select,
+.field textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-m);
+  background: var(--surface-panel);
+  color: var(--text);
+  font: inherit;
+}
+.field textarea {
+  resize: vertical;
+  min-height: 76px;
+}
+.field input:disabled,
+.field select:disabled,
+.field textarea:disabled {
+  background: var(--surface-sunken);
+  opacity: 0.65;
+  cursor: default;
+}
+.field [aria-invalid="true"] {
+  border-color: var(--bad);
+}
+.field .error {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-1);
+  margin: 0;
+  font-size: var(--text-s);
+  color: var(--bad);
+  overflow-wrap: anywhere;
+}
+.field .error svg {
+  flex: none;
+  margin-top: 2px;
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+}
+.notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
+  margin: var(--space-3) 0;
+  padding: var(--space-3);
+  border: 1px solid var(--wait);
+  border-radius: var(--radius-m);
+  background: var(--wait-soft);
+  color: var(--text);
+  font-size: var(--text-s);
+  overflow-wrap: anywhere;
+}
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+}
+.chips button {
+  height: auto;
+  min-height: 36px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  font-size: var(--text-s);
+  text-align: left;
+  white-space: normal;
+}
+@media (max-width: 480px) {
+  .card {
+    padding: var(--space-3);
+  }
+}

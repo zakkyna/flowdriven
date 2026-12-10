@@ -1,13 +1,18 @@
 import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { type Notice, RunDetail, RunSummary, TriggerStatus } from "@flowdriven/contracts";
-import { afterEach, expect, test } from "vitest";
+import type { Notice } from "@flowdriven/contracts";
+import { RunDetail } from "@flowdriven/contracts";
+import { RunSummary, TriggerStatus } from "@flowdriven/contracts/v1";
+import { afterEach, expect, test, vi } from "vitest";
 import { scriptedHarness } from "../scripted-harness.ts";
 import { openSqliteStore } from "../sqlite-store.ts";
+import { createStartRule } from "../starts/start-rule.ts";
 import type { Store } from "../storage.ts";
 import { cleanup, tempPath } from "../test-helpers/tmp.ts";
 import { triggerFlow } from "../test-helpers/trigger-rig.ts";
+import { WAIT } from "../test-helpers/wait.ts";
 import { createRunnerService, type RunnerService } from "./service.ts";
+import { wireTriggers } from "./trigger-wiring.ts";
 
 const active: { service: RunnerService; store: Store }[] = [];
 afterEach(() => {
@@ -21,6 +26,7 @@ const hash = `sha256:${"1".repeat(64)}`;
 async function rig(mode: "live" | "demo" = "live", cap = 24, start = true) {
   const dataDir = dirname(tempPath());
   const store = await openSqliteStore(":memory:");
+  store.putSetting("agentPermission", "on");
   let time = Date.parse("2026-11-12T00:00:00.000Z");
   let id = 0;
   const jobs: (() => void)[] = [];
@@ -64,6 +70,7 @@ async function rig(mode: "live" | "demo" = "live", cap = 24, start = true) {
     { limits: { max_runs_per_day: cap } },
   );
   service.engine.registerFlow(manifest, hash);
+  await service.call("flows.confirm", { flowId: manifest.id, hash, onItsOwn: [] });
   if (start) await service.start().settled;
   const call = (name: string, input: unknown) => service.call(name, input);
   const list = async () => TriggerStatus.array().parse(await call("triggers.list", { flowId: manifest.id }));
@@ -74,7 +81,20 @@ async function rig(mode: "live" | "demo" = "live", cap = 24, start = true) {
     jobs.at(0)?.();
     await flush();
   };
-  return { service, store, manifest, call, list, enable, advance, jobs, watchers, notices };
+  return {
+    service,
+    store,
+    manifest,
+    call,
+    list,
+    enable,
+    advance,
+    jobs,
+    watchers,
+    notices,
+    dataDir,
+    now: () => new Date(time),
+  };
 }
 async function flush() {
   for (let i = 0; i < 100; i++) await Promise.resolve();
@@ -90,9 +110,12 @@ test("triggers.list shows each non-manual trigger of a flow with its state, its 
   await r.enable(1);
   expect((await r.list()).at(0)).toMatchObject({ state: "on", nextAt: "2026-11-12T01:00:00.000Z" });
 });
-test("triggers.setEnabled switches on with the current hash, refuses a stale hash with not_allowed, refuses new_item as not available yet, and switches off", async () => {
+test("triggers.setEnabled switches on with the current hash, refuses a stale hash with conflict (TC-ENG-24), refuses new_item as not available yet, and switches off", async () => {
   const r = await rig();
-  await expect(r.enable(1, true, `sha256:${"2".repeat(64)}`)).rejects.toMatchObject({ code: "not_allowed" });
+  await expect(r.enable(1, true, `sha256:${"2".repeat(64)}`)).rejects.toMatchObject({
+    code: "conflict",
+    reason: "hash_mismatch",
+  });
   await expect(r.enable(3)).rejects.toMatchObject({ code: "not_allowed", message: "Not available yet." });
   expect(await r.enable(1)).toMatchObject({ state: "on" });
   expect(await r.enable(1, false)).toMatchObject({ state: "off" });
@@ -114,7 +137,7 @@ test("an unknown flow and an index that does not exist are not_found; a malforme
   await expect(r.enable(99)).rejects.toMatchObject({ code: "not_found" });
   await expect(r.enable(1, true, "abc")).rejects.toMatchObject({ code: "invalid_input" });
 });
-test("a fire appears in runs.list with its trigger in words, a run the owner starts has no trigger field, and runs.status carries the words too", async () => {
+test("TC-ENG-24 a fire appears in runs.list with its trigger in words, a run the owner starts has no trigger field, and runs.status carries the words too", async () => {
   const r = await rig();
   await r.enable(1);
   await r.advance();
@@ -123,10 +146,24 @@ test("a fire appears in runs.list with its trigger in words, a run the owner sta
     .at(0);
   expect(triggered?.trigger).toEqual({ kind: "schedule", words: "Started by its schedule" });
   if (!triggered) throw new Error("Missing triggered run");
+  expect(r.store.listStarts()).toContainEqual(
+    expect.objectContaining({
+      flowId: r.manifest.id,
+      source: "schedule",
+      outcome: "started",
+      runId: triggered.id,
+    }),
+  );
   expect(RunDetail.parse(await r.call("runs.status", { runId: triggered.id })).trigger).toEqual(
     triggered.trigger,
   );
-  const manual = RunSummary.parse(await r.call("flows.run", { flowId: r.manifest.id }));
+  await r.call("flows.confirm", { flowId: r.manifest.id, hash, onItsOwn: [] });
+  const started = (await r.call("flows.start", { flowId: r.manifest.id, source: "flows" })) as {
+    outcome: string;
+    runId: string;
+  };
+  expect(started.outcome).toBe("started");
+  const manual = RunDetail.parse(await r.call("runs.status", { runId: started.runId }));
   expect(manual.trigger).toBeUndefined();
   expect(
     RunSummary.array()
@@ -190,4 +227,146 @@ test("a recorded detail with supplementary characters is accepted by triggers.li
   });
   const detail = (await r.list()).at(0)?.last?.detail;
   expect(detail).toBe(String.fromCodePoint(0x1f600).repeat(200));
+});
+
+test("TC-j12-32 automatic starts refuse unset and off permission", async () => {
+  const r = await rig();
+  await r.enable(1);
+  for (const permission of ["unset", "off"]) {
+    r.store.putSetting("agentPermission", permission);
+    await r.advance();
+    expect(r.store.listRuns({ flowId: r.manifest.id })).toEqual([]);
+    expect((await r.list()).at(0)).toMatchObject({ last: { outcome: "refused", detail: "permission_off" } });
+  }
+  r.service.stop();
+  const restarted = createRunnerService({
+    store: r.store,
+    dataDir: dirname(tempPath()),
+    mode: "live",
+    now: () => new Date("2026-11-12T03:00:00.000Z"),
+    harness: scriptedHarness({ steps: {} }),
+    keeper: { every: () => () => {} },
+    triggers: { every: () => () => {} },
+  });
+  await restarted.start().settled;
+  expect(r.store.listRuns({ flowId: r.manifest.id })).toEqual([]);
+  restarted.stop();
+});
+
+test("TC-j28-03 scheduled triggers route through starts.request", async () => {
+  const r = await rig();
+  await r.call("flows.confirm", { flowId: r.manifest.id, hash, onItsOwn: [] });
+  await r.enable(1);
+  await r.advance();
+  expect(
+    r.store.listStarts().filter((row) => row.flowId === r.manifest.id && row.source === "schedule"),
+  ).toHaveLength(1);
+});
+
+test("TC-j28-03 wiring passes scheduled slots and finished runs to starts.request", async () => {
+  const r = await rig("live", 24, false);
+  const upstream = triggerFlow("local.upstream", [{ kind: "manual" }]);
+  r.service.engine.registerFlow(upstream, hash);
+  const begun = r.service.engine.beginStart(upstream.id, { project: r.dataDir });
+  await begun.settled;
+  r.store.updateRun(begun.run.id, {
+    state: "done",
+    endedAt: r.now().toISOString(),
+    start: { source: "chat", chatId: "c1" },
+  });
+  const target = triggerFlow(r.manifest.id, [
+    { kind: "schedule", every: "1h" },
+    { kind: "flow_done", flow: upstream.id },
+  ]);
+  r.service.engine.registerFlow(target, hash);
+  const starts = createStartRule({
+    store: r.store,
+    engine: r.service.engine,
+    projectDir: r.dataDir,
+    now: r.now,
+    dayOf: () => "2026-11-12",
+    newId: (p) => `${p}-spy`,
+  });
+  const request = vi.spyOn(starts, "request").mockReturnValue({
+    outcome: "needs_confirmation",
+    startId: "s",
+    chatId: "c",
+    questionId: "q",
+    reused: false,
+  });
+  const begin = vi.spyOn(r.service.engine, "beginStart");
+  const triggers = wireTriggers({
+    store: r.store,
+    engine: r.service.engine,
+    starts,
+    now: r.now,
+    projectDir: r.dataDir,
+    every: () => () => {},
+    watch: () => undefined,
+  });
+  triggers.setEnabled(target.id, 0, true, hash);
+  triggers.setEnabled(target.id, 1, true, hash);
+  await r.advance();
+  await triggers.tick();
+  expect(request).toHaveBeenCalledWith(target.id, "schedule", { slotAt: "2026-11-12T01:00:00.000Z" });
+  expect(request).toHaveBeenCalledWith(target.id, "after", { afterRunId: begun.run.id, chatId: "c1" });
+  expect(begin).not.toHaveBeenCalled();
+});
+
+test("TC-j21-40 scheduled slots survive repeated ticks without a duplicate run", async () => {
+  const r = await rig("live", 24, false);
+  await r.call("flows.confirm", { flowId: r.manifest.id, hash, onItsOwn: [] });
+  await r.call("flows.setSchedule", {
+    flowId: r.manifest.id,
+    hash,
+    schedule: { type: "daily", time: "01:00" },
+  });
+  await r.service.start().settled;
+  await r.advance();
+  expect(
+    r.store.listStarts().filter((row) => row.flowId === r.manifest.id && row.source === "schedule"),
+  ).toHaveLength(1);
+  const run = r.store.listRuns({ flowId: r.manifest.id })[0];
+  if (!run) throw new Error("Expected scheduled run");
+  await vi.waitFor(() => expect(r.store.getRun(run.id)?.state).toBe("blocked"), WAIT);
+  r.service.stop();
+  r.store.updateRun(run.id, { state: "running" });
+  r.store.upsertStep({
+    runId: run.id,
+    stepId: "a",
+    itemKey: "",
+    state: "running",
+    attempts: [],
+    outputs: {},
+    checks: [],
+  });
+  const restarted = createRunnerService({
+    store: r.store,
+    dataDir: r.dataDir,
+    mode: "live",
+    now: r.now,
+    harness: scriptedHarness({ steps: {} }),
+    keeper: { every: () => () => {} },
+    triggers: {
+      every: (_ms, fn) => {
+        r.jobs.push(fn);
+        return () => {};
+      },
+      watch: () => () => {},
+    },
+  });
+  try {
+    await restarted.start().settled;
+    expect(r.store.getSchedule(r.manifest.id)).toMatchObject({ type: "daily", time: "01:00" });
+    expect(r.store.getRun(run.id)?.state).toBe("interrupted");
+    expect(
+      r.store.listStarts().filter((row) => row.flowId === r.manifest.id && row.source === "schedule"),
+    ).toHaveLength(1);
+    for (let i = 0; i < 24; i++) await r.advance();
+    expect(
+      r.store.listStarts().filter((row) => row.flowId === r.manifest.id && row.source === "schedule"),
+    ).toHaveLength(2);
+  } finally {
+    restarted.stop();
+  }
 });

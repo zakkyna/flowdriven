@@ -165,18 +165,21 @@ else if (command === "auth") {
       "Checking MCP server health...\n\nclaude.ai Gmail: https://mail.example.test/mcp (HTTP) - ! Needs authentication\n",
   );
 else if (command === "play") {
-  const settingsPath = arg("--settings");
-  if (!settingsPath) throw new Error("Missing settings");
-  const settings = JSON.parse(readFileSync(settingsPath, "utf8")) as {
-    hooks: {
-      SessionStart: { hooks: Hook[] }[];
-      PreToolUse: { hooks: Hook[] }[];
+  const settingsArg = arg("--settings");
+  if (!settingsArg) throw new Error("Missing settings");
+  const settings = JSON.parse(
+    settingsArg.startsWith("{") ? settingsArg : readFileSync(settingsArg, "utf8"),
+  ) as {
+    disableAllHooks?: boolean;
+    hooks?: {
+      SessionStart?: { hooks: Hook[] }[];
+      PreToolUse?: { hooks: Hook[] }[];
       PostToolUse?: { matcher?: string; hooks: Hook[] }[];
     };
   };
-  const start = settings.hooks.SessionStart.at(0)?.hooks.at(0);
-  const pre = settings.hooks.PreToolUse.at(0)?.hooks.at(0);
-  if (!start || !pre) throw new Error("Missing hooks");
+  const start = settings.hooks?.SessionStart?.at(0)?.hooks.at(0);
+  const pre = settings.hooks?.PreToolUse?.at(0)?.hooks.at(0);
+  if (!settings.disableAllHooks && (!start || !pre)) throw new Error("Missing hooks");
   const play = script.plays?.find((entry) => (prompt ?? "").includes(entry.when));
   if (!play) {
     process.stderr.write("fake-claude: no play for this prompt");
@@ -224,7 +227,7 @@ else if (command === "play") {
     });
   }
   const session = arg("--session-id");
-  if (play.startHook !== false) {
+  if (play.startHook !== false && start) {
     const reply = await hook(start, "{}");
     const code = play.startExitCode ?? reply.code;
     const common = {
@@ -309,7 +312,7 @@ else if (command === "play") {
     log({ kind: "init" });
   }
   function postCommand(name: string): Hook | undefined {
-    return settings.hooks.PostToolUse?.find((entry) => {
+    return settings.hooks?.PostToolUse?.find((entry) => {
       try {
         return entry.matcher === undefined || new RegExp(`^(?:${entry.matcher})$`).test(name);
       } catch {
@@ -346,9 +349,13 @@ else if (command === "play") {
     else if (action.do === "pause") await new Promise((resolve) => setTimeout(resolve, Number(action.ms)));
     else if (action.do === "hold") {
       if (typeof action.file !== "string") throw new Error("Missing hold file");
+      if (action.reportReady) log({ kind: "holding", file: action.file, pid: process.pid });
       for (let i = 0; i < 2400 && !existsSync(action.file); i++)
         await new Promise((resolve) => setTimeout(resolve, 25));
       if (!existsSync(action.file)) throw new Error("Hold timed out");
+    } else if (action.do === "spawn_child") {
+      const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+      log({ kind: "child", pid: child.pid });
     } else if (action.do === "ignore_sigterm") process.on("SIGTERM", () => {});
     else if (action.do === "rate_limit") {
       const limit = action.limit as
@@ -432,6 +439,7 @@ else if (command === "play") {
       let ran = true;
       let content: unknown = String(action.result ?? "ok");
       if (action.do === "tool") {
+        if (!pre) throw new Error("Missing hooks");
         const reply = await hook(
           pre,
           JSON.stringify({
@@ -471,6 +479,8 @@ else if (command === "play") {
           content = "Permission denied: no approval surface";
         }
         log({ kind: "tool", id, name, hookExit: reply.code, ran });
+      } else {
+        log({ kind: "tool", id, name, hookExit: null, ran: true });
       }
       if (
         ran &&

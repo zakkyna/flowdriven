@@ -44,11 +44,12 @@ function takesOutside(
     );
   const home = manifest.steps.find((s) => "for_each" in s && s.steps.some((nested) => nested.id === stepId));
   const sameLoop = home !== undefined && "for_each" in home ? home.steps.map((s) => s.id) : [];
+  const outsideInputs = new Set(run.outsideInputs ?? []);
   let paths: string[][];
   try {
     paths = templateExpressions(template).flatMap((source) => references(parseExpression(source)));
   } catch {
-    return rows.some((r) => r.runId === run.id && r.outside === true);
+    return outsideInputs.size > 0 || rows.some((r) => r.runId === run.id && r.outside === true);
   }
   for (const path of paths) {
     const first = path.at(0);
@@ -58,6 +59,13 @@ function takesOutside(
     }
     if (first === "trigger") {
       if (run.trigger && run.trigger.kind !== "manual" && run.trigger.kind !== "schedule") return true;
+      continue;
+    }
+    if (first === "inputs") {
+      if (outsideInputs.size > 0) {
+        const inputId = path.at(1);
+        if (inputId === undefined || outsideInputs.has(inputId)) return true;
+      }
       continue;
     }
     const viaSteps = first === "steps";

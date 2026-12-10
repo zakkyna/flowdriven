@@ -1,5 +1,4 @@
 import {
-  AuditRecord,
   type BlockedCall,
   CheckResult,
   LeafStepRun,
@@ -7,14 +6,62 @@ import {
   RunSummary,
   type SkipReason,
 } from "@flowdriven/contracts";
-import type { LeafStep, Value } from "@flowdriven/sdk";
+import type { FlowManifest, LeafStep, Value } from "@flowdriven/sdk";
 import type { RunView } from "../engine.ts";
 import { limits } from "../exec/limits.ts";
 import { reportLines, sumUsage } from "../report.ts";
-import type { AuditEntry, RunRow, StepRow } from "../storage.ts";
+import { pickAnswerLines } from "../results/answer.ts";
+import type { AuditEntry, RunRow, StepRow, Store } from "../storage.ts";
 import { triggerWords } from "../triggers/rules.ts";
 import { toApproval } from "./map-approval.ts";
 import { coreVersion } from "./map-flow.ts";
+
+export type RunSummaryExtra = {
+  startWords?: RunSummary["startWords"];
+  startedAfter?: RunSummary["startedAfter"];
+  behind?: RunSummary["behind"];
+};
+
+export function runLinkage(
+  run: RunRow,
+  store: Pick<Store, "getRun" | "getFlow" | "getFlowHead" | "listRuns">,
+  waiting?: import("../keeper/types.ts").Waiting,
+): RunSummaryExtra {
+  const extra: RunSummaryExtra = {};
+  if (run.start?.source === "after" && run.start.afterRunId) {
+    const prev = store.getRun(run.start.afterRunId);
+    const prevManifest = prev
+      ? (store.getFlow(prev.flowId)?.manifest as { name?: string } | undefined)
+      : undefined;
+    const prevName =
+      prev?.flowName ??
+      (prev ? (store.getFlowHead(prev.flowId)?.name ?? prevManifest?.name ?? prev.flowId) : undefined);
+    if (prevName) {
+      extra.startedAfter = { runId: run.start.afterRunId, flowName: prevName };
+      extra.startWords = { key: "run.startedAfter", params: { flow: prevName } };
+    }
+  }
+  if (run.state === "queued" && waiting?.reason === "flow_overlap") {
+    const active = store
+      .listRuns({ flowId: run.flowId })
+      .filter(
+        (r) =>
+          r.id !== run.id &&
+          ["waiting_approval", "running", "checking", "retrying", "needs_login", "queued"].includes(r.state),
+      )
+      .sort((a, b) => {
+        const aQueued = a.state === "queued" ? 1 : 0;
+        const bQueued = b.state === "queued" ? 1 : 0;
+        if (aQueued !== bQueued) return aQueued - bQueued;
+        return a.startedAt.localeCompare(b.startedAt);
+      });
+    const earlier = active[0];
+    if (earlier) {
+      extra.behind = { runId: earlier.id, needsYou: earlier.state === "waiting_approval" };
+    }
+  }
+  return extra;
+}
 export function blockedCalls(
   audit: AuditEntry[],
   stepId: string,
@@ -78,17 +125,44 @@ export function skipReason(note: string | undefined): SkipReason | undefined {
       return undefined;
   }
 }
+export function currentStep(view: RunView): RunSummary["currentStep"] {
+  const { manifest, steps } = view;
+  const states = manifest.steps.map(
+    (step) => steps.find((row) => row.stepId === step.id && row.itemKey === "")?.state ?? "pending",
+  );
+  let index = states.findIndex((state) =>
+    ["running", "retrying", "waiting_approval", "interrupted"].includes(state),
+  );
+  if (index < 0) index = states.indexOf("pending");
+  if (index < 0) index = manifest.steps.length - 1;
+  const step = manifest.steps[index];
+  return step ? { index: index + 1, count: manifest.steps.length, title: step.title ?? step.id } : undefined;
+}
 export function toRunSummary(
   run: RunRow,
   flowName: string,
   reportFirstLine?: string,
   waiting?: import("../keeper/types.ts").Waiting,
   trigger?: { kind: string; words: string },
+  currentHash?: string,
+  current?: RunSummary["currentStep"],
+  extra?: RunSummaryExtra,
 ): RunSummary {
   return RunSummary.parse({
     id: run.id,
     flowId: run.flowId,
-    flowName,
+    flowName: run.flowName ?? flowName,
+    flowHash: run.flowHash,
+    source: run.start?.source ?? "flows",
+    ...(extra?.startWords ? { startWords: extra.startWords } : {}),
+    agent: run.agent?.agent ?? "claude-code",
+    model: run.agent?.model,
+    chatId: run.start?.chatId,
+    ...(extra?.startedAfter ? { startedAfter: extra.startedAfter } : {}),
+    ...(extra?.behind ? { behind: extra.behind } : {}),
+    cause: run.cause,
+    versionChanged: currentHash !== undefined && currentHash !== run.flowHash,
+    currentStep: current,
     flowVersion: coreVersion(run.flowVersion),
     oneTime: false,
     project: run.project,
@@ -100,13 +174,38 @@ export function toRunSummary(
     trigger,
   });
 }
+export function runAnswerOf(run: RunRow, manifest: FlowManifest): RunDetail["answer"] {
+  if (
+    run.result?.kind !== "chat" ||
+    run.result.messageId === undefined ||
+    manifest.format !== "flowdriven-flow/1.2" ||
+    (run.decisionLines ?? []).some(
+      (line) => line.key === "report.youSaidNo" || line.key === "report.stoppedBeforeAnswer",
+    )
+  ) {
+    return undefined;
+  }
+  const lines = pickAnswerLines(manifest.result, run.language ?? "en");
+  if (lines.length === 0) return undefined;
+  return {
+    lines,
+    ...(run.result.chatId !== undefined ? { chatId: run.result.chatId } : {}),
+    messageId: run.result.messageId,
+  };
+}
+
 export function toRunDetail(
   view: RunView,
   harnessIdOf: (workerName: string) => string,
   flowNameOf: (id: string) => string | undefined = () => undefined,
+  flowExists = true,
+  currentHash?: string,
+  extra?: RunSummaryExtra,
+  skippedStarts: RunDetail["skippedStarts"] = [],
 ): RunDetail {
   const { run, manifest } = view;
   const lines = reportLines(view);
+  const answer = runAnswerOf(run, manifest);
   function leaf(step: LeafStep, row: StepRow | undefined): LeafStepRun {
     const attempt = row?.attempts.at(-1);
     let picks: { key: string; label: string }[] | undefined;
@@ -198,7 +297,7 @@ export function toRunDetail(
     return s.outputs.flatMap((o) => {
       const value = row?.outputs[o.id];
       if (value === undefined) return [];
-      const text = JSON.stringify(value);
+      const text = typeof value === "string" ? value : JSON.stringify(value);
       return [
         { id: `${s.id}.${o.id}`, type: o.type, value: text.length > 200 ? `${text.slice(0, 200)}...` : text },
       ];
@@ -221,10 +320,49 @@ export function toRunDetail(
       ...(costs.length ? { estimatedCostUsd: costs.reduce((a, b) => a + b, 0) } : {}),
     };
   });
+  const billedRows = usageRows.filter((row) => row.billing !== "plan");
+  const billedCost = billedRows.reduce((sum, row) => sum + (row.costUsd ?? 0), 0);
+  const attemptLog: RunDetail["attemptLog"] = [];
+  for (const [index, step] of manifest.steps.entries()) {
+    const position = index + 1;
+    if ("do" in step) {
+      const row = view.steps.find((r) => r.stepId === step.id && r.itemKey === "");
+      for (const entry of row?.attemptLog ?? []) attemptLog.push({ step: position, ...entry });
+      continue;
+    }
+    for (const item of view.items
+      .filter((i) => i.loopId === step.id && i.note !== "skipped: duplicate key")
+      .toSorted((a, b) => a.position - b.position)) {
+      for (const nested of step.steps) {
+        const row = view.steps.find((r) => r.stepId === nested.id && r.itemKey === item.key);
+        for (const entry of row?.attemptLog ?? []) attemptLog.push({ step: position, ...entry });
+      }
+    }
+  }
   return RunDetail.parse({
-    ...toRunSummary(run, manifest.name, lines[0], view.waiting?.run, runTrigger(run, flowNameOf)),
+    ...toRunSummary(
+      run,
+      manifest.name,
+      lines[0],
+      view.waiting?.run,
+      runTrigger(run, flowNameOf),
+      currentHash,
+      currentStep(view),
+      extra,
+    ),
     inputs,
     steps,
+    notes: (run.notes ?? []).map((note) => ({
+      id: note.id,
+      text: note.text,
+      at: note.at,
+      ...(note.fromStep === undefined ? {} : { fromStep: note.fromStep }),
+      state: note.state,
+      ...(note.usedAt === undefined ? {} : { usedAt: note.usedAt }),
+      outside: note.outside,
+    })),
+    skippedStarts,
+    attemptLog,
     approvalIds: view.approvals.map((a) => a.id),
     outputs,
     usage: harnesses,
@@ -242,13 +380,29 @@ export function toRunDetail(
       queuedSeconds: queuedMs / 1000,
     })),
     estimatedCostUsd: usageRows.reduce((sum, row) => sum + (row.costUsd ?? 0), 0),
-    report: { runId: run.id, lines, saveOffer: false },
+    report: {
+      runId: run.id,
+      lines,
+      decisionLines: run.decisionLines ?? [],
+      result: {
+        kind: run.result?.kind ?? "report",
+        ...(answer ? { answer: answer.lines } : {}),
+      },
+    },
+    decisionLines: run.decisionLines ?? [],
+    ...(answer ? { answer } : {}),
+    costLine:
+      usageRows.length > 0 && billedRows.length === 0
+        ? { kind: "plan" }
+        : billedCost > 0
+          ? { kind: "amount", usd: billedCost }
+          : { kind: "none" },
+    canRunAgain: flowExists,
+    canTryAgain: run.state === "blocked" || run.state === "interrupted" || run.state === "needs_login",
     blockedReason: run.blockedReason,
   });
 }
-export function toAuditRecord(entry: AuditEntry): AuditRecord {
-  return AuditRecord.parse({ ...entry, detail: JSON.stringify(entry.detail) });
-}
+export { toAuditRecord } from "./map-run-v1.ts";
 
 export function runTrigger(
   run: RunRow,

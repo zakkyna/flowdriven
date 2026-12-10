@@ -3,6 +3,7 @@ import { dirname, join } from "node:path";
 import { type FlowManifest, parseManifest } from "@flowdriven/sdk";
 import type { EngineDeps } from "../engine.ts";
 import { type Script, scriptedHarness } from "../scripted-harness.ts";
+import { createStartRule } from "../starts/start-rule.ts";
 import { localDay } from "../triggers/schedule.ts";
 import { createTriggerService, type FloodEvent, type PausedEvent } from "../triggers/service.ts";
 import { setup } from "./engine.ts";
@@ -63,6 +64,7 @@ export async function triggerRig(
     ...(options.readiness ? { readiness: options.readiness } : {}),
   });
   const { store, engine, clock } = base;
+  store.putSetting("agentPermission", "on");
   const hashes = new Map<string, string>();
   flows.forEach((entry, i) => {
     const hash = `sha256:${String(i + 1).repeat(64)}`;
@@ -77,6 +79,17 @@ export async function triggerRig(
         registeredAt: clock.now().toISOString(),
       });
     else engine.registerFlow(entry.manifest, hash, entry.files);
+    store.confirmFlow({
+      confirmation: {
+        flowId: entry.manifest.id,
+        hash,
+        at: clock.now().toISOString(),
+        by: "confirm_dialog",
+        onItsOwn: [],
+        pins: { skills: {}, folders: {} },
+      },
+      rules: [],
+    });
   });
   const project = options.project ?? dirname(tempPath());
   const floods: FloodEvent[] = [];
@@ -85,6 +98,27 @@ export async function triggerRig(
   const watchers = new Map<string, () => void>();
   const watchErrors = new Map<string, () => void>();
   const begun: ReturnType<typeof engine.beginStart>[] = [];
+  const trackedEngine = new Proxy(engine, {
+    get(target, key, receiver) {
+      if (key === "beginStart")
+        return (...args: Parameters<typeof engine.beginStart>) => {
+          const result = engine.beginStart(...args);
+          begun.push(result);
+          return result;
+        };
+      return Reflect.get(target, key, receiver);
+    },
+  });
+  let nextId = 0;
+  const starts = createStartRule({
+    store,
+    engine: trackedEngine,
+    projectDir: project,
+    now: clock.now,
+    dayOf: (date) => dayOf(date),
+    newId: (prefix) => `start-rig-${prefix}-${++nextId}`,
+    onFlood: (event) => floods.push(event),
+  });
   const proxy = new Proxy(store, {
     get(target, key, receiver) {
       if (key === "listTriggers")
@@ -103,11 +137,9 @@ export async function triggerRig(
     projectDir: project,
     home: options.home,
     dataDir: options.dataDir,
-    begin: (id, o) => {
-      const result = engine.beginStart(id, o);
-      begun.push(result);
-      return result;
-    },
+    request: starts.request,
+    withTrigger: starts.withTrigger,
+    chainStopped: starts.chainStopped,
     every: (_ms, fn) => {
       jobs.push(fn);
       return () => {
@@ -156,6 +188,7 @@ export async function triggerRig(
     svc,
     pauseByRun: (runId: string) => svc.pauseByRun(runId),
     engine,
+    starts,
     store,
     clock,
     project,

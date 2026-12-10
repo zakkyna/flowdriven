@@ -1,0 +1,49 @@
+.card {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-m);
+  padding: var(--space-4);
+  background: var(--surface-panel);
+  margin: var(--space-3) 0;
+}
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+.info {
+  min-width: 0;
+  flex: 1 1 280px;
+  overflow-wrap: anywhere;
+}
+.info h2 {
+  margin: 0 0 var(--space-2);
+  font-size: var(--text-title);
+}
+.info p {
+  margin: var(--space-1) 0;
+}
+.about,
+.muted {
+  color: var(--text-muted);
+}
+.about {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.about.open {
+  white-space: normal;
+}
+.usage {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+}

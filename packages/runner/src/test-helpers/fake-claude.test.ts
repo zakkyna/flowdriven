@@ -204,6 +204,13 @@ test("an ungated tool runs without asking", () => {
   run(h, ["-p", "--settings", settings(h, "true", "touch marker")], "x");
   expect(existsSync(join(h, "effect"))).toBe(true);
   expect(existsSync(join(h, "marker"))).toBe(false);
+  expect(readFakeCalls(h)).toContainEqual({
+    kind: "tool",
+    id: "u",
+    name: "Write",
+    hookExit: null,
+    ran: true,
+  });
 });
 test("auth_failure ends with exit 1, the event text and a result with is_error true", () => {
   const h = home({ plays: [{ when: "", actions: [{ do: "auth_failure" }] }] });
@@ -284,4 +291,29 @@ test("the start hook's two events come before the init event, and not when the h
   ]);
   writeFakeScript(h, { plays: [{ when: "", startExitCode: 2, actions: [] }] });
   expect(read().at(1)).toMatchObject({ exit_code: 2, outcome: "error" });
+});
+
+test("spawn_child starts a descendant in the fake's process group", { timeout: 10000 }, async () => {
+  const h = home({ plays: [{ when: "", actions: [{ do: "spawn_child" }, { do: "pause", ms: 30000 }] }] });
+  const child = spawn(FAKE_CLAUDE_PATH, ["-p", "--settings", settings(h)], {
+    cwd: h,
+    env: { HOME: h, PATH: process.env.PATH },
+    detached: true,
+    stdio: "pipe",
+  });
+  child.stdin.end("hello");
+  try {
+    await expect
+      .poll(() => readFakeCalls(h).some((row) => row.kind === "child"), { timeout: 5000 })
+      .toBe(true);
+    const row = readFakeCalls(h).find((entry) => entry.kind === "child");
+    expect(row?.kind === "child" && row.pid).toEqual(expect.any(Number));
+  } finally {
+    if (child.pid) {
+      try {
+        process.kill(-child.pid, "SIGKILL");
+      } catch {}
+    }
+    await new Promise<void>((resolve) => child.once("close", () => resolve()));
+  }
 });

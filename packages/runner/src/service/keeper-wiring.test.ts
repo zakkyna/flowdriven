@@ -1,4 +1,5 @@
-import { DEFAULT_KEEPER, type RunnerTopic } from "@flowdriven/contracts";
+import type { RunnerTopic } from "@flowdriven/contracts";
+import { DEFAULT_KEEPER } from "@flowdriven/contracts/v1";
 import { afterEach, expect, test } from "vitest";
 import type { HarnessAdapter, StepRequest } from "../harness.ts";
 import { openSqliteStore } from "../sqlite-store.ts";
@@ -11,7 +12,7 @@ const cleanup: (() => void)[] = [];
 afterEach(() => {
   for (const close of cleanup.splice(0)) close();
 });
-async function rig() {
+async function rig(reportCall = false) {
   const store = await openSqliteStore(":memory:");
   const latch = gate();
   const marks: RunnerTopic[] = [];
@@ -20,7 +21,7 @@ async function rig() {
     name: "Claude Code",
     runStep: async () => {
       await latch.wait();
-      return OK;
+      return reportCall ? { ...OK, call: { models: [], turns: 1, wallMs: 1, limits: [] } } : OK;
     },
     judge: async () => ({ verdict: "passed", reasons: "ok", evidence: "" }),
     replan: async () => undefined,
@@ -180,4 +181,101 @@ test("a malformed stored quota row is dropped and the service still starts", asy
   await k.keeper.settled();
   expect(k.keeper.snapshot().rows.at(0)?.state).toBe("running");
   w.gate.release();
+});
+
+test("TC-j31-22 extra Codex adapter reloads its quota and backs off independently", async () => {
+  const w = await rig();
+  const codex: HarnessAdapter = {
+    id: "codex",
+    name: "Codex",
+    async runStep() {
+      return { exit: "quota", outputs: {}, text: "" };
+    },
+    async judge() {
+      return { verdict: "failed", reasons: "", evidence: "" };
+    },
+    async probe() {
+      return { ok: false, detail: "" };
+    },
+    async replan() {
+      return undefined;
+    },
+  };
+  const id = "codex-run";
+  w.store.createRun(w.run(id));
+  const far = Date.parse(NOW) / 1000 + 120;
+  w.store.putSetting("quota:codex", { fiveHour: { utilization: 0.5, resetsAt: far } });
+  const { keeper, keptFor } = wireKeeper({
+    store: w.store,
+    now: () => new Date(NOW),
+    harness: w.wired.harness,
+    extra: [codex],
+    probes: w.wired.probes,
+    every: () => () => {},
+  });
+  try {
+    expect(keeper.quotaOf("codex").fiveHour).toMatchObject({ utilization: 0.5, resetsAt: far });
+    expect((await keptFor("codex")?.runStep(w.req(id)))?.exit).toBe("quota");
+    expect(keeper.quotaOf("codex").rejectedUntil).toBeGreaterThan(Date.parse(NOW));
+    expect(keeper.quotaOf("claude-code").rejectedUntil).toBeUndefined();
+  } finally {
+    keeper.stop();
+  }
+});
+
+test("B-24.T8 retains billing from the start of a call", async () => {
+  const w = await rig(true);
+  w.store.createRun(w.run("billing"));
+  const row = { id: "claude-code", state: "ready" as const, stateAt: NOW };
+  w.store.putHarnessState({ ...row, billing: "plan" });
+  const pending = w.wired.harness.runStep(w.req("billing"));
+  await w.wired.keeper.settled();
+  w.store.putHarnessState({ ...row, billing: "per_use" });
+  w.gate.release();
+  await pending;
+  expect(w.store.listUsage({ runId: "billing" })).toMatchObject([{ billing: "plan" }]);
+});
+
+test("B-24.T8 rechecks billing after waiting for a keeper slot", async () => {
+  const w = await rig();
+  w.store.createRun(w.run("first"));
+  w.store.createRun(w.run("second"));
+  w.store.putSetting("keeper", { ceiling: 1 });
+  let allow = true;
+  let calls = 0;
+  const inner: HarnessAdapter = {
+    id: "codex",
+    name: "Codex",
+    runStep: async () => {
+      calls++;
+      await w.gate.wait();
+      return OK;
+    },
+    judge: async () => ({ verdict: "passed", reasons: "", evidence: "" }),
+    replan: async () => undefined,
+    probe: async () => ({ ok: true, detail: "" }),
+  };
+  const wired = wireKeeper({
+    store: w.store,
+    now: () => new Date(NOW),
+    harness: inner,
+    probes: w.wired.probes,
+    every: () => () => {},
+    checkBeforeCall: async () => allow,
+  });
+  try {
+    const first = wired.harness.runStep(w.req("first"));
+    await wired.keeper.settled();
+    const second = wired.harness.runStep(w.req("second"));
+    const rejected = expect(second).rejects.toThrow();
+    await wired.keeper.settled();
+    expect(calls).toBe(1);
+    allow = false;
+    w.gate.release();
+    await first;
+    await rejected;
+    expect(calls).toBe(1);
+  } finally {
+    wired.keeper.stop();
+  }
 });

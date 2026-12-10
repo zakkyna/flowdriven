@@ -1,4 +1,5 @@
-import { AuditRecord, RunDetail, RunSummary } from "@flowdriven/contracts";
+import { RunDetail, RunSummary } from "@flowdriven/contracts";
+import { AuditRecord } from "@flowdriven/contracts/v1";
 import { expect, test } from "vitest";
 import { demoFlow } from "../demo/demo-flow.ts";
 import type { RunView } from "../engine.ts";
@@ -13,7 +14,7 @@ function view(): RunView {
     run: {
       id: "run-1",
       flowId: manifest.id,
-      flowHash: "a".repeat(64),
+      flowHash: `sha256:${"a".repeat(64)}`,
       flowVersion: "1.2.3-beta+7",
       state: "blocked",
       project: ".",
@@ -208,4 +209,42 @@ test("at most twenty rows, and no key when nothing was blocked", () => {
     Array.from({ length: 20 }, (_, i) => ({ tool: "Read", reason: `R${i}`, count: 1 })),
   );
   expect(map(view()).steps.at(0)).not.toHaveProperty("blocked");
+});
+
+test("toRunSummary carries startWords, startedAfter and behind when supplied", () => {
+  const base = view().run;
+  const summary = (toRunSummary as (...args: unknown[]) => ReturnType<typeof toRunSummary>)(
+    base,
+    "Fill timesheet",
+    undefined,
+    { reason: "flow_overlap" },
+    undefined,
+    undefined,
+    undefined,
+    {
+      startWords: { key: "run.startedAfter", params: { flow: "Build APK" } },
+      startedAfter: { runId: "run-0", flowName: "Build APK" },
+      behind: { runId: "run-0", needsYou: true },
+    },
+  );
+  expect(RunSummary.parse(summary)).toMatchObject({
+    startWords: { key: "run.startedAfter", params: { flow: "Build APK" } },
+    startedAfter: { runId: "run-0", flowName: "Build APK" },
+    waiting: { reason: "flow_overlap" },
+    behind: { runId: "run-0", needsYou: true },
+  });
+});
+
+test("TC-j25-05 outputs show text directly and other values as JSON", () => {
+  const v = view();
+  const step = v.steps.find((row) => row.stepId === "alerts");
+  if (!step) throw new Error("missing step");
+  step.outputs = { jobs: "a.pdf\nb.pdf" };
+  expect(map(v).outputs[0]?.value).toBe("a.pdf\nb.pdf");
+  step.outputs = { jobs: 42 };
+  expect(map(v).outputs[0]?.value).toBe("42");
+  step.outputs = { jobs: ["a", "b"] };
+  expect(map(v).outputs[0]?.value).toBe('["a","b"]');
+  step.outputs = { jobs: "x".repeat(201) };
+  expect(map(v).outputs[0]?.value).toBe(`${"x".repeat(200)}...`);
 });

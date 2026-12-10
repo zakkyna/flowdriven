@@ -27,7 +27,7 @@ function deferred<T>() {
 const flush = async () => {
   for (let i = 0; i < 6; i++) await Promise.resolve();
 };
-function rig(known = true, failRecord = false) {
+function rig(known = true, failRecord = false, ceiling = 1) {
   const clock = { now: 1_000_000 };
   const probes = {
     refresh: async () => {},
@@ -37,7 +37,7 @@ function rig(known = true, failRecord = false) {
     totalMb: () => 16000,
   };
   const keeper = createKeeper({
-    config: () => ({ ceiling: 1, reserveMb: 0, fiveHourLine: 0.9, sevenDayLine: 0.9 }),
+    config: () => ({ ceiling, reserveMb: 0, fiveHourLine: 0.9, sevenDayLine: 0.9 }),
     probes,
     nowMs: () => clock.now,
     every: () => () => {},
@@ -46,6 +46,7 @@ function rig(known = true, failRecord = false) {
   const log: string[] = [];
   const rows: UsageEventRow[] = [];
   const steps = new Map<string, ReturnType<typeof deferred<StepResult>>>();
+  const chats = new Map<string, ReturnType<typeof deferred<import("../harness.ts").ChatResult>>>();
   const judges = new Map<string, ReturnType<typeof deferred<JudgeResult>>>();
   const slot = <T>(m: Map<string, ReturnType<typeof deferred<T>>>, k: string) => {
     let d = m.get(k);
@@ -63,6 +64,10 @@ function rig(known = true, failRecord = false) {
     runStep: (req) => {
       log.push(`inner:${req.stepId}`);
       return slot(steps, req.stepId).promise;
+    },
+    chat: (req) => {
+      log.push(`chat:${req.chatId}`);
+      return slot(chats, req.chatId).promise;
     },
     judge: (req) => {
       log.push(`judge:${req.stepId}`);
@@ -121,6 +126,17 @@ function rig(known = true, failRecord = false) {
     log,
     rows,
     kept,
+    chat: (id: string, signal = new AbortController().signal) =>
+      (kept.chat ?? inner.chat)?.({
+        chatId: id,
+        messageId: id,
+        attempt: 1,
+        model: "m",
+        schema: {},
+        prompt: "hello",
+        signal,
+      }),
+    finishChat: (id: string) => slot(chats, id).resolve({ exit: "ok", text: "ok" }),
     req,
     judgeReq,
     finish: (id: string, r: StepResult) => slot(steps, id).resolve(r),
@@ -285,4 +301,46 @@ test("record and note failures preserve judge errors and release the ticket", as
   await expect(judge).rejects.toThrow("original error");
   expect(refused).toBe(true);
   expect(r.keeper.snapshot().rows).toEqual([]);
+});
+
+test("B-08.T12: thirty chat calls respect ceiling three", async () => {
+  const r = rig(true, false, 3);
+  for (let i = 0; i < 30; i++) void r.chat(String(i));
+  await r.keeper.settled();
+  await flush();
+  expect(r.log.filter((line) => line.startsWith("chat:"))).toHaveLength(3);
+  r.keeper.stop();
+});
+
+test("B-08.T12: a later chat starts before a waiting run", async () => {
+  const r = rig();
+  void r.kept.runStep(r.req("first"));
+  await r.keeper.settled();
+  void r.kept.runStep(r.req("waiting"));
+  void r.chat("later");
+  await r.keeper.settled();
+  r.finish("first", { exit: "ok", text: "", outputs: {} });
+  await flush();
+  await r.keeper.settled();
+  await flush();
+  expect(r.log.filter((line) => line.startsWith("inner:") || line.startsWith("chat:"))).toEqual([
+    "inner:first",
+    "chat:later",
+  ]);
+  r.keeper.stop();
+});
+
+test("B-08.T12: an aborted waiting chat makes no call", async () => {
+  const r = rig();
+  void r.kept.runStep(r.req("first"));
+  await r.keeper.settled();
+  const controller = new AbortController();
+  const chat = r.chat("cancelled", controller.signal);
+  await r.keeper.settled();
+  controller.abort();
+  expect(r.log).not.toContain("chat:cancelled");
+  r.finishChat("cancelled");
+  await chat;
+  r.finish("first", { exit: "ok", text: "", outputs: {} });
+  r.keeper.stop();
 });
