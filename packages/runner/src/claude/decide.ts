@@ -377,6 +377,39 @@ export function decide(
     const fixedRefusal = parsed.ok && commandRefusal(parsed.words.join(" "));
     if (fixedRefusal) return refuse(fixedRefusal);
   }
+  if (
+    policy.readCommandsOnly &&
+    name === "Bash" &&
+    !base.allow &&
+    base.reason === COMMAND_DENY.notDeclared &&
+    typeof input.command === "string"
+  ) {
+    if (
+      policy.rejectedCalls?.some(
+        (row) => row.tool === name && row.digest === digestCall(name, input as Value),
+      )
+    )
+      return refuse("You said no to this, so it was not done.");
+    const command = readOnlyCommand(input.command, policy.cwd);
+    if (
+      command &&
+      readOnlyCommandInScope(command, (file_path) => {
+        const resolved = resolveDeep(file_path);
+        if (
+          !resolved ||
+          unsafeShellLine(JSON.stringify(resolved), {
+            roots: policy.protectedRoots ?? [],
+            projectRoot: policy.projectRoot,
+          })
+        )
+          return false;
+        const read = decide(policy, { ...call, tool_name: "Read", tool_input: { file_path } });
+        return read.allow && read.by === "read";
+      })
+    )
+      return { allow: true, outcome: "run", tool: base.tool, effect: "read", by: "read" };
+    return refuse(COMMAND_DENY.notDeclared);
+  }
   if (connector && (connectorState?.calls ?? Infinity) >= MAX_CONNECTOR_CALLS)
     return refuse(CONNECTOR_DENY.tooMany);
   const grant = exactGrant();

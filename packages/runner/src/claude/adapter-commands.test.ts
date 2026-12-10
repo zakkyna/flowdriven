@@ -126,17 +126,25 @@ test("the gate passes a step with a routed cli_tool, and Bash in a step without 
   ).toEqual({ ready: true });
 });
 
-test.each([true, false])(
-  "B-22.T18 Claude Code only runs the absolute Bash read (absolute: %s)",
+test.each(["read", "ls", "rm", "compound", "sed"] as const)(
+  "B-22.T21 Claude Code folder command: %s",
   {
     timeout: 20000,
   },
-  async (absolute) => {
+  async (kind) => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "flowdriven-")));
     roots.push(root);
     const project = join(root, "project");
     mkdirSync(project);
-    const command = absolute ? `/bin/ls "${project}"` : "ls";
+    const absolute = kind === "read";
+    const command =
+      {
+        read: `/bin/ls "${project}"`,
+        ls: "ls",
+        rm: `rm "${project}/a"`,
+        compound: "ls; rm x",
+        sed: `/usr/bin/sed -n 1p "${project}/a"`,
+      }[kind] ?? "";
     const home = makeFakeHome({
       plays: [
         {
@@ -198,7 +206,17 @@ test.each([true, false])(
       expect(result).toMatchObject({ exit: "ok" });
       expect(result.hold).toBeUndefined();
     } else {
-      expect(result.hold).toMatchObject({ tool: "Bash", input: { command } });
+      expect(result).toMatchObject({ exit: "ok" });
+      expect(result.hold).toBeUndefined();
+      expect(audits).toContainEqual(
+        expect.objectContaining({
+          kind: "tool_denied",
+          detail: expect.objectContaining({
+            tool: "Bash",
+            reason: "This step does not declare this command.",
+          }),
+        }),
+      );
     }
     const calls = readFakeCalls(home);
     expect(calls).toContainEqual(
@@ -210,7 +228,7 @@ test.each([true, false])(
     expect(audits).toContainEqual(
       expect.objectContaining({
         kind: "tool_calls",
-        detail: expect.objectContaining({ allowed: Number(absolute), held: Number(!absolute), refused: 0 }),
+        detail: expect.objectContaining({ allowed: Number(absolute), held: 0, refused: Number(!absolute) }),
       }),
     );
   },

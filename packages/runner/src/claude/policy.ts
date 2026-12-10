@@ -36,6 +36,7 @@ export type Policy = {
   projectRoot?: string;
   protectedRoots?: string[];
   noCommands?: true;
+  readCommandsOnly?: true;
   flowId?: string;
   hash?: string;
   startedAt?: string;
@@ -460,6 +461,7 @@ export function buildPolicy(input: {
     )
   ) {
     policy.tools.push("Bash");
+    policy.readCommandsOnly = true;
   }
   if (skillPath && !first) {
     policy.addDirs = [skillPath];

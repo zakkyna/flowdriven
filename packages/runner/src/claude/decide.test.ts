@@ -2018,3 +2018,58 @@ test("B-22.T17 outside text keeps Bash locked", () => {
     reason: "A step that reads outside text cannot run commands. Run them in a step of their own.",
   });
 });
+
+test.each(["rm", "compound", "sed"] as const)("B-22.T21 folder-only policy refuses %s", (kind) => {
+  const compiled = buildPolicy({
+    kind: "worker",
+    requirements: [
+      { id: "folder", type: "path", access: "read", required: true, sensitive: false, why: "Read" },
+    ],
+    touches: [
+      {
+        id: "read",
+        effect: "read",
+        sentence: "Read",
+        rule: "runs_alone",
+        covers: [],
+        place: { kind: "folder", value: "folder", label: "Folder" },
+      },
+    ],
+    onItsOwn: ["read"],
+    project: notes,
+    controlRoot: join(root, "control"),
+    controlCwd: root,
+    sessionId: "s1",
+    schema: false,
+    takesOutside: false,
+  });
+  const command =
+    { rm: `rm "${notes}/a"`, compound: "ls; rm x", sed: `/usr/bin/sed -n 1p "${notes}/a"` }[kind] ?? "";
+  expect(decide(compiled, call("Bash", { command }))).toEqual({
+    allow: false,
+    outcome: "refuse",
+    tool: "Bash",
+    reason: "This step does not declare this command.",
+  });
+});
+
+test("B-22.T21 an undeclared command remains held when commands are declared", () => {
+  const compiled = buildPolicy({
+    kind: "worker",
+    requirements: buildRequirements,
+    touches: buildTouches,
+    onItsOwn: buildTouches.map((touch) => touch.id),
+    project,
+    controlRoot: join(root, "control"),
+    controlCwd: root,
+    sessionId: "s1",
+    schema: false,
+    takesOutside: false,
+    routes: routeAll(buildRequirements, { hooks: true, chrome: false }),
+  });
+  expect(decide(compiled, call("Bash", { command: "git status" }))).toMatchObject({
+    allow: false,
+    outcome: "hold",
+    held: { input: { command: "git status" }, outsideFlow: true },
+  });
+});

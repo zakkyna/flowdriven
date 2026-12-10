@@ -1426,6 +1426,7 @@ test("TC-SR1-48 outside Bash approval runs once, re-arms on repeat, ignores rule
     "../test-helpers/fake-claude-script.ts"
   );
   const { recordRuleUse } = await import("./standing.ts");
+  const { routeAll } = await import("../router/route.ts");
 
   const root = realpathSync(mkdtempSync(join(tmpdir(), "flowdriven-sr148-")));
   const project = join(root, "project");
@@ -1463,8 +1464,19 @@ test("TC-SR1-48 outside Bash approval runs once, re-arms on repeat, ignores rule
     id: "local.outside-bash",
     name: "Outside Bash",
     kind: "build",
-    requirements: [{ id: "notes", type: "path", ref: "notes", access: "read_write" }],
+    requirements: [
+      { id: "notes", type: "path", ref: "notes", access: "read_write" },
+      { id: "cli", type: "cli_tool", commands: ["git status"] },
+    ],
     touches: [
+      {
+        id: "status",
+        sentence: "Check status",
+        effect: "run_command",
+        rule: "asks_first",
+        covers: ["git status"],
+        place: { kind: "command", value: "git status", label: "Status" },
+      },
       {
         id: "write-notes",
         sentence: "Write notes",
@@ -1480,7 +1492,7 @@ test("TC-SR1-48 outside Bash approval runs once, re-arms on repeat, ignores rule
         title: "Run work",
         do: "worker",
         instructions: "Work",
-        uses: ["notes"],
+        uses: ["notes", "cli"],
         checks: [{ type: "contains", pattern: "done" }],
       },
     ],
@@ -1540,7 +1552,14 @@ test("TC-SR1-48 outside Bash approval runs once, re-arms on repeat, ignores rule
     store,
     dataDir: join(root, "data"),
     mode: "demo",
-    harness: adapter,
+    harness: {
+      ...adapter,
+      runStep: (request) =>
+        adapter.runStep({
+          ...request,
+          routes: routeAll(request.requirements, { hooks: true, chrome: false }),
+        }),
+    },
     now,
     newId,
   });
