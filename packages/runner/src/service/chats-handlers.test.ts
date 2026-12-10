@@ -1262,3 +1262,57 @@ test("TC-SR5-22 a plan with an outside answer is marked", async () => {
     f.close();
   }
 });
+
+test("B-13.T21 draft cards mark required user checks only", async () => {
+  const f = await fixture();
+  try {
+    const { buildDraftFiles } = await import("../assistant/draft-files.ts");
+    const { chatId } = await f.create();
+    const files = buildDraftFiles(
+      {
+        name: "Review",
+        summary: "Review",
+        steps: ["Find", "Review"],
+        inputs: [],
+        touches: [],
+        result: { kind: "chat" },
+        schedule: { type: "manual" },
+      },
+      { flowId: "example.review", catalog: [], lists: { onItsOwn: [], asksFirst: [], never: [] } },
+    );
+    const at = "2026-11-23T00:00:00.000Z";
+    f.store.putDraft({
+      id: "draft-check",
+      chatId,
+      messageId: "card-check",
+      kind: "new_flow",
+      state: "drafted",
+      createdAt: at,
+      updatedAt: at,
+      files,
+      hash: `sha256:${"a".repeat(64)}`,
+      name: "Review",
+      nameAdjusted: false,
+      lists: { onItsOwn: [], asksFirst: [], never: [] },
+      outside: false,
+      assumptions: [],
+    });
+    const draftCard = { type: "draft", state: "open" as const, draftId: "draft-check" };
+    f.store.putMessage({
+      id: "card-check",
+      chatId,
+      seq: 1,
+      at,
+      role: "flowdriven",
+      kind: "card",
+      outside: false,
+      card: draftCard,
+    });
+    const card = (await f.get(chatId)).messages.find((m) => m.id === "card-check")?.card;
+    expect(card?.type).toBe("draft");
+    if (card?.type !== "draft") throw new Error("missing draft card");
+    expect(card.draft.steps.map((step) => !!step.checkedByYou)).toEqual([false, true]);
+  } finally {
+    f.close();
+  }
+});

@@ -535,6 +535,7 @@ export default {
       deletedFlow: "flow yang sudah dihapus",
       runFinishedReport: "Selesai: {text}",
       earlierNeedsYou: "Proses sebelumnya menunggu Anda.",
+      youCheckResult: "Anda memeriksa hasil dari: {step}",
       runsSchedule: "Berjalan: {schedule}",
       draftSaved: "Tersimpan",
       draftReplacedStatus: "Diganti oleh draf yang lebih baru",

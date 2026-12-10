@@ -243,3 +243,41 @@ test.each(["post", "pay", "delete", "merge", "change"] as const)(
     expect(await screen.findByText("+ Perform the action (asks you first)")).toBeTruthy();
   },
 );
+
+test("B-13.T21 change shows the draft's checked result", async () => {
+  renderApp("#/chat/c1", {
+    scenario: "story-v2",
+    setup(client) {
+      const chat = client.state.chats.find((item) => item.chat.id === "c1");
+      if (!chat) throw new Error("Missing chat");
+      chat.messages.push({
+        id: "check-change",
+        seq: 999,
+        at: "2026-11-20T03:00:00.000Z",
+        role: "flowdriven",
+        kind: "card",
+        outside: false,
+        card: {
+          type: "change",
+          state: "open",
+          draft: {
+            id: "check-draft",
+            kind: "change",
+            state: "drafted",
+            name: "Review",
+            nameAdjusted: false,
+            steps: [{ title: "Review result", asksFirst: false, checkedByYou: true }],
+            inputs: [],
+            result: "chat",
+            schedule: { type: "manual", whenItsTime: "ask", needsAnswers: false, canUseLast: false },
+            lists: { onItsOwn: [], asksFirst: [], never: [] },
+            outside: false,
+            assumptions: [],
+            changes: [],
+          },
+        },
+      });
+    },
+  });
+  expect(await screen.findByText("You check the result of: Review result")).toBeTruthy();
+});

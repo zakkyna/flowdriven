@@ -534,6 +534,7 @@ const en = {
       deletedFlow: "a deleted flow",
       runFinishedReport: "Finished: {text}",
       earlierNeedsYou: "The earlier run needs you first.",
+      youCheckResult: "You check the result of: {step}",
       runsSchedule: "Runs: {schedule}",
       draftSaved: "Saved",
       draftReplacedStatus: "Replaced by a newer draft",

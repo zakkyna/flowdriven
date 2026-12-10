@@ -91,6 +91,7 @@ export function ChangeCard({
       <TouchList
         heading="common.asksYouFirst"
         touches={card.draft.lists.asksFirst}
+        checkedSteps={card.draft.steps}
         icon="hand"
         tone="wait"
         isNew={(touch) => card.state === "open" && !!flow && !flow.touches.some((old) => old.id === touch.id)}

@@ -66,22 +66,35 @@ export function TouchList({
   icon,
   tone,
   isNew,
+  checkedSteps = [],
 }: {
   heading: TranslationKey;
   touches: readonly TouchView[];
   icon: "check" | "hand" | "stop";
   tone: "ok" | "wait" | "bad";
   isNew?: (touch: TouchView) => boolean;
+  checkedSteps?: readonly { title: string; checkedByYou?: boolean }[];
 }): ReactElement {
   const { t } = useLanguage();
+  const seenChecked = new Map<string, number>();
   return (
     <section className={styles.section}>
       <h4 className={styles.sectionHeading}>
         <ToneIcon icon={icon} tone={tone} size={14} />
         <span>{t(heading)}</span>
       </h4>
-      {touches.length ? (
+      {touches.length || checkedSteps.some((step) => step.checkedByYou) ? (
         <ul className={styles.list}>
+          {checkedSteps.map((step) => {
+            if (!step.checkedByYou) return null;
+            const count = (seenChecked.get(step.title) ?? 0) + 1;
+            seenChecked.set(step.title, count);
+            return (
+              <li key={`${step.title}#${count}`} className={styles.listItem}>
+                <SafeText text={t("chat.youCheckResult", { step: step.title })} links="text" />
+              </li>
+            );
+          })}
           {touches.map((touch) => (
             <li key={touch.id} className={styles.listItem}>
               <SafeText text={renderNeverSentence(touch, t)} links="text" />
@@ -240,7 +253,13 @@ export function DraftCard({
       )}
 
       <TouchList heading="common.doesOnItsOwn" touches={draft.lists.onItsOwn} icon="check" tone="ok" />
-      <TouchList heading="common.asksYouFirst" touches={draft.lists.asksFirst} icon="hand" tone="wait" />
+      <TouchList
+        heading="common.asksYouFirst"
+        touches={draft.lists.asksFirst}
+        checkedSteps={draft.steps}
+        icon="hand"
+        tone="wait"
+      />
       <TouchList heading="common.neverDoes" touches={orderedNever} icon="stop" tone="bad" />
 
       {card.state === "answered" && card.answer?.action === "change_draft" && (

@@ -412,7 +412,18 @@ export function createChatHandlers({
               ...((draft.saved?.flowId ?? draft.flowId)
                 ? { flowId: draft.saved?.flowId ?? draft.flowId }
                 : {}),
-              steps: detail?.steps.map(({ title, asksFirst }) => ({ title, asksFirst })) ?? [],
+              steps:
+                detail?.steps.map(({ title, asksFirst }, index) => {
+                  const step = parsed?.ok ? parsed.manifest.steps[index] : undefined;
+                  return {
+                    title,
+                    asksFirst,
+                    checkedByYou:
+                      step !== undefined &&
+                      "checks" in step &&
+                      step.checks.some((check) => check.type === "user" && check.required !== false),
+                  };
+                }) ?? [],
               inputs: detail?.inputs ?? [],
               result: detail?.result.kind ?? "report",
               schedule: draft.schedule

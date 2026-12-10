@@ -564,3 +564,45 @@ test("renderAppBoth renders DraftCard headings and buttons in English and Bahasa
     },
   );
 });
+
+test("B-13.T21 draft shows checked results instead of an empty asks list", async () => {
+  renderApp("#/chat/chat-check", {
+    scenario: "story-v2",
+    setup(client) {
+      seedDraftChat(
+        client,
+        "chat-check",
+        invoiceDraft({
+          steps: [{ title: "Review result", asksFirst: false, checkedByYou: true }],
+          lists: { onItsOwn: [], asksFirst: [], never: [] },
+        }),
+      );
+    },
+  });
+  const heading = await screen.findByRole("heading", { name: "Asks you first" });
+  const section = heading.closest("section");
+  if (!section) throw new Error("missing section");
+  expect(within(section).getByText("You check the result of: Review result")).toBeTruthy();
+  expect(within(section).queryByText("Nothing")).toBeNull();
+});
+
+test("B-13.T21 empty asks list remains visible without checked steps", async () => {
+  renderApp("#/chat/chat-empty-check", {
+    scenario: "story-v2",
+    setup(client) {
+      seedDraftChat(
+        client,
+        "chat-empty-check",
+        invoiceDraft({ lists: { onItsOwn: [], asksFirst: [], never: [] } }),
+      );
+    },
+  });
+  const heading = await screen.findByRole("heading", { name: "Asks you first" });
+  const section = heading.closest("section");
+  if (!section) throw new Error("missing section");
+  expect(within(section).getByText("Nothing")).toBeTruthy();
+});
+
+test("B-13.T21 Indonesian result-check words exist", () => {
+  expect(t("chat.youCheckResult", { step: "Tinjau" }, "id")).toBe("Anda memeriksa hasil dari: Tinjau");
+});
