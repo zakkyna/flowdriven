@@ -68,3 +68,26 @@ test("a folder that does not exist yet resolves with exists false", () => {
     exists: false,
   });
 });
+
+test("B-13.T13(a) drive refs resolve and refuse roots, missing drives, escapes, backups and hidden parts", () => {
+  const o = setup();
+  const volumes = join(o.root, "volumes");
+  mkdirSync(join(volumes, "Disk", "in"), { recursive: true });
+  symlinkSync("/", join(volumes, "Link"));
+  const opts = { ...o, volumes };
+  expect(resolveExtraFolder("/Volumes/Disk/in", opts)).toEqual({
+    ok: true,
+    path: join(volumes, "Disk", "in"),
+    exists: true,
+  });
+  for (const [ref, reason] of [
+    ["/Volumes/Disk", "driveRoot"],
+    ["/Volumes/Gone/x", "notConnected"],
+    ["/Volumes/Link/x", "outsideDrive"],
+    ["/Volumes/Disk/Backups.backupdb/x", "backup"],
+    ["/Volumes/Disk/2026-12-10-101010.backup/x", "backup"],
+    ["/Volumes/Disk/.hidden/x", "form"],
+    ["/Volumes/.timemachine/x", "form"],
+  ] as const)
+    expect(resolveExtraFolder(ref, opts)).toEqual({ ok: false, reason: FOLDER_REASON[reason] });
+});

@@ -1,12 +1,12 @@
 // Belongs in packages/runner/src/claude/review-03-s4.test.ts
 // S4: after the step is aborted (the engine's time limit), the channel keeps answering "allow" during the grace,
 // so a Claude Code that does not end on SIGTERM at once still writes. The engine has already moved on (raceAbort).
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Requirement } from "@flowdriven/sdk";
-import { afterEach, expect, test } from "vitest";
-import { FAKE_CLAUDE_PATH, makeFakeHome } from "../test-helpers/fake-claude-script.ts";
+import { afterEach, expect, test, vi } from "vitest";
+import { FAKE_CLAUDE_PATH, makeFakeHome, waitForFakeCalls } from "../test-helpers/fake-claude-script.ts";
 import { createClaudeAdapter } from "./adapter.ts";
 
 const roots: string[] = [];
@@ -20,13 +20,14 @@ test("S4 a tool call that comes after the abort is not allowed", { timeout: 20_0
   const notes = join(project, "notes");
   mkdirSync(notes, { recursive: true });
   const late = join(notes, "late.txt");
+  const release = join(root, "release");
   const home = makeFakeHome({
     plays: [
       {
         when: "",
         actions: [
           { do: "ignore_sigterm" },
-          { do: "pause", ms: 1500 },
+          { do: "hold", file: release, reportReady: true },
           {
             do: "tool",
             id: "t1",
@@ -51,8 +52,7 @@ test("S4 a tool call that comes after the abort is not allowed", { timeout: 20_0
     graceMs: 4000,
   });
   const ctl = new AbortController();
-  setTimeout(() => ctl.abort(), 300);
-  const result = await adapter.runStep({
+  const pending = adapter.runStep({
     runId: "r1",
     stepId: "s",
     itemKey: "",
@@ -68,6 +68,16 @@ test("S4 a tool call that comes after the abort is not allowed", { timeout: 20_0
     maxDurationMs: 10000,
     signal: ctl.signal,
   });
+  await waitForFakeCalls(home, (calls) => calls.some((call) => call.kind === "holding"));
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  let result: Awaited<typeof pending>;
+  try {
+    ctl.abort();
+    writeFileSync(release, "");
+    result = await pending;
+  } finally {
+    vi.useRealTimers();
+  }
   expect({ text: result.text, wroteAfterAbort: existsSync(late) }).toEqual({
     text: "The step was aborted.",
     wroteAfterAbort: false,
@@ -83,13 +93,14 @@ test("S4b a tool that runs without the check after the abort still trips the wir
   const notes = join(project, "notes");
   mkdirSync(notes, { recursive: true });
   const late = join(notes, "late.txt");
+  const release = join(root, "release");
   const home = makeFakeHome({
     plays: [
       {
         when: "",
         actions: [
           { do: "ignore_sigterm" },
-          { do: "pause", ms: 1500 },
+          { do: "hold", file: release, reportReady: true },
           {
             do: "ungated",
             id: "u1",
@@ -115,8 +126,7 @@ test("S4b a tool that runs without the check after the abort still trips the wir
     graceMs: 4000,
   });
   const ctl = new AbortController();
-  setTimeout(() => ctl.abort(), 300);
-  const result = await adapter.runStep({
+  const pending = adapter.runStep({
     runId: "r1",
     stepId: "s",
     itemKey: "",
@@ -132,6 +142,16 @@ test("S4b a tool that runs without the check after the abort still trips the wir
     maxDurationMs: 10000,
     signal: ctl.signal,
   });
+  await waitForFakeCalls(home, (calls) => calls.some((call) => call.kind === "holding"));
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  let result: Awaited<typeof pending>;
+  try {
+    ctl.abort();
+    writeFileSync(release, "");
+    result = await pending;
+  } finally {
+    vi.useRealTimers();
+  }
   expect({
     ran: existsSync(late),
     block: result.block,

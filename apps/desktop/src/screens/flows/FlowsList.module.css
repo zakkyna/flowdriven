@@ -1,0 +1,90 @@
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  gap: var(--space-4);
+}
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+  padding: var(--space-5);
+  background: var(--surface-panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-m);
+}
+.card:hover {
+  border-color: var(--border-strong);
+}
+.card h2,
+.card p {
+  margin: 0;
+}
+.card h2 {
+  font-size: var(--text-title);
+}
+.card h2 a {
+  color: var(--text);
+  text-decoration: none;
+}
+.card h2 a:focus-visible {
+  outline: 2px solid var(--accent);
+}
+.tile {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-m);
+  color: var(--accent-text);
+  background: var(--accent-soft);
+}
+.summary,
+.muted,
+.meta {
+  color: var(--text-muted);
+}
+.summary {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+.track {
+  display: flex;
+  position: relative;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 8px;
+}
+.trackLine {
+  position: absolute;
+  left: 4px;
+  right: 4px;
+  height: 2px;
+  background: var(--border);
+}
+.trackNode {
+  position: relative;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--border-strong);
+}
+.meta {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-3);
+  margin-top: auto;
+}
+.footer time {
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}

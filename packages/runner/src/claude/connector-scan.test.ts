@@ -1,6 +1,11 @@
 import { rmSync } from "node:fs";
 import { afterEach, expect, test, vi } from "vitest";
-import { FAKE_CLAUDE_PATH, makeFakeHome, readFakeCalls } from "../test-helpers/fake-claude-script.ts";
+import {
+  FAKE_CLAUDE_PATH,
+  makeFakeHome,
+  readFakeCalls,
+  waitForFakeCalls,
+} from "../test-helpers/fake-claude-script.ts";
 import { buildConnectorScanArgs } from "./args.ts";
 import { parseConnectors, readConnectors } from "./connector-scan.ts";
 import { readInventory } from "./inventory.ts";
@@ -16,6 +21,8 @@ function home(extra: object = {}) {
   return h;
 }
 afterEach(() => {
+  vi.restoreAllMocks();
+  vi.useRealTimers();
   for (const h of homes.splice(0)) rmSync(h, { recursive: true, force: true });
 });
 const opts = (h: string) => ({
@@ -134,17 +141,49 @@ test("pending connectors are asked again after pollMs until none is pending", {
   expect((await readConnectors(opts(h)))?.at(0)?.status).toBe("connected");
   expect(readFakeCalls(h).filter((c) => c.kind === "control" && c.subtype === "mcp_status")).toHaveLength(3);
 });
+function watchPolls(pollMs: number) {
+  const schedule = globalThis.setTimeout;
+  let onPoll: (() => void) | undefined;
+  vi.spyOn(globalThis, "setTimeout").mockImplementation((callback, delay, ...args) => {
+    const timer = schedule(callback, delay, ...args);
+    if (delay === pollMs) onPoll?.();
+    return timer;
+  });
+  return () =>
+    new Promise<void>((resolve) => {
+      onPoll = resolve;
+    });
+}
+
 test("when a connector is still pending at waitMs the last answer is returned", {
   timeout: 20_000,
 }, async () => {
   const h = home({ connectorPending: 10000 });
-  expect((await readConnectors({ ...opts(h), waitMs: 300, pollMs: 10 }))?.at(0)?.status).toBe("pending");
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+  const nextPoll = watchPolls(10);
+  const polled = nextPoll();
+  const finished = readConnectors({ ...opts(h), waitMs: 300, pollMs: 10 });
+  await polled;
+  await vi.advanceTimersByTimeAsync(300);
+  expect((await finished)?.at(0)?.status).toBe("pending");
 });
 test("a child that never answers gives undefined within waitMs, and the child process is gone afterwards", {
   timeout: 20_000,
 }, async () => {
   const h = home({ hang: ["status"] });
-  expect(await readConnectors({ ...opts(h), waitMs: 300 })).toBeUndefined();
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+  const settled = vi.fn();
+  const finished = readConnectors({ ...opts(h), waitMs: 300 }).then((result) => {
+    settled();
+    return result;
+  });
+  await waitForFakeCalls(h, (calls) =>
+    calls.some((call) => call.kind === "control" && call.subtype === "mcp_status"),
+  );
+  await vi.advanceTimersByTimeAsync(299);
+  expect(settled).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(await finished).toBeUndefined();
   const call = readFakeCalls(h).find((c) => c.kind === "call");
   if (!call || call.kind !== "call") throw Error("Missing call");
   expect(() => process.kill(call.pid, 0)).toThrow();
@@ -192,7 +231,16 @@ test("without names the scan waits for every connector until its deadline, as be
   timeout: 20_000,
 }, async () => {
   const h = home({ connectors: { [name]: connector, [slowName]: slowConnector } });
-  const result = await readConnectors({ ...opts(h), waitMs: 500, pollMs: 10 });
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+  const nextPoll = watchPolls(10);
+  const firstPoll = nextPoll();
+  const finished = readConnectors({ ...opts(h), waitMs: 500, pollMs: 10 });
+  await firstPoll;
+  const secondPoll = nextPoll();
+  await vi.advanceTimersByTimeAsync(10);
+  await secondPoll;
+  await vi.advanceTimersByTimeAsync(490);
+  const result = await finished;
   expect(result).toEqual([
     expect.objectContaining({ name, status: "connected" }),
     expect.objectContaining({ name: slowName, status: "pending" }),
