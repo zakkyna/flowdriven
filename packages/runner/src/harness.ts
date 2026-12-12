@@ -127,6 +127,7 @@ export type ChatRequest = {
   onStart?: (pid: number) => void;
   onWait?: () => void;
   onAdmitted?: () => void;
+  deferSlotRelease?: (release: () => void) => void;
   canCall?: () => boolean;
 };
 export type ChatResult = {

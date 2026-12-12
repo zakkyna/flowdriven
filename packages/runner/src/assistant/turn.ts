@@ -74,6 +74,7 @@ export type BrainCallWithSignal = BrainCall & {
   signal?: AbortSignal;
   onWait?: () => void;
   onAdmitted?: () => void;
+  deferSlotRelease?: (release: () => void) => void;
   canCall?: () => boolean;
 };
 
@@ -348,7 +349,7 @@ type AttemptInvokeResult =
   | { kind: "stopped" }
   | { kind: "interrupted_before_call" }
   | { kind: "no_adapter" }
-  | { kind: "no_cost" }
+  | { kind: "spending_limit" }
   | { kind: "timeout" }
   | { kind: "result"; exit: BrainExit; text: string; structured?: unknown; call?: BrainCallInfo };
 
@@ -380,6 +381,7 @@ async function invokeBrainAttempt(
   let startedAt = deps.now().getTime();
   let waiting = false;
   let timedOut = false;
+  let releaseSlot: (() => void) | undefined;
   const cancelWatchdog = deps.every(1000, () => {
     if (!waiting && deps.now().getTime() - startedAt >= deps.timeoutMs) {
       timedOut = true;
@@ -400,6 +402,10 @@ async function invokeBrainAttempt(
         if (waiting) startedAt = deps.now().getTime();
         waiting = false;
         deps.onAdmitted?.();
+      },
+      deferSlotRelease: (release) => {
+        // Publish the usage row before a waiting call can check its budget.
+        releaseSlot = release;
       },
       canCall: deps.canCall,
     };
@@ -437,7 +443,8 @@ async function invokeBrainAttempt(
       ...(raw.call ? { call: raw.call } : {}),
     };
   } catch (error) {
-    if (error instanceof Error && error.name === "CostNotReportedError") return { kind: "no_cost" };
+    if (error instanceof Error && ["CostNotReportedError", "SpendingPausedError"].includes(error.name))
+      return { kind: "spending_limit" };
     if (error instanceof Error && error.name === "AgentSignedOutError") return { kind: "no_adapter" };
     if (deps.isStopped()) return { kind: "stopped" };
     const wallMs = Math.max(0, deps.now().getTime() - startedAt);
@@ -452,6 +459,7 @@ async function invokeBrainAttempt(
     deps.onAttemptDone?.({ attempt, exit: "failed", wallMs });
     return { kind: "result", exit: "failed", text: "" };
   } finally {
+    releaseSlot?.();
     cancelWatchdog();
     unregister();
   }
@@ -497,7 +505,7 @@ function outcomeForInvokeError(
   if (res.kind === "interrupted_before_call") {
     return failedOutcome(prep, { state: "interrupted", attempts: priorAttempts, failure: "interrupted" });
   }
-  if (res.kind === "no_cost")
+  if (res.kind === "spending_limit")
     return failedOutcome(prep, { state: "failed", attempts: priorAttempts, failure: "spending_limit" });
   if (res.kind === "no_adapter") {
     return failedOutcome(prep, { state: "failed", attempts: priorAttempts, failure: "agent_failed" });

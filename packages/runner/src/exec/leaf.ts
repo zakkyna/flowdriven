@@ -15,6 +15,7 @@ import { visible } from "../claude/text.ts";
 import { callGrant } from "../connectors/grants.ts";
 import type { ResolvedDeps } from "../engine.ts";
 import type { StepResult } from "../harness.ts";
+import { SpendingPausedError } from "../keeper/kept-harness.ts";
 import { usedNoteLine } from "../report.ts";
 import { validChoicePayload } from "../service/choice-payload.ts";
 import { toDecision } from "../service/map-decision.ts";
@@ -219,28 +220,44 @@ export async function runLeaf(
     arm();
     let costNotReported = false;
     let agentSignedOut = false;
+    const spending = deps.spending;
     const agentId = run.agent?.agent ?? harness.id;
     const needsFreshBilling = AGENT_CATALOG.find((entry) => entry.id === agentId)?.reportsCost === false;
-    const waitForSpending = async () => {
-      if (!deps.spending) return;
-      let status: "ok" | "paused" | "no_cost";
-      try {
-        status = await deps.spending.checkFresh(agentId);
-      } catch (error) {
-        if (error instanceof AgentSignedOutError) agentSignedOut = true;
-        throw error;
-      }
-      if (ctl.signal.aborted) throw new Error("Run stopped");
-      while (status === "paused") {
+    const waitForPause = async (withdrawAttempt: boolean) => {
+      if (!spending || ctl.signal.aborted) throw new Error("Run stopped");
+      const resume = pauseLimit();
+      store.transaction(() => {
+        if (withdrawAttempt) {
+          row.attempts.pop();
+          save();
+        }
         store.updateRun(run.id, { state: "waiting_approval", cause: { code: "spending_limit" } });
-        const resume = pauseLimit();
-        await deps.spending.opened(ctl.signal);
-        resume();
-        if (ctl.signal.aborted) throw new Error("Run stopped");
+      });
+      await spending.opened(ctl.signal);
+      if (ctl.signal.aborted) throw new Error("Run stopped");
+      store.transaction(() => {
+        if (withdrawAttempt) {
+          attempt.startedAt = now().toISOString();
+          row.attempts.push(attempt);
+          save();
+        }
         store.updateRun(run.id, { state: "running", cause: undefined });
-        status = await deps.spending.checkFresh(agentId);
+      });
+      resume();
+    };
+    const waitForSpending = async (withdrawAttempt: boolean) => {
+      if (!spending) return;
+      let status: "ok" | "paused" | "no_cost";
+      do {
+        try {
+          status = await spending.checkFresh(agentId);
+        } catch (error) {
+          if (error instanceof AgentSignedOutError) agentSignedOut = true;
+          throw error;
+        }
         if (ctl.signal.aborted) throw new Error("Run stopped");
-      }
+        if (status === "paused") await waitForPause(withdrawAttempt);
+      } while (status === "paused");
       if (status === "no_cost") {
         costNotReported = true;
         throw new CostNotReportedError();
@@ -252,7 +269,7 @@ export async function runLeaf(
         deps.spending &&
         (needsFreshBilling || deps.spending.check(agentId) !== "ok")
       )
-        await waitForSpending();
+        await waitForSpending(true);
       if (replan && step.do !== "builtin") {
         const plan = await raceAbort(
           harness.replan({
@@ -295,8 +312,8 @@ export async function runLeaf(
         const approvedCalls = approvedCallsOf(store, run.id, step.id, itemKey);
         const rejectedCalls = rejectedCallsOf(store, run.id, step.id, itemKey);
         if (replan && deps.spending && (needsFreshBilling || deps.spending.check(agentId) !== "ok"))
-          await waitForSpending();
-        result = await raceAbort(
+          await waitForSpending(true);
+        const callWorker = () =>
           harness.runStep({
             runId: run.id,
             stepId: step.id,
@@ -343,9 +360,16 @@ export async function runLeaf(
             ...(duration > LONG_STEP_MS && deps.keepAwake ? { onStart: deps.keepAwake } : {}),
             maxDurationMs: duration,
             signal: attemptCtl.signal,
-          }),
-          ctl.signal,
-        );
+          });
+        for (;;) {
+          try {
+            result = await raceAbort(callWorker(), ctl.signal);
+            break;
+          } catch (error) {
+            if (!(error instanceof SpendingPausedError)) throw error;
+            await waitForPause(true);
+          }
+        }
       }
       if (store.getRun(run.id)?.state === "stopped") return "halt";
       if (result.outside === true) row.outside = true;
@@ -622,13 +646,19 @@ export async function runLeaf(
               runStep: (req) => harness.runStep(req),
               replan: (req) => harness.replan(req),
               judge: async (req) => {
-                await waitForSpending();
-                try {
-                  return await harness.judge({ ...req, model: run.agent?.model, pauseLimit });
-                } catch (error) {
-                  if (error instanceof CostNotReportedError) costNotReported = true;
-                  if (error instanceof AgentSignedOutError) agentSignedOut = true;
-                  throw error;
+                await waitForSpending(false);
+                for (;;) {
+                  try {
+                    return await harness.judge({ ...req, model: run.agent?.model, pauseLimit });
+                  } catch (error) {
+                    if (error instanceof SpendingPausedError) {
+                      await waitForPause(false);
+                      continue;
+                    }
+                    if (error instanceof CostNotReportedError) costNotReported = true;
+                    if (error instanceof AgentSignedOutError) agentSignedOut = true;
+                    throw error;
+                  }
                 }
               },
               probe: (req) => harness.probe(req),

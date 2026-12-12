@@ -68,19 +68,23 @@ export function createSpendingGate({
     }
     return "paused";
   };
+  const refreshBilling = async (agentId: string) => {
+    let status: Billing | "signed_out" = "unknown";
+    try {
+      status = (await readBilling?.(agentId)) ?? "unknown";
+    } catch {}
+    const row = store.getHarnessState(agentId);
+    store.putHarnessState({ ...row, id: agentId, billing: status === "signed_out" ? "unknown" : status });
+    if (status === "signed_out") throw new AgentSignedOutError();
+    return check(agentId);
+  };
   return {
     check,
-    async checkFresh(agentId: string) {
-      if (AGENT_CATALOG.find((entry) => entry.id === agentId)?.reportsCost === false) {
-        let status: Billing | "signed_out" = "unknown";
-        try {
-          status = (await readBilling?.(agentId)) ?? "unknown";
-        } catch {}
-        const row = store.getHarnessState(agentId);
-        store.putHarnessState({ ...row, id: agentId, billing: status === "signed_out" ? "unknown" : status });
-        if (status === "signed_out") throw new AgentSignedOutError();
-      }
-      return check(agentId);
+    checkFresh(agentId: string) {
+      // With no sign-in read needed, check and start the call in the same turn.
+      return AGENT_CATALOG.find((entry) => entry.id === agentId)?.reportsCost === false
+        ? refreshBilling(agentId)
+        : check(agentId);
     },
     opened(signal: AbortSignal): Promise<void> {
       return new Promise((resolve) => {

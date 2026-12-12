@@ -25,6 +25,7 @@ import { resolveExtraFolder } from "../folders/extra.ts";
 import type { HarnessAdapter } from "../harness.ts";
 import { defaultWeightMb } from "../keeper/gate.ts";
 import { KeeperAbortError } from "../keeper/keeper.ts";
+import { SpendingPausedError } from "../keeper/kept-harness.ts";
 import type { Probes, Slot } from "../keeper/types.ts";
 import { routeAll } from "../router/route.ts";
 import { earlierNo } from "../rules/decisions.ts";
@@ -306,6 +307,15 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
       }),
   });
   const weekly = createWeekly({ store, now, recheck: () => wired?.keeper.recheck() });
+  const allowSpending = (status: ReturnType<typeof spending.check>) => {
+    if (status === "paused") throw new SpendingPausedError();
+    return status !== "no_cost";
+  };
+  const checkBeforeCall = (id: string) => {
+    // Calls already in progress can finish when the recorded spend reaches the limit.
+    const status = spending.checkFresh(id);
+    return typeof status === "string" ? allowSpending(status) : status.then(allowSpending);
+  };
   const wired = wireKeeper({
     store,
     now,
@@ -313,9 +323,7 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
     extra: [codex, chatClaudeAdapter].filter((adapter) => adapter !== undefined),
     ...options.keeper,
     weekly,
-    checkBeforeCall: async (id) =>
-      AGENT_CATALOG.find((entry) => entry.id === id)?.reportsCost !== false ||
-      (await spending.checkFresh(id)) !== "no_cost",
+    checkBeforeCall,
     markChanged: options.markChanged,
   });
   const engine = createEngine({
@@ -527,6 +535,7 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
           signal: controller.signal,
           onWait: call.onWait,
           onAdmitted: call.onAdmitted,
+          deferSlotRelease: call.deferSlotRelease,
           canCall: call.canCall,
         });
       } finally {
@@ -560,22 +569,24 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
             if (error instanceof KeeperAbortError) return { exit: "interrupted", text: "", noCall: true };
             throw error;
           }
+          let releaseAfterUsage = false;
           try {
             if (signal.aborted || call.canCall?.() === false)
               return { exit: "interrupted", text: "", noCall: true };
-            if (
-              AGENT_CATALOG.find((entry) => entry.id === call.agent)?.reportsCost === false &&
-              (await spending.checkFresh(call.agent)) === "no_cost"
-            )
-              throw new CostNotReportedError();
+            const allowed = checkBeforeCall(call.agent);
+            if (!(typeof allowed === "boolean" ? allowed : await allowed)) throw new CostNotReportedError();
             if (signal.aborted || call.canCall?.() === false)
               return { exit: "interrupted", text: "", noCall: true };
+            if (call.deferSlotRelease) {
+              call.deferSlotRelease(() => slot.release());
+              releaseAfterUsage = true;
+            }
             call.onAdmitted?.();
             return await (typeof suppliedBrain === "function"
               ? suppliedBrain(call)
               : suppliedBrain.chat(call));
           } finally {
-            slot.release();
+            if (!releaseAfterUsage) slot.release();
           }
         },
       }

@@ -11,6 +11,10 @@ import type { UsageEventRow } from "../storage.ts";
 import { KeeperAbortError } from "./keeper.ts";
 import type { Keeper, Slot, Ticket } from "./types.ts";
 
+export class SpendingPausedError extends Error {
+  override name = "SpendingPausedError";
+}
+
 type Deps = {
   inner: HarnessAdapter;
   keeper: Keeper;
@@ -26,7 +30,7 @@ type Deps = {
     harnessId: string;
     connectors: number;
   }) => number;
-  checkBeforeCall?: () => Promise<boolean>;
+  checkBeforeCall?: () => boolean | Promise<boolean>;
   billingAtStart?: () => UsageEventRow["billing"];
   record: (row: UsageEventRow) => void;
 };
@@ -73,7 +77,10 @@ export function createKeptHarness(deps: Deps): HarnessAdapter {
     let call: CallInfo | undefined;
     let exit: ExitClass = "failed";
     try {
-      if (deps.checkBeforeCall && !(await deps.checkBeforeCall())) throw new CostNotReportedError();
+      if (req.signal.aborted) throw new KeeperAbortError();
+      const allowed = deps.checkBeforeCall?.();
+      if (allowed !== undefined && !(typeof allowed === "boolean" ? allowed : await allowed))
+        throw new CostNotReportedError();
       if (req.signal.aborted) throw new KeeperAbortError();
       billing = deps.billingAtStart?.();
       const result = await invoke((pid) => {
@@ -157,6 +164,7 @@ export function createKeptHarness(deps: Deps): HarnessAdapter {
       ? {
           chat: async (req) => {
             let slot: Slot;
+            let releaseAfterUsage = false;
             try {
               slot = await keeper.acquire(
                 {
@@ -187,9 +195,15 @@ export function createKeptHarness(deps: Deps): HarnessAdapter {
             try {
               if (req.signal.aborted || req.canCall?.() === false)
                 return { exit: "interrupted" as const, text: "", noCall: true as const };
-              if (deps.checkBeforeCall && !(await deps.checkBeforeCall())) throw new CostNotReportedError();
+              const allowed = deps.checkBeforeCall?.();
+              if (allowed !== undefined && !(typeof allowed === "boolean" ? allowed : await allowed))
+                throw new CostNotReportedError();
               if (req.signal.aborted || req.canCall?.() === false)
                 return { exit: "interrupted" as const, text: "", noCall: true as const };
+              if (req.deferSlotRelease) {
+                req.deferSlotRelease(() => slot.release());
+                releaseAfterUsage = true;
+              }
               req.onAdmitted?.();
               const result = await inner.chat?.({
                 ...req,
@@ -208,7 +222,7 @@ export function createKeptHarness(deps: Deps): HarnessAdapter {
               } else if (result.exit === "ok") keeper.noteSuccess(inner.id, slot.admittedMs);
               return result;
             } finally {
-              slot.release();
+              if (!releaseAfterUsage) slot.release();
             }
           },
         }

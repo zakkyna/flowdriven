@@ -1,16 +1,31 @@
+import { dirname } from "node:path";
 import type { RunnerTopic } from "@flowdriven/contracts";
 import { DEFAULT_KEEPER } from "@flowdriven/contracts/v1";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
+import { AGENT_CATALOG } from "../agents/catalog.ts";
+import * as engineModule from "../engine.ts";
 import type { HarnessAdapter, StepRequest } from "../harness.ts";
 import { openSqliteStore } from "../sqlite-store.ts";
 import type { RunRow } from "../storage.ts";
 import { gate, OK } from "../test-helpers/flows.ts";
+import { makeFlow } from "../test-helpers/review-flow.ts";
+import { cleanup as cleanupFolders, tempPath } from "../test-helpers/tmp.ts";
 import { readKeeperSettings, wireKeeper } from "./keeper-wiring.ts";
+import { createRunnerService } from "./service.ts";
 
 const NOW = "2026-11-11T09:00:00.000Z";
 const cleanup: (() => void)[] = [];
+const probes = {
+  refresh: async () => {},
+  availableMb: () => 8000,
+  pressureLevel: () => 1,
+  groupRssMb: () => undefined,
+  totalMb: () => 16000,
+};
 afterEach(() => {
+  vi.useRealTimers();
   for (const close of cleanup.splice(0)) close();
+  cleanupFolders();
 });
 async function rig(reportCall = false) {
   const store = await openSqliteStore(":memory:");
@@ -26,13 +41,6 @@ async function rig(reportCall = false) {
     judge: async () => ({ verdict: "passed", reasons: "ok", evidence: "" }),
     replan: async () => undefined,
     probe: async () => ({ ok: true, detail: "" }),
-  };
-  const probes = {
-    refresh: async () => {},
-    availableMb: () => 8000,
-    pressureLevel: () => 1,
-    groupRssMb: () => undefined,
-    totalMb: () => 16000,
   };
   const again = () => {
     const wired = wireKeeper({
@@ -279,3 +287,270 @@ test("B-24.T8 rechecks billing after waiting for a keeper slot", async () => {
     wired.keeper.stop();
   }
 });
+
+async function spendingRig(ceiling: number, { judge = false, suppliedBrain = false } = {}) {
+  const dataDir = dirname(tempPath());
+  const store = await openSqliteStore(":memory:");
+  const finish = gate();
+  const workers: { runId: string; spent: number }[] = [];
+  const judges: string[] = [];
+  const chats: string[] = [];
+  const call = { models: [], turns: 1, wallMs: 1, limits: [], costUsd: 6 };
+  const chat = async ({ chatId }: { chatId: string }) => {
+    chats.push(chatId);
+    await finish.wait();
+    return {
+      exit: "ok" as const,
+      text: JSON.stringify({ intent: "answer", reply: "Hi", language: "en" }),
+      call,
+    };
+  };
+  const harness: HarnessAdapter = {
+    id: "claude-code",
+    name: "Claude Code",
+    async runStep(req) {
+      const spent = store.listUsage().reduce((total, row) => total + (row.costUsd ?? 0), 0);
+      workers.push({ runId: req.runId, spent });
+      await finish.wait();
+      return { ...OK, call };
+    },
+    async judge(req) {
+      judges.push(req.runId);
+      return { verdict: "passed", reasons: "", evidence: "x" };
+    },
+    replan: async () => undefined,
+    probe: async () => ({ ok: true, detail: "" }),
+    chat,
+  };
+  // The injected adapter has no real readiness probe. Keep the live engine and keeper wiring.
+  const createEngine = engineModule.createEngine;
+  const readiness = vi
+    .spyOn(engineModule, "createEngine")
+    .mockImplementationOnce((deps) => createEngine({ ...deps, readiness: () => ({ ready: true }) }));
+  const service = createRunnerService({
+    store,
+    mode: "live",
+    harness,
+    ...(suppliedBrain ? { brain: chat } : {}),
+    dataDir,
+    env: { PATH: "", HOME: dataDir },
+    agents: {
+      extraDirs: [],
+      ...(suppliedBrain ? { catalog: AGENT_CATALOG.map((entry) => ({ ...entry, toolFreeChat: true })) } : {}),
+    },
+    readBilling: async (id) => store.getHarnessState(id)?.billing ?? "unknown",
+    now: () => new Date(NOW),
+    zone: "UTC",
+    keeper: { probes, every: () => () => {} },
+  });
+  readiness.mockRestore();
+  cleanup.push(() => {
+    service.stop();
+    store.close();
+  });
+  store.putSetting("agentPermission", "on");
+  store.putSetting("keeper", { ceiling });
+  store.putSetting("mainAgent", { agent: "claude-code", model: "claude-sonnet-5-5" });
+  const billAs = (billing: "plan" | "per_use") =>
+    store.putHarnessState({ id: harness.id, state: "ready", stateAt: NOW, billing });
+  billAs("per_use");
+  const start = (index: number) => {
+    const flow = makeFlow(
+      [
+        {
+          id: "work",
+          do: "worker",
+          instructions: "Work",
+          limits: { max_duration: "1m" },
+          checks: judge ? [{ type: "judge", rubric: "rubric.md" }] : [{ type: "contains", pattern: "x" }],
+        },
+      ],
+      { id: `local.spending-${index}` },
+    );
+    service.engine.registerFlow(flow, `sha256:${"a".repeat(64)}`, judge ? { "rubric.md": "Look for x" } : {});
+    return service.engine.beginStart(flow.id, { project: dataDir });
+  };
+  const queueEight = async () => {
+    const runs = Array.from({ length: 8 }, (_, index) => start(index));
+    await vi.waitFor(() => {
+      expect(workers).toHaveLength(ceiling);
+      expect(runs.filter(({ run }) => service.engine.waitingOf(run.id).steps.length > 0)).toHaveLength(
+        8 - ceiling,
+      );
+    }, WAIT);
+    return runs;
+  };
+  const waitForPause = () =>
+    vi.waitFor(() => {
+      expect(store.getSetting("spending-pause")).toMatchObject({ state: "pending" });
+    }, WAIT);
+  const sendChat = async () => {
+    const { chatId } = (await service.call("chats.create", {})) as { chatId: string };
+    const { messageId } = (await service.call("chats.send", { chatId, text: "Hello" })) as {
+      messageId: string;
+    };
+    return { chatId, messageId };
+  };
+  return {
+    store,
+    service,
+    workers,
+    judges,
+    chats,
+    finish,
+    start,
+    queueEight,
+    waitForPause,
+    billAs,
+    sendChat,
+  };
+}
+
+const WAIT = { timeout: 1000, interval: 10 };
+
+test("B-24.T9 TC-SR9-01 one slot starts exactly two paid calls and shares one pause", async () => {
+  const w = await spendingRig(1);
+  const runs = await w.queueEight();
+  w.finish.release();
+  await vi.waitFor(() => expect(w.workers).toHaveLength(2), WAIT);
+  w.finish.release();
+  await vi.waitFor(() => {
+    expect(w.workers).toHaveLength(2);
+    expect(w.store.listRuns({ state: "waiting_approval" })).toHaveLength(6);
+  }, WAIT);
+  expect(w.store.listUsage()).toHaveLength(2);
+  expect(await w.service.call("approvals.list", { state: "pending" })).toMatchObject([
+    { kind: "budget_raise" },
+  ]);
+  for (const { run } of runs.filter(({ run }) => !w.workers.some(({ runId }) => runId === run.id))) {
+    expect(w.store.getRun(run.id)?.cause).toEqual({ code: "spending_limit" });
+    expect(w.store.getStep(run.id, "work", "")?.attempts).toEqual([]);
+  }
+});
+
+test("B-24.T9 TC-SR9-01 four slots admit no paid call after recorded spend reaches the cap", async () => {
+  const w = await spendingRig(4);
+  const runs = await w.queueEight();
+  w.finish.release();
+  await vi.waitFor(() => expect(w.workers).toHaveLength(5), WAIT);
+  w.finish.release();
+  await vi.waitFor(() => {
+    expect(w.workers.filter(({ spent }) => spent >= 10)).toEqual([]);
+    expect(w.store.listRuns({ state: "waiting_approval" })).toHaveLength(3);
+  }, WAIT);
+  for (let i = 0; i < 3; i++) w.finish.release();
+  await Promise.all(
+    runs.filter(({ run }) => w.workers.some(({ runId }) => runId === run.id)).map(({ settled }) => settled),
+  );
+  expect(w.store.listUsage()).toHaveLength(5);
+  expect(await w.service.call("approvals.list", { state: "pending" })).toMatchObject([
+    { kind: "budget_raise" },
+  ]);
+});
+
+test("B-24.T9 TC-SR9-05 raising the cap runs queued calls on their original attempt", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  const w = await spendingRig(1);
+  const runs = await w.queueEight();
+  for (let i = 0; i < 2; i++) w.finish.release();
+  await vi.waitFor(() => expect(w.store.listRuns({ state: "waiting_approval" })).toHaveLength(6), WAIT);
+  expect(w.store.listUsage()).toHaveLength(2);
+  await vi.advanceTimersByTimeAsync(120_000);
+  expect(w.store.listRuns({ state: "waiting_approval" })).toHaveLength(6);
+  await w.service.call("settings.update", { patch: { spendingLimit: 60 } });
+  for (let i = 0; i < 6; i++) w.finish.release();
+  expect((await Promise.all(runs.map(({ settled }) => settled))).map(({ state }) => state)).toEqual(
+    Array(8).fill("done"),
+  );
+  expect(w.store.listUsage().map(({ attempt }) => attempt)).toEqual(Array(8).fill(1));
+  for (const { run } of runs)
+    expect(w.store.getStep(run.id, "work", "")?.attempts).toMatchObject([{ number: 1, exit: "ok" }]);
+});
+
+test("B-24.T9 TC-j25-33 Stop ends a paused run and its slot is free for plan billing", async () => {
+  const w = await spendingRig(1, { suppliedBrain: true });
+  const runs = await w.queueEight();
+  for (let i = 0; i < 2; i++) w.finish.release();
+  await w.waitForPause();
+  const stopped = runs.find(({ run }) => w.store.getRun(run.id)?.state === "waiting_approval");
+  if (!stopped) throw new Error("Missing paused run");
+  w.store.putHarnessState({ id: "codex", state: "ready", stateAt: NOW, billing: "plan" });
+  w.store.putSetting("mainAgent", { agent: "codex", model: "gpt-6.1-sol" });
+  const planChat = await w.sendChat();
+  await vi.waitFor(() => expect(w.chats).toEqual([planChat.chatId]), WAIT);
+  expect(w.store.getChat(planChat.chatId)?.agent).toBe("codex");
+  await w.service.call("runs.stop", { runId: stopped.run.id });
+  expect((await stopped.settled).state).toBe("stopped");
+  expect(w.store.getStep(stopped.run.id, "work", "")?.attempts).toEqual([]);
+  expect(w.store.listUsage({ runId: stopped.run.id })).toEqual([]);
+  w.finish.release();
+  await vi.waitFor(
+    () => expect(w.store.listUsage({ runId: planChat.chatId })).toMatchObject([{ billing: "plan" }]),
+    WAIT,
+  );
+  expect(w.store.getSetting("spending-pause")).toMatchObject({ state: "pending" });
+});
+
+test("B-24.T9 TC-SR9-02 plan-billed calls never create a pause", async () => {
+  const w = await spendingRig(1);
+  w.billAs("plan");
+  const runs = await w.queueEight();
+  for (let i = 0; i < 8; i++) w.finish.release();
+  await Promise.all(runs.map(({ settled }) => settled));
+  expect(w.workers).toHaveLength(8);
+  expect(await w.service.call("settings.get", {})).toMatchObject({ spending: { spentUsd: 0 } });
+  expect(w.store.getSetting("spending-pause")).toBeUndefined();
+});
+
+test("B-24.T9 TC-SR9-01 a judge rechecks after queueing and keeps the worker's attempt", async () => {
+  const w = await spendingRig(1, { judge: true });
+  const first = w.start(0);
+  await vi.waitFor(() => expect(w.workers).toHaveLength(1), WAIT);
+  const second = w.start(1);
+  await vi.waitFor(() => expect(w.service.engine.waitingOf(second.run.id).steps).toHaveLength(1), WAIT);
+  w.finish.release();
+  await vi.waitFor(() => expect(w.workers).toHaveLength(2), WAIT);
+  await vi.waitFor(() => expect(w.service.engine.waitingOf(first.run.id).steps).toHaveLength(1), WAIT);
+  w.finish.release();
+  await vi.waitFor(() => {
+    expect(w.judges).toEqual([]);
+    expect(w.store.listRuns({ state: "waiting_approval" })).toHaveLength(2);
+  }, WAIT);
+  await w.service.call("settings.update", { patch: { spendingLimit: 25 } });
+  await Promise.all([first.settled, second.settled]);
+  expect(w.judges).toHaveLength(2);
+  for (const { run } of [first, second])
+    expect(w.store.getStep(run.id, "work", "")?.attempts).toMatchObject([{ number: 1, exit: "ok" }]);
+});
+
+test.each([false, true])(
+  "B-24.T9 TC-SR9-03 queued chat refuses at the cap after a chat records cost (supplied brain: %s)",
+  async (suppliedBrain) => {
+    const w = await spendingRig(1, { suppliedBrain });
+    const first = w.start(0);
+    await vi.waitFor(() => expect(w.workers).toHaveLength(1), WAIT);
+    const paid = await w.sendChat();
+    w.finish.release();
+    await first.settled;
+    await vi.waitFor(() => expect(w.chats).toEqual([paid.chatId]), WAIT);
+    const queued = await w.sendChat();
+    expect(queued.chatId).not.toBe(paid.chatId);
+    await vi.waitFor(
+      () => expect(w.store.getMessage(queued.messageId)?.turn).toMatchObject({ state: "queued" }),
+      WAIT,
+    );
+    w.finish.release();
+    await vi.waitFor(() => {
+      expect(w.chats).toEqual([paid.chatId]);
+      expect(w.store.listMessages(queued.chatId)).toContainEqual(
+        expect.objectContaining({
+          card: expect.objectContaining({ type: "turn_failed", failure: "spending_limit" }),
+        }),
+      );
+    }, WAIT);
+    expect(w.store.getMessage(paid.messageId)?.turn).toMatchObject({ state: "done", attempts: 1 });
+    expect(w.store.getMessage(queued.messageId)?.turn).toMatchObject({ attempts: 0 });
+    expect(w.store.listUsage({ runId: queued.chatId })).toEqual([]);
+    expect(w.store.listUsage({ runId: paid.chatId })).toMatchObject([{ costUsd: 6 }]);
+  },
+);
