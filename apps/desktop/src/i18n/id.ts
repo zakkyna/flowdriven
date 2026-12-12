@@ -6,6 +6,17 @@ export default {
   name: "Bahasa Indonesia",
   words: {
     notice: noticeWords.id,
+    touchEffect: {
+      read: "Membaca",
+      local_write: "Mengubah file",
+      run_command: "Menjalankan perintah",
+      change: "Mengubah sesuatu di akun",
+      send: "Mengirim pesan",
+      post: "Memposting di tempat umum",
+      pay: "Membayar",
+      delete: "Menghapus",
+      merge: "Menggabungkan kode",
+    },
     inputs: {
       formExample: "Misalnya: {example}",
       lastTime: "Seperti terakhir kali, saya pakai {values}.",

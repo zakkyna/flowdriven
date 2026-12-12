@@ -6,6 +6,17 @@ const en = {
   name: "English",
   words: {
     notice: noticeWords.en,
+    touchEffect: {
+      read: "Reads",
+      local_write: "Changes files",
+      run_command: "Runs a command",
+      change: "Changes something in an account",
+      send: "Sends a message",
+      post: "Posts in public",
+      pay: "Pays",
+      delete: "Deletes",
+      merge: "Merges code",
+    },
     inputs: {
       formExample: "For example: {example}",
       lastTime: "Like last time, I'll use {values}.",

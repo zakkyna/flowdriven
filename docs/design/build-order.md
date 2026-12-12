@@ -1142,6 +1142,7 @@ The register of decision 15 and `test-plan.md` section 1: an existing test whose
 
 | Existing file | What it pins today | The approved change | Task |
 |---|---|---|---|
+| `apps/desktop/src/screens/chat/DraftCard.test.tsx`, `ChangeCard.test.tsx` (TC-j22-07, B-13.T22), `apps/desktop/src/screens/flows/FlowPage.test.tsx` (TC-j21-11) | Touch sentences and folder places share one line; declared never rows contain only the sentence | Assert each sentence and full place separately and include the effect word on declared never rows; fixed never rows stay unchanged (B-13.T27) | B-13.T27 |
 | `packages/runner/src/codex/adapter.test.ts` (B-22.T8, TC-SR1-37, B-22.T22) | Writable test folders may reach command, event and folder-record checks without a standing write rule | Give the writable fixtures standing rules so those checks still run with every original assertion (B-22.T32, FS-j31.P7) | B-22.T32 |
 | `packages/runner/src/service/handlers.test.ts` and `packages/runner/src/agents/registry.test.ts` (TC-j12-18, TC-j20-54, TC-AGT-24, TC-j31-22, TC-AGT-23, TC-j25-35) | Writable Codex test flows have no write touch or rule | Confirm the write at its exact folder and retain the existing sandbox, model, start proof, quota and sign-in assertions (B-22.T32, FS-j31.P7) | B-22.T32 |
 | `packages/runner/src/agents/conformance.test.ts` (TC-SR4-15) | The completed Codex write event uses an uncovered writable folder | Confirm a write at the test folder so the same action, digest and refusal assertions still run (B-22.T32, FS-j31.P7) | B-22.T32 |

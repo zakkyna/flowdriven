@@ -394,7 +394,7 @@ Tampering. No attacker needed. Assets: accounts. Impact High; likelihood Low.
 Spoofing of meaning; approval fatigue. Actors: a malicious publisher, a stranger, a misbehaving agent. Assets: attention. Impact High; likelihood High.
 
 - Scenario: many decisions teach unread clicks; item 7 of 9 in a batch has another recipient (the batch dialog shows every recipient and the whole text); a long "Does on its own" list is saved unread; an agent step title says "Just reading" over a send.
-- Mitigations: SR-1: reads and declared local work run alone, so remaining decisions matter; a routine repeatable `change` at a fixed place can become a revocable rule (owner decision, 2026-11-19, limited on 2026-11-21). Notifications only for decisions, problems and questions (F-16). Batches list every item in full (FS-j24.P3). Kinds, lists and touch sentences come from FlowDriven's catalog; places in full; outside text tagged (SR-5, AD-16).
+- Mitigations: SR-1: reads and declared local work run alone, so remaining decisions matter; a routine repeatable `change` at a fixed place can become a revocable rule (owner decision, 2026-11-19, limited on 2026-11-21). Notifications only for decisions, problems and questions (F-16). Batches list every item in full (FS-j24.P3). Kinds and lists come from FlowDriven; the touch sentence comes from the agent, and the full place comes from FlowDriven; outside text tagged (SR-5, AD-16).
 - Residual: approval is the last line.
 - Verification: SR-1: an agent step title saying "read" does not change the touch list. UI: places in full, the outside tag, batches approve only listed items.
 

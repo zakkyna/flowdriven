@@ -7,6 +7,7 @@ import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
 import { ToneIcon } from "../../ui/StatusBadge";
 import { useToast } from "../../ui/Toast";
+import { TouchLine } from "../../ui/TouchLine";
 import styles from "./ConfirmDialog.module.css";
 
 function canMoveTouch(touch: TouchView, neverSet: ReadonlySet<string>): boolean {
@@ -193,7 +194,7 @@ function ConfirmDialogBody({
                 {onOwnTouches.map((touch) => (
                   <li key={touch.id} className={styles.listItem}>
                     <span className={styles.itemText}>
-                      <SafeText text={touch.sentence} links="text" />
+                      <TouchLine touch={touch} />
                     </span>
                     {canMoveTouch(touch, neverSet) && (
                       <Button variant="quiet" disabled={submitting} onClick={() => moveToAsksFirst(touch.id)}>
@@ -218,7 +219,7 @@ function ConfirmDialogBody({
                 {asksFirstTouches.map((touch) => (
                   <li key={touch.id} className={styles.listItem}>
                     <span className={styles.itemText}>
-                      <SafeText text={touch.sentence} links="text" />
+                      <TouchLine touch={touch} />
                     </span>
                     {canMoveTouch(touch, neverSet) && (
                       <Button variant="quiet" disabled={submitting} onClick={() => moveToOnItsOwn(touch.id)}>
@@ -243,7 +244,7 @@ function ConfirmDialogBody({
                 {neverTouches.map((touch) => (
                   <li key={touch.id} className={styles.listItem}>
                     <span className={styles.itemText}>
-                      <SafeText text={touch.sentence} links="text" />
+                      <TouchLine touch={touch} />
                     </span>
                   </li>
                 ))}

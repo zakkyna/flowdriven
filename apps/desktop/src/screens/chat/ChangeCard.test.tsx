@@ -343,8 +343,10 @@ test("B-13.T22 change shows complete paths for read and write folders", async ()
       });
     },
   });
-  expect(await screen.findByText("Reads the in folder ~/fd-walk-test/in")).toBeTruthy();
-  expect(screen.getByText("Writes the out folder ~/fd-walk-test/out")).toBeTruthy();
+  expect(await screen.findByText("Reads the in folder")).toBeTruthy();
+  expect(screen.getByText("~/fd-walk-test/in")).toBeTruthy();
+  expect(screen.getByText("Writes the out folder")).toBeTruthy();
+  expect(screen.getByText("~/fd-walk-test/out")).toBeTruthy();
 });
 
 test("B-18.T5 TC-j23-06 derived never rows are not new", async () => {
@@ -440,4 +442,75 @@ test("B-13.T26 shows the new description in the change list", async () => {
     },
   });
   expect(await screen.findByText("~ Lists names and sizes")).toBeTruthy();
+});
+
+test.each([
+  ["en", "Changes files"],
+  ["id", "Mengubah file"],
+])("B-13.T27 change permission identifies action and full place in %s", async (language, kind) => {
+  renderApp("#/chat/c1", {
+    scenario: "story-v2",
+    language,
+    setup(client) {
+      const chat = client.state.chats.find((item) => item.chat.id === "c1");
+      if (!chat) throw new Error("Missing chat");
+      chat.messages.push({
+        id: "folder-change",
+        seq: 999,
+        at: "2026-11-20T03:00:00.000Z",
+        role: "flowdriven",
+        kind: "card",
+        outside: false,
+        card: {
+          type: "change",
+          state: "open",
+          draft: {
+            id: "folder-change-draft",
+            kind: "change",
+            state: "drafted",
+            name: "Folders",
+            nameAdjusted: false,
+            steps: [],
+            inputs: [],
+            result: "chat",
+            schedule: { type: "manual", whenItsTime: "ask", needsAnswers: false, canUseLast: false },
+            lists: {
+              onItsOwn: [
+                {
+                  id: "read",
+                  sentence: "Reads the in folder",
+                  effect: "read",
+                  place: { kind: "folder", value: "~/fd-walk-test/in", label: "in" },
+                  fixedPlace: true,
+                  alwaysAsks: false,
+                  declared: "runs_alone",
+                  list: "on_its_own",
+                },
+              ],
+              asksFirst: [
+                {
+                  id: "write",
+                  sentence: "Reads the files in",
+                  effect: "local_write",
+                  place: { kind: "folder", value: "~/Documents", label: "out" },
+                  fixedPlace: false,
+                  alwaysAsks: false,
+                  declared: "asks_first",
+                  list: "asks_first",
+                },
+              ],
+              never: [],
+            },
+            outside: false,
+            assumptions: [],
+            changes: [],
+          },
+        },
+      });
+    },
+  });
+  expect(await screen.findByText(/Reads the files in/)).toBeTruthy();
+  expect(screen.getByText(kind)).toBeTruthy();
+  expect(screen.getByText("Reads the files in")).toBeTruthy();
+  expect(screen.getByText("~/Documents")).toBeTruthy();
 });

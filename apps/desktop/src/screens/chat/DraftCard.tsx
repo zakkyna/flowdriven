@@ -8,6 +8,7 @@ import { Button } from "../../ui/Button";
 import { Icon } from "../../ui/icons";
 import { Badge, ToneIcon } from "../../ui/StatusBadge";
 import { useToast } from "../../ui/Toast";
+import { TouchLine } from "../../ui/TouchLine";
 import styles from "./DraftCard.module.css";
 import { neverList } from "./neverList";
 import { scheduleWords } from "./scheduleWords";
@@ -73,12 +74,13 @@ export function TouchList({
             );
           })}
           {touches.map((touch) => {
-            const sentence = touch.sentence || touch.id;
-            const path = touch.place?.kind === "folder" ? touch.place.value : undefined;
-            const text = path && !sentence.includes(path) ? `${sentence} ${path}` : sentence;
             return (
               <li key={touch.id} className={styles.listItem}>
-                <SafeText text={text} links="text" />
+                {touch.id.startsWith("never-") ? (
+                  <SafeText text={touch.sentence} links="text" />
+                ) : (
+                  <TouchLine touch={touch} />
+                )}
                 {isNew?.(touch) && <span>{t("status.new")}</span>}
               </li>
             );

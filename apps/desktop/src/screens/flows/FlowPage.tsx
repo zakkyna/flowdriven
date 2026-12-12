@@ -9,6 +9,7 @@ import { Icon } from "../../ui/icons";
 import { Page } from "../../ui/Page";
 import { StatusBadge, ToneIcon } from "../../ui/StatusBadge";
 import { useToast } from "../../ui/Toast";
+import { TouchLine } from "../../ui/TouchLine";
 import draftStyles from "../chat/DraftCard.module.css";
 import { neverList } from "../chat/neverList";
 import { PermissionDialog } from "../settings/PermissionDialog";
@@ -254,12 +255,16 @@ export function FlowPage({ flowId, zone }: { flowId: string; zone?: string }): R
                       const rule = rules.data?.find((item) => item.id === touch.byRule);
                       return (
                         <li key={touch.id}>
-                          <SafeText
-                            text={
-                              rule ? t("flows.allowedRule", { sentence: touch.sentence }) : touch.sentence
-                            }
-                            links="text"
-                          />
+                          {touch.id.startsWith("never-") ? (
+                            <SafeText text={touch.sentence} links="text" />
+                          ) : (
+                            <TouchLine
+                              touch={touch}
+                              sentence={
+                                rule ? t("flows.allowedRule", { sentence: touch.sentence }) : undefined
+                              }
+                            />
+                          )}
                           {rule && (
                             <Button
                               variant="text"

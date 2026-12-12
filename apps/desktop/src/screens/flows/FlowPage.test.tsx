@@ -564,7 +564,7 @@ test.each([false, true])("B-18.T5 TC-j21-11 derives never rows with send=%s", as
     .getAllByRole("listitem")
     .map((item) => item.textContent);
   expect(rows).toEqual([
-    "Never delete this entry",
+    "Deletes Never delete this entry",
     ...(send ? [] : ["Sends messages"]),
     "Posts in public",
     "Pays for anything",
@@ -608,4 +608,34 @@ test("B-13.T24(b) TC-j21-11 What it needs mentions the result check", async () =
   if (!section) throw new Error("missing section");
   expect(within(section).queryByText("Nothing. It runs without asking you.")).toBeNull();
   expect(within(section).getByText("It runs on its own and you check the result.")).toBeTruthy();
+});
+
+test.each([
+  ["en", "Changes files"],
+  ["id", "Mengubah file"],
+])("B-13.T27 flow permission identifies action and full place in %s", async (language, kind) => {
+  renderApp("#/flows/example.fill-timesheet", {
+    scenario: "story-v2",
+    language,
+    setup(client) {
+      const flow = client.state.flows.find((item) => item.summary.id === "example.fill-timesheet");
+      if (!flow) throw new Error("missing flow");
+      flow.touches = [
+        {
+          id: "write",
+          sentence: "Reads the files in",
+          effect: "local_write",
+          place: { kind: "folder", value: "~/Documents", label: "Documents" },
+          fixedPlace: true,
+          alwaysAsks: false,
+          declared: "runs_alone",
+          list: "on_its_own",
+        },
+      ];
+    },
+  });
+  expect(await screen.findByText("Reads the files in")).toBeTruthy();
+  expect(screen.getByText(kind)).toBeTruthy();
+  expect(screen.getByText("Reads the files in")).toBeTruthy();
+  expect(screen.getByText("~/Documents")).toBeTruthy();
 });

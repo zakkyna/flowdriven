@@ -1,0 +1,11 @@
+.line {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.kind {
+  font-weight: 600;
+}
+.place {
+  display: block;
+  overflow-wrap: anywhere;
+}

@@ -386,3 +386,34 @@ test("ConfirmDialog without chatTarget calls flows.confirm with flowId, hash, an
   });
   expect(closed).toBe(1);
 });
+
+test.each([
+  ["en", "Changes files"],
+  ["id", "Mengubah file"],
+])("B-13.T27 confirmation identifies action and full place in %s", async (language, kind) => {
+  renderApp("#/flows/example.fill-timesheet", {
+    scenario: "story-v2",
+    language,
+    setup(client) {
+      seedConfirmSetup(client);
+      const flow = client.state.flows.find((item) => item.summary.id === "example.fill-timesheet");
+      if (!flow) throw new Error("missing flow");
+      flow.touches[0] = {
+        id: "write",
+        sentence: "Reads the files in",
+        effect: "local_write",
+        place: { kind: "folder", value: "~/Documents", label: "Documents" },
+        fixedPlace: true,
+        alwaysAsks: false,
+        declared: "runs_alone",
+        list: "on_its_own",
+      };
+      flow.confirmLists.onItsOwn = ["write"];
+    },
+  });
+  fireEvent.click(await screen.findByRole("button", { name: language === "en" ? "Confirm" : "Konfirmasi" }));
+  const dialog = await screen.findByRole("dialog");
+  expect(within(dialog).getByText(kind)).toBeTruthy();
+  expect(within(dialog).getByText("Reads the files in")).toBeTruthy();
+  expect(within(dialog).getByText("~/Documents")).toBeTruthy();
+});

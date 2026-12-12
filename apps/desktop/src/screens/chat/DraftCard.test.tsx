@@ -246,10 +246,9 @@ test("TC-j22-07 B-13.T22 draft card is readable and shows saved and replaced sta
   if (onOwnSection) {
     expect(within(onOwnSection).getByText("Reads your email for invoices")).toBeTruthy();
     expect(
-      within(onOwnSection).getByText(
-        "Saves the spreadsheet in cloud storage, Invoices folder cloud-storage:Invoices",
-      ),
+      within(onOwnSection).getByText("Saves the spreadsheet in cloud storage, Invoices folder"),
     ).toBeTruthy();
+    expect(within(onOwnSection).getByText("cloud-storage:Invoices")).toBeTruthy();
   }
 
   const asksSection = within(card).getByRole("heading", { name: "Asks you first" }).closest("section");
@@ -667,9 +666,12 @@ test("B-13.T22 draft shows folder paths once and leaves other touches unchanged"
       );
     },
   });
-  expect(await screen.findByText("Reads the in folder ~/fd-walk-test/in")).toBeTruthy();
-  expect(screen.getByText("Writes the out folder ~/fd-walk-test/out")).toBeTruthy();
+  expect(await screen.findByText("Reads the in folder")).toBeTruthy();
+  expect(screen.getByText("~/fd-walk-test/in")).toBeTruthy();
+  expect(screen.getByText("Writes the out folder")).toBeTruthy();
+  expect(screen.getByText("~/fd-walk-test/out")).toBeTruthy();
   expect(screen.getByText("Reads ~/fd-walk-test/already")).toBeTruthy();
+  expect(screen.getByText("~/fd-walk-test/already")).toBeTruthy();
   expect(screen.getByText("Reads the message")).toBeTruthy();
 });
 
@@ -692,4 +694,34 @@ test("B-13.T23 draft with a final user check describes the check", async () => {
   });
   expect(await screen.findByText("It runs on its own and you check the result.")).toBeTruthy();
   expect(screen.queryByText("Nothing. It runs without asking you.")).toBeNull();
+});
+
+test.each([
+  ["en", "Changes files"],
+  ["id", "Mengubah file"],
+])("B-13.T27 draft permission identifies action and full place in %s", async (language, kind) => {
+  renderApp("#/chat/t27", {
+    scenario: "story-v2",
+    language,
+    setup(client) {
+      const draft = invoiceDraft();
+      draft.lists.onItsOwn = [
+        {
+          id: "write",
+          sentence: "Reads the files in",
+          effect: "local_write",
+          place: { kind: "folder", value: "~/Documents", label: "Documents" },
+          fixedPlace: true,
+          alwaysAsks: false,
+          declared: "runs_alone",
+          list: "on_its_own",
+        },
+      ];
+      seedDraftChat(client, "t27", draft);
+    },
+  });
+  expect(await screen.findByText(/Reads the files in/)).toBeTruthy();
+  expect(screen.getByText(kind)).toBeTruthy();
+  expect(screen.getByText("Reads the files in")).toBeTruthy();
+  expect(screen.getByText("~/Documents")).toBeTruthy();
 });
