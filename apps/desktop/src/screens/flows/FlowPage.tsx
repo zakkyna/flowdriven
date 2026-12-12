@@ -255,7 +255,7 @@ export function FlowPage({ flowId, zone }: { flowId: string; zone?: string }): R
                       const rule = rules.data?.find((item) => item.id === touch.byRule);
                       return (
                         <li key={touch.id}>
-                          {touch.id.startsWith("never-") ? (
+                          {list === "never" && touch.id.startsWith("never-") ? (
                             <SafeText text={touch.sentence} links="text" />
                           ) : (
                             <TouchLine

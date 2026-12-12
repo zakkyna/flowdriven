@@ -76,7 +76,7 @@ export function TouchList({
           {touches.map((touch) => {
             return (
               <li key={touch.id} className={styles.listItem}>
-                {touch.id.startsWith("never-") ? (
+                {heading === "common.neverDoes" && touch.id.startsWith("never-") ? (
                   <SafeText text={touch.sentence} links="text" />
                 ) : (
                   <TouchLine touch={touch} />

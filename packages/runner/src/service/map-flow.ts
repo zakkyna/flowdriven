@@ -2,7 +2,7 @@ import { FlowDetail, FlowSummary, ScheduleSpec } from "@flowdriven/contracts";
 import { FlowManifest as SdkManifest, type Trigger } from "@flowdriven/sdk";
 import { flowState } from "../flow-state.ts";
 import { canUseLast } from "../inputs/remember.ts";
-import { pinnedPlace } from "../rules/folder-place.ts";
+import { displayFolderPlace, pinnedPlace } from "../rules/folder-place.ts";
 import { placeTouches } from "../rules/standing.ts";
 import { changedPins, type SkillHash } from "../skills/pins.ts";
 import { nextSlot } from "../starts/schedules.ts";
@@ -159,6 +159,9 @@ export function toFlowDetail(
     lists[list === "on_its_own" ? "onItsOwn" : list === "asks_first" ? "asksFirst" : "never"].push(touch.id);
     return {
       ...touch,
+      ...(touch.place
+        ? { place: displayFolderPlace(touch.place, manifest.requirements, confirmation?.pins.folders ?? {}) }
+        : {}),
       declared: touch.rule,
       list,
       alwaysAsks,

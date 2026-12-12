@@ -12519,7 +12519,7 @@ test("B-13.T9(e) a make turn recognizes home folders and file tools", async () =
   }
 });
 
-async function folderPinDraft(changes: object[] = []) {
+async function folderPinDraft(changes: object[] = [], inputFolder = "~/In") {
   const home = dirname(tempPath());
   const dataDir = dirname(tempPath());
   const brain = createFakeBrain([
@@ -12534,7 +12534,7 @@ async function folderPinDraft(changes: object[] = []) {
           steps: ["List files", "Report"],
           schedule: { type: "manual" },
           touches: [
-            { id: "read-files", sentence: "Reads files", tool: "Glob", place: "folder:~/In" },
+            { id: "read-files", sentence: "Reads files", tool: "Glob", place: `folder:${inputFolder}` },
             { id: "write-note", sentence: "Writes a note", tool: "Write", place: "folder:~/Out" },
           ],
         },
@@ -12547,7 +12547,7 @@ async function folderPinDraft(changes: object[] = []) {
   const h = await createServiceHarness(dataDir, { brain, env: { HOME: home, PATH: "/usr/bin:/bin" } });
   seedReadyChatAgent(h);
   const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
-  await sendAndWait(h, chatId, "List the files in ~/In and write their names into a note in ~/Out");
+  await sendAndWait(h, chatId, `List the files in ${inputFolder} and write their names into a note in ~/Out`);
   await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1), WAIT);
   const draft = h.store.listDrafts(chatId)[0];
   if (!draft) throw new Error("Missing draft");
@@ -13476,6 +13476,59 @@ test("B-24.T7 paid Codex chat fails without a brain call or spending pause", asy
     );
     expect(brain.calls).toHaveLength(0);
     expect(h.store.getSetting("spending-pause")).toBeUndefined();
+  } finally {
+    await h.close();
+  }
+});
+
+test("B-13.T29 saved folder places and changed summary appear in flows.get and flows.list", async () => {
+  const { h, chatId, draft } = await folderPinDraft(
+    [{ summary: "Lists names and sizes", addSteps: [{ title: "Include sizes" }] }],
+    "~/fd-walk-test/in",
+  );
+  try {
+    await h.call("chats.act", { chatId, messageId: draft.messageId, action: "save_flow" });
+    const saved = h.store.getDraft(draft.id)?.saved;
+    if (!saved) throw new Error("Missing saved flow");
+    const detail = (await h.call("flows.get", { flowId: saved.flowId })) as {
+      touches: { id: string; place?: { value: string }; byRule?: string }[];
+    };
+    expect(detail.touches.find((t) => t.id === "read-files")?.place?.value).toBe("~/fd-walk-test/in");
+    expect(detail.touches.find((t) => t.id === "write-note")).toMatchObject({
+      place: { value: "~/Out" },
+      byRule: expect.any(String),
+    });
+    await h.call("chats.send", { chatId, text: "Include sizes" });
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(2), WAIT);
+    const change = h.store.listDrafts(chatId).at(-1);
+    if (!change) throw new Error("Missing change");
+    await h.call("chats.act", { chatId, messageId: change.messageId, action: "save_change" });
+    const updated = (await h.call("flows.get", { flowId: saved.flowId })) as { summary: { summary: string } };
+    const list = (await h.call("flows.list", {})) as { id: string; summary: string }[];
+    expect(updated.summary.summary).toBe("Lists names and sizes");
+    expect(list.find((flow) => flow.id === saved.flowId)?.summary).toBe("Lists names and sizes");
+  } finally {
+    await h.close();
+  }
+});
+
+test("B-13.T29 saved change updates summary in get and list", async () => {
+  const { h, chatId, draft } = await folderPinDraft([
+    { summary: "Lists names and sizes", addSteps: [{ title: "Include sizes" }] },
+  ]);
+  try {
+    await h.call("chats.act", { chatId, messageId: draft.messageId, action: "save_flow" });
+    const saved = h.store.getDraft(draft.id)?.saved;
+    if (!saved) throw new Error("Missing saved flow");
+    await h.call("chats.send", { chatId, text: "Include sizes" });
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(2), WAIT);
+    const change = h.store.listDrafts(chatId).at(-1);
+    if (!change) throw new Error("Missing change");
+    await h.call("chats.act", { chatId, messageId: change.messageId, action: "save_change" });
+    const detail = (await h.call("flows.get", { flowId: saved.flowId })) as { summary: { summary: string } };
+    const list = (await h.call("flows.list", {})) as { id: string; summary: string }[];
+    expect(detail.summary.summary).toBe("Lists names and sizes");
+    expect(list.find((flow) => flow.id === saved.flowId)?.summary).toBe("Lists names and sizes");
   } finally {
     await h.close();
   }

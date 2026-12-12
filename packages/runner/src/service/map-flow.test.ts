@@ -255,3 +255,31 @@ test("TC-j21-29 skill origin shows the skill name", async () => {
     store.close();
   }
 });
+
+test("B-13.T29 project folder displays its pinned path", async () => {
+  const { openSqliteStore } = await import("../sqlite-store.ts");
+  const { flowWithRules } = await import("../test-helpers/builders.ts");
+  const { toFlowDetail } = await import("./map-flow.ts");
+  const store = await openSqliteStore(":memory:");
+  try {
+    const place = { kind: "folder" as const, value: "project", label: "Project" };
+    const { manifest, hash } = flowWithRules(
+      store,
+      [{ id: "write", sentence: "Write", effect: "local_write", rule: "runs_alone", covers: [], place }],
+      { requirements: [{ id: "project", type: "path", ref: "project", access: "read_write" }] },
+    );
+    store.putConfirmation({
+      flowId: manifest.id,
+      hash,
+      at: date,
+      by: "confirm_dialog",
+      onItsOwn: ["write"],
+      pins: { skills: {}, folders: { project: { path: "/tmp/project", access: "read_write" } } },
+    });
+    const row = store.getFlow(manifest.id, hash);
+    if (!row) throw new Error("Missing flow");
+    expect(toFlowDetail(row, store).touches[0]?.place?.value).toBe("/tmp/project");
+  } finally {
+    store.close();
+  }
+});

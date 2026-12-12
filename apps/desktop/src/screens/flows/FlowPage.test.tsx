@@ -639,3 +639,28 @@ test.each([
   expect(screen.getByText("Reads the files in")).toBeTruthy();
   expect(screen.getByText("~/Documents")).toBeTruthy();
 });
+
+test("B-13.T29 flow page shows the folder and action for a never-prefixed allowed touch", async () => {
+  renderApp("#/flows/example.fill-timesheet", {
+    scenario: "story-v2",
+    setup(client) {
+      const flow = client.state.flows.find((item) => item.summary.id === "example.fill-timesheet");
+      if (!flow) throw new Error("missing flow");
+      flow.touches = [
+        {
+          id: "never-mind",
+          sentence: "Writes files",
+          effect: "local_write",
+          place: { kind: "folder", value: "~/fd-walk-test/in", label: "in" },
+          fixedPlace: true,
+          alwaysAsks: false,
+          declared: "runs_alone",
+          list: "on_its_own",
+        },
+      ];
+    },
+  });
+  expect(await screen.findByText("Writes files")).toBeTruthy();
+  expect(screen.getByText("Changes files")).toBeTruthy();
+  expect(screen.getByText("~/fd-walk-test/in")).toBeTruthy();
+});

@@ -1005,7 +1005,7 @@ export async function openSqliteStore(
           parentHash: head.headHash,
         };
         store.putFlow(row);
-        store.putFlowHead({ ...head, headHash: hash, updatedAt: at });
+        store.putFlowHead({ ...head, summary: parsed.manifest.summary ?? "", headHash: hash, updatedAt: at });
         return row;
       });
     },

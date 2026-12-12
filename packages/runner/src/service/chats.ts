@@ -69,7 +69,7 @@ import { canUseLast, isValueOutside } from "../inputs/remember.ts";
 import type { ParseInputDecl, TypedValue } from "../inputs/types.ts";
 import { reportLines } from "../report.ts";
 import { EFFECTS } from "../rules/effects.ts";
-import { unpinnedPlace } from "../rules/folder-place.ts";
+import { displayFolderPlace, unpinnedPlace } from "../rules/folder-place.ts";
 import type { createSkillLibrary } from "../skills/library.ts";
 import { liveSkillHash } from "../skills/pins.ts";
 import { readSkillFolder, skillSource } from "../skills/skill-folder.ts";
@@ -399,14 +399,18 @@ export function createChatHandlers({
                 store,
               )
             : undefined;
-          const touches = (detail?.touches ?? []).map((touch) => {
-            if (touch.place?.kind !== "folder" || !parsed?.ok) return touch;
-            const place = touch.place;
-            const requirement = parsed.manifest.requirements.find(
-              (item) => item.type === "path" && item.id === place.value,
-            );
-            return requirement?.ref ? { ...touch, place: { ...place, value: requirement.ref } } : touch;
-          });
+          const touches = (detail?.touches ?? []).map((touch) =>
+            touch.place && parsed?.ok
+              ? {
+                  ...touch,
+                  place: displayFolderPlace(
+                    touch.place,
+                    parsed.manifest.requirements,
+                    store.getConfirmation(parsed.manifest.id)?.pins.folders ?? {},
+                  ),
+                }
+              : touch,
+          );
           const base =
             draft.flowId && draft.baseHash ? store.getFlow(draft.flowId, draft.baseHash) : undefined;
           const baseTouches =
