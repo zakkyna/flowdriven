@@ -491,11 +491,13 @@ const estimateRow = (
     billing?: "plan" | "per_use";
     costUsd?: number;
     exit?: string;
+    kind?: "worker" | "judge" | "brain" | "poll";
   } = {},
 ) => ({
   at: "2026-11-19T00:00:00Z",
   harness: "claude-code",
   exit: "interrupted",
+  kind: "worker" as const,
   ...fields,
 });
 
@@ -548,4 +550,22 @@ test("B-24.T10 TC-AGT-27 pauses when estimated spending reaches the limit", () =
   expect(gate.check("claude-code")).toBe("paused");
   expect(settings.get("spending-pause")).toMatchObject({ state: "pending" });
   expect(rows[1]).not.toHaveProperty("costUsd");
+});
+
+test("B-24.T11 estimates each call kind from its own reported costs", () => {
+  const rows = [
+    ...Array.from({ length: 40 }, () => estimateRow({ kind: "brain", costUsd: 0.03 })),
+    estimateRow({ kind: "worker", costUsd: 3 }),
+    ...Array.from({ length: 5 }, () => estimateRow({ kind: "worker" })),
+  ];
+  expect(spentThisMonth(rows, estimateNow, "UTC")).toBeCloseTo(19.2);
+});
+
+test("B-24.T11 falls back to the agent average when a call kind has no reported cost", () => {
+  const rows = [
+    estimateRow({ kind: "brain", costUsd: 0.03 }),
+    estimateRow({ kind: "worker", costUsd: 3 }),
+    estimateRow({ kind: "judge" }),
+  ];
+  expect(spentThisMonth(rows, estimateNow, "UTC")).toBeCloseTo(4.545);
 });
