@@ -671,39 +671,40 @@ export function createCodexAdapter(
             startedAt: meta?.startedAt,
           });
           policy.cwd = policy.folders.find((folder) => folder.write)?.path ?? policy.cwd;
+          const rules = options.books?.rules?.();
+          const ruledWriteFolders: string[] = [];
+          for (const touch of policy.touches ?? []) {
+            const write = touch.effect === "local_write";
+            if (!write && (touch.effect !== "run_command" || profile.canAnswerApprovals)) continue;
+            const place = touch.place;
+            const result =
+              place &&
+              decide(
+                policy,
+                {
+                  hook_event_name: "PreToolUse",
+                  session_id: policy.sessionId,
+                  tool_name: write ? "Write" : "Bash",
+                  tool_use_id: touch.touchId,
+                  tool_input: write
+                    ? { file_path: join(place.value, "flowdriven-check"), content: "" }
+                    : { command: place.value },
+                },
+                undefined,
+                undefined,
+                { rules },
+              );
+            const ruled =
+              result?.allow &&
+              result.by === "rule" &&
+              rules?.some((rule) => rule.id === result.ruleId && rule.touchId === touch.touchId);
+            if (!ruled && !profile.canAnswerApprovals) throw new Error("Codex cannot limit this step.");
+            if (ruled && write && place?.kind === "folder") ruledWriteFolders.push(place.value);
+          }
           if (
-            !profile.canAnswerApprovals &&
-            (req.takesOutside ||
-              policy.touches?.some((touch) => {
-                if (touch.effect !== "local_write" && touch.effect !== "run_command") return false;
-                if (!touch.place) return true;
-                const tool = touch.effect === "local_write" ? "Write" : "Bash";
-                const input =
-                  tool === "Write"
-                    ? { file_path: join(touch.place.value, "flowdriven-check"), content: "" }
-                    : { command: touch.place.value };
-                const result = decide(
-                  policy,
-                  {
-                    hook_event_name: "PreToolUse",
-                    session_id: policy.sessionId,
-                    tool_name: tool,
-                    tool_use_id: touch.touchId,
-                    tool_input: input,
-                  },
-                  undefined,
-                  undefined,
-                  { rules: options.books?.rules?.() },
-                );
-                return (
-                  !result.allow ||
-                  result.by !== "rule" ||
-                  !result.ruleId ||
-                  !options.books
-                    ?.rules?.()
-                    .some((rule) => rule.id === result.ruleId && rule.touchId === touch.touchId)
-                );
-              }))
+            policy.folders.some(
+              (folder) => folder.write && !ruledWriteFolders.some((place) => isInside(place, folder.path)),
+            )
           )
             throw new Error("Codex cannot limit this step.");
           const neverFolders = (meta?.touches ?? []).flatMap((touch) => {

@@ -77,3 +77,30 @@ test("B-22.T9(a) start checks outside input and trigger references in every leaf
   expect(outsideAtStart(triggered, [], { kind: "webhook" })).toBe(true);
   expect(outsideAtStart(triggered, [], { kind: "manual" })).toBe(false);
 });
+
+test.each([
+  ["a removed write", [], [], false],
+  ["a moved write", [{ ...write, place: { ...write.place, value: "new" } }], ["write"], false],
+  ["a ruled write", [write], ["write"], true],
+])("B-22.T32(b) checks writable requirements for %s", (_name, touches, rules, expected) => {
+  const manifest = FlowManifest.parse({
+    ...flow,
+    requirements: [
+      { id: "out", type: "path", ref: "out", access: "read_write" },
+      { id: "new", type: "path", ref: "out-new", access: "read" },
+    ],
+    touches,
+  });
+  expect(canRun(limited, manifest, rules).ok).toBe(expected);
+});
+
+test("B-22.T32(b) a ruled parent covers its writable descendant", () => {
+  const manifest = FlowManifest.parse({
+    ...flow,
+    requirements: [
+      { id: "out", type: "path", ref: "out", access: "read_write" },
+      { id: "new", type: "path", ref: "out/nested", access: "read_write" },
+    ],
+  });
+  expect(canRun(limited, manifest, ["write"]).ok).toBe(true);
+});

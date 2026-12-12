@@ -537,3 +537,51 @@ test("B-13.T26 saves a new description and keeps the old one when absent", () =>
   const unchanged = JSON.parse(buildChangeFiles(base, manifest, {}, folderOptions)["flow.yaml"] ?? "");
   expect(unchanged.summary).toBe(manifest.summary);
 });
+
+test.each([
+  ["removed", { removeTouches: ["write"] }, []],
+  [
+    "moved",
+    { replaceTouches: [{ id: "write", sentence: "Write notes", tool: "Write", place: "folder:~/New" }] },
+    [{ id: "folder-new", access: "read_write" }],
+  ],
+  [
+    "disallowed",
+    {
+      replaceTouches: [{ id: "write", sentence: "Write notes", tool: "Write", place: "folder:~/Out/Notes" }],
+    },
+    [],
+  ],
+] as const)("B-22.T32(c) downgrades the old folder when its last write is %s", (name, change, added) => {
+  const base = buildDraftFiles(
+    {
+      ...folderDraft,
+      touches: [
+        ...folderDraft.touches,
+        { id: "keep", sentence: "Write elsewhere", tool: "Write", place: "folder:~/Keep" },
+      ],
+    },
+    folderOptions,
+  );
+  const files = buildChangeFiles(
+    base,
+    JSON.parse(base["flow.yaml"] ?? ""),
+    {
+      ...("removeTouches" in change
+        ? { removeTouches: [...change.removeTouches] }
+        : { replaceTouches: [...change.replaceTouches] }),
+    },
+    {
+      ...folderOptions,
+      lists: { ...folderOptions.lists, never: name === "disallowed" ? ["write"] : [] },
+    },
+  );
+  const parsed = parseManifest(JSON.parse(files["flow.yaml"] ?? ""));
+  if (!parsed.ok) throw new Error("Expected a valid changed flow");
+  expect(parsed.manifest.requirements).toMatchObject([
+    { id: "folder-in", access: "read" },
+    { id: "folder-out-notes", access: "read" },
+    { id: "folder-keep", access: "read_write" },
+    ...added,
+  ]);
+});

@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { parseManifest, Requirement } from "@flowdriven/sdk";
+import { parseManifest, Requirement, type Touch } from "@flowdriven/sdk";
 import { afterEach, describe, expect, test } from "vitest";
 import { createClaudeAdapter } from "../claude/adapter.ts";
 import { createCodexAdapter } from "../codex/adapter.ts";
@@ -61,6 +61,14 @@ function fixture(id: "claude-code" | "codex"): {
     },
     graceMs: 150,
   };
+  const write: Touch = {
+    id: "write",
+    sentence: "Write the report",
+    effect: "local_write",
+    rule: "runs_alone",
+    covers: ["Write"],
+    place: { kind: "folder", value: "sources", label: "Sources" },
+  };
   let seq = 0;
   const adapter =
     id === "codex"
@@ -68,6 +76,23 @@ function fixture(id: "claude-code" | "codex"): {
           ...common,
           codexPath: () => FAKE_CODEX_PATH,
           catalog: { ...catalog("codex"), toolFreeChat: true },
+          policyFor: () => ({ flowId: "local.conformance", touches: [write], onItsOwn: [write.id] }),
+          books: {
+            rules: () => [
+              {
+                id: write.id,
+                flowId: "local.conformance",
+                touchId: write.id,
+                effect: "local_write",
+                sentence: write.sentence,
+                place: { kind: "folder", value: join(project, "sources"), label: "Sources" },
+                state: "active",
+                createdAt: "2026-11-23",
+                createdBy: "confirm",
+                uses: 0,
+              },
+            ],
+          },
         })
       : createClaudeAdapter({
           ...common,

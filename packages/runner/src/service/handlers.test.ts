@@ -938,7 +938,15 @@ test.each([
       ],
     });
     await service.start().settled;
-    const { hash } = flowWithRules(store, [], {
+    const write = {
+      id: "write",
+      sentence: "Write build output",
+      effect: "local_write",
+      rule: "runs_alone",
+      covers: ["Write"],
+      place: { kind: "folder", value: "build", label: "Build" },
+    } satisfies import("@flowdriven/sdk").Touch;
+    const { hash } = flowWithRules(store, [write], {
       id: flowId,
       requirements: [{ id: "build", type: "path", ref: "build", access: "read_write" }],
       steps: [{ id: "build", do: "worker", instructions: "Build the local project", uses: ["build"] }],
@@ -949,10 +957,22 @@ test.each([
         hash,
         at: fixed().toISOString(),
         by: "confirm_dialog",
-        onItsOwn: [],
+        onItsOwn: [write.id],
         pins: { skills: {}, folders: {} },
       },
-      rules: [],
+      rules: [
+        {
+          flowId,
+          touchId: write.id,
+          effect: write.effect,
+          createdAt: fixed().toISOString(),
+          confirmationHash: hash,
+          place: {
+            ...write.place,
+            value: join(dataDir, source === "flows" ? "project" : "demo-project", "build"),
+          },
+        },
+      ],
     });
     await service.call("settings.update", {
       patch: { agentPermission: "on", mainAgent: { agent: "codex", model } },

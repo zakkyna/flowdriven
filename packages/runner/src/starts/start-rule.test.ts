@@ -3637,3 +3637,33 @@ test.each(["per_use", "unknown"] as const)(
     }
   },
 );
+
+test("B-22.T32(b) refuses a saved flow with a writable folder but no write touch", async () => {
+  const { h } = await b12Fixture();
+  try {
+    h.store.putSetting("mainAgent", { agent: "codex", model: "gpt-6.1-sol" });
+    const flow = flowWithRules(h.store, [], {
+      id: "example.removed-write",
+      requirements: [{ id: "out", type: "path", ref: "out", access: "read_write" }],
+      steps: [{ id: "work", do: "worker", uses: ["out"], instructions: "Work.", checks: [] }],
+    });
+    h.store.confirmFlow({
+      confirmation: {
+        flowId: flow.manifest.id,
+        hash: flow.hash,
+        at: h.clock.now().toISOString(),
+        by: "confirm_dialog",
+        onItsOwn: [],
+        pins: { skills: {}, folders: {} },
+      },
+      rules: [],
+    });
+    expect(h.service.starts.request(flow.manifest.id, "flows", {})).toMatchObject({
+      outcome: "refused",
+      reason: "agent_cannot_be_limited",
+    });
+    expect(h.store.listRuns({ flowId: flow.manifest.id })).toEqual([]);
+  } finally {
+    await h.close();
+  }
+});

@@ -1,4 +1,4 @@
-import { Requirement } from "@flowdriven/sdk";
+import { Requirement, type Touch } from "@flowdriven/sdk";
 import { expect, test, vi } from "vitest";
 import { CODEX_PROFILE } from "./args.ts";
 
@@ -608,6 +608,32 @@ test.each(["forward", "reply", "trash_thread"])(
   },
 );
 
+function projectWrite(flowId: string, project: string, requirementId: string) {
+  const touch: Touch = {
+    id: "write-project",
+    effect: "local_write",
+    sentence: "Write project files",
+    place: { kind: "folder", value: requirementId, label: "Project" },
+    covers: [],
+    rule: "runs_alone",
+  };
+  return {
+    touch,
+    rule: {
+      id: touch.id,
+      touchId: touch.id,
+      flowId,
+      effect: "local_write" as const,
+      sentence: touch.sentence,
+      place: { kind: "folder" as const, value: project, label: "Project" },
+      state: "active" as const,
+      createdBy: "confirm" as const,
+      createdAt: "2026-11-23",
+      uses: 0,
+    },
+  };
+}
+
 test("B-22.T8 enforced Codex approves controls and never runs wrappers unasked", async () => {
   const { createCodexAdapter } = await import("./adapter.ts");
   const { readFakeCodexLog, writeFakeCodexScript } = await import("../test-helpers/fake-codex-script.ts");
@@ -647,15 +673,16 @@ test("B-22.T8 enforced Codex approves controls and never runs wrappers unasked",
         profile: AGENT_PROFILES.codex,
         events: [threadStarted, approvalRequest(commandItem("command", command)), ...codexResult("done")],
       });
+      const write = projectWrite("wrapper-flow", f.project, "project");
       const wrapperResult = await createCodexAdapter({
         ...f.options,
         profile: { ...CODEX_PROFILE, canAnswerApprovals: true },
         policyFor: () => ({
           flowId: "wrapper-flow",
-          touches: wrapperTouches,
-          onItsOwn: wrapperTouches.map((touch) => touch.id),
+          touches: [...wrapperTouches, write.touch],
+          onItsOwn: [...wrapperTouches.map((touch) => touch.id), write.touch.id],
         }),
-        books: { rules: wrapperRules },
+        books: { rules: () => [...wrapperRules(), write.rule] },
       }).runStep({ ...f.request, requirements: wrapperRequirements, takesOutside: false });
       const log = readFakeCodexLog(f.home);
       const answer = log.find((row) => row.kind === "answer");
@@ -889,7 +916,13 @@ test.each([
   const onEvent = vi.fn();
   const onOutside = vi.fn();
   const audit = vi.fn();
-  const result = await createCodexAdapter({ ...f.options, audit }).runStep({
+  const write = projectWrite("local.tripwire", f.project, "work");
+  const result = await createCodexAdapter({
+    ...f.options,
+    audit,
+    policyFor: () => ({ flowId: "local.tripwire", touches: [write.touch], onItsOwn: [write.touch.id] }),
+    books: { rules: () => [write.rule] },
+  }).runStep({
     ...f.request,
     requirements: [Requirement.parse({ id: "work", type: "path", ref: ".", access: "read_write" })],
     uses: ["work"],
@@ -1469,13 +1502,13 @@ test("B-22.T22 refuses an unresolved writable folder before spawning", async () 
   const { createCodexAdapter } = await import("./adapter.ts");
   const policy = await import("../claude/policy.ts");
   const f = await folderRecordFixture([threadStarted, turnCompleted]);
-  const alias = join(f.project, "alias");
-  symlinkSync(f.project, alias);
+  const alias = join(f.folder, "alias");
+  symlinkSync(f.folder, alias);
   const buildPolicy = policy.buildPolicy;
   // Normal policy setup canonicalizes paths. Model an unresolved root reaching the recorder.
   const spy = vi.spyOn(policy, "buildPolicy").mockImplementation((input) => {
     const built = buildPolicy(input);
-    built.folders = [{ path: join(alias, "builds-out"), write: true }];
+    built.folders.push({ path: join(alias, "nested"), write: true });
     return built;
   });
   try {
@@ -1510,4 +1543,75 @@ test("B-22.T28 passes every permitted folder to the step prompt", async () => {
   expect(readFakeCodexCalls(f.home)[0]?.prompt).toContain(
     `You may read files only in: ${input}, ${output}. You may change files only in: nowhere.`,
   );
+});
+
+test.each([
+  "removed write",
+  "moved write with stale folder access",
+  "writable folder with no touches",
+  "writable parent with only a ruled child",
+  "ruled write",
+  "moved write with read-only old folder",
+  "ruled parent with writable child",
+])("B-22.T32(a) checks the compiled writable scope for %s", async (name) => {
+  const { createCodexAdapter } = await import("./adapter.ts");
+  const { buildRules, buildTouches } = await import("../test-helpers/decision-rows.ts");
+  const f = fixture([threadStarted, ...codexResult("done")]);
+  const moved = name.startsWith("moved");
+  const touches = buildTouches
+    .filter((touch) => touch.effect === "local_write" && name !== "removed write")
+    .map((touch) =>
+      moved ? { ...touch, place: { kind: "folder" as const, value: "new", label: "new" } } : touch,
+    );
+  const ruledPath = name === "writable parent with only a ruled child" ? "builds-out/nested" : "builds-out";
+  const requirements = [
+    Requirement.parse({
+      id: "builds",
+      type: "path",
+      ref: ruledPath,
+      access: name === "moved write with read-only old folder" ? "read" : "read_write",
+    }),
+    ...(moved ? [Requirement.parse({ id: "new", type: "path", ref: "new", access: "read_write" })] : []),
+    ...(name === "writable parent with only a ruled child" || name === "ruled parent with writable child"
+      ? [
+          Requirement.parse({
+            id: "extra",
+            type: "path",
+            ref: name === "ruled parent with writable child" ? "builds-out/nested" : "builds-out",
+            access: "read_write",
+          }),
+        ]
+      : []),
+  ];
+  const rules = buildRules(f.project)
+    .filter((rule) => rule.effect === "local_write")
+    .map((rule) => ({
+      ...rule,
+      place: { ...rule.place, value: join(f.project, moved ? "new" : ruledPath) },
+    }));
+  const result = await createCodexAdapter({
+    ...f.options,
+    ...(name === "writable folder with no touches"
+      ? {}
+      : {
+          policyFor: () => ({
+            flowId: "example.build-apk",
+            hash: "hash",
+            touches,
+            onItsOwn: touches.map((touch) => touch.id),
+          }),
+        }),
+    books: { rules: () => rules },
+  }).runStep({ ...f.request, requirements, takesOutside: false, uses: requirements.map((item) => item.id) });
+  if (
+    ["ruled write", "moved write with read-only old folder", "ruled parent with writable child"].includes(
+      name,
+    )
+  ) {
+    expect(result.exit).toBe("ok");
+    expect(readFakeCodexCalls(f.home)).toHaveLength(1);
+  } else {
+    expect(result.cause).toEqual({ code: "agent_cannot_be_limited", params: { agent: "Codex" } });
+    expect(readFakeCodexCalls(f.home)).toEqual([]);
+  }
 });

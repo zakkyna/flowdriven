@@ -1,4 +1,4 @@
-import { mkdirSync, rmSync, symlinkSync } from "node:fs";
+import { mkdirSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, vi } from "vitest";
 import { createRunnerService } from "../service/service.ts";
@@ -319,7 +319,15 @@ test("TC-j25-35 checks the recorded Codex sign-in before a run and before retryi
     const flowId = "example.build-apk";
     writeFakeCodexScript(f.home, { profile, signedIn: true });
     await f.service.start().settled;
-    const { hash } = flowWithRules(f.store, [], {
+    const write = {
+      id: "write",
+      sentence: "Write build output",
+      effect: "local_write",
+      rule: "runs_alone",
+      covers: ["Write"],
+      place: { kind: "folder", value: "build", label: "Build" },
+    } satisfies import("@flowdriven/sdk").Touch;
+    const { hash } = flowWithRules(f.store, [write], {
       id: flowId,
       requirements: [{ id: "build", type: "path", ref: "build", access: "read_write" }],
       steps: [{ id: "build", do: "worker", instructions: "Build the local project", uses: ["build"] }],
@@ -330,10 +338,19 @@ test("TC-j25-35 checks the recorded Codex sign-in before a run and before retryi
         hash,
         at: "2026-11-23T00:00:00.000Z",
         by: "confirm_dialog",
-        onItsOwn: [],
+        onItsOwn: [write.id],
         pins: { skills: {}, folders: {} },
       },
-      rules: [],
+      rules: [
+        {
+          flowId,
+          touchId: write.id,
+          effect: write.effect,
+          createdAt: "2026-11-23T00:00:00.000Z",
+          confirmationHash: hash,
+          place: { ...write.place, value: join(realpathSync(f.home), "demo-project", "build") },
+        },
+      ],
     });
     await f.service.call("settings.update", {
       patch: { agentPermission: "on", mainAgent: { agent: "codex", model } },

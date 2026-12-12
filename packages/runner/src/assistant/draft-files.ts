@@ -172,7 +172,12 @@ export function buildChangeFiles(
       uses?: string[];
       checks?: { type: string; required?: boolean }[];
     }[];
-    touches?: { id: string }[];
+    touches?: {
+      id: string;
+      effect: string;
+      place?: { kind: string; value: string };
+      rule: string;
+    }[];
     requirements: { id: string; type?: string; ref?: string; access?: string }[];
   },
   change: import("./cards.ts").FlowChange,
@@ -193,7 +198,7 @@ export function buildChangeFiles(
     { flowId: manifest.id, ...options, existingRequirements: manifest.requirements },
   );
   const additions = JSON.parse(generated["flow.yaml"] ?? "{}") as {
-    touches: { id: string; rule: string }[];
+    touches: NonNullable<typeof manifest.touches>;
     requirements: typeof manifest.requirements;
   };
   const removed = new Set([
@@ -212,6 +217,23 @@ export function buildChangeFiles(
     if (index < 0) requirements.push(requirement);
     else if (requirement.type === "path" && requirement.access === "read_write")
       requirements[index] = { ...requirements[index], ...requirement };
+  }
+  const writeFolderIds = (items: NonNullable<typeof manifest.touches>) =>
+    new Set(
+      items.flatMap((touch) =>
+        touch.effect === "local_write" && touch.place?.kind === "folder" ? [touch.place.value] : [],
+      ),
+    );
+  const oldWriteFolders = writeFolderIds(manifest.touches ?? []);
+  const remainingWriteFolders = writeFolderIds(touches.filter((touch) => touch.rule !== "not_allowed"));
+  for (const [index, requirement] of requirements.entries()) {
+    if (
+      requirement.type === "path" &&
+      requirement.access === "read_write" &&
+      oldWriteFolders.has(requirement.id) &&
+      !remainingWriteFolders.has(requirement.id)
+    )
+      requirements[index] = { ...requirement, access: "read" };
   }
   const folderIds = requirements
     .filter(
