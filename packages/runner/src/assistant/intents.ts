@@ -315,7 +315,7 @@ export const INTENT_JSON_SCHEMA = {
       type: "object",
       additionalProperties: false,
       properties: {
-        summary: { type: "string", minLength: 1, maxLength: 4000 },
+        summary: { type: "string", minLength: 1, maxLength: 200 },
         addSteps: {
           type: "array",
           items: {
@@ -518,7 +518,7 @@ function isFlowChange(value: unknown): value is FlowChange {
     )
   )
     return false;
-  if (value.summary !== undefined && !isNonEmptyString(value.summary, 4000)) return false;
+  if (value.summary !== undefined && !isNonEmptyString(value.summary, 200)) return false;
   for (const key of ["removeSteps", "removeTouches"] as const)
     if (
       value[key] !== undefined &&

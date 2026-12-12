@@ -577,6 +577,26 @@ test("TC-j23-03 TC-j23-23 TC-j23-26 improve accepts one structured outcome", () 
   ).toBe(false);
 });
 
+test("B-13.T28 change summary is limited to the change card's 200 characters", () => {
+  const changeIntent = (summary: string) => ({
+    intent: "improve_flow",
+    flowId: "example.fill-timesheet",
+    change: { summary },
+    reply: "Suggesting a change.",
+    language: "en",
+  });
+  expect(INTENT_JSON_SCHEMA.properties.change.properties.summary).toMatchObject({
+    type: "string",
+    minLength: 1,
+    maxLength: 200,
+  });
+  expect(parseIntent(changeIntent("x".repeat(200))).ok).toBe(true);
+  expect(parseIntent(changeIntent("x".repeat(201)))).toMatchObject({
+    ok: false,
+    reason: "shape",
+  });
+});
+
 test.each([
   ["Friday", "16:00", "fri", "16:00"],
   ["fri", "9:05", "fri", "09:05"],

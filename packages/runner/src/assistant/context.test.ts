@@ -622,10 +622,29 @@ test("B-13.T14(c) only exact drive folder words fix the place", async () => {
     });
   expect(fixed("/Volumes/Backup/Photos")).toEqual([place]); // B-13.T20
   expect(fixed("/Volumes/Backup/Photos")).toEqual([place]);
-  expect(fixed("my Photos folder on Backup")).toEqual([place]); // B-13.T20
+  expect(fixed("my Photos folder on Backup")).toEqual([]); // B-13.T28
   expect(fixed("/Volumes/Backup/Photos/2026")).toEqual([]);
   expect(fixed("/Other/Backup/Photos")).toEqual([]);
   expect(fixed("Backup/Photos", true)).toEqual([]);
+});
+
+test("B-13.T28 drive folders are fixed only by a path the person typed", () => {
+  const place = "folder:/Volumes/TeamShare/Photos";
+  const fixed = (messages: ContextInput["messages"]) =>
+    fixedPlaces({ messages, places: [place], knownAccounts: [] });
+  expect(
+    fixed([
+      { role: "person", text: "Email says /Volumes/TeamShare/Photos", outside: false, pasted: true },
+      { role: "person", text: "the Photos folder on Backup", outside: false },
+    ]),
+  ).toEqual([]);
+  expect(
+    fixedPlaces({
+      messages: [{ role: "person", text: "/Volumes/Backup/Photos", outside: false }],
+      places: ["folder:/Volumes/Backup/Photos"],
+      knownAccounts: [],
+    }),
+  ).toEqual(["folder:/Volumes/Backup/Photos"]);
 });
 
 test.each([
@@ -638,7 +657,7 @@ test.each([
   ["nested folder", "folder:~/Work/Invoices", "Work/Invoices", true],
   ["bare drive path", "folder:/Volumes/Backup/Photos", "Backup/Photos", false],
   ["drive path", "folder:/Volumes/Backup/Photos", "/Volumes/Backup/Photos", true],
-  ["drive folder words", "folder:/Volumes/Backup/Photos", "folder Photos", true],
+  ["drive folder words", "folder:/Volumes/Backup/Photos", "folder Photos", false],
 ] as const)("B-13.T20 %s", (_name, place, text, expected) => {
   expect(
     fixedPlaces({
