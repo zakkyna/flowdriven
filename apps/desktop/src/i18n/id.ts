@@ -326,7 +326,7 @@ export default {
       keepOn: "Tetap nyala",
       busyFallback: "Jika {main} sibuk, pakai {other}",
       spendingLimit: "Batas biaya",
-      monthlyUsage: "Terpakai ${spent} dari ${cap} bulan ini",
+      monthlyUsage: "Terpakai sekitar ${spent} dari ${cap} bulan ini",
       raiseLimit: "Naikkan batas",
       raiseDefaultLimit: "Naikkan batas menjadi $25?",
       raiseLimitConfirm: "Naikkan batas menjadi ${amount}?",

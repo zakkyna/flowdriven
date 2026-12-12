@@ -482,3 +482,70 @@ test("B-24.T8 an unreadable sign-in status clears stale plan billing", async () 
     store.close();
   }
 });
+
+const estimateNow = new Date("2026-11-20T00:00:00Z");
+const estimateRow = (
+  fields: {
+    harness?: string;
+    at?: string;
+    billing?: "plan" | "per_use";
+    costUsd?: number;
+    exit?: string;
+  } = {},
+) => ({
+  at: "2026-11-19T00:00:00Z",
+  harness: "claude-code",
+  exit: "interrupted",
+  ...fields,
+});
+
+test("B-24.T10 TC-j12-27 TC-SR9-02 estimates a stopped call from two reported costs", () => {
+  const rows = [estimateRow({ costUsd: 4 }), estimateRow({ costUsd: 6 }), estimateRow()];
+  expect(spentThisMonth(rows, estimateNow, "UTC")).toBe(15);
+  expect(rows[2]).not.toHaveProperty("costUsd");
+});
+
+test("B-24.T10 TC-j12-27 estimates earlier stopped calls when a cost is reported", () => {
+  const stopped = estimateRow();
+  expect(spentThisMonth([stopped], estimateNow, "UTC")).toBe(0);
+  expect(spentThisMonth([stopped, estimateRow({ costUsd: 4 })], estimateNow, "UTC")).toBe(8);
+});
+
+test("B-24.T10 TC-SR9-02 excludes quota and auth exits without costs", () => {
+  const rows = [estimateRow({ costUsd: 4 }), estimateRow({ exit: "quota" }), estimateRow({ exit: "auth" })];
+  expect(spentThisMonth(rows, estimateNow, "UTC")).toBe(4);
+});
+
+test("B-24.T10 TC-SR9-02 excludes plan rows from totals and averages", () => {
+  const rows = [
+    estimateRow({ costUsd: 4 }),
+    estimateRow(),
+    estimateRow({ billing: "plan", costUsd: 100 }),
+    estimateRow({ billing: "plan" }),
+  ];
+  expect(spentThisMonth(rows, estimateNow, "UTC")).toBe(8);
+});
+
+test("B-24.T10 TC-SR9-02 averages only the same agent across stored months", () => {
+  const rows = [
+    estimateRow({ at: "2026-10-19T00:00:00Z", costUsd: 4 }),
+    estimateRow(),
+    estimateRow({ harness: "other", at: "2026-10-19T00:00:00Z", costUsd: 100 }),
+  ];
+  expect(spentThisMonth(rows, estimateNow, "UTC")).toBe(4);
+});
+
+test("B-24.T10 TC-AGT-27 pauses when estimated spending reaches the limit", () => {
+  const settings = new Map<string, unknown>();
+  const rows = [estimateRow({ costUsd: 6 }), estimateRow()];
+  const store = {
+    getSetting: (key: string) => settings.get(key),
+    putSetting: (key: string, value: unknown) => settings.set(key, value),
+    getHarnessState: () => ({ billing: "per_use" }),
+    listUsage: () => rows,
+  } as unknown as Store;
+  const gate = createSpendingGate({ store, now: () => estimateNow, zone: "UTC" });
+  expect(gate.check("claude-code")).toBe("paused");
+  expect(settings.get("spending-pause")).toMatchObject({ state: "pending" });
+  expect(rows[1]).not.toHaveProperty("costUsd");
+});

@@ -27,7 +27,7 @@ test("TC-j12-21 Raising the limit: live question, valid amount, toast and new to
   expect(section).not.toBeNull();
   if (!section) return;
 
-  expect(within(section).getByText("Used $9.20 of $10.00 this month")).toBeTruthy();
+  expect(within(section).getByText("Used about $9.20 of $10.00 this month")).toBeTruthy();
 
   fireEvent.click(within(section).getByRole("button", { name: "Raise limit" }));
 
@@ -51,7 +51,9 @@ test("TC-j12-21 Raising the limit: live question, valid amount, toast and new to
     { operation: "settings.update", input: { patch: { spendingLimit: 25 } } },
   ]);
   expect(await screen.findByText("Limit raised to $25.")).toBeTruthy();
-  await waitFor(() => expect(within(section).getByText("Used $9.20 of $25.00 this month")).toBeTruthy());
+  await waitFor(() =>
+    expect(within(section).getByText("Used about $9.20 of $25.00 this month")).toBeTruthy(),
+  );
 
   fireEvent.click(within(section).getByRole("button", { name: "Raise limit" }));
   const secondDialog = screen.getByRole("dialog", { name: "Raise the limit to $50?" });
@@ -124,7 +126,7 @@ test('TC-j12-28 The limit line and "Limit reached"; V1 shows no per-agent usage 
   const sectionA = headingA.closest("section");
   expect(sectionA).not.toBeNull();
   if (!sectionA) return;
-  expect(within(sectionA).getByText("Used $10.00 of $10.00 this month")).toBeTruthy();
+  expect(within(sectionA).getByText("Used about $10.00 of $10.00 this month")).toBeTruthy();
   expect(within(sectionA).getByText("Limit reached")).toBeTruthy();
   expect(sectionA.textContent).not.toMatch(/Claude Code|Codex|plan limit|subscription/i);
   first.unmount();
@@ -148,7 +150,7 @@ test('TC-j12-28 The limit line and "Limit reached"; V1 shows no per-agent usage 
   const sectionB = headingB.closest("section");
   expect(sectionB).not.toBeNull();
   if (!sectionB) return;
-  expect(within(sectionB).getByText("Used $3.00 of $10.00 this month")).toBeTruthy();
+  expect(within(sectionB).getByText("Used about $3.00 of $10.00 this month")).toBeTruthy();
   expect(within(sectionB).queryByText("Limit reached")).toBeNull();
   expect(sectionB.textContent).not.toMatch(/Claude Code|Codex|plan limit|subscription/i);
   second.unmount();
@@ -172,7 +174,7 @@ test('TC-j12-28 The limit line and "Limit reached"; V1 shows no per-agent usage 
   const sectionC = headingC.closest("section");
   expect(sectionC).not.toBeNull();
   if (!sectionC) return;
-  expect(within(sectionC).getByText("Used $3.00 of $10.00 this month")).toBeTruthy();
+  expect(within(sectionC).getByText("Used about $3.00 of $10.00 this month")).toBeTruthy();
   expect(within(sectionC).queryByText("Limit reached")).toBeNull();
   expect(sectionC.textContent).not.toMatch(/Claude Code|Codex|plan limit|subscription/i);
 });
@@ -205,10 +207,10 @@ test('Failed spending limit save shows "Could not save. Try again." and keeps ol
 
   expect(await screen.findByText("Could not save. Try again.")).toBeTruthy();
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  expect(within(section).getByText("Used $9.20 of $10.00 this month")).toBeTruthy();
+  expect(within(section).getByText("Used about $9.20 of $10.00 this month")).toBeTruthy();
 });
 
-test("Spending limit section and dialog render in Bahasa Indonesia", async () => {
+test("TC-j12-28 Spending limit section and dialog render in Bahasa Indonesia", async () => {
   renderApp("#/settings", {
     scenario: "story-v2",
     language: "id",
@@ -229,7 +231,7 @@ test("Spending limit section and dialog render in Bahasa Indonesia", async () =>
   expect(section).not.toBeNull();
   if (!section) return;
 
-  expect(within(section).getByText("Terpakai $10,00 dari $10,00 bulan ini")).toBeTruthy();
+  expect(within(section).getByText("Terpakai sekitar $10,00 dari $10,00 bulan ini")).toBeTruthy();
   expect(within(section).getByText("Batas tercapai")).toBeTruthy();
 
   fireEvent.click(within(section).getByRole("button", { name: "Naikkan batas" }));

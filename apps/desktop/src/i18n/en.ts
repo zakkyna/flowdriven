@@ -326,7 +326,7 @@ const en = {
       keepOn: "Keep on",
       busyFallback: "If {main} is busy, use {other}",
       spendingLimit: "Spending limit",
-      monthlyUsage: "Used ${spent} of ${cap} this month",
+      monthlyUsage: "Used about ${spent} of ${cap} this month",
       raiseLimit: "Raise limit",
       raiseDefaultLimit: "Raise the limit to $25?",
       raiseLimitConfirm: "Raise the limit to ${amount}?",
