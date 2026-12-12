@@ -41,9 +41,8 @@ export function HeldPayload({
 }): ReactElement | null {
   const { t } = useLanguage();
   const placeInfo = place ? formatPlaceDisplay(place) : undefined;
-  const hasPlaceAscii = Boolean(placeInfo?.ascii);
 
-  if (payload.kind === "choice" && !payload.question && !outside && !hasPlaceAscii) {
+  if (payload.kind === "choice" && !payload.question && !outside && !placeInfo) {
     return null;
   }
 
@@ -54,9 +53,7 @@ export function HeldPayload({
           {t("text.outsideTag")}
         </div>
       )}
-      {placeInfo && !placeInfo.ascii && (place?.kind === "site" || place?.kind === "address") && (
-        <SafeText text={placeInfo.raw} links="text" />
-      )}
+      {placeInfo && !placeInfo.ascii && <SafeText text={placeInfo.raw} links="text" />}
       {placeInfo?.ascii && (
         <div className={styles.field}>
           <SafeText text={placeInfo.raw} links="text" />

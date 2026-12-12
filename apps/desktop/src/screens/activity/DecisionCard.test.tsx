@@ -216,11 +216,74 @@ test("TC-j30-38 decision actions appear in both languages", async () => {
   });
 });
 
-test("B-19.T7(b) TC-j24-03 hides the raw ASCII place id", async () => {
-  renderApp("#/activity", { scenario: "story-v2" });
+test("B-19.T13 TC-j24-03 shows the full account place above the buttons", async () => {
+  renderApp("#/activity", {
+    scenario: "story-v2",
+    setup(client) {
+      const decision = client.state.decisions[0];
+      if (!decision) throw new Error("Missing decision");
+      decision.place = { kind: "account", value: "cloud-storage:Invoices", label: "Invoices" };
+    },
+  });
   const card = (await screen.findByText("Create the timesheet entry")).closest("article");
   if (!card) throw new Error("Missing decision card");
-  expect(card.textContent).not.toContain("timesheet-account");
+  const place = within(card).getByText("cloud-storage:Invoices");
+  expect(
+    place.compareDocumentPosition(within(card).getByRole("button", { name: "Approve" })) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+});
+
+test.each([
+  ["folder", "~/Invoices", { kind: "folder", value: "~/Invoices", label: "Invoices folder" }],
+  ["command", "git status", { kind: "command", value: "git status", label: "Git status" }],
+] as const)("B-19.T13 TC-j24-03 shows the full %s place once", async (_kind, value, place) => {
+  renderApp("#/activity", {
+    scenario: "story-v2",
+    setup(client) {
+      const decision = client.state.decisions[0];
+      if (!decision) throw new Error("Missing decision");
+      decision.place = place;
+      decision.payload = { kind: "text", text: "Review this change" };
+    },
+  });
+  const card = (await screen.findByText("Create the timesheet entry")).closest("article");
+  if (!card) throw new Error("Missing decision card");
+  expect(within(card).getByText(value)).toBeTruthy();
+  expect(card.textContent?.split(value)).toHaveLength(2);
+});
+
+test("B-19.T13 TC-j24-03 an empty choice still shows its place", async () => {
+  renderApp("#/activity", {
+    scenario: "story-v2",
+    setup(client) {
+      const decision = client.state.decisions[0];
+      if (!decision) throw new Error("Missing decision");
+      decision.place = { kind: "account", value: "cloud-storage:Invoices", label: "Invoices" };
+      decision.payload = { kind: "choice", question: "", options: [], maxPick: 1, approves: [] };
+    },
+  });
+  const card = (await screen.findByText("Create the timesheet entry")).closest("article");
+  if (!card) throw new Error("Missing decision card");
+  expect(within(card).getByText("cloud-storage:Invoices")).toBeTruthy();
+});
+
+test("B-19.T13 a decision without a place shows no empty place line", async () => {
+  renderApp("#/activity", {
+    scenario: "story-v2",
+    setup(client) {
+      const decision = client.state.decisions[0];
+      if (!decision) throw new Error("Missing decision");
+      decision.place = undefined;
+      decision.payload = { kind: "text", text: "Review this change" };
+    },
+  });
+  const card = (await screen.findByText("Create the timesheet entry")).closest("article");
+  if (!card) throw new Error("Missing decision card");
+  const payload = Array.from(card.querySelectorAll("div")).find((element) =>
+    element.className.includes("payload"),
+  );
+  expect(payload?.textContent).toBe("Review this change");
 });
 
 test("B-19.T11 / TC-j24-03 a long approval title is readable in full", async () => {
