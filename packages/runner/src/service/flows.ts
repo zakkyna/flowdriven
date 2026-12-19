@@ -5,7 +5,15 @@ import { isInside, resolveDeep } from "../claude/paths.ts";
 import { fold } from "../folders/extra.ts";
 import { pinnedPlace } from "../rules/folder-place.ts";
 import { pinsFor, type SkillHash } from "../skills/pins.ts";
-import type { Confirmation, FlowRow, RuleInput, RuleRow, Store, WaitingQuestion } from "../storage.ts";
+import type {
+  Confirmation,
+  FlowRow,
+  RuleInput,
+  RuleRow,
+  StartRow,
+  Store,
+  WaitingQuestion,
+} from "../storage.ts";
 import { toFlowDetail } from "./map-flow.ts";
 
 export function checkConfirmable(
@@ -65,6 +73,11 @@ export function fixedTouchIdsForFlow(store: Store, row: FlowRow): readonly strin
     : [];
 }
 
+export function codexOfferTouchIdsForFlow(store: Store, row: FlowRow): readonly string[] {
+  const confirmation = store.getConfirmation(row.id);
+  return confirmation?.hash === row.hash ? (confirmation.codexOfferTouchIds ?? []) : [];
+}
+
 export function auditCodexOfferRule(
   store: Store,
   rule: RuleRow,
@@ -93,9 +106,20 @@ export function createRuleFromCodexOffer(
   touchId: string,
   confirmation: Confirmation,
   at: string,
-  source: { chatId: string; startId: string },
+  source: { chatId: string; start: StartRow },
 ) {
-  const { selected } = checkConfirmable(manifest, [touchId], fixedTouchIdsForFlow(store, row));
+  const { chatId, start } = source;
+  if (start.agent?.agent !== "codex" || confirmation.hash !== row.hash)
+    throw new RunnerError("conflict", "Permission offer changed.", { reason: "card_stale" });
+  const fileParentOffer =
+    confirmation.codexOfferTouchIds?.includes(touchId) &&
+    "touches" in manifest &&
+    manifest.touches?.some((touch) => touch.id === touchId && touch.effect === "local_write");
+  const { selected } = checkConfirmable(
+    manifest,
+    [touchId],
+    fileParentOffer ? [touchId] : fixedTouchIdsForFlow(store, row),
+  );
   const touch = selected[0];
   if (!touch?.place)
     throw new RunnerError("not_allowed", "Place is not fixed.", { reason: "place_not_fixed" });
@@ -109,7 +133,7 @@ export function createRuleFromCodexOffer(
     createdBy: "confirm",
     confirmationHash: row.hash,
   });
-  auditCodexOfferRule(store, rule, source);
+  auditCodexOfferRule(store, rule, { chatId, startId: start.id });
 }
 
 export function createFlowHandlers(

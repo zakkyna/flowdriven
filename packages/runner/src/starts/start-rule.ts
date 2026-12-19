@@ -17,7 +17,7 @@ import { fillInputs, toRunInputs } from "../inputs/fill.ts";
 import { normalizeDecl } from "../inputs/parse.ts";
 import { canUseLast } from "../inputs/remember.ts";
 import type { ParseInputDecl, TypedValue } from "../inputs/types.ts";
-import { fixedTouchIdsForFlow } from "../service/flows.ts";
+import { codexOfferTouchIdsForFlow, fixedTouchIdsForFlow } from "../service/flows.ts";
 import { runLinkage, toRunSummary } from "../service/map-run.ts";
 import type { SkillHash } from "../skills/pins.ts";
 import type { ChatRow, MessageRow, StartRow, Store, WaitingQuestion } from "../storage.ts";
@@ -596,18 +596,21 @@ export function createStartRule(deps: StartRuleDeps) {
               flood = { flowId, flowName, day, cap: dailyLimit(manifest) };
           }
           const agent = reason === "agent_cannot_be_limited" ? resolvedAgent : undefined;
-          const candidates =
-            agent?.agent === "codex"
-              ? codexPermissionTouches(manifest, onItsOwn).map((touch) => touch.id)
-              : [];
+          const candidates = agent?.agent === "codex" ? codexPermissionTouches(manifest, onItsOwn) : [];
           const fixedTouchIds = candidates.length ? fixedTouchIdsForFlow(store, liveFlow) : undefined;
-          const fixedCandidates = fixedTouchIds
-            ? candidates.filter((id) => fixedTouchIds.includes(id))
-            : candidates;
+          const codexOfferTouchIds = candidates.length ? codexOfferTouchIdsForFlow(store, liveFlow) : [];
+          const eligibleTouchIds = candidates
+            .filter(
+              (touch) =>
+                !fixedTouchIds ||
+                fixedTouchIds.includes(touch.id) ||
+                (touch.effect === "local_write" && codexOfferTouchIds.includes(touch.id)),
+            )
+            .map((touch) => touch.id);
           const permissionTouchIds =
-            fixedCandidates.length &&
-            canRun(agentCapability("codex"), manifest, [...onItsOwn, ...fixedCandidates], outside()).ok
-              ? fixedCandidates
+            eligibleTouchIds.length &&
+            canRun(agentCapability("codex"), manifest, [...onItsOwn, ...eligibleTouchIds], outside()).ok
+              ? eligibleTouchIds
               : undefined;
           const recordedOutcome = source === "schedule" ? "missed" : "refused";
           const row: StartRow = {

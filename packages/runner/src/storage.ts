@@ -360,6 +360,8 @@ export type DraftRow = {
   lists: { onItsOwn: string[]; asksFirst: string[]; never: string[] };
   madeFrom?: { skillId: string; skillHash: string; skillName: string };
   fixedTouchIds?: string[];
+  codexFileParentOfferTouchIds?: string[];
+  codexOfferTouchIds?: string[];
   activeRuleIds?: string[];
   newTouchIds?: string[];
   changes?: { sign: "+" | "-" | "~"; stepTitle?: string; touchId?: string }[];
@@ -487,6 +489,7 @@ export type Confirmation = {
   at: string;
   by: "save_flow" | "save_change" | "confirm_dialog" | "chat_card" | "migration";
   onItsOwn: string[];
+  codexOfferTouchIds?: string[];
   pins: ConsentPins;
   legacy?: true;
   chatId?: string;

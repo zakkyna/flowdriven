@@ -1,3 +1,4 @@
+import { statSync } from "node:fs";
 import { dirname, extname } from "node:path";
 import {
   CardView,
@@ -86,15 +87,13 @@ import {
 } from "../starts/proactive.ts";
 import { setSchedule } from "../starts/schedules.ts";
 import { resolveRunAgent } from "../starts/start-rule.ts";
-import type { ChatRow, ConsentPins, DraftRow, MessageRow, Store, StoredAgentRow } from "../storage.ts";
+import type { ChatRow, ConsentPins, MessageRow, Store, StoredAgentRow } from "../storage.ts";
 import { readFolderPlace } from "./draft-folders.ts";
 import { auditCodexOfferRule, checkConfirmable, createRuleFromCodexOffer } from "./flows.ts";
 import { toDecision } from "./map-decision.ts";
 import { toFlowDetail, toFlowSummary } from "./map-flow.ts";
 import { currentStep, runLinkage, toRunSummary } from "./map-run.ts";
 import { appLanguage, readSettings } from "./settings.ts";
-
-type ChatDraft = DraftRow & { codexOfferTouchIds?: string[] };
 
 type ChatHandlerDeps = {
   store: Store;
@@ -752,6 +751,7 @@ export function createChatHandlers({
                 ?.ref
           : touch.place.value;
         if (!place || place.length > 400) return [];
+        if (write && !pins && !resolveExtraFolder(place, { home, dataDir, volumes }).ok) return [];
         return [
           {
             kind: "suggestion" as const,
@@ -2714,19 +2714,20 @@ export function createChatHandlers({
               )) {
                 const path = match[0];
                 const ref = path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path;
-                if (isExtraRef(ref) && extname(ref).length > 1) fileParents.add(`folder:${dirname(ref)}`);
+                if (extname(ref).length <= 1) continue;
+                const file = resolveExtraFolder(ref, { home, dataDir, volumes });
+                if (!file.ok) continue;
+                try {
+                  if (statSync(file.path, { throwIfNoEntry: false })?.isDirectory()) continue;
+                } catch {
+                  continue;
+                }
+                const parent = dirname(ref);
+                if (resolveExtraFolder(parent, { home, dataDir, volumes }).ok) fileParents.add(parent);
               }
             }
             const fixedTouchIds = draft.touches
-              .filter(
-                (touch) =>
-                  touch.place &&
-                  (fixed.includes(touch.place) ||
-                    (fileParents.has(touch.place) &&
-                      effectCatalog.some(
-                        (entry) => entry.tool === touch.tool && entry.effect === "local_write",
-                      ))),
-              )
+              .filter((touch) => touch.place && fixed.includes(touch.place))
               .map((touch) => touch.id);
             if (runAgent.agent === "codex") {
               const needsPermission = draft.touches
@@ -2761,10 +2762,27 @@ export function createChatHandlers({
               files["flow.yaml"] = JSON.stringify(manifest);
             }
             const parsed = parseManifest(parseFlowYaml(files["flow.yaml"] ?? ""));
+            const touches = parsed.ok && "touches" in parsed.manifest ? (parsed.manifest.touches ?? []) : [];
+            const codexFileParentOfferTouchIds = touches
+              .filter(
+                (touch) =>
+                  touch.effect === "local_write" &&
+                  !fixedTouchIds.includes(touch.id) &&
+                  parsed.ok &&
+                  parsed.manifest.requirements.some(
+                    (item) =>
+                      item.type === "path" &&
+                      item.id === touch.place?.value &&
+                      fileParents.has(item.ref ?? ""),
+                  ),
+              )
+              .map((touch) => touch.id);
             const offered =
               runAgent.agent === "codex" && parsed.ok
                 ? codexPermissionTouches(parsed.manifest, card.lists.onItsOwn).filter(
-                    (touch) => fixedTouchIds.includes(touch.id) && card.lists.asksFirst.includes(touch.id),
+                    (touch) =>
+                      (fixedTouchIds.includes(touch.id) || codexFileParentOfferTouchIds.includes(touch.id)) &&
+                      card.lists.asksFirst.includes(touch.id),
                   )
                 : [];
             const chips = parsed.ok
@@ -2773,7 +2791,6 @@ export function createChatHandlers({
                   offered.map((touch) => touch.id),
                 )
               : [];
-            const touches = parsed.ok && "touches" in parsed.manifest ? (parsed.manifest.touches ?? []) : [];
             const offeredIds = chips.flatMap(({ index }) => (touches[index] ? [touches[index].id] : []));
             if (!invalidDraft(files, card.lists.onItsOwn, parsed, offeredIds)) {
               const draftId = newId("draft");
@@ -2803,6 +2820,7 @@ export function createChatHandlers({
                 nameAdjusted: card.nameAdjusted,
                 lists: card.lists,
                 fixedTouchIds,
+                ...(codexFileParentOfferTouchIds.length ? { codexFileParentOfferTouchIds } : {}),
                 ...(schedule?.success && schedule.data.type !== "manual"
                   ? { schedule: { ...schedule.data, whenItsTime: schedule.data.whenItsTime ?? "ask" } }
                   : {}),
@@ -3484,7 +3502,7 @@ export function createChatHandlers({
           return { card: CardView.parse(toMessageView(cardMsg).card), posted: [id] };
         }
         const result = store.transaction(() => {
-          const fresh: ChatDraft | undefined = store.getDraft(draftId);
+          const fresh = store.getDraft(draftId);
           if (!fresh) throw new RunnerError("not_found", "Draft not found.");
           if (fresh.state === "saved" && fresh.saved) return { saved: fresh.saved, posted: [] as string[] };
           if (fresh.state !== "drafted")
@@ -3502,7 +3520,16 @@ export function createChatHandlers({
             hasErrors(validateManifest(parsed.manifest, { files: new Set(Object.keys(fresh.files)) }))
           )
             throw new RunnerError("invalid_input", "Invalid flow manifest.");
-          checkConfirmable(parsed.manifest, fresh.lists.onItsOwn, fresh.fixedTouchIds ?? []);
+          const acceptedFileParentOffers =
+            resolveRunAgent(store, "chat", { chatId: chat.id }).agent === "codex"
+              ? (fresh.codexOfferTouchIds ?? []).filter((id) =>
+                  fresh.codexFileParentOfferTouchIds?.includes(id),
+                )
+              : [];
+          checkConfirmable(parsed.manifest, fresh.lists.onItsOwn, [
+            ...(fresh.fixedTouchIds ?? []),
+            ...acceptedFileParentOffers,
+          ]);
           const hash = contentHash(
             new Map(Object.entries(fresh.files).map(([path, value]) => [path, Buffer.from(value)])),
           );
@@ -3544,10 +3571,16 @@ export function createChatHandlers({
               },
             );
             const id = newFlowId(store, draftCard.name);
+            const reopened = fresh.lists.onItsOwn.filter((id) => acceptedFileParentOffers.includes(id));
+            const lists = {
+              ...fresh.lists,
+              onItsOwn: fresh.lists.onItsOwn.filter((id) => !reopened.includes(id)),
+              asksFirst: [...fresh.lists.asksFirst, ...reopened],
+            };
             const generated = buildDraftFiles(draftCard, {
               flowId: id,
               catalog: effectCatalog,
-              lists: fresh.lists,
+              lists,
             });
             const files = {
               ...generated,
@@ -3566,6 +3599,10 @@ export function createChatHandlers({
               name: draftCard.name,
               nameAdjusted: true,
               state: "drafted",
+              lists,
+              codexOfferTouchIds: fresh.codexOfferTouchIds?.filter(
+                (id) => !acceptedFileParentOffers.includes(id),
+              ),
               files,
               hash: contentHash(
                 new Map(Object.entries(files).map(([path, value]) => [path, Buffer.from(value)])),
@@ -3583,7 +3620,7 @@ export function createChatHandlers({
               outside: fresh.outside,
               language: chat.language,
               line: { key: "chat.draftReplaced" },
-              ...(cardMsg.chips ? { chips: cardMsg.chips } : {}),
+              chips: [...(cardMsg.chips ?? []), ...permissionChips(manifest, reopened)],
               card: { type: "draft", state: "open", draftId: replacementId } as MessageRow["card"],
             });
             return { replaced: true as const };
@@ -4767,8 +4804,7 @@ export function createChatHandlers({
           ["chat.codexAllowWrite", "chat.codexAllowCommand"].includes(chip.label.key)
         ) {
           const draftId = cardMsg.card && "draftId" in cardMsg.card ? cardMsg.card.draftId : undefined;
-          const draft: ChatDraft | undefined =
-            typeof draftId === "string" ? store.getDraft(draftId) : undefined;
+          const draft = typeof draftId === "string" ? store.getDraft(draftId) : undefined;
           const isDraft = cardMsg.card?.type === "draft";
           const start = isDraft
             ? undefined
@@ -4823,8 +4859,12 @@ export function createChatHandlers({
           const at = now().toISOString();
           store.transaction(() => {
             if (draft) {
-              checkConfirmable(manifest, [touch.id], draft.fixedTouchIds ?? []);
-              const updated: ChatDraft = {
+              checkConfirmable(
+                manifest,
+                [touch.id],
+                [...(draft.fixedTouchIds ?? []), ...(draft.codexFileParentOfferTouchIds ?? [])],
+              );
+              store.putDraft({
                 ...draft,
                 updatedAt: at,
                 codexOfferTouchIds: [...(draft.codexOfferTouchIds ?? []), touch.id],
@@ -4833,11 +4873,10 @@ export function createChatHandlers({
                   onItsOwn: [...onItsOwn, touch.id],
                   asksFirst: draft.lists.asksFirst.filter((id) => id !== touch.id),
                 },
-              };
-              store.putDraft(updated);
+              });
             } else if (start && flow && confirmation) {
               createRuleFromCodexOffer(store, flow, manifest, touch.id, confirmation, at, {
-                startId: start.id,
+                start,
                 chatId: chat.id,
               });
             }
