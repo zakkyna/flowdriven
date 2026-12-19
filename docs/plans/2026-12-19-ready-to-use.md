@@ -18,7 +18,8 @@ Owner request 2026-12-19 ("buat FlowDriven benar-benar siap dipakai orang"); lic
      Blocked: Folder views provide only one path and cannot resolve symlinks in the renderer; showing both needs a runner and contract change.
   Tests: one failing test per item first, next to the code. Gate: `pnpm format`, `pnpm lint`, `pnpm typecheck`, the touched test files.
   Done by: Codex gpt-6.1-terra, 2026-12-19. Evidence: `pnpm format`, `pnpm lint`, `pnpm typecheck`, `pnpm vitest run apps/desktop/src/screens/activity/DecisionCard.test.tsx apps/desktop/src/screens/flows/FlowPage.test.tsx`.
-- [ ] **R-2 "Which flow?" keeps the typed change** (Kelas: Terra): when the chat asks "Which flow?" before a change, the change the person typed is used after they pick the flow; they are not asked to type it again. Test first. Gate as R-1.
+- [x] **R-2 "Which flow?" keeps the typed change** (Kelas: Terra): when the chat asks "Which flow?" before a change, the change the person typed is used after they pick the flow; they are not asked to type it again. Test first. Gate as R-1.
+  Done by: Codex gpt-6.1-terra, 2026-12-19. Evidence: `pnpm format`, `pnpm lint`, `pnpm typecheck`, `pnpm vitest run packages/runner/src/assistant/turn.test.ts`.
 - [x] **R-3 README for a new person** (Kelas: Luna): Status line says Codex works; Quickstart notes found in the fresh-clone walk; "Licences" says MIT for everything with a link to LICENSE. Gate: `pnpm check:hidden`.
   Fresh-clone walk 2026-12-19 (Node 24.22.3, pnpm 10.9.0): clone, `pnpm install --frozen-lockfile` (1.3 s) and `pnpm build` passed with no snag; no Quickstart change needed. Chair edited the README directly (four lines); LICENSE comes from PR #3.
   Done by: Claude Opus 5.5, 2026-12-19. Evidence: `pnpm check:hidden`.

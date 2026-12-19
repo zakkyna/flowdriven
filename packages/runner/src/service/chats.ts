@@ -2719,6 +2719,9 @@ export function createChatHandlers({
               seq,
               at: endedAt,
               ...post,
+              ...(post.line?.key === "chat.whichFlow" && outcome.improveIntent?.change
+                ? { turn: { pendingImproveChange: true } }
+                : {}),
             });
           }
           if (outcome.auditFailure) {
@@ -4611,11 +4614,17 @@ export function createChatHandlers({
           .find((item) => item.kind === "suggestion" && item.index === act.values.chip);
         if (!chip || chip.kind !== "suggestion")
           throw new RunnerError("invalid_input", "Unknown action.", { reason: "unknown_action" });
-        if (cardMsg.line?.key === "chat.whichFlow" && "text" in chip.label) {
-          const selected = store
-            .listFlowHeads()
-            .find((head) => !head.deletedAt && head.name === ("text" in chip.label ? chip.label.text : ""));
-          if (!selected) throw new RunnerError("not_found", "Flow not found.");
+        const chipText = "text" in chip.label ? chip.label.text : undefined;
+        const selectedFlow =
+          cardMsg.line?.key === "chat.whichFlow" && chipText !== undefined
+            ? store.listFlowHeads().find((head) => !head.deletedAt && head.name === chipText)
+            : undefined;
+        if (cardMsg.line?.key === "chat.whichFlow" && "text" in chip.label && !selectedFlow)
+          throw new RunnerError("not_found", "Flow not found.");
+        const pendingImproveChange = (cardMsg.turn as { pendingImproveChange?: boolean } | undefined)
+          ?.pendingImproveChange;
+        if (selectedFlow && !pendingImproveChange) {
+          const selected = selectedFlow;
           const at = now().toISOString();
           const personId = newId("msg");
           const replyId = newId("msg");
@@ -4708,7 +4717,14 @@ export function createChatHandlers({
                 language: current.language,
               }),
             });
-          store.putChat({ ...current, updatedAt: at, composerText: "" });
+          store.putChat({
+            ...current,
+            updatedAt: at,
+            composerText: "",
+            ...(selectedFlow && pendingImproveChange
+              ? { subject: { kind: "improve", flowId: selectedFlow.id } }
+              : {}),
+          });
         });
         if (!need) enqueueMessageTurn(chat.id, id);
         markChanged?.("chats");
