@@ -1,0 +1,20 @@
+# Changes to these paths need the owner's approval before they merge, once branch protection
+# has "Require review from Code Owners" turned on. The Codex autofix workflow never edits them
+# (see PROTECTED_RE in .github/scripts/codex-autofix.sh; keep the two lists in step).
+
+# The runner: the engine, the agent adapters and the safety core.
+/packages/runner/ @zakkyna
+
+# The rules, CI, checks and dependencies that guard the safety core.
+/.github/ @zakkyna
+/.claude/ @zakkyna
+/.claude-pr/ @zakkyna
+/.codex/ @zakkyna
+/tools/checks/ @zakkyna
+AGENTS.md @zakkyna
+CLAUDE.md @zakkyna
+package.json @zakkyna
+/pnpm-lock.yaml @zakkyna
+/pnpm-workspace.yaml @zakkyna
+/.npmrc @zakkyna
+/biome.json @zakkyna

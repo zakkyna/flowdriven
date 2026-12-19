@@ -1,0 +1,40 @@
+# The gate from AGENTS.md on every pull request. Branch protection can require the
+# "pnpm check" status so that nothing merges, by hand or by auto-merge, while it fails.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: pnpm check
+    # macOS, the platform FlowDriven ships on: some runner tests check how the
+    # macOS volume folds file names and how macOS /bin/sh reports a missing script.
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+
+      - name: Install
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+        run: |
+          npm install -g pnpm@10.9.0
+          pnpm install --frozen-lockfile
+
+      - run: pnpm check

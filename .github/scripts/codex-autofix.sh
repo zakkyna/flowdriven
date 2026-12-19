@@ -1,0 +1,198 @@
+#!/usr/bin/env bash
+# Helper for .github/workflows/codex-autofix.yml. No AI runs here: every decision in this
+# file is a fixed rule, so the job that holds the push token never depends on model output
+# except for the patch and the list of thread ids, which are both checked below.
+#
+#   codex-autofix.sh gate     reads the PR, decides: none | fix | needs-human
+#   codex-autofix.sh publish  checks and pushes the fix, resolves threads, asks Codex again
+#
+# Needs: gh, jq, git. Environment: GH_TOKEN, REPO (owner/name), PR (number), WORK (a folder).
+set -euo pipefail
+
+CODEX_LOGIN="chatgpt-codex-connector"
+MAX_ROUNDS="${MAX_ROUNDS:-3}"
+ROUND_MARKER="<!-- codex-autofix-round -->"
+STOP_LABEL="needs-human"
+
+# Paths the autofix never edits. A Codex finding on one of them stops the loop for a person,
+# and a patch that touches one is refused. Keep in step with .github/CODEOWNERS.
+PROTECTED_RE='^(packages/runner/|\.github/|\.claude/|\.claude-pr/|\.codex/|tools/checks/|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|\.npmrc$|biome\.json$)|(^|/)(AGENTS\.md|CLAUDE\.md|CODEOWNERS|package\.json)$'
+
+out() { printf '%s=%s\n' "$1" "$2" >>"${GITHUB_OUTPUT:-/dev/stdout}"; }
+
+read_pr() {
+  gh api graphql -F owner="${REPO%/*}" -F name="${REPO#*/}" -F number="$PR" -f query='
+    query($owner: String!, $name: String!, $number: Int!) {
+      repository(owner: $owner, name: $name) {
+        pullRequest(number: $number) {
+          state headRefName headRefOid
+          labels(first: 50) { nodes { name } }
+          reviewThreads(first: 100) {
+            pageInfo { hasNextPage }
+            nodes {
+              id isResolved isOutdated path line
+              comments(first: 20) { nodes { author { login } body } }
+            }
+          }
+        }
+      }
+    }'
+}
+
+# Rounds done: the workflow's own "@codex review" comments, counted over every page. A copy
+# posted by someone else can only stop the loop early, never let it run longer.
+count_rounds() {
+  ROUND_PREFIX="@codex review
+
+$ROUND_MARKER" gh api "repos/$REPO/issues/$PR/comments" --paginate \
+    --jq '[.[] | select(.body | startswith(env.ROUND_PREFIX))] | length' | jq -s 'add // 0'
+}
+
+# Paths in the staged change, raw from git (NUL-separated, never quoted), that are protected.
+staged_protected() {
+  git diff --cached --name-only -z --no-renames |
+    jq -Rr --arg re "$PROTECTED_RE" 'split("\u0000") | map(select(length > 0))
+      | map(select(test($re) or test("\n"))) | join(", ")'
+}
+
+gate() {
+  read_pr >"$WORK/pr.json"
+  local pr='.data.repository.pullRequest'
+
+  # Unresolved threads that Codex started. Resolved ones and other people's are left alone.
+  jq --arg login "$CODEX_LOGIN" "[$pr.reviewThreads.nodes[]
+      | select(.isResolved | not)
+      | select(.comments.nodes[0].author.login == \$login)
+      | {id, path, line, isOutdated, comments: [.comments.nodes[] | {author: .author.login, body}]}]" \
+    "$WORK/pr.json" >"$WORK/threads.json"
+
+  local state head_ref head_sha has_label count rounds protected more
+  state=$(jq -r "$pr.state" "$WORK/pr.json")
+  head_ref=$(jq -r "$pr.headRefName" "$WORK/pr.json")
+  head_sha=$(jq -r "$pr.headRefOid" "$WORK/pr.json")
+  has_label=$(jq --arg l "$STOP_LABEL" "[$pr.labels.nodes[].name] | index(\$l) != null" "$WORK/pr.json")
+  count=$(jq 'length' "$WORK/threads.json")
+  more=$(jq "$pr.reviewThreads.pageInfo.hasNextPage" "$WORK/pr.json")
+  rounds=$(count_rounds)
+  protected=$(jq -r --arg re "$PROTECTED_RE" '[.[] | select(.path | test($re)) | .path] | unique | join(", ")' \
+    "$WORK/threads.json")
+
+  out head_ref "$head_ref"
+  out head_sha "$head_sha"
+  out count "$count"
+
+  if [ "$state" != "OPEN" ]; then
+    out action none; out reason "The pull request is not open."
+  elif [ "$has_label" = "true" ]; then
+    out action none; out reason "The pull request already has the $STOP_LABEL label."
+  elif [ "$more" = "true" ]; then
+    out action needs-human; out reason "The pull request has more than 100 review threads; autofix reads at most 100."
+  elif [ "$count" -eq 0 ]; then
+    out action none; out reason "No unresolved Codex threads."
+  elif [ -n "$protected" ]; then
+    out action needs-human
+    out reason "Codex found issues in protected paths ($protected). Those are never fixed automatically."
+  elif [ "$rounds" -ge "$MAX_ROUNDS" ]; then
+    out action needs-human
+    out reason "Codex still has $count unresolved finding(s) after $rounds autofix rounds (limit $MAX_ROUNDS)."
+  else
+    out action fix; out round "$((rounds + 1))"; out reason "Fixing $count Codex finding(s)."
+  fi
+}
+
+gql_thread() {
+  # $1 mutation, then -f/-F arguments
+  local q=$1; shift
+  gh api graphql -f query="$q" "$@" >/dev/null
+}
+
+publish() {
+  # Inputs from earlier jobs, all in $WORK: threads.json (from gate), result.json (Claude's
+  # structured output), autofix.patch (git diff of the fix). HEAD_SHA, HEAD_REF and ROUND are set.
+  local stop=""
+
+  # Read the pull request again: the owner may have stopped it, or pushed, while Claude worked.
+  read_pr >"$WORK/pr-now.json"
+  local now='.data.repository.pullRequest'
+  if [ "$HEAD_REF" = "$DEFAULT_BRANCH" ]; then
+    out outcome needs-human; out reason "The pull request's branch is the default branch; autofix never pushes there."
+    return
+  elif [ "$(jq -r "$now.state" "$WORK/pr-now.json")" != "OPEN" ] ||
+    [ "$(jq --arg l "$STOP_LABEL" "[$now.labels.nodes[].name] | index(\$l) != null" "$WORK/pr-now.json")" = "true" ]; then
+    out outcome none; out reason "The pull request was closed or stopped while the autofix ran."
+    return
+  elif [ "$(git rev-parse HEAD)" != "$HEAD_SHA" ] || [ "$(jq -r "$now.headRefOid" "$WORK/pr-now.json")" != "$HEAD_SHA" ]; then
+    out outcome needs-human
+    out reason "The branch changed while the autofix ran, so the fix was not pushed."
+    return
+  fi
+
+  # Only ids that the gate selected count; anything else in Claude's answer is ignored.
+  jq -n --slurpfile t "$WORK/threads.json" --slurpfile r "$WORK/result.json" '
+      ($t[0] | map(.id)) as $ids
+      | [($r[0].threads // [])[] | select(.id as $id | $ids | index($id))]' >"$WORK/answers.json"
+  local fixed not_fixed unanswered
+  fixed=$(jq -r '[.[] | select(.status == "fixed") | .id] | unique | .[]' "$WORK/answers.json")
+  not_fixed=$(jq -r '[.[] | select(.status != "fixed") | .id] | unique | .[]' "$WORK/answers.json")
+  unanswered=$(jq -n --slurpfile t "$WORK/threads.json" --slurpfile a "$WORK/answers.json" \
+    '[$t[0][].id] - [$a[0][].id] | length')
+
+  local changed=0
+  if [ -s "$WORK/autofix.patch" ] && [ -n "$fixed" ]; then
+    local bad
+    git apply --index "$WORK/autofix.patch"
+    # Fails closed: if the check itself fails, set -e stops the job before anything is pushed.
+    bad=$(staged_protected)
+    if [ -n "$bad" ]; then
+      git reset -q --hard
+      out outcome needs-human
+      out reason "The fix touched protected paths ($bad), so it was not pushed."
+      return
+    fi
+    git -c user.name="github-actions[bot]" \
+      -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+      commit -q -m "Fix Codex review findings (autofix round $ROUND)" \
+      -m "Assisted-by: Claude Code (codex-autofix workflow)"
+    git push -q origin "HEAD:refs/heads/$HEAD_REF"
+    changed=1
+  fi
+
+  if [ "$changed" -eq 1 ]; then
+    for id in $fixed; do
+      gql_thread 'mutation($id: ID!) { resolveReviewThread(input: {threadId: $id}) { thread { id } } }' -f id="$id"
+    done
+  elif [ -n "$fixed" ]; then
+    stop="Claude reported fixes but changed no files."
+  fi
+
+  for id in $not_fixed; do
+    local note
+    note=$(jq -r --arg id "$id" 'map(select(.id == $id))[0].note // "" | .[0:600]' "$WORK/answers.json")
+    gql_thread 'mutation($id: ID!, $body: String!) {
+        addPullRequestReviewThreadReply(input: {pullRequestReviewThreadId: $id, body: $body}) { comment { id } } }' \
+      -f id="$id" -f body="Autofix left this open for a person: $note"
+  done
+
+  if [ -n "$not_fixed" ] && [ -z "$stop" ]; then
+    stop="Autofix could not fix $(echo "$not_fixed" | wc -w | tr -d ' ') finding(s); see the replies on those threads."
+  elif [ "$unanswered" -gt 0 ] && [ -z "$stop" ]; then
+    stop="Autofix gave no answer for $unanswered finding(s)."
+  fi
+
+  if [ -n "$stop" ]; then
+    out outcome needs-human; out reason "$stop"
+    return
+  fi
+
+  gh pr comment "$PR" --repo "$REPO" --body "@codex review
+
+$ROUND_MARKER
+Autofix round $ROUND of $MAX_ROUNDS fixed $(echo "$fixed" | wc -w | tr -d ' ') finding(s) in $(git rev-parse --short HEAD)."
+  out outcome rereview; out reason "Asked Codex to review again."
+}
+
+case "${1:-}" in
+  gate) gate ;;
+  publish) publish ;;
+  *) echo "usage: $0 gate|publish" >&2; exit 2 ;;
+esac
