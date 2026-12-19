@@ -79,6 +79,7 @@ export const LINE_KEYS = [
   "chat.dailyLimit",
   "chat.permissionOff",
   "chat.agentCannotRunFlow",
+  "chat.codexPermissionRequired",
   "chat.codexWriteFolderChanged",
   "flows.empty",
   "chat.nothingWaiting",

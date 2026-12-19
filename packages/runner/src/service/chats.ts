@@ -73,7 +73,7 @@ import { canUseLast, isValueOutside } from "../inputs/remember.ts";
 import type { ParseInputDecl, TypedValue } from "../inputs/types.ts";
 import { reportLines } from "../report.ts";
 import { EFFECTS } from "../rules/effects.ts";
-import { displayFolderPlace, unpinnedPlace } from "../rules/folder-place.ts";
+import { displayFolderPlace, pinnedPlace, unpinnedPlace } from "../rules/folder-place.ts";
 import type { createSkillLibrary } from "../skills/library.ts";
 import { liveSkillHash } from "../skills/pins.ts";
 import { readSkillFolder, skillSource } from "../skills/skill-folder.ts";
@@ -755,7 +755,7 @@ export function createChatHandlers({
         const write = touch.effect === "local_write";
         const place = write
           ? pins
-            ? pins[touch.place.value]?.path
+            ? displayFolderPlace(touch.place, manifest.requirements, pins).value
             : manifest.requirements.find((item) => item.type === "path" && item.id === touch.place?.value)
                 ?.ref
           : touch.place.value;
@@ -861,8 +861,11 @@ export function createChatHandlers({
       const codexOfferedFolders: Record<number, string> = {};
       const chips = offered.filter((chip) => {
         if (chip.label.key !== "chat.codexAllowWrite") return true;
-        const path = resolveDeep(chip.label.params.place);
-        if (!path) return false;
+        const touch =
+          parsed.ok && "touches" in parsed.manifest ? parsed.manifest.touches?.[chip.index] : undefined;
+        const pin = touch?.place && confirmation?.pins.folders[touch.place.value]?.path;
+        const path = pin && resolveDeep(pin);
+        if (!path || path !== pin) return false;
         codexOfferedFolders[chip.index] = path;
         return true;
       });
@@ -889,7 +892,9 @@ export function createChatHandlers({
             : {}),
           key:
             outcome.outcome === "refused" && outcome.reason === "agent_cannot_be_limited"
-              ? "chat.agentCannotRunFlow"
+              ? chips.length
+                ? "chat.codexPermissionRequired"
+                : "chat.agentCannotRunFlow"
               : outcome.outcome === "refused" && outcome.reason === "daily_limit"
                 ? "chat.dailyLimit"
                 : outcome.outcome === "refused" && outcome.reason === "permission_off"
@@ -2136,8 +2141,14 @@ export function createChatHandlers({
         const current = store.getChat(chatId);
         const message = store.listMessages(chatId).find((item) => item.id === messageId);
         if (!current || !message) return;
+        const pending = message.turn as
+          | {
+              pendingImproveChange?: boolean;
+              pendingChange?: Extract<ParsedIntent, { intent: "improve_flow" }>["change"];
+            }
+          | undefined;
         if (
-          (message.turn as { pendingImproveChange?: boolean } | undefined)?.pendingImproveChange &&
+          pending?.pendingImproveChange &&
           (outcome.inputIntent ||
             outcome.intent === "run" ||
             outcome.intent === "run_chain" ||
@@ -2154,8 +2165,17 @@ export function createChatHandlers({
               flowIds: [subject.flowId],
               reply: "",
               language: current.language,
+              ...(pending.pendingChange ? { change: pending.pendingChange } : {}),
             };
           }
+        }
+        if (
+          pending?.pendingChange &&
+          outcome.improveIntent &&
+          !outcome.improveIntent.change &&
+          !outcome.improveIntent.cannot
+        ) {
+          outcome.improveIntent.change = pending.pendingChange;
         }
         const endedAt = now().toISOString();
         let nextSkillId: string | undefined;
@@ -3003,7 +3023,14 @@ export function createChatHandlers({
                 !/^(?:please\s+)?(?:improve(?:\s+(?:a|the|this|my))?(?:\s+[\p{L}\p{N}-]+){0,2}|(?:change|edit)\s+(?:a|the|this|my)\s+flow)[.!?]?$/iu.test(
                   (message.text ?? "").trim(),
                 ))
-                ? { turn: { pendingImproveChange: true } }
+                ? {
+                    turn: {
+                      pendingImproveChange: true,
+                      ...(outcome.improveIntent.change
+                        ? { pendingChange: outcome.improveIntent.change }
+                        : {}),
+                    },
+                  }
                 : {}),
             });
           }
@@ -5008,6 +5035,7 @@ export function createChatHandlers({
           if (!parsed.ok || !touch?.place)
             throw new RunnerError("not_allowed", "Place is not fixed.", { reason: "place_not_fixed" });
           const { manifest } = parsed;
+          const touchPlace = touch.place;
           const onItsOwn = draft?.lists.onItsOwn ?? activeTouches(store.listRules(), manifest.id);
           const current = permissionChips(manifest, [touch.id], confirmation?.pins.folders)[0];
           if (
@@ -5048,7 +5076,7 @@ export function createChatHandlers({
               createRuleFromCodexOffer(store, flow, manifest, touch.id, confirmation, at, {
                 start,
                 chatId: chat.id,
-                offeredPlace: current.label.params.place,
+                offeredPlace: pinnedPlace(touchPlace, confirmation.pins.folders).value,
                 offeredFolder: cardMsg.codexOfferedFolders?.[chip.index],
               });
             }
@@ -5077,8 +5105,13 @@ export function createChatHandlers({
             : undefined;
         if (cardMsg.line?.key === "chat.whichFlow" && "text" in chip.label && !selectedFlow)
           throw new RunnerError("not_found", "Flow not found.");
-        const pendingImproveChange = (cardMsg.turn as { pendingImproveChange?: boolean } | undefined)
-          ?.pendingImproveChange;
+        const pendingTurn = cardMsg.turn as
+          | {
+              pendingImproveChange?: boolean;
+              pendingChange?: Extract<ParsedIntent, { intent: "improve_flow" }>["change"];
+            }
+          | undefined;
+        const pendingImproveChange = pendingTurn?.pendingImproveChange;
         if (selectedFlow && !pendingImproveChange) {
           const selected = selectedFlow;
           const at = now().toISOString();
@@ -5157,7 +5190,12 @@ export function createChatHandlers({
                       queuedAt: at,
                     }),
                     ...(selectedSkill ? { skillId: selectedSkill.id, skillDraft: true } : {}),
-                    ...(selectedFlow && pendingImproveChange ? { pendingImproveChange: true } : {}),
+                    ...(selectedFlow && pendingImproveChange
+                      ? {
+                          pendingImproveChange: true,
+                          ...(pendingTurn?.pendingChange ? { pendingChange: pendingTurn.pendingChange } : {}),
+                        }
+                      : {}),
                   },
                 }),
           });

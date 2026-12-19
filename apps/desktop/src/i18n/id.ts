@@ -439,6 +439,8 @@ export default {
       permissionOff: "FlowDriven tidak diizinkan menjalankan agen AI Anda.",
       agentCannotRunFlow:
         "{agent} belum dapat menjalankan flow ini dengan aman. Periksa izin flow atau pilih Claude Code.",
+      codexPermissionRequired:
+        "Codex tidak dapat menjalankan flow ini sampai Anda mengizinkan tindakan di bawah ini.",
       codexPermissionExplanation:
         "Codex tidak bisa berhenti untuk meminta izin sebelum menulis atau menjalankan perintah. Untuk menjalankan flow ini di Codex, izinkan tindakan di bawah ini. Aturan ini berlaku untuk agen mana pun yang menjalankan flow ini.",
       codexAllowWrite: "Izinkan flow ini menulis di {place} tanpa bertanya",

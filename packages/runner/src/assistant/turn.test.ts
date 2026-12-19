@@ -10714,9 +10714,38 @@ test("R-2 keeps a typed change when the first reply has no change object", async
   }
 });
 
-test("R-2 a mistaken run reply after a change selection asks what to change", async () => {
+test("R-2 a mistaken run reply after a change selection uses the stored change", async () => {
   const brain = createFakeBrain([
     { answer: { intent: "improve_flow", flow: "unknown", language: "en", change: improveChange } },
+    { answer: { intent: "run", flow: "Fill timesheet", language: "en" } },
+  ]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain, effectCatalog: TEST_CATALOG });
+  try {
+    seedReadyChatAgent(h);
+    seedConfirmedFlow(h, "example.fill-timesheet", "Fill timesheet");
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await h.call("chats.send", { chatId, text: "Also email me a summary" });
+    await vi.waitFor(
+      () => expect(h.store.listMessages(chatId).some((m) => m.line?.key === "chat.whichFlow")).toBe(true),
+      WAIT,
+    );
+    const question = h.store.listMessages(chatId).find((m) => m.line?.key === "chat.whichFlow");
+    if (!question) throw new Error("Missing question");
+    await h.call("chats.act", { chatId, messageId: question.id, action: "suggestion", values: { chip: 0 } });
+    await vi.waitFor(
+      () => expect(h.store.listMessages(chatId).some((m) => m.card?.type === "change")).toBe(true),
+      WAIT,
+    );
+    expect(h.store.listDrafts(chatId)[0]?.newTouchIds).toContain("email-summary");
+    expect(h.store.listMessages(chatId).some((m) => m.card?.type === "ask_run")).toBe(false);
+  } finally {
+    await h.close();
+  }
+});
+
+test("R-2 a mistaken run reply after a change selection without a stored change asks what to change", async () => {
+  const brain = createFakeBrain([
+    { answer: { intent: "improve_flow", flow: "unknown", language: "en" } },
     { answer: { intent: "run", flow: "Fill timesheet", language: "en" } },
   ]);
   const h = await createServiceHarness(dirname(tempPath()), { brain, effectCatalog: TEST_CATALOG });
@@ -12986,9 +13015,10 @@ test.each(codexRefusalCases)("R-8 Codex refusal: %s", async (mode) => {
   const allowed = mode === "already allowed";
   const flowId = "example.write-output";
   const parent = dirname(tempPath());
-  const folder = join(parent, "fd-try/out");
+  let folder = join(parent, "fd-try/out");
   const logFolder = join(parent, "fd-try/log");
   mkdirSync(folder, { recursive: true });
+  if (mode === "fixed") folder = realpathSync(folder);
   mkdirSync(logFolder, { recursive: true });
   const brain = createFakeBrain([
     { times: 3, answer: { intent: "run", flows: [{ flowId, values: {} }], reply: "", language: "en" } },
@@ -13057,7 +13087,10 @@ test.each(codexRefusalCases)("R-8 Codex refusal: %s", async (mode) => {
     await sendAndWait(h, chatId, "Run Write output");
     if (!allowed) {
       const refusal = h.store.listMessages(chatId).at(-1);
-      expect(refusal?.line).toMatchObject({ key: "chat.agentCannotRunFlow", params: { agent: "Codex" } });
+      expect(refusal?.line).toMatchObject({
+        key: fixed ? "chat.codexPermissionRequired" : "chat.agentCannotRunFlow",
+        params: { agent: "Codex" },
+      });
       if (!fixed) {
         if (mode === "unfixed") {
           expect(refusal?.chips ?? []).toEqual([]);
@@ -13142,7 +13175,7 @@ test.each(codexRefusalCases)("R-8 Codex refusal: %s", async (mode) => {
       ).rejects.toBeDefined();
       await sendAndWait(h, chatId, "Run Write output");
       expect(h.store.listMessages(chatId).at(-1)?.line).toMatchObject({
-        key: "chat.agentCannotRunFlow",
+        key: "chat.codexPermissionRequired",
         params: { agent: "Codex" },
       });
     } else {
@@ -13326,8 +13359,8 @@ test.each(["local folders", "local folders and Gmail", "a guessed parent folder"
       await h.call("chats.act", { chatId, messageId: offer.id, action: "run_now" });
       expect(h.store.listRuns()).toEqual([]);
       expect(h.store.listMessages(chatId).at(-1)).toMatchObject({
-        line: { key: "chat.agentCannotRunFlow", params: { agent: "Codex" } },
-        chips: [{ label: { key: "chat.codexAllowWrite", params: { place: realpathSync(folder) } } }],
+        line: { key: "chat.codexPermissionRequired", params: { agent: "Codex" } },
+        chips: [{ label: { key: "chat.codexAllowWrite", params: { place: "~/fd-try/out" } } }],
       });
     } finally {
       await h.close();
@@ -13447,6 +13480,55 @@ test.each([
   }
 });
 
+test("R-8 a replaced pinned folder offers no permission chip", async () => {
+  const home = dirname(tempPath());
+  const folder = join(home, "Documents");
+  mkdirSync(folder, { recursive: true });
+  const h = await createServiceHarness(dirname(tempPath()), {
+    brain: createFakeBrain([
+      {
+        answer: {
+          intent: "make_flow",
+          language: "en",
+          reply: "Draft",
+          draft: {
+            ...draftInvoice,
+            name: "Write summary",
+            steps: ["Write a summary"],
+            schedule: { type: "manual" },
+            touches: [
+              { id: "write-note", sentence: "Writes a summary", tool: "Write", place: "~/Documents" },
+            ],
+          },
+        },
+      },
+    ]),
+    agents: { catalog: AGENT_CATALOG },
+    env: { HOME: home, PATH: "/usr/bin:/bin" },
+  });
+  try {
+    seedCodexTier(h);
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await sendAndWait(h, chatId, "Write a summary at ~/Documents/taxes.pdf");
+    const draft = h.store.listDrafts(chatId)[0];
+    if (!draft) throw new Error("Missing draft");
+    await h.call("chats.act", { chatId, messageId: draft.messageId, action: "save_flow" });
+    const saved = h.store.getDraft(draft.id)?.saved;
+    const offer = h.store.listMessages(chatId).find((item) => item.card?.type === "run_offer");
+    if (!saved || !offer) throw new Error("Missing saved flow or run offer");
+    const target = join(home, "replacement");
+    mkdirSync(target);
+    rmSync(folder, { recursive: true });
+    symlinkSync(target, folder);
+    await h.call("chats.act", { chatId, messageId: offer.id, action: "run_now" });
+    const refusal = h.store.listMessages(chatId).at(-1);
+    expect(refusal?.line?.key).toBe("chat.agentCannotRunFlow");
+    expect(refusal?.chips ?? []).toEqual([]);
+  } finally {
+    await h.close();
+  }
+});
+
 test("R-8 a saved file-parent offer cannot grant permission when Claude Code runs", async () => {
   const home = dirname(tempPath());
   const folder = join(home, "Documents");
@@ -13487,8 +13569,8 @@ test("R-8 a saved file-parent offer cannot grant permission when Claude Code run
     await h.call("chats.act", run);
     const firstRefusal = h.store.listMessages(chatId).at(-1);
     expect(firstRefusal).toMatchObject({
-      line: { key: "chat.agentCannotRunFlow", params: { agent: "Codex" } },
-      chips: [{ label: { key: "chat.codexAllowWrite", params: { place: realpathSync(folder) } } }],
+      line: { key: "chat.codexPermissionRequired", params: { agent: "Codex" } },
+      chips: [{ label: { key: "chat.codexAllowWrite", params: { place: "~/Documents" } } }],
     });
     if (!firstRefusal) throw new Error("Missing Codex refusal");
     expect(h.store.listRuns()).toEqual([]);
@@ -14302,7 +14384,7 @@ test("R-8 asks again when a draft write folder changes after the click", async (
     await h.call("chats.act", { chatId, messageId: offer.id, action: "run_now" });
     const refusal = h.store.listMessages(chatId).at(-1);
     expect(refusal?.chips).toMatchObject([
-      { label: { key: "chat.codexAllowWrite", params: { place: realpathSync(second) } } },
+      { label: { key: "chat.codexAllowWrite", params: { place: "~/output" } } },
     ]);
     if (!refusal) throw new Error("Missing run refusal");
     rmSync(second, { recursive: true });
