@@ -144,6 +144,16 @@ export type StepRow = {
   attemptLog?: AttemptLogEntry[];
   outputs: Record<string, Value>;
   checks: CheckOutcome[];
+  spendingPause?: {
+    remainingMs: number;
+    failures: string[];
+    worker?: {
+      text: string;
+      outputs: Record<string, Value>;
+      workFolder?: string;
+      completedChecks: Partial<Record<number, CheckOutcome>>;
+    };
+  };
   limitMs?: number;
   note?: string;
   noteLine?: Line;

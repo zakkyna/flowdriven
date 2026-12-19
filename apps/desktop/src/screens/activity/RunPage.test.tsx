@@ -90,6 +90,22 @@ test("TC-j25-29 an unknown run offers a link back to Activity", async () => {
   expect(screen.getByRole("link", { name: "Go to Activity" }).getAttribute("href")).toBe("#/activity");
 });
 
+test("R-6 Activity shows when a run continued after a restart", async () => {
+  renderApp("#/activity/run-apk-done", {
+    scenario: "story-v2",
+    setup(client) {
+      client.state.audit.push({
+        id: 100,
+        at: "2026-11-20T07:41:00Z",
+        kind: "run_continued_after_restart",
+        runId: "run-apk-done",
+        detail: {},
+      });
+    },
+  });
+  expect(await screen.findByText("Continued automatically after FlowDriven restarted.")).toBeTruthy();
+});
+
 test("TC-j25-06 shows the run cost without token numbers", async () => {
   renderApp("#/activity/run-apk-done", {
     scenario: "story-v2",

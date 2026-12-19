@@ -1,6 +1,12 @@
 import { describe, expect, test } from "vitest";
 import { auditLine } from "./audit-lines";
 
+test("R-6 explains automatic continuation after restart in both languages", () => {
+  const record = { kind: "run_continued_after_restart", detail: {} };
+  expect(auditLine(record, "en")).toBe("Continued automatically after FlowDriven restarted.");
+  expect(auditLine(record, "id")).toBe("Proses dilanjutkan otomatis setelah FlowDriven dimulai ulang.");
+});
+
 describe("TC-j25-38 and TC-SR7-07 audit lines", () => {
   test("draws starts, stops, resumes and refusals in English and Indonesian", () => {
     const rows = [

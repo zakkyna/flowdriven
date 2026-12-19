@@ -372,6 +372,7 @@ export function createEngine(input: EngineDeps): Engine {
     deps,
     checkAndWalk,
     enqueue: enqueueOrDefer,
+    enqueueBeforeDeferred: enqueue,
     assertRunning,
     sweep,
     blockError,
@@ -1121,7 +1122,7 @@ export function createEngine(input: EngineDeps): Engine {
         });
         for (const step of store.listSteps(runId)) {
           if (step.state === "running" || step.state === "retrying" || step.state === "waiting_approval")
-            store.upsertStep({ ...step, state: "stopped" });
+            store.upsertStep({ ...step, state: "stopped", spendingPause: undefined });
         }
         const stoppedLines = pending.flatMap((approval) => {
           const resolvedVia = by === "permission_off" ? "permission_off" : "stop";

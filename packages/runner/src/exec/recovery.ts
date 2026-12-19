@@ -1,6 +1,7 @@
 import type { FlowManifest } from "@flowdriven/sdk";
 import type { Begun, ResolvedDeps } from "../engine.ts";
 import { EngineError } from "../errors.ts";
+import { AgentSignedOutError } from "../service/spending.ts";
 import type { RunRow, StepRow } from "../storage.ts";
 import { sendCapable } from "./held.ts";
 
@@ -9,6 +10,7 @@ export function createRecovery(ctx: {
   checkAndWalk: (run: RunRow) => Promise<RunRow>;
   sweep: () => void;
   enqueue: (run: RunRow, task: () => Promise<RunRow>) => Begun;
+  enqueueBeforeDeferred: (run: RunRow, task: () => Promise<RunRow>) => Begun;
   assertRunning: () => void;
   blockError: (id: string, error: unknown) => RunRow;
   flowFor: (run: RunRow) => FlowManifest;
@@ -124,13 +126,61 @@ export function createRecovery(ctx: {
     });
     return matching.length === 1 && matching.at(0)?.idempotent === true;
   }
+  function isSpendingPause(run: RunRow): boolean {
+    return (
+      run.state === "waiting_approval" &&
+      run.cause?.code === "spending_limit" &&
+      !ctx.deps.active.has(run.id) &&
+      store.getSetting("agentPermission") !== "off" &&
+      ctx.deps.permissionCheck?.() !== false &&
+      !store.getFlowHead(run.flowId)?.deletedAt &&
+      store.listApprovals({ runId: run.id, state: "pending" }).length === 0
+    );
+  }
+  async function recoverSpending(run: RunRow): Promise<RunRow | undefined> {
+    const { spending, harness } = ctx.deps;
+    if (!spending || !isSpendingPause(run)) return;
+    const agentId = run.agent?.agent ?? harness.id;
+    const check = spending.checkFresh(agentId);
+    const status =
+      typeof check === "string"
+        ? check
+        : await check.catch((error: unknown) => {
+            if (error instanceof AgentSignedOutError) return undefined;
+            throw error;
+          });
+    if (status !== "ok") return;
+    ctx.assertRunning();
+    const updated = store.transaction(() => {
+      const current = store.getRun(run.id);
+      if (!current || !isSpendingPause(current)) return;
+      // Older judge pauses lack the worker result. Replaying that worker could repeat its effects.
+      const unsafe = store.listSteps(run.id).some((row) => {
+        const attempt = row.attempts.at(-1);
+        return (
+          row.state === "waiting_approval" ||
+          (row.state === "running" && attempt && !attempt.endedAt && !row.spendingPause?.worker)
+        );
+      });
+      if (unsafe) return;
+      store.updateRun(run.id, { state: "checking", cause: undefined });
+      store.appendAudit({
+        at: now().toISOString(),
+        kind: "run_continued_after_restart",
+        runId: run.id,
+        detail: {},
+      });
+      return { ...current, state: "checking" as const, cause: undefined };
+    });
+    if (!updated) return;
+    return ctx.enqueueBeforeDeferred(updated, () => ctx.checkAndWalk(updated)).settled;
+  }
   function beginRecover(): { runs: RunRow[]; interrupted: RunRow[]; settled: Promise<RunRow[]> } {
     ctx.assertRunning();
     const resumed: Begun[] = [];
     const leftInterrupted: RunRow[] = [];
-    for (const run of store
-      .listRuns()
-      .filter((r) => ["queued", "checking", "running", "retrying"].includes(r.state))) {
+    const runs = store.listRuns();
+    for (const run of runs.filter((r) => ["queued", "checking", "running", "retrying"].includes(r.state))) {
       try {
         const manifest = ctx.flowFor(run);
         const pending = store.listApprovals({ runId: run.id, state: "pending" });
@@ -165,10 +215,13 @@ export function createRecovery(ctx: {
         ctx.blockError(run.id, error);
       }
     }
+    const spending = runs.filter((run) => run.cause?.code === "spending_limit").map(recoverSpending);
     return {
       runs: resumed.map((b) => b.run),
       interrupted: leftInterrupted,
-      settled: Promise.all(resumed.map((b) => b.settled)),
+      settled: Promise.all([...resumed.map((b) => b.settled), ...spending]).then((runs) =>
+        runs.filter((run) => run !== undefined),
+      ),
     };
   }
   async function resumeRun(id: string): Promise<RunRow> {

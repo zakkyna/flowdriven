@@ -748,6 +748,7 @@ export default {
         startNotRun: "Flow ini tidak dimulai.",
         runStopped: "Anda menghentikan proses ini.",
         runResumed: "Anda memilih Coba lagi.",
+        runContinuedAfterRestart: "Proses dilanjutkan otomatis setelah FlowDriven dimulai ulang.",
         signInEnded: "Waktu tunggu login berakhir setelah 12 jam.",
         callHeld: "Menunggu persetujuan Anda: {title}.",
         toolDenied: "Tindakan ini tidak diizinkan.",

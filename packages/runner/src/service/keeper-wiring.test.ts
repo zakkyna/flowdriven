@@ -288,9 +288,13 @@ test("B-24.T8 rechecks billing after waiting for a keeper slot", async () => {
   }
 });
 
-async function spendingRig(ceiling: number, { judge = false, suppliedBrain = false } = {}) {
+async function spendingRig(
+  ceiling: number,
+  { judge = false, suppliedBrain = false, persistent = false } = {},
+) {
   const dataDir = dirname(tempPath());
-  const store = await openSqliteStore(":memory:");
+  const db = persistent ? tempPath() : ":memory:";
+  let store = await openSqliteStore(db);
   const finish = gate();
   const workers: { runId: string; spent: number }[] = [];
   const judges: string[] = [];
@@ -324,30 +328,36 @@ async function spendingRig(ceiling: number, { judge = false, suppliedBrain = fal
   };
   // The injected adapter has no real readiness probe. Keep the live engine and keeper wiring.
   const createEngine = engineModule.createEngine;
-  const readiness = vi
-    .spyOn(engineModule, "createEngine")
-    .mockImplementationOnce((deps) => createEngine({ ...deps, readiness: () => ({ ready: true }) }));
-  const service = createRunnerService({
-    store,
-    mode: "live",
-    harness,
-    ...(suppliedBrain ? { brain: chat } : {}),
-    dataDir,
-    env: { PATH: "", HOME: dataDir },
-    agents: {
-      extraDirs: [],
-      ...(suppliedBrain ? { catalog: AGENT_CATALOG.map((entry) => ({ ...entry, toolFreeChat: true })) } : {}),
-    },
-    readBilling: async (id) => store.getHarnessState(id)?.billing ?? "unknown",
-    now: () => new Date(NOW),
-    zone: "UTC",
-    keeper: { probes, every: () => () => {} },
-  });
-  readiness.mockRestore();
+  const makeService = () => {
+    const readiness = vi
+      .spyOn(engineModule, "createEngine")
+      .mockImplementationOnce((deps) => createEngine({ ...deps, readiness: () => ({ ready: true }) }));
+    const service = createRunnerService({
+      store,
+      mode: "live",
+      harness,
+      ...(suppliedBrain ? { brain: chat } : {}),
+      dataDir,
+      env: { PATH: "", HOME: dataDir },
+      agents: {
+        extraDirs: [],
+        ...(suppliedBrain
+          ? { catalog: AGENT_CATALOG.map((entry) => ({ ...entry, toolFreeChat: true })) }
+          : {}),
+      },
+      readBilling: async (id) => store.getHarnessState(id)?.billing ?? "unknown",
+      now: () => new Date(NOW),
+      zone: "UTC",
+      keeper: { probes, every: () => () => {} },
+    });
+    readiness.mockRestore();
+    return service;
+  };
+  const service = makeService();
   cleanup.push(() => {
     service.stop();
-    store.close();
   });
+  cleanup.push(() => store.close());
   store.putSetting("agentPermission", "on");
   store.putSetting("keeper", { ceiling });
   store.putSetting("mainAgent", { agent: "claude-code", model: "claude-sonnet-5-5" });
@@ -394,6 +404,14 @@ async function spendingRig(ceiling: number, { judge = false, suppliedBrain = fal
   return {
     store,
     service,
+    async restart() {
+      service.stop();
+      store.close();
+      store = await openSqliteStore(db);
+      const restarted = makeService();
+      cleanup.unshift(() => restarted.stop());
+      return { service: restarted, store };
+    },
     workers,
     judges,
     chats,
@@ -407,6 +425,139 @@ async function spendingRig(ceiling: number, { judge = false, suppliedBrain = fal
 }
 
 const WAIT = { timeout: 1000, interval: 10 };
+
+async function pausedAtRestart(judge = false) {
+  const w = await spendingRig(1, { judge, persistent: true });
+  const paid = w.start(0);
+  await vi.waitFor(() => expect(w.workers).toHaveLength(1), WAIT);
+  const next = w.start(1);
+  await vi.waitFor(() => expect(w.service.engine.waitingOf(next.run.id).steps).toHaveLength(1), WAIT);
+  w.finish.release();
+  await vi.waitFor(() => expect(w.workers).toHaveLength(2), WAIT);
+  const paused = judge ? paid : w.start(2);
+  w.finish.release();
+  const runId = paused.run.id;
+  await vi.waitFor(() => {
+    expect(w.store.getRun(runId)).toMatchObject({
+      state: "waiting_approval",
+      cause: { code: "spending_limit" },
+    });
+  }, WAIT);
+  return { w, runId };
+}
+
+test("R-6 a raised spending limit resumes the persisted worker once and records the restart", async () => {
+  const { w, runId } = await pausedAtRestart();
+  const { service, store } = await w.restart();
+  await service.call("settings.update", { patch: { spendingLimit: 25 } });
+  const first = service.start().settled;
+  const second = service.start().settled;
+  w.finish.release();
+  await Promise.all([first, second]);
+  expect(store.getRun(runId)?.state).toBe("done");
+  expect(w.workers.filter((worker) => worker.runId === runId)).toHaveLength(1);
+  expect(store.getStep(runId, "work")?.attempts).toMatchObject([{ number: 1, exit: "ok" }]);
+  const audit = await service.call("audit.list", { runId });
+  expect(audit).toEqual(
+    expect.arrayContaining([expect.objectContaining({ kind: "run_continued_after_restart", runId })]),
+  );
+  expect(
+    store.listAuditRecords({ runId }).filter((row) => row.kind === "run_continued_after_restart"),
+  ).toHaveLength(1);
+});
+
+test("R-6 the same limit keeps the run paused with its reason in Activity", async () => {
+  const { w, runId } = await pausedAtRestart();
+  const { service } = await w.restart();
+  await service.start().settled;
+  expect(w.workers.filter((worker) => worker.runId === runId)).toHaveLength(0);
+  expect(await service.call("activity.summary", {})).toMatchObject({
+    needsYou: expect.arrayContaining([
+      expect.objectContaining({ decision: expect.objectContaining({ kind: "budget_raise" }) }),
+    ]),
+    running: expect.arrayContaining([
+      expect.objectContaining({ id: runId, state: "waiting_approval", cause: { code: "spending_limit" } }),
+    ]),
+  });
+});
+
+test("R-6 the paused run goes before a later run queued for the same flow", async () => {
+  const { w, runId } = await pausedAtRestart();
+  const paused = w.store.getRun(runId);
+  if (!paused) throw new Error("Missing paused run");
+  const later = w.service.engine.beginStart(paused.flowId, { project: paused.project });
+  expect(later.run.state).toBe("queued");
+  const { service, store } = await w.restart();
+  await service.call("settings.update", { patch: { spendingLimit: 25 } });
+  w.finish.release();
+  w.finish.release();
+  await service.start().settled;
+  expect(w.workers.slice(2).map(({ runId }) => runId)).toEqual([runId, later.run.id]);
+  expect(store.getRun(later.run.id)?.state).toBe("done");
+});
+
+test("R-6 startup leaves approval, answer, login, and stopped or cancelled runs alone", async () => {
+  const { w, runId } = await pausedAtRestart();
+  const paused = w.store.getRun(runId);
+  if (!paused) throw new Error("Missing paused run");
+  for (const id of ["approval", "answer", "login", "cancelled"]) {
+    w.store.createRun({
+      ...paused,
+      id,
+      state: id === "login" ? "needs_login" : id === "cancelled" ? "stopped" : "waiting_approval",
+    });
+  }
+  for (const [id, kind] of [
+    ["approval", "result_sign_off"],
+    ["answer", "ask"],
+  ] as const) {
+    w.store.createApproval({
+      id: `ap-${id}`,
+      runId: id,
+      kind,
+      stepId: "work",
+      itemKey: "",
+      state: "pending",
+      summary: "Waiting for the owner",
+      payload: kind === "ask" ? { question: "Which one?", options: [], maxPick: 1 } : "Review the result",
+      approves: [],
+      onExpiry: "fail",
+      createdAt: NOW,
+      expiresAt: "2026-11-12T09:00:00.000Z",
+    });
+  }
+  await w.service.call("runs.stop", { runId });
+  const { service, store } = await w.restart();
+  const before = store.listRuns();
+  await service.call("settings.update", { patch: { spendingLimit: 25 } });
+  await service.start().settled;
+  expect(store.listRuns()).toEqual(before);
+  expect(w.workers).toHaveLength(2);
+});
+
+test("R-6 a judge resumes after restart without rerunning its worker", async () => {
+  const { w, runId } = await pausedAtRestart(true);
+  const { service, store } = await w.restart();
+  await service.call("settings.update", { patch: { spendingLimit: 25 } });
+  await service.start().settled;
+  expect(store.getRun(runId)?.state).toBe("done");
+  expect(w.judges.filter((id) => id === runId)).toHaveLength(1);
+  expect(w.workers.filter((worker) => worker.runId === runId)).toHaveLength(1);
+  expect(store.getStep(runId, "work")?.attempts).toMatchObject([{ number: 1, exit: "ok" }]);
+});
+
+test("R-6 a legacy judge pause with no saved output cannot replay the worker", async () => {
+  const { w, runId } = await pausedAtRestart(true);
+  const step = w.store.getStep(runId, "work");
+  if (!step) throw new Error("Missing paused step");
+  w.store.upsertStep({ ...step, spendingPause: undefined });
+  const { service, store } = await w.restart();
+  await service.call("settings.update", { patch: { spendingLimit: 25 } });
+  await service.start().settled;
+  expect(store.getRun(runId)).toMatchObject({ state: "waiting_approval", cause: { code: "spending_limit" } });
+  expect(w.workers.filter((worker) => worker.runId === runId)).toHaveLength(1);
+  expect(w.judges).not.toContain(runId);
+});
 
 test("B-24.T9 TC-SR9-01 one slot starts exactly two paid calls and shares one pause", async () => {
   const w = await spendingRig(1);

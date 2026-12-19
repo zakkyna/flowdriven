@@ -743,6 +743,7 @@ const en = {
         startNotRun: "This flow did not start.",
         runStopped: "You stopped this run.",
         runResumed: "You chose Try again.",
+        runContinuedAfterRestart: "Continued automatically after FlowDriven restarted.",
         signInEnded: "Waiting for sign-in ended after 12 hours.",
         callHeld: "Waiting for your approval: {title}.",
         toolDenied: "This action was not allowed.",
