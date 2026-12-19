@@ -854,12 +854,7 @@ export function createEngine(input: EngineDeps): Engine {
               runId: run.id,
               stepId: a.stepId,
               itemKey: a.itemKey,
-              tool:
-                a.kind === "outside_flow" && a.call
-                  ? a.call.tool
-                  : full < 0
-                    ? qualified
-                    : qualified.slice(full + 1),
+              tool: a.call?.tool ?? (full < 0 ? qualified : qualified.slice(full + 1)),
               digest: editedCall?.digest ?? entry.slice(separator + 1),
               kind: deferred ? "similar" : "approve",
               createdAt: at,

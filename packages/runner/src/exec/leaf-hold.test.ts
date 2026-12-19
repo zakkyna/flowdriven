@@ -1,4 +1,4 @@
-import { parseManifest } from "@flowdriven/sdk";
+import { parseManifest, type Value } from "@flowdriven/sdk";
 import { afterEach, expect, test } from "vitest";
 import { visibleLines } from "../claude/text.ts";
 import { callGrant, digestCall } from "../connectors/grants.ts";
@@ -174,11 +174,118 @@ test("after an approval the next request carries approvedCalls with tool and inp
   expect(c.harness.calls.at(1)?.approvedCalls).toEqual([{ tool: hold.tool, input }]);
   expect(approvedCallsOf(c.store, run.id, "send", "other")).toEqual([]);
   expect(approvedCallsOf(c.store, "other", "send", "")).toEqual([]);
-  c.store.useGrant(legacyGrant(run.id, "send", "", grant), "2026-11-22T00:00:00.000Z");
+  c.store.useGrant(
+    {
+      runId: run.id,
+      stepId: "send",
+      itemKey: "",
+      tool: hold.tool,
+      digest: hold.digest,
+      kind: "approve",
+      createdAt: "",
+    },
+    "2026-11-22T00:00:00.000Z",
+  );
   expect(approvedCallsOf(c.store, run.id, "send", "")).toEqual([]);
   c.store.createApproval({ ...a, id: "pick", state: "approved", approves: ["mail.delete_draft"] });
   c.store.putCallGrant(legacyGrant(run.id, "send", "", "mail.delete_draft"));
   expect(approvedCallsOf(c.store, run.id, "send", "")).toEqual([]);
+});
+test("an approved built-in Write, Edit and Bash call is available to the next attempt", async () => {
+  for (const tool of ["Write", "Edit", "Bash"]) {
+    const input: Value =
+      tool === "Bash" ? { command: "touch /tmp/out" } : { file_path: "/tmp/out", content: "ok" };
+    const builtinHold: HeldCall = {
+      requirementId: tool,
+      tool,
+      input,
+      digest: digestCall(tool, input),
+      effect: "local_write",
+      place: { kind: "folder", value: "/tmp", label: "/tmp" },
+    };
+    const c = await ready({ steps: { send: [{ hold: builtinHold }, { text: "ok" }] } });
+    const run = await c.start();
+    const a = approval(c);
+    await c.engine.decide(a.id, "approve");
+    expect(c.harness.calls.at(1)?.approvedCalls).toEqual([{ tool, input }]);
+    expect(
+      c.store.findGrant({
+        runId: run.id,
+        stepId: "send",
+        itemKey: "",
+        tool,
+        digest: builtinHold.digest,
+        kind: "approve",
+        createdAt: "",
+      }),
+    ).toBeDefined();
+  }
+});
+test("engine.decide stores a built-in approval under the tool name used by decide", async () => {
+  const input = { file_path: "/tmp/out", content: "ok" };
+  const builtinHold: HeldCall = {
+    requirementId: "Write",
+    tool: "Write",
+    input,
+    digest: digestCall("Write", input),
+    effect: "local_write",
+    place: { kind: "folder", value: "/tmp", label: "/tmp" },
+  };
+  const c = await ready({ steps: { send: [{ hold: builtinHold }, { text: "ok" }] } });
+  const run = await c.start();
+  const a = approval(c);
+  await c.engine.decide(a.id, "approve");
+  expect(
+    c.store.findGrant({
+      runId: run.id,
+      stepId: "send",
+      itemKey: "",
+      tool: "Write",
+      digest: builtinHold.digest,
+      kind: "approve",
+      createdAt: "",
+    }),
+  ).toBeDefined();
+  expect(approvedCallsOf(c.store, run.id, "send", "")).toEqual([{ tool: "Write", input }]);
+});
+test("a built-in approval does not cover changed input and is single use", async () => {
+  const input = { file_path: "/tmp/out", content: "ok" };
+  const builtinHold: HeldCall = {
+    requirementId: "Write",
+    tool: "Write",
+    input,
+    digest: digestCall("Write", input),
+    effect: "local_write",
+  };
+  const changed = {
+    ...builtinHold,
+    input: { ...input, content: "changed" },
+    digest: digestCall("Write", { ...input, content: "changed" }),
+  };
+  const c = await ready({ steps: { send: [{ hold: builtinHold }, { hold: changed }, { text: "ok" }] } });
+  const run = await c.start();
+  await c.engine.decide(approval(c).id, "approve");
+  expect(c.store.getRun(run.id)?.state).toBe("waiting_approval");
+  const pending = c.store.listApprovals({ runId: run.id, state: "pending" });
+  expect(pending).toHaveLength(1);
+  const next = pending.at(0);
+  if (!next) throw new Error("missing changed-input approval");
+  await c.engine.decide(next.id, "approve");
+  expect(c.store.getRun(run.id)?.state).toBe("done");
+});
+test("a folder touch approval title names its folder path", async () => {
+  const builtinHold: HeldCall = {
+    requirementId: "Write",
+    tool: "Write",
+    input: { file_path: "/tmp/out", content: "ok" },
+    digest: digestCall("Write", { file_path: "/tmp/out", content: "ok" }),
+    effect: "local_write",
+    place: { kind: "folder", value: "/tmp/out", label: "/tmp/out" },
+  };
+  const c = await ready({ steps: { send: { hold: builtinHold } } });
+  await c.start();
+  expect(approval(c).summary).toContain("/tmp/out");
+  expect(approval(c).summary).not.toContain("a connector");
 });
 test("TC-SR1-23 the payload marks hidden characters, keeps its line breaks, and is never cut", async () => {
   const hidden = String.fromCodePoint(0x200b);

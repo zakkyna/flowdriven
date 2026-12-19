@@ -248,10 +248,7 @@ export function approvedCallsOf(
           runId,
           stepId,
           itemKey,
-          tool:
-            row.kind === "outside_flow" || row.call.tool.startsWith("mcp__")
-              ? row.call.tool
-              : grant.slice(0, grant.indexOf("#")),
+          tool: row.call.tool,
           digest: row.editedDigest ?? grant.slice(grant.indexOf("#") + 1),
           kind: "approve",
           createdAt: "",
