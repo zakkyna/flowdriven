@@ -10680,6 +10680,68 @@ test("R-2 choosing a flow keeps the typed change", async () => {
   }
 });
 
+test("R-2 keeps a typed change when the first reply has no change object", async () => {
+  const brain = createFakeBrain([
+    { answer: { intent: "improve_flow", flow: "unknown", language: "en" } },
+    {
+      answer: {
+        intent: "improve_flow",
+        flow: "List folder files into a note",
+        language: "en",
+        change: { addSteps: [{ title: "Add file sizes" }] },
+      },
+    },
+  ]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain });
+  try {
+    seedReadyChatAgent(h);
+    seedConfirmedFlow(h, "example.list-files", "List folder files into a note");
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await h.call("chats.send", { chatId, text: "also add the file sizes" });
+    await vi.waitFor(
+      () => expect(h.store.listMessages(chatId).some((m) => m.line?.key === "chat.whichFlow")).toBe(true),
+      WAIT,
+    );
+    const question = h.store.listMessages(chatId).find((m) => m.line?.key === "chat.whichFlow");
+    if (!question) throw new Error("Missing question");
+    await h.call("chats.act", { chatId, messageId: question.id, action: "suggestion", values: { chip: 0 } });
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1), WAIT);
+    expect(h.store.listMessages(chatId).some((m) => m.card?.type === "change")).toBe(true);
+    expect(h.store.listMessages(chatId).some((m) => m.card?.type === "ask_run")).toBe(false);
+    expect(brain.calls[1]?.parts.some((part) => part.text.includes("also add the file sizes"))).toBe(true);
+  } finally {
+    await h.close();
+  }
+});
+
+test("R-2 a mistaken run reply after a change selection asks what to change", async () => {
+  const brain = createFakeBrain([
+    { answer: { intent: "improve_flow", flow: "unknown", language: "en", change: improveChange } },
+    { answer: { intent: "run", flow: "Fill timesheet", language: "en" } },
+  ]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain, effectCatalog: TEST_CATALOG });
+  try {
+    seedReadyChatAgent(h);
+    seedConfirmedFlow(h, "example.fill-timesheet", "Fill timesheet");
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await h.call("chats.send", { chatId, text: "Also email me a summary" });
+    await vi.waitFor(
+      () => expect(h.store.listMessages(chatId).some((m) => m.line?.key === "chat.whichFlow")).toBe(true),
+      WAIT,
+    );
+    const question = h.store.listMessages(chatId).find((m) => m.line?.key === "chat.whichFlow");
+    if (!question) throw new Error("Missing question");
+    await h.call("chats.act", { chatId, messageId: question.id, action: "suggestion", values: { chip: 0 } });
+    await vi.waitFor(
+      () => expect(h.store.listMessages(chatId).some((m) => m.line?.key === "chat.whatToChange")).toBe(true),
+      WAIT,
+    );
+    expect(h.store.listMessages(chatId).some((m) => m.card?.type === "ask_run")).toBe(false);
+  } finally {
+    await h.close();
+  }
+});
+
 test("R-2 choosing a flow without a typed change asks what to change", async () => {
   const brain = createFakeBrain([{ answer: { intent: "improve_flow", flow: "unknown", language: "en" } }]);
   const h = await createServiceHarness(dirname(tempPath()), { brain });

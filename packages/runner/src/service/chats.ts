@@ -1926,7 +1926,11 @@ export function createChatHandlers({
             model: currentChat.model,
             tools: [],
             schema: intentJsonSchema(toolNames),
-            text: renderPrompt(context, appLanguage(store, languages)),
+            text:
+              renderPrompt(context, appLanguage(store, languages)) +
+              ((message.turn as { pendingImproveChange?: boolean } | undefined)?.pendingImproveChange
+                ? "\nThe person selected a flow for their earlier change request. Continue that improve request using their earlier words; do not interpret the selection as a request to run the flow."
+                : ""),
             parts: context.parts,
           },
           messageId,
@@ -2055,6 +2059,27 @@ export function createChatHandlers({
         const current = store.getChat(chatId);
         const message = store.listMessages(chatId).find((item) => item.id === messageId);
         if (!current || !message) return;
+        if (
+          (message.turn as { pendingImproveChange?: boolean } | undefined)?.pendingImproveChange &&
+          (outcome.inputIntent ||
+            outcome.intent === "run" ||
+            outcome.intent === "run_chain" ||
+            outcome.intent === "run_together")
+        ) {
+          const subject = current.subject as { kind?: string; flowId?: string } | undefined;
+          if (subject?.kind === "improve" && subject.flowId) {
+            outcome.inputIntent = undefined;
+            outcome.posted = [];
+            outcome.intent = "improve_flow";
+            outcome.improveIntent = {
+              intent: "improve_flow",
+              flows: [],
+              flowIds: [subject.flowId],
+              reply: "",
+              language: current.language,
+            };
+          }
+        }
         const endedAt = now().toISOString();
         let nextSkillId: string | undefined;
         let noteAdded = false;
@@ -2826,7 +2851,12 @@ export function createChatHandlers({
               seq,
               at: endedAt,
               ...post,
-              ...(post.line?.key === "chat.whichFlow" && outcome.improveIntent?.change
+              ...(post.line?.key === "chat.whichFlow" &&
+              outcome.improveIntent &&
+              (outcome.improveIntent.change ||
+                !/^(?:please\s+)?(?:improve(?:\s+(?:a|the|this|my))?(?:\s+[\p{L}\p{N}-]+){0,2}|(?:change|edit)\s+(?:a|the|this|my)\s+flow)[.!?]?$/iu.test(
+                  (message.text ?? "").trim(),
+                ))
                 ? { turn: { pendingImproveChange: true } }
                 : {}),
             });
@@ -4916,6 +4946,7 @@ export function createChatHandlers({
                       queuedAt: at,
                     }),
                     ...(selectedSkill ? { skillId: selectedSkill.id, skillDraft: true } : {}),
+                    ...(selectedFlow && pendingImproveChange ? { pendingImproveChange: true } : {}),
                   },
                 }),
           });
