@@ -105,6 +105,6 @@ pnpm check
 - [Design set](docs/design/README.md)
 - [Translating FlowDriven](docs/translating.md)
 
-## Licence
+## Licences
 
 FlowDriven is released under the MIT License, the app and the SDK alike. See [LICENSE](LICENSE).
