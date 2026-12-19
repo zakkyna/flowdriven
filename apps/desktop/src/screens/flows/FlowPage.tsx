@@ -255,7 +255,10 @@ export function FlowPage({ flowId, zone }: { flowId: string; zone?: string }): R
                       const rule = rules.data?.find((item) => item.id === touch.byRule);
                       const sentence =
                         touch.place?.kind === "folder"
-                          ? touch.sentence.replace(`the ${touch.place.label} folder`, touch.place.value)
+                          ? touch.sentence.replace(
+                              `the ${touch.place.label} folder`,
+                              () => touch.place?.value ?? "",
+                            )
                           : touch.sentence;
                       return (
                         <li key={touch.id}>

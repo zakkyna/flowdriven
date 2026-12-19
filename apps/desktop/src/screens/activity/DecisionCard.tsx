@@ -84,7 +84,7 @@ export function DecisionCard({
   const newTryText = decision.newTry?.params?.text;
   const fullResultTitle =
     decision.kind === "result_sign_off" && decision.stepTitle && /"[^"]*…"/.test(decision.summary)
-      ? decision.summary.replace(/"[^"]*…"/, `"${decision.stepTitle}"`)
+      ? decision.summary.replace(/"[^"]*…"/, () => `"${decision.stepTitle}"`)
       : undefined;
 
   const resolve = async (choice: "approve" | "reject" | "always_allow") => {
