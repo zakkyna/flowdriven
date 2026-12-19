@@ -1,3 +1,4 @@
+import { dirname, extname } from "node:path";
 import {
   CardView,
   ChatAct,
@@ -2267,8 +2268,14 @@ export function createChatHandlers({
             files: Record<string, string>,
             onItsOwn: string[],
             parsed = parseManifest(parseFlowYaml(files["flow.yaml"] ?? "")),
+            offeredIds: string[] = [],
           ): boolean => {
-            if (parsed.ok && !canRun(agentCapability(runAgent.agent), parsed.manifest, onItsOwn).ok) {
+            const capability = agentCapability(runAgent.agent);
+            if (
+              parsed.ok &&
+              !canRun(capability, parsed.manifest, onItsOwn).ok &&
+              !(offeredIds.length && canRun(capability, parsed.manifest, [...onItsOwn, ...offeredIds]).ok)
+            ) {
               posted.splice(0, posted.length, {
                 role: "flowdriven",
                 kind: "line",
@@ -2667,8 +2674,34 @@ export function createChatHandlers({
                 .filter((head) => !head.deletedAt)
                 .map((head) => head.name),
             });
+            const fileParents = new Set<string>();
+            if (
+              runAgent.agent === "codex" &&
+              message.role === "person" &&
+              !message.outside &&
+              !message.pasted &&
+              !message.fromChip &&
+              !message.byButton
+            ) {
+              // A user may name the output file directly. Offer only its immediate parent.
+              for (const match of (message.text ?? "").matchAll(
+                /(?<![\p{L}\p{N}/])(?:~\/|\/)[^\s"'\x60<>]+/gu,
+              )) {
+                const path = match[0];
+                const ref = path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path;
+                if (isExtraRef(ref) && extname(ref).length > 1) fileParents.add(`folder:${dirname(ref)}`);
+              }
+            }
             const fixedTouchIds = draft.touches
-              .filter((touch) => touch.place && fixed.includes(touch.place))
+              .filter(
+                (touch) =>
+                  touch.place &&
+                  (fixed.includes(touch.place) ||
+                    (fileParents.has(touch.place) &&
+                      effectCatalog.some(
+                        (entry) => entry.tool === touch.tool && entry.effect === "local_write",
+                      ))),
+              )
               .map((touch) => touch.id);
             if (runAgent.agent === "codex") {
               const needsPermission = draft.touches
@@ -2717,7 +2750,7 @@ export function createChatHandlers({
               : [];
             const touches = parsed.ok && "touches" in parsed.manifest ? (parsed.manifest.touches ?? []) : [];
             const offeredIds = chips.flatMap(({ index }) => (touches[index] ? [touches[index].id] : []));
-            if (!invalidDraft(files, [...card.lists.onItsOwn, ...offeredIds], parsed)) {
+            if (!invalidDraft(files, card.lists.onItsOwn, parsed, offeredIds)) {
               const draftId = newId("draft");
               const cardId = newId("msg");
               for (const old of store.listDrafts(chatId).filter((item) => item.state === "drafted")) {

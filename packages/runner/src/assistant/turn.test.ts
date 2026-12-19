@@ -13186,6 +13186,93 @@ test("R-8 the draft asks about the full folder before Save", async () => {
   }
 });
 
+test.each(["local folders", "local folders and Gmail", "a guessed parent folder"] as const)(
+  "R-8 handles a file destination with %s",
+  async (scope) => {
+    const home = dirname(tempPath());
+    const folder = join(home, "fd-try/out");
+    mkdirSync(join(home, "fd-try/in"), { recursive: true });
+    mkdirSync(folder, { recursive: true });
+    const withGmail = scope === "local folders and Gmail";
+    const h = await createServiceHarness(dirname(tempPath()), {
+      brain: createFakeBrain([
+        {
+          answer: {
+            intent: "make_flow",
+            language: "en",
+            reply: "The draft lists the files and writes the note.",
+            draft: {
+              name: "List files",
+              summary: "Lists files in a note.",
+              steps: ["List the files and write the note"],
+              inputs: [],
+              result: { kind: "chat" },
+              schedule: { type: "manual" },
+              touches: [
+                { id: "list-files", sentence: "Lists the files", tool: "Glob", place: "folder:~/fd-try/in" },
+                {
+                  id: "write-note",
+                  sentence: "Writes the note",
+                  tool: "Write",
+                  place: scope === "a guessed parent folder" ? "folder:~/fd-try" : "folder:~/fd-try/out",
+                },
+                ...(withGmail ? [draftInvoice.touches[0]] : []),
+              ],
+            },
+          },
+        },
+      ]),
+      agents: { catalog: AGENT_CATALOG },
+      env: { HOME: home, PATH: "/usr/bin:/bin" },
+    });
+    try {
+      seedCodexTier(h);
+      const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+      await sendAndWait(
+        h,
+        chatId,
+        `List the files in ~/fd-try/in into a note at ~/fd-try/out/list.md${withGmail ? " and read Gmail" : ""}`,
+      );
+      const view = (await h.call("chats.get", { chatId })) as ChatView;
+      const draft = view.messages.find((item) => item.card?.type === "draft");
+      const refusal = view.messages.find((item) => item.line?.key === "chat.agentCannotRunFlow");
+      if (scope !== "local folders") {
+        expect(refusal?.line).toEqual({ key: "chat.agentCannotRunFlow", params: { agent: "Codex" } });
+        expect(draft).toBeUndefined();
+        return;
+      }
+      expect(draft).toMatchObject({
+        card: {
+          draft: {
+            steps: [{ title: "List the files and write the note" }],
+            lists: { asksFirst: [{ id: "write-note", place: { value: "~/fd-try/out" } }] },
+          },
+        },
+        chips: [
+          {
+            kind: "suggestion",
+            label: { key: "chat.codexAllowWrite", params: { place: "~/fd-try/out" } },
+          },
+        ],
+      });
+      expect(refusal).toBeUndefined();
+      if (!draft) throw new Error("Missing draft");
+      await h.call("chats.act", { chatId, messageId: draft.id, action: "save_flow" });
+      expect(h.store.listRules()).toEqual([]);
+      const offer = h.store.listMessages(chatId).find((item) => item.card?.type === "run_offer");
+      if (!offer) throw new Error("Missing run offer");
+      await h.call("chats.act", { chatId, messageId: offer.id, action: "run_now" });
+      expect(h.store.listRuns()).toEqual([]);
+      expect(h.store.listMessages(chatId).at(-1)).toMatchObject({
+        line: { key: "chat.agentCannotRunFlow", params: { agent: "Codex" } },
+        chips: [{ label: { key: "chat.codexAllowWrite", params: { place: realpathSync(folder) } } }],
+      });
+    } finally {
+      await h.close();
+    }
+  },
+);
+
 test.each(["TC-j20-55", "TC-j31-27", "TC-SR1-38"])("%s refuses mail in a Codex chat", async () => {
   const brain = createFakeBrain([
     {
