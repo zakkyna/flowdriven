@@ -114,6 +114,7 @@ export interface Engine {
   decide(approvalId: string, decision: "approve" | "reject"): Promise<RunRow>;
   resumeRun(runId: string): Promise<RunRow>;
   recoverAfterCrash(): Promise<RunRow[]>;
+  recoverSpendingPaused(): Promise<RunRow[]>;
   isApproved(runId: string, tool: string, itemKey: string): boolean;
   getRun(runId: string): RunView;
   waitingOf(runId: string): { run?: Waiting; steps: { stepId: string; itemKey: string; waiting: Waiting }[] };

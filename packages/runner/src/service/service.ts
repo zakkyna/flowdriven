@@ -504,7 +504,13 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
     engine,
     () => chatHandlers?.abortTurns(),
     options.zone,
-    spending,
+    {
+      raised() {
+        spending.raised();
+        // A failed check leaves the run paused; the next raise or restart tries again.
+        if (startup) engine.recoverSpendingPaused().catch(() => undefined);
+      },
+    },
   );
   const rules = createRuleHandlers(store, now);
   const runs = createRunHandlers(store, engine, (name) =>

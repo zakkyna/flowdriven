@@ -237,5 +237,13 @@ export function createRecovery(ctx: {
   async function recoverAfterCrash(): Promise<RunRow[]> {
     return beginRecover().settled;
   }
-  return { beginResume, beginRecover, resumeRun, recoverAfterCrash };
+  function recoverSpendingPaused(): Promise<RunRow[]> {
+    return Promise.all(
+      store
+        .listRuns()
+        .filter((run) => run.cause?.code === "spending_limit")
+        .map(recoverSpending),
+    ).then((runs) => runs.filter((run) => run !== undefined));
+  }
+  return { beginResume, beginRecover, resumeRun, recoverAfterCrash, recoverSpendingPaused };
 }

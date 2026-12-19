@@ -481,6 +481,22 @@ test("R-6 the same limit keeps the run paused with its reason in Activity", asyn
   });
 });
 
+test("R-6 a run left paused at restart continues after the limit is raised", async () => {
+  const { w, runId } = await pausedAtRestart();
+  const { service, store } = await w.restart();
+  await service.start().settled;
+  expect(store.getRun(runId)?.state).toBe("waiting_approval");
+  expect(w.workers.filter((worker) => worker.runId === runId)).toHaveLength(0);
+
+  await service.call("settings.update", { patch: { spendingLimit: 25 } });
+  w.finish.release();
+  await vi.waitFor(() => expect(store.getRun(runId)?.state).toBe("done"), WAIT);
+  expect(w.workers.filter((worker) => worker.runId === runId)).toHaveLength(1);
+  expect(
+    store.listAuditRecords({ runId }).filter((row) => row.kind === "run_continued_after_restart"),
+  ).toHaveLength(1);
+});
+
 test("R-6 the paused run goes before a later run queued for the same flow", async () => {
   const { w, runId } = await pausedAtRestart();
   const paused = w.store.getRun(runId);
