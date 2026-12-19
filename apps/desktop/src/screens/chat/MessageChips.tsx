@@ -4,7 +4,9 @@ import { type TranslationKey, t as translate } from "../../i18n/t";
 import { AppLink } from "../../nav/AppLink";
 import { useRunnerAction } from "../../runner/runner-context";
 import { useLanguage } from "../../shell/language";
+import { SafeText } from "../../text/SafeText";
 import { Button } from "../../ui/Button";
+import { ToneIcon } from "../../ui/StatusBadge";
 import { useToast } from "../../ui/Toast";
 import { PermissionDialog } from "../settings/PermissionDialog";
 import styles from "./Chat.module.css";
@@ -25,10 +27,12 @@ export function MessageChips({
   chatId,
   messageId,
   chips,
+  disabled = false,
 }: {
   chatId: string;
   messageId: string;
   chips: readonly ChipView[];
+  disabled?: boolean;
 }): ReactElement | null {
   const { language, t } = useLanguage();
   const action = useRunnerAction();
@@ -38,9 +42,11 @@ export function MessageChips({
   const [permissionOpen, setPermissionOpen] = useState(false);
 
   if (chips.length === 0) return null;
+  const isCodexPermission = ({ label }: ChipView) =>
+    "key" in label && (label.key === "chat.codexAllowWrite" || label.key === "chat.codexAllowCommand");
 
   const run = async (chip: Extract<ChipView, { kind: "suggestion" | "act" }>) => {
-    if (busy) return;
+    if (busy || disabled) return;
     if (chip.kind === "act" && !isBareCardAction(chip.action)) return;
     setBusy(true);
     try {
@@ -77,6 +83,12 @@ export function MessageChips({
           <Button onClick={() => setPermissionOpen(true)}>{t("chat.turnOnPermission")}</Button>
         </div>
       )}
+      {chips.some(isCodexPermission) && (
+        <p className={styles.codexPermission}>
+          <ToneIcon icon="hand" tone="wait" size={14} />
+          <span>{t("chat.codexPermissionExplanation")}</span>
+        </p>
+      )}
       <div className={styles.messageChips}>
         {chips.map((chip) => {
           const text = chipLabel(chip.label, language);
@@ -98,10 +110,10 @@ export function MessageChips({
                   ? `suggestion-${chip.index}`
                   : `act-${chip.action}-${chip.label.key}`
               }
-              disabled={busy}
+              disabled={busy || disabled}
               onClick={() => void run(chip)}
             >
-              {text}
+              {isCodexPermission(chip) ? <SafeText text={text} links="text" /> : text}
             </Button>
           );
         })}

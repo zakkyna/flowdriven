@@ -113,6 +113,12 @@
 .chipsWrap {
   margin-top: var(--space-3);
 }
+.codexPermission {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-2);
+}
 .messageChips {
   display: flex;
   flex-wrap: wrap;

@@ -438,7 +438,11 @@ export default {
       turnOnPermission: "Aktifkan izin",
       permissionOff: "FlowDriven tidak diizinkan menjalankan agen AI Anda.",
       agentCannotRunFlow:
-        "{agent} belum dapat menjalankan flow ini dengan aman. Pilih Claude Code untuk menjalankannya.",
+        "{agent} belum dapat menjalankan flow ini dengan aman. Periksa izin flow atau pilih Claude Code.",
+      codexPermissionExplanation:
+        "Codex tidak bisa berhenti untuk meminta izin sebelum menulis atau menjalankan perintah.",
+      codexAllowWrite: "Izinkan Codex menulis di {place} sendiri untuk flow ini",
+      codexAllowCommand: "Izinkan Codex menjalankan {place} sendiri untuk flow ini",
       nothingWaiting: "Tidak ada yang menunggu Anda.",
       nothingRunning: "Tidak ada yang sedang berjalan saat ini.",
       noSuchFlow: "Saya tidak menemukan flow itu. Ingin membuat yang baru?",

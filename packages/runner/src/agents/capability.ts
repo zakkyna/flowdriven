@@ -27,6 +27,17 @@ export function draftTouches(manifest: FlowManifest): string[] {
     : [];
 }
 
+export function codexPermissionTouches(manifest: FlowManifest, onItsOwn: string[]) {
+  const touches = "touches" in manifest ? (manifest.touches ?? []) : [];
+  return touches.filter(
+    (touch) =>
+      touch.rule !== "not_allowed" &&
+      !onItsOwn.includes(touch.id) &&
+      ((touch.effect === "local_write" && touch.place?.kind === "folder") ||
+        (touch.effect === "run_command" && touch.place?.kind === "command")),
+  );
+}
+
 export function outsideAtStart(
   manifest: FlowManifest,
   outsideInputs: string[],

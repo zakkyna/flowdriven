@@ -148,6 +148,7 @@ export type TurnStartOutcome =
       outcome: "refused";
       startId: string;
       reason: "permission_off" | "daily_limit" | "flow_deleted" | "agent_cannot_be_limited";
+      capabilityRefusal?: { agent: string; permissionTouchIds: string[] };
     };
 
 export type ActiveRunRef = {
