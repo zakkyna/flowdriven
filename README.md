@@ -4,7 +4,7 @@ FlowDriven turns work you repeat on your computer into a step-by-step AI workflo
 
 Think of it as a foreman for your AI agents, not a new assistant. You describe a job in a chat. FlowDriven writes it down as a flow: named steps, what the flow needs from you, which folders it may touch, and where the result goes. Then it runs the flow one step at a time on your agent. It asks you before anything that changes your files, and it counts a step as done only when a check the agent does not control passes.
 
-**Status:** version 1, for macOS, for early testers. There is no signed download yet, so you run it from a copy of this repository. Claude Code works today. Codex support is still being finished.
+**Status:** version 1, for macOS, for early testers. There is no signed download yet, so you run it from a copy of this repository. Flows run on Claude Code or Codex.
 
 ## What you can do with it
 
@@ -29,7 +29,7 @@ These are design goals, backed by automated tests. They do not mean nothing can 
 - Node 24.14.0 or later, from nodejs.org
 - pnpm 10.9.0
 - Git
-- To run flows for real: Claude Code, installed and signed in with your own account. The browser preview needs no agent.
+- To run flows for real: Claude Code or Codex, installed and signed in with your own account. The browser preview needs no agent.
 
 ## Quickstart
 
@@ -105,6 +105,6 @@ pnpm check
 - [Design set](docs/design/README.md)
 - [Translating FlowDriven](docs/translating.md)
 
-## Licences
+## Licence
 
-The app is AGPL-3.0. The SDK, flow format and adapter kit are MIT.
+FlowDriven is released under the MIT License, the app and the SDK alike. See [LICENSE](LICENSE).
