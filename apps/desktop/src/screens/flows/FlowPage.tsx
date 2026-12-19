@@ -253,6 +253,10 @@ export function FlowPage({ flowId, zone }: { flowId: string; zone?: string }): R
                       : flow.touches.filter((touch) => touch.list === list)
                     ).map((touch) => {
                       const rule = rules.data?.find((item) => item.id === touch.byRule);
+                      const sentence =
+                        touch.place?.kind === "folder"
+                          ? touch.sentence.replace(`the ${touch.place.label} folder`, touch.place.value)
+                          : touch.sentence;
                       return (
                         <li key={touch.id}>
                           {list === "never" && touch.id.startsWith("never-") ? (
@@ -260,9 +264,7 @@ export function FlowPage({ flowId, zone }: { flowId: string; zone?: string }): R
                           ) : (
                             <TouchLine
                               touch={touch}
-                              sentence={
-                                rule ? t("flows.allowedRule", { sentence: touch.sentence }) : undefined
-                              }
+                              sentence={rule ? t("flows.allowedRule", { sentence }) : sentence}
                             />
                           )}
                           {rule && (

@@ -82,6 +82,10 @@ export function DecisionCard({
   const isAsk = decision.kind === "ask" && decision.payload.kind === "choice";
   const isLimit = decision.kind === "budget_raise" || decision.kind === "weekly_limit";
   const newTryText = decision.newTry?.params?.text;
+  const fullResultTitle =
+    decision.kind === "result_sign_off" && decision.stepTitle && /"[^"]*…"/.test(decision.summary)
+      ? decision.summary.replace(/"[^"]*…"/, `"${decision.stepTitle}"`)
+      : undefined;
 
   const resolve = async (choice: "approve" | "reject" | "always_allow") => {
     if (acting) return;
@@ -161,8 +165,8 @@ export function DecisionCard({
           {t("activity.needsYou")}
         </Badge>
       )}
-      <SafeText text={decision.summary} links="text" className={styles.title} />
-      {decision.summary.includes("…") && decision.stepTitle && (
+      <SafeText text={fullResultTitle ?? decision.summary} links="text" className={styles.title} />
+      {!fullResultTitle && decision.summary.includes("…") && decision.stepTitle && (
         <SafeText text={decision.stepTitle} links="text" />
       )}
       {decision.flowName && <SafeText text={decision.flowName} links="text" />}

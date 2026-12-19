@@ -311,7 +311,7 @@ test("B-19.T11 / TC-j24-03 a shortened approval shows the full step title", asyn
       decision.stepTitle = title;
     },
   });
-  expect(await screen.findByText(title)).toBeTruthy();
+  expect(await screen.findByText(`Approve the result of "${title}"`)).toBeTruthy();
 });
 
 test.each([
@@ -352,4 +352,19 @@ test.each([
   const card = (await screen.findByText("Create the timesheet entry")).closest("article");
   if (!card) throw new Error("Missing decision card");
   expect(within(card).getByText(waiting)).toBeTruthy();
+});
+
+test("R-1 approval title includes the complete step path", async () => {
+  const title = `Write ~/fd-try/${"long-folder/".repeat(20)}list.md`;
+  renderApp("#/activity", {
+    scenario: "story-v2",
+    setup(client) {
+      const decision = client.state.decisions[0];
+      if (!decision) throw new Error("Missing decision");
+      decision.kind = "result_sign_off";
+      decision.summary = 'Approve the result of "Write ~/fd-try/long-folder/…"';
+      decision.stepTitle = title;
+    },
+  });
+  expect(await screen.findByText(`Approve the result of "${title}"`)).toBeTruthy();
 });
