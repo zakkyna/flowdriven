@@ -17,7 +17,9 @@ concurrency:
 jobs:
   check:
     name: pnpm check
-    runs-on: ubuntu-latest
+    # macOS, the platform FlowDriven ships on: some runner tests check how the
+    # macOS volume folds file names and how macOS /bin/sh reports a missing script.
+    runs-on: macos-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
