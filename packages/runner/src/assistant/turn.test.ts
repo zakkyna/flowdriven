@@ -12919,7 +12919,9 @@ function seedCodexTier(h: Awaited<ReturnType<typeof createServiceHarness>>) {
   });
 }
 
-test.each([false, true])("R-8 Codex write with a standing rule already active: %s", async (allowed) => {
+const codexRefusalCases = ["fixed", "already allowed", "unfixed", "forged"] as const;
+test.each(codexRefusalCases)("R-8 Codex refusal: %s", async (mode) => {
+  const allowed = mode === "already allowed";
   const flowId = "example.write-output";
   const parent = dirname(tempPath());
   const folder = join(parent, "fd-try/out");
@@ -12949,9 +12951,38 @@ test.each([false, true])("R-8 Codex write with a standing rule already active: %
         { id: "log", type: "path", ref: logFolder, access: "read_write" },
       ],
       steps: [
-        { id: "work", do: "worker", instructions: "Work.", checks: [{ type: "contains", pattern: "done" }] },
+        {
+          id: "work",
+          do: "worker",
+          instructions: "Work.",
+          checks: [{ type: "contains", pattern: "done" }],
+        },
       ],
     });
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    const row = h.store.getFlow(flowId, hash);
+    if (!row) throw new Error("Missing flow");
+    const draftId = "draft-write-output";
+    const fixed = mode === "fixed" || allowed;
+    h.store.putDraft({
+      id: draftId,
+      chatId,
+      messageId: "msg-saved-draft",
+      kind: "new_flow",
+      state: "saved",
+      createdAt: row.registeredAt,
+      updatedAt: row.registeredAt,
+      files: row.files,
+      hash,
+      name: "Write output",
+      nameAdjusted: false,
+      lists: { onItsOwn: [], asksFirst: ["write", "second-write"], never: [] },
+      fixedTouchIds: fixed ? ["write", "second-write"] : ["second-write"],
+      outside: false,
+      assumptions: [],
+      saved: { flowId, hash, at: row.registeredAt },
+    });
+    h.store.putFlow({ ...row, savedBy: { kind: "save_flow", draftId } });
     await h.call("flows.confirm", {
       flowId,
       hash,
@@ -12960,19 +12991,53 @@ test.each([false, true])("R-8 Codex write with a standing rule already active: %
     });
     const confirmation = h.store.getConfirmation(flowId);
     const originalRules = h.store.listRules();
-    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
     expect(h.store.getChat(chatId)?.agent).toBe("claude-code");
     await sendAndWait(h, chatId, "Run Write output");
     if (!allowed) {
       const refusal = h.store.listMessages(chatId).at(-1);
       expect(refusal?.line).toMatchObject({ key: "chat.agentCannotRunFlow", params: { agent: "Codex" } });
+      if (!fixed) {
+        if (mode === "unfixed") {
+          expect(refusal?.chips ?? []).toEqual([]);
+        } else {
+          const start = h.store.listStarts().at(-1);
+          if (!refusal?.line || !start) throw new Error("Missing start refusal");
+          h.store.putMessage({
+            ...refusal,
+            line: { ...refusal.line, params: { ...refusal.line.params, start: start.id } },
+            chips: [
+              {
+                kind: "suggestion",
+                index: 0,
+                label: { key: "chat.codexAllowWrite", params: { place: folder } },
+              },
+            ],
+          });
+          await expect(
+            h.call("chats.act", {
+              chatId,
+              messageId: refusal.id,
+              action: "suggestion",
+              values: { chip: 0 },
+            }),
+          ).rejects.toMatchObject({ code: "not_allowed", reason: "place_not_fixed" });
+        }
+        expect(h.store.listRuns()).toEqual([]);
+        expect(h.store.listRules()).toEqual(originalRules);
+        return;
+      }
       expect(refusal?.chips).toEqual([
         { kind: "suggestion", index: 0, label: { key: "chat.codexAllowWrite", params: { place: folder } } },
       ]);
       expect(h.store.listRuns()).toEqual([]);
       expect(h.store.listRules()).toEqual(originalRules);
       if (!refusal) throw new Error("Missing refusal");
-      await h.call("chats.act", { chatId, messageId: refusal.id, action: "suggestion", values: { chip: 0 } });
+      await h.call("chats.act", {
+        chatId,
+        messageId: refusal.id,
+        action: "suggestion",
+        values: { chip: 0 },
+      });
       expect(h.store.getConfirmation(flowId)).toEqual(confirmation);
       const detail = (await h.call("flows.get", { flowId })) as import("@flowdriven/contracts").FlowDetail;
       expect(detail.touches.find((touch) => touch.id === "write")?.list).toBe("on_its_own");
@@ -12981,9 +13046,23 @@ test.each([false, true])("R-8 Codex write with a standing rule already active: %
         expect.objectContaining({
           flowId,
           touchId: "write",
+          createdBy: "confirm",
           place: expect.objectContaining({ value: folder }),
         }),
       ]);
+      expect(h.store.listAudit()).toContainEqual(
+        expect.objectContaining({
+          kind: "rule_created",
+          detail: expect.objectContaining({
+            flowId,
+            touchId: "write",
+            by: "confirm",
+            via: "codex_offer",
+            startId: refusal.line?.params?.start,
+            chatId,
+          }),
+        }),
+      );
       expect(h.store.listRuns()).toEqual([]);
       await sendAndWait(h, chatId, "Run Write output");
       const rule = detail.rules.find((item) => item.touchId === "write");
@@ -13057,6 +13136,9 @@ test("R-8 the draft asks about the full folder before Save", async () => {
     expect(message?.card).toMatchObject({
       draft: { lists: { asksFirst: [{ id: "write-note", place: { value: "~/fd-try/out" } }], onItsOwn: [] } },
     });
+    if (!message) throw new Error("Missing draft");
+    const draft = h.store.listDrafts(chatId)[0];
+    if (!draft) throw new Error("Missing stored draft");
     expect(message?.chips).toEqual([
       {
         kind: "suggestion",
@@ -13065,7 +13147,6 @@ test("R-8 the draft asks about the full folder before Save", async () => {
       },
     ]);
     expect(h.store.listRules()).toEqual([]);
-    if (!message) throw new Error("Missing draft");
     await h.call("chats.act", { chatId, messageId: message.id, action: "suggestion", values: { chip: 0 } });
     expect(h.store.listDrafts(chatId)[0]?.lists).toMatchObject({ onItsOwn: ["write-note"], asksFirst: [] });
     expect(h.store.listRules()).toEqual([]);
@@ -13076,6 +13157,18 @@ test("R-8 the draft asks about the full folder before Save", async () => {
       expect.objectContaining({
         touchId: "write-note",
         place: expect.objectContaining({ value: realpathSync(folder) }),
+      }),
+    ]);
+    expect(h.store.listAudit().filter((entry) => entry.kind === "rule_created")).toEqual([
+      expect.objectContaining({
+        detail: expect.objectContaining({
+          ruleId: h.store.listRules()[0]?.id,
+          touchId: "write-note",
+          by: "confirm",
+          via: "codex_offer",
+          draftId: draft.id,
+          chatId,
+        }),
       }),
     ]);
     const offer = h.store.listMessages(chatId).find((item) => item.card?.type === "run_offer");

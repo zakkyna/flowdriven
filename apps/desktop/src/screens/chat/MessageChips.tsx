@@ -1,9 +1,9 @@
 import type { CardAction, ChipView } from "@flowdriven/contracts";
 import { type ReactElement, useState } from "react";
-import { type TranslationKey, t as translate } from "../../i18n/t";
+import type { TranslationKey } from "../../i18n/t";
 import { AppLink } from "../../nav/AppLink";
 import { useRunnerAction } from "../../runner/runner-context";
-import { useLanguage } from "../../shell/language";
+import { type LanguageContextValue, useLanguage } from "../../shell/language";
 import { SafeText } from "../../text/SafeText";
 import { Button } from "../../ui/Button";
 import { ToneIcon } from "../../ui/StatusBadge";
@@ -19,8 +19,16 @@ function isBareCardAction(action: CardAction): action is BareCardAction {
   );
 }
 
-function chipLabel(label: ChipView["label"], language: string): string {
-  return "text" in label ? label.text : translate(label.key as TranslationKey, label.params, language);
+function chipLabel(label: ChipView["label"], t: LanguageContextValue["t"]): string {
+  if ("text" in label) return label.text;
+  switch (label.key) {
+    case "chat.codexAllowWrite":
+      return t("chat.codexAllowWrite", label.params);
+    case "chat.codexAllowCommand":
+      return t("chat.codexAllowCommand", label.params);
+    default:
+      return t(label.key as TranslationKey, label.params);
+  }
 }
 
 export function MessageChips({
@@ -34,7 +42,7 @@ export function MessageChips({
   chips: readonly ChipView[];
   disabled?: boolean;
 }): ReactElement | null {
-  const { language, t } = useLanguage();
+  const { t } = useLanguage();
   const action = useRunnerAction();
   const toast = useToast();
   const [busy, setBusy] = useState(false);
@@ -91,7 +99,7 @@ export function MessageChips({
       )}
       <div className={styles.messageChips}>
         {chips.map((chip) => {
-          const text = chipLabel(chip.label, language);
+          const text = chipLabel(chip.label, t);
           if (chip.kind === "open") {
             return (
               <AppLink

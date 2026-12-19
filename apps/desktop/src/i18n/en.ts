@@ -438,9 +438,10 @@ const en = {
       permissionOff: "FlowDriven may not run your AI agents.",
       agentCannotRunFlow:
         "{agent} cannot run this flow safely yet. Check the flow’s permissions or choose Claude Code.",
-      codexPermissionExplanation: "Codex can't stop to ask before it writes or runs a command.",
-      codexAllowWrite: "Let Codex write in {place} on its own for this flow",
-      codexAllowCommand: "Let Codex run {place} on its own for this flow",
+      codexPermissionExplanation:
+        "Codex can't stop to ask before it writes or runs a command. To run this flow on Codex, allow the action below. This rule applies whichever agent runs the flow.",
+      codexAllowWrite: "Let this flow write in {place} on its own",
+      codexAllowCommand: "Let this flow run {place} on its own",
       nothingWaiting: "Nothing is waiting for you.",
       nothingRunning: "Nothing is running right now.",
       noSuchFlow: "I could not find that flow. Want to make a new one?",

@@ -1,4 +1,3 @@
-import type { StartOutcome } from "@flowdriven/contracts";
 import { type FlowManifest, parseManifest } from "@flowdriven/sdk";
 import {
   activeTouches,
@@ -18,6 +17,7 @@ import { fillInputs, toRunInputs } from "../inputs/fill.ts";
 import { normalizeDecl } from "../inputs/parse.ts";
 import { canUseLast } from "../inputs/remember.ts";
 import type { ParseInputDecl, TypedValue } from "../inputs/types.ts";
+import { fixedTouchIdsForFlow } from "../service/flows.ts";
 import { runLinkage, toRunSummary } from "../service/map-run.ts";
 import type { SkillHash } from "../skills/pins.ts";
 import type { ChatRow, MessageRow, StartRow, Store, WaitingQuestion } from "../storage.ts";
@@ -35,7 +35,16 @@ export type StartSource =
   | "phone"
   | "tool";
 
-export type { StartOutcome };
+export type StartOutcome =
+  | { outcome: "started"; startId: string; runId: string; chatId?: string }
+  | { outcome: "asked"; startId: string; chatId: string; questionId: string; reused: boolean }
+  | { outcome: "needs_confirmation"; startId: string; chatId: string; questionId: string; reused: boolean }
+  | {
+      outcome: "refused";
+      startId: string;
+      reason: "permission_off" | "daily_limit" | "flow_deleted" | "agent_cannot_be_limited";
+      capabilityRefusal?: { agent: string; permissionTouchIds: string[] };
+    };
 
 export type StartAgent = {
   agent: string;
@@ -591,10 +600,14 @@ export function createStartRule(deps: StartRuleDeps) {
             agent?.agent === "codex"
               ? codexPermissionTouches(manifest, onItsOwn).map((touch) => touch.id)
               : [];
+          const fixedTouchIds = candidates.length ? fixedTouchIdsForFlow(store, liveFlow) : undefined;
+          const fixedCandidates = fixedTouchIds
+            ? candidates.filter((id) => fixedTouchIds.includes(id))
+            : candidates;
           const permissionTouchIds =
-            candidates.length &&
-            canRun(agentCapability("codex"), manifest, [...onItsOwn, ...candidates], outside()).ok
-              ? candidates
+            fixedCandidates.length &&
+            canRun(agentCapability("codex"), manifest, [...onItsOwn, ...fixedCandidates], outside()).ok
+              ? fixedCandidates
               : undefined;
           const recordedOutcome = source === "schedule" ? "missed" : "refused";
           const row: StartRow = {

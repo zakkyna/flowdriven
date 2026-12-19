@@ -226,9 +226,13 @@ test("R-8 the draft offers Codex permission for the full folder before Save", as
     "article",
   );
   if (!card) throw new Error("Missing card");
-  expect(within(card).getByText("Codex can't stop to ask before it writes or runs a command.")).toBeTruthy();
+  expect(
+    within(card).getByText(
+      "Codex can't stop to ask before it writes or runs a command. To run this flow on Codex, allow the action below. This rule applies whichever agent runs the flow.",
+    ),
+  ).toBeTruthy();
   const allow = within(card).getByRole("button", {
-    name: "Let Codex write in ~/fd-try/out on its own for this flow",
+    name: "Let this flow write in ~/fd-try/out on its own",
   });
   const save = within(card).getByRole("button", { name: "Save flow" });
   expect(allow.compareDocumentPosition(save) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();

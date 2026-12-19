@@ -440,9 +440,9 @@ export default {
       agentCannotRunFlow:
         "{agent} belum dapat menjalankan flow ini dengan aman. Periksa izin flow atau pilih Claude Code.",
       codexPermissionExplanation:
-        "Codex tidak bisa berhenti untuk meminta izin sebelum menulis atau menjalankan perintah.",
-      codexAllowWrite: "Izinkan Codex menulis di {place} sendiri untuk flow ini",
-      codexAllowCommand: "Izinkan Codex menjalankan {place} sendiri untuk flow ini",
+        "Codex tidak bisa berhenti untuk meminta izin sebelum menulis atau menjalankan perintah. Untuk menjalankan flow ini di Codex, izinkan tindakan di bawah ini. Aturan ini berlaku untuk agen mana pun yang menjalankan flow ini.",
+      codexAllowWrite: "Izinkan flow ini menulis di {place} tanpa bertanya",
+      codexAllowCommand: "Izinkan flow ini menjalankan {place} tanpa bertanya",
       nothingWaiting: "Tidak ada yang menunggu Anda.",
       nothingRunning: "Tidak ada yang sedang berjalan saat ini.",
       noSuchFlow: "Saya tidak menemukan flow itu. Ingin membuat yang baru?",

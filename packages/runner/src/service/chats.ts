@@ -70,7 +70,7 @@ import { canUseLast, isValueOutside } from "../inputs/remember.ts";
 import type { ParseInputDecl, TypedValue } from "../inputs/types.ts";
 import { reportLines } from "../report.ts";
 import { EFFECTS } from "../rules/effects.ts";
-import { displayFolderPlace, pinnedPlace, unpinnedPlace } from "../rules/folder-place.ts";
+import { displayFolderPlace, unpinnedPlace } from "../rules/folder-place.ts";
 import type { createSkillLibrary } from "../skills/library.ts";
 import { liveSkillHash } from "../skills/pins.ts";
 import { readSkillFolder, skillSource } from "../skills/skill-folder.ts";
@@ -85,13 +85,15 @@ import {
 } from "../starts/proactive.ts";
 import { setSchedule } from "../starts/schedules.ts";
 import { resolveRunAgent } from "../starts/start-rule.ts";
-import type { ChatRow, ConsentPins, MessageRow, Store, StoredAgentRow } from "../storage.ts";
+import type { ChatRow, ConsentPins, DraftRow, MessageRow, Store, StoredAgentRow } from "../storage.ts";
 import { readFolderPlace } from "./draft-folders.ts";
-import { checkConfirmable } from "./flows.ts";
+import { auditCodexOfferRule, checkConfirmable, createRuleFromCodexOffer } from "./flows.ts";
 import { toDecision } from "./map-decision.ts";
 import { toFlowDetail, toFlowSummary } from "./map-flow.ts";
 import { currentStep, runLinkage, toRunSummary } from "./map-run.ts";
 import { appLanguage, readSettings } from "./settings.ts";
+
+type ChatDraft = DraftRow & { codexOfferTouchIds?: string[] };
 
 type ChatHandlerDeps = {
   store: Store;
@@ -3419,7 +3421,7 @@ export function createChatHandlers({
           return { card: CardView.parse(toMessageView(cardMsg).card), posted: [id] };
         }
         const result = store.transaction(() => {
-          const fresh = store.getDraft(draftId);
+          const fresh: ChatDraft | undefined = store.getDraft(draftId);
           if (!fresh) throw new RunnerError("not_found", "Draft not found.");
           if (fresh.state === "saved" && fresh.saved) return { saved: fresh.saved, posted: [] as string[] };
           if (fresh.state !== "drafted")
@@ -3524,6 +3526,16 @@ export function createChatHandlers({
             return { replaced: true as const };
           }
           const saved = store.saveFlow(draftId, { folders: folderPins(parsed.manifest) });
+          if (fresh.codexOfferTouchIds?.length) {
+            for (const rule of store.listRules()) {
+              if (
+                rule.flowId === saved.flowId &&
+                rule.confirmationHash === saved.hash &&
+                fresh.codexOfferTouchIds.includes(rule.touchId)
+              )
+                auditCodexOfferRule(store, rule, { draftId, chatId: chat.id });
+            }
+          }
           const flow = store.getFlow(saved.flowId, saved.hash);
           if (!flow) throw new RunnerError("not_found", "Saved flow missing.");
           const id = newId("msg");
@@ -4692,7 +4704,8 @@ export function createChatHandlers({
           ["chat.codexAllowWrite", "chat.codexAllowCommand"].includes(chip.label.key)
         ) {
           const draftId = cardMsg.card && "draftId" in cardMsg.card ? cardMsg.card.draftId : undefined;
-          const draft = typeof draftId === "string" ? store.getDraft(draftId) : undefined;
+          const draft: ChatDraft | undefined =
+            typeof draftId === "string" ? store.getDraft(draftId) : undefined;
           const isDraft = cardMsg.card?.type === "draft";
           const start = isDraft
             ? undefined
@@ -4744,42 +4757,25 @@ export function createChatHandlers({
             (draft && !draft.lists.asksFirst.includes(touch.id))
           )
             throw new RunnerError("conflict", "Permission offer changed.", { reason: "card_stale" });
-          checkConfirmable(manifest, [touch.id], draft ? (draft.fixedTouchIds ?? []) : undefined);
           const at = now().toISOString();
-          const place = touch.place;
           store.transaction(() => {
             if (draft) {
-              store.putDraft({
+              checkConfirmable(manifest, [touch.id], draft.fixedTouchIds ?? []);
+              const updated: ChatDraft = {
                 ...draft,
                 updatedAt: at,
+                codexOfferTouchIds: [...(draft.codexOfferTouchIds ?? []), touch.id],
                 lists: {
                   ...draft.lists,
                   onItsOwn: [...onItsOwn, touch.id],
                   asksFirst: draft.lists.asksFirst.filter((id) => id !== touch.id),
                 },
-              });
-            } else if (flow && confirmation) {
-              const rule = store.makeRule({
-                flowId: manifest.id,
-                touchId: touch.id,
-                effect: touch.effect,
-                place: pinnedPlace(place, confirmation.pins.folders),
-                sentence: touch.sentence,
-                createdAt: at,
-                createdBy: "confirm",
-                confirmationHash: flow.hash,
-              });
-              store.appendAudit({
-                at,
-                kind: "rule_created",
-                detail: {
-                  ruleId: rule.id,
-                  flowId: rule.flowId,
-                  touchId: rule.touchId,
-                  effect: rule.effect,
-                  placeKind: rule.place.kind,
-                  by: "confirm",
-                },
+              };
+              store.putDraft(updated);
+            } else if (start && flow && confirmation) {
+              createRuleFromCodexOffer(store, flow, manifest, touch.id, confirmation, at, {
+                startId: start.id,
+                chatId: chat.id,
               });
             }
             store.putMessage({
