@@ -7,12 +7,15 @@ export type HeldCall = {
   outsideFlow?: true;
   requirementId: string;
   tool: string;
+  // Exact tool key used for grant lookup, which can differ from the call's tool name.
+  grantTool?: string;
   input: Value;
   digest: string;
   action?: RiskyAction;
   effect?: import("./rules/effects.ts").Effect;
   touchId?: string;
   place?: NonNullable<import("@flowdriven/sdk").Touch["place"]>;
+  placeFromTouch?: true;
   fixedPlace?: boolean;
 };
 export type RateLimit = {

@@ -75,7 +75,7 @@ export function Cards({
     ) : card?.type === "decision" ? (
       <DecisionCard card={card} now={now} zone={zone} />
     ) : card?.type === "draft" ? (
-      <DraftCard card={card} chatId={chatId} messageId={message.id} />
+      <DraftCard card={card} chatId={chatId} messageId={message.id} chips={message.chips} />
     ) : card?.type === "change" ? (
       <ChangeCard card={card} chatId={chatId} messageId={message.id} />
     ) : card?.type === "schedule" ? (
@@ -102,7 +102,11 @@ export function Cards({
     ) : null;
 
   const chips =
-    showChips && message.chips?.length && card?.type !== "inputs_ask" && card?.type !== "turn_failed" ? (
+    showChips &&
+    message.chips?.length &&
+    card?.type !== "inputs_ask" &&
+    card?.type !== "turn_failed" &&
+    card?.type !== "draft" ? (
       <MessageChips chatId={chatId} messageId={message.id} chips={message.chips} />
     ) : null;
 

@@ -46,6 +46,13 @@ const messages = (count: number, length: number) =>
     outside: false,
   }));
 
+test("improve instructions preserve existing steps and touches", () => {
+  const prompt = renderPrompt(buildContext(base()), "en");
+  expect(prompt).toContain(
+    "For improve_flow, keep every existing step and touch unless the person asked to remove or replace it; prefer adding or editing steps.",
+  );
+});
+
 test("TC-j20-07 retains whole recent turns and state", () => {
   for (const [count, length, kept] of [
     [30, 100, 12],

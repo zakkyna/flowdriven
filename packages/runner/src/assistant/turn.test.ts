@@ -10653,6 +10653,149 @@ const improveChange = {
   ],
 };
 
+test("R-2 choosing a flow keeps the typed change", async () => {
+  const brain = createFakeBrain([
+    { answer: { intent: "improve_flow", flow: "unknown", language: "en", change: improveChange } },
+    { answer: { intent: "improve_flow", flow: "Fill timesheet", language: "en", change: improveChange } },
+  ]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain, effectCatalog: TEST_CATALOG });
+  try {
+    seedReadyChatAgent(h);
+    seedConfirmedFlow(h, "example.fill-timesheet", "Fill timesheet");
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await h.call("chats.send", { chatId, text: "Also email me a summary" });
+    await vi.waitFor(
+      () => expect(h.store.listMessages(chatId).some((m) => m.line?.key === "chat.whichFlow")).toBe(true),
+      WAIT,
+    );
+    const question = h.store.listMessages(chatId).find((m) => m.line?.key === "chat.whichFlow");
+    if (!question) throw new Error("Missing question");
+    await h.call("chats.act", { chatId, messageId: question.id, action: "suggestion", values: { chip: 0 } });
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1), WAIT);
+    expect(h.store.listDrafts(chatId)[0]?.newTouchIds).toContain("email-summary");
+    expect(h.store.listMessages(chatId).some((m) => m.line?.key === "chat.whatToChange")).toBe(false);
+    expect(brain.calls[1]?.parts.some((part) => part.text.includes("Also email me a summary"))).toBe(true);
+  } finally {
+    await h.close();
+  }
+});
+
+test("R-2 keeps a typed change when the first reply has no change object", async () => {
+  const brain = createFakeBrain([
+    { answer: { intent: "improve_flow", flow: "unknown", language: "en" } },
+    {
+      answer: {
+        intent: "improve_flow",
+        flow: "List folder files into a note",
+        language: "en",
+        change: { addSteps: [{ title: "Add file sizes" }] },
+      },
+    },
+  ]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain });
+  try {
+    seedReadyChatAgent(h);
+    seedConfirmedFlow(h, "example.list-files", "List folder files into a note");
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await h.call("chats.send", { chatId, text: "also add the file sizes" });
+    await vi.waitFor(
+      () => expect(h.store.listMessages(chatId).some((m) => m.line?.key === "chat.whichFlow")).toBe(true),
+      WAIT,
+    );
+    const question = h.store.listMessages(chatId).find((m) => m.line?.key === "chat.whichFlow");
+    if (!question) throw new Error("Missing question");
+    await h.call("chats.act", { chatId, messageId: question.id, action: "suggestion", values: { chip: 0 } });
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1), WAIT);
+    expect(h.store.listMessages(chatId).some((m) => m.card?.type === "change")).toBe(true);
+    expect(h.store.listMessages(chatId).some((m) => m.card?.type === "ask_run")).toBe(false);
+    expect(brain.calls[1]?.parts.some((part) => part.text.includes("also add the file sizes"))).toBe(true);
+  } finally {
+    await h.close();
+  }
+});
+
+test("R-2 a mistaken run reply after a change selection uses the stored change", async () => {
+  const brain = createFakeBrain([
+    { answer: { intent: "improve_flow", flow: "unknown", language: "en", change: improveChange } },
+    { answer: { intent: "run", flow: "Fill timesheet", language: "en" } },
+  ]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain, effectCatalog: TEST_CATALOG });
+  try {
+    seedReadyChatAgent(h);
+    seedConfirmedFlow(h, "example.fill-timesheet", "Fill timesheet");
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await h.call("chats.send", { chatId, text: "Also email me a summary" });
+    await vi.waitFor(
+      () => expect(h.store.listMessages(chatId).some((m) => m.line?.key === "chat.whichFlow")).toBe(true),
+      WAIT,
+    );
+    const question = h.store.listMessages(chatId).find((m) => m.line?.key === "chat.whichFlow");
+    if (!question) throw new Error("Missing question");
+    await h.call("chats.act", { chatId, messageId: question.id, action: "suggestion", values: { chip: 0 } });
+    await vi.waitFor(
+      () => expect(h.store.listMessages(chatId).some((m) => m.card?.type === "change")).toBe(true),
+      WAIT,
+    );
+    expect(h.store.listDrafts(chatId)[0]?.newTouchIds).toContain("email-summary");
+    expect(h.store.listMessages(chatId).some((m) => m.card?.type === "ask_run")).toBe(false);
+  } finally {
+    await h.close();
+  }
+});
+
+test("R-2 a mistaken run reply after a change selection without a stored change asks what to change", async () => {
+  const brain = createFakeBrain([
+    { answer: { intent: "improve_flow", flow: "unknown", language: "en" } },
+    { answer: { intent: "run", flow: "Fill timesheet", language: "en" } },
+  ]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain, effectCatalog: TEST_CATALOG });
+  try {
+    seedReadyChatAgent(h);
+    seedConfirmedFlow(h, "example.fill-timesheet", "Fill timesheet");
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await h.call("chats.send", { chatId, text: "Also email me a summary" });
+    await vi.waitFor(
+      () => expect(h.store.listMessages(chatId).some((m) => m.line?.key === "chat.whichFlow")).toBe(true),
+      WAIT,
+    );
+    const question = h.store.listMessages(chatId).find((m) => m.line?.key === "chat.whichFlow");
+    if (!question) throw new Error("Missing question");
+    await h.call("chats.act", { chatId, messageId: question.id, action: "suggestion", values: { chip: 0 } });
+    await vi.waitFor(
+      () => expect(h.store.listMessages(chatId).some((m) => m.line?.key === "chat.whatToChange")).toBe(true),
+      WAIT,
+    );
+    expect(h.store.listMessages(chatId).some((m) => m.card?.type === "ask_run")).toBe(false);
+  } finally {
+    await h.close();
+  }
+});
+
+test("R-2 choosing a flow without a typed change asks what to change", async () => {
+  const brain = createFakeBrain([{ answer: { intent: "improve_flow", flow: "unknown", language: "en" } }]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain });
+  try {
+    seedReadyChatAgent(h);
+    seedConfirmedFlow(h, "example.fill-timesheet", "Fill timesheet");
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await h.call("chats.send", { chatId, text: "Improve a flow" });
+    await vi.waitFor(
+      () => expect(h.store.listMessages(chatId).some((m) => m.line?.key === "chat.whichFlow")).toBe(true),
+      WAIT,
+    );
+    const question = h.store.listMessages(chatId).find((m) => m.line?.key === "chat.whichFlow");
+    if (!question) throw new Error("Missing question");
+    await h.call("chats.act", { chatId, messageId: question.id, action: "suggestion", values: { chip: 0 } });
+    expect(h.store.listMessages(chatId).at(-1)?.line).toEqual({
+      key: "chat.whatToChange",
+      params: { flow: "Fill timesheet" },
+    });
+    expect(brain.calls).toHaveLength(1);
+  } finally {
+    await h.close();
+  }
+});
+
 test("TC-j23-03 change card leaves the confirmed flow untouched", async () => {
   const brain = createFakeBrain([
     { answer: { intent: "improve_flow", flow: "Fill timesheet", language: "en", change: improveChange } },
@@ -12867,6 +13010,651 @@ function seedCodexTier(h: Awaited<ReturnType<typeof createServiceHarness>>) {
   });
 }
 
+const codexRefusalCases = ["fixed", "already allowed", "unfixed", "forged"] as const;
+test.each(codexRefusalCases)("R-8 Codex refusal: %s", async (mode) => {
+  const allowed = mode === "already allowed";
+  const flowId = "example.write-output";
+  const parent = dirname(tempPath());
+  let folder = join(parent, "fd-try/out");
+  const logFolder = join(parent, "fd-try/log");
+  mkdirSync(folder, { recursive: true });
+  if (mode === "fixed") folder = realpathSync(folder);
+  mkdirSync(logFolder, { recursive: true });
+  const brain = createFakeBrain([
+    { times: 3, answer: { intent: "run", flows: [{ flowId, values: {} }], reply: "", language: "en" } },
+  ]);
+  const h = await createServiceHarness(parent, { brain, agents: { catalog: AGENT_CATALOG } });
+  try {
+    seedCodexTier(h);
+    const touches = ["write", "second-write"].map((id) => ({
+      id,
+      sentence: id === "write" ? "Writes a note" : "Writes a log",
+      effect: "local_write" as const,
+      rule: "asks_first" as const,
+      covers: ["Write"],
+      place: { kind: "folder" as const, value: id === "write" ? "out" : "log", label: "Output" },
+    }));
+    const { hash } = flowWithRules(h.store, touches, {
+      id: flowId,
+      name: "Write output",
+      inputs: [],
+      requirements: [
+        { id: "out", type: "path", ref: folder, access: "read_write" },
+        { id: "log", type: "path", ref: logFolder, access: "read_write" },
+      ],
+      steps: [
+        {
+          id: "work",
+          do: "worker",
+          instructions: "Work.",
+          checks: [{ type: "contains", pattern: "done" }],
+        },
+      ],
+    });
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    const row = h.store.getFlow(flowId, hash);
+    if (!row) throw new Error("Missing flow");
+    const draftId = "draft-write-output";
+    const fixed = mode === "fixed" || allowed;
+    h.store.putDraft({
+      id: draftId,
+      chatId,
+      messageId: "msg-saved-draft",
+      kind: "new_flow",
+      state: "saved",
+      createdAt: row.registeredAt,
+      updatedAt: row.registeredAt,
+      files: row.files,
+      hash,
+      name: "Write output",
+      nameAdjusted: false,
+      lists: { onItsOwn: [], asksFirst: ["write", "second-write"], never: [] },
+      fixedTouchIds: fixed ? ["write", "second-write"] : ["second-write"],
+      outside: false,
+      assumptions: [],
+      saved: { flowId, hash, at: row.registeredAt },
+    });
+    h.store.putFlow({ ...row, savedBy: { kind: "save_flow", draftId } });
+    await h.call("flows.confirm", {
+      flowId,
+      hash,
+      pins: { out: folder, log: logFolder },
+      onItsOwn: allowed ? ["write", "second-write"] : ["second-write"],
+    });
+    const confirmation = h.store.getConfirmation(flowId);
+    const originalRules = h.store.listRules();
+    expect(h.store.getChat(chatId)?.agent).toBe("claude-code");
+    await sendAndWait(h, chatId, "Run Write output");
+    if (!allowed) {
+      const refusal = h.store.listMessages(chatId).at(-1);
+      expect(refusal?.line).toMatchObject({
+        key: fixed ? "chat.codexPermissionRequired" : "chat.agentCannotRunFlow",
+        params: { agent: "Codex" },
+      });
+      if (!fixed) {
+        if (mode === "unfixed") {
+          expect(refusal?.chips ?? []).toEqual([]);
+        } else {
+          const start = h.store.listStarts().at(-1);
+          if (!refusal?.line || !start) throw new Error("Missing start refusal");
+          h.store.putMessage({
+            ...refusal,
+            line: { ...refusal.line, params: { ...refusal.line.params, start: start.id } },
+            chips: [
+              {
+                kind: "suggestion",
+                index: 0,
+                label: { key: "chat.codexAllowWrite", params: { place: folder } },
+              },
+            ],
+          });
+          await expect(
+            h.call("chats.act", {
+              chatId,
+              messageId: refusal.id,
+              action: "suggestion",
+              values: { chip: 0 },
+            }),
+          ).rejects.toMatchObject({ code: "not_allowed", reason: "place_not_fixed" });
+        }
+        expect(h.store.listRuns()).toEqual([]);
+        expect(h.store.listRules()).toEqual(originalRules);
+        return;
+      }
+      expect(refusal?.chips).toEqual([
+        { kind: "suggestion", index: 0, label: { key: "chat.codexAllowWrite", params: { place: folder } } },
+      ]);
+      expect(h.store.listRuns()).toEqual([]);
+      expect(h.store.listRules()).toEqual(originalRules);
+      if (!refusal) throw new Error("Missing refusal");
+      await h.call("chats.act", {
+        chatId,
+        messageId: refusal.id,
+        action: "suggestion",
+        values: { chip: 0 },
+      });
+      expect(h.store.getConfirmation(flowId)).toEqual(confirmation);
+      const detail = (await h.call("flows.get", { flowId })) as import("@flowdriven/contracts").FlowDetail;
+      expect(detail.touches.find((touch) => touch.id === "write")?.list).toBe("on_its_own");
+      expect(h.store.listRules()).toEqual([
+        ...originalRules,
+        expect.objectContaining({
+          flowId,
+          touchId: "write",
+          createdBy: "confirm",
+          place: expect.objectContaining({ value: folder }),
+        }),
+      ]);
+      expect(h.store.listAudit()).toContainEqual(
+        expect.objectContaining({
+          kind: "rule_created",
+          detail: expect.objectContaining({
+            flowId,
+            touchId: "write",
+            by: "confirm",
+            via: "codex_offer",
+            startId: refusal.line?.params?.start,
+            chatId,
+          }),
+        }),
+      );
+      expect(h.store.listRuns()).toEqual([]);
+      await sendAndWait(h, chatId, "Run Write output");
+      const rule = detail.rules.find((item) => item.touchId === "write");
+      if (!rule) throw new Error("Missing standing rule");
+      await h.call("rules.revoke", { ruleId: rule.id });
+      const revoked = (await h.call("flows.get", { flowId })) as import("@flowdriven/contracts").FlowDetail;
+      expect(revoked.touches.find((touch) => touch.id === "write")?.list).toBe("asks_first");
+      await expect(
+        h.call("chats.act", {
+          chatId,
+          messageId: refusal.id,
+          action: "suggestion",
+          values: { chip: 0 },
+        }),
+      ).rejects.toBeDefined();
+      await sendAndWait(h, chatId, "Run Write output");
+      expect(h.store.listMessages(chatId).at(-1)?.line).toMatchObject({
+        key: "chat.codexPermissionRequired",
+        params: { agent: "Codex" },
+      });
+    } else {
+      expect(h.store.listMessages(chatId).flatMap((message) => message.chips ?? [])).not.toContainEqual(
+        expect.objectContaining({ label: expect.objectContaining({ key: "chat.codexAllowWrite" }) }),
+      );
+    }
+    expect(h.store.listRuns()).toHaveLength(1);
+    expect(h.store.listRuns()[0]?.agent?.agent).toBe("codex");
+  } finally {
+    await h.close();
+  }
+});
+
+test("R-8 the draft asks about the full folder before Save", async () => {
+  const home = dirname(tempPath());
+  const folder = join(home, "fd-try/out");
+  mkdirSync(folder, { recursive: true });
+  const answer = {
+    intent: "make_flow",
+    language: "en",
+    reply: "Draft",
+    draft: {
+      ...draftInvoice,
+      name: "Write output",
+      steps: ["Write output", "Report"],
+      schedule: { type: "manual" },
+      touches: [{ id: "write-note", sentence: "Writes a note", tool: "Write", place: "folder:~/fd-try/out" }],
+    },
+  };
+  const h = await createServiceHarness(dirname(tempPath()), {
+    brain: createFakeBrain([
+      { answer },
+      {
+        answer: {
+          intent: "improve_flow",
+          flow: "Write output",
+          language: "en",
+          change: { summary: "Writes a note to the output folder." },
+        },
+      },
+    ]),
+    agents: { catalog: AGENT_CATALOG },
+    env: { HOME: home, PATH: "/usr/bin:/bin" },
+  });
+  try {
+    seedCodexTier(h);
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    expect(h.store.getChat(chatId)?.agent).toBe("claude-code");
+    await sendAndWait(h, chatId, "Write a note in ~/fd-try/out");
+    const view = (await h.call("chats.get", { chatId })) as ChatView;
+    const message = view.messages.find((item) => item.card?.type === "draft");
+    expect(message?.card).toMatchObject({
+      draft: { lists: { asksFirst: [{ id: "write-note", place: { value: "~/fd-try/out" } }], onItsOwn: [] } },
+    });
+    if (!message) throw new Error("Missing draft");
+    const draft = h.store.listDrafts(chatId)[0];
+    if (!draft) throw new Error("Missing stored draft");
+    expect(message?.chips).toEqual([
+      {
+        kind: "suggestion",
+        index: 0,
+        label: { key: "chat.codexAllowWrite", params: { place: "~/fd-try/out" } },
+      },
+    ]);
+    expect(h.store.listRules()).toEqual([]);
+    await h.call("chats.act", { chatId, messageId: message.id, action: "suggestion", values: { chip: 0 } });
+    expect(h.store.listDrafts(chatId)[0]?.lists).toMatchObject({ onItsOwn: ["write-note"], asksFirst: [] });
+    expect(h.store.listRules()).toEqual([]);
+    const next = (await h.call("chats.get", { chatId })) as ChatView;
+    expect(next.messages.find((item) => item.id === message.id)?.chips ?? []).toEqual([]);
+    await h.call("chats.act", { chatId, messageId: message.id, action: "save_flow" });
+    expect(h.store.listRules()).toEqual([
+      expect.objectContaining({
+        touchId: "write-note",
+        place: expect.objectContaining({ value: realpathSync(folder) }),
+      }),
+    ]);
+    expect(h.store.listAudit().filter((entry) => entry.kind === "rule_created")).toEqual([
+      expect.objectContaining({
+        detail: expect.objectContaining({
+          ruleId: h.store.listRules()[0]?.id,
+          touchId: "write-note",
+          by: "confirm",
+          via: "codex_offer",
+          draftId: draft.id,
+          chatId,
+        }),
+      }),
+    ]);
+    const offer = h.store.listMessages(chatId).find((item) => item.card?.type === "run_offer");
+    if (!offer) throw new Error("Missing run offer");
+    await h.call("chats.act", { chatId, messageId: offer.id, action: "run_now" });
+    expect(h.store.listRuns()).toHaveLength(1);
+    expect(h.store.listRuns()[0]?.agent?.agent).toBe("codex");
+    await sendAndWait(h, chatId, "Improve Write output by describing the output folder");
+    const changed = (await h.call("chats.get", { chatId })) as ChatView;
+    expect(changed.messages.find((item) => item.card?.type === "change")?.card).toMatchObject({
+      draft: { lists: { onItsOwn: [{ id: "write-note" }], asksFirst: [] } },
+    });
+  } finally {
+    await h.close();
+  }
+});
+
+test.each(["local folders", "local folders and Gmail", "a guessed parent folder"] as const)(
+  "R-8 handles a file destination with %s",
+  async (scope) => {
+    const home = dirname(tempPath());
+    const folder = join(home, "fd-try/out");
+    mkdirSync(join(home, "fd-try/in"), { recursive: true });
+    mkdirSync(folder, { recursive: true });
+    const withGmail = scope === "local folders and Gmail";
+    const h = await createServiceHarness(dirname(tempPath()), {
+      brain: createFakeBrain([
+        {
+          answer: {
+            intent: "make_flow",
+            language: "en",
+            reply: "The draft lists the files and writes the note.",
+            draft: {
+              name: "List files",
+              summary: "Lists files in a note.",
+              steps: ["List the files and write the note"],
+              inputs: [],
+              result: { kind: "chat" },
+              schedule: { type: "manual" },
+              touches: [
+                { id: "list-files", sentence: "Lists the files", tool: "Glob", place: "folder:~/fd-try/in" },
+                {
+                  id: "write-note",
+                  sentence: "Writes the note",
+                  tool: "Write",
+                  place: scope === "a guessed parent folder" ? "folder:~/fd-try" : "folder:~/fd-try/out",
+                },
+                ...(withGmail ? [draftInvoice.touches[0]] : []),
+              ],
+            },
+          },
+        },
+      ]),
+      agents: { catalog: AGENT_CATALOG },
+      env: { HOME: home, PATH: "/usr/bin:/bin" },
+    });
+    try {
+      seedCodexTier(h);
+      const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+      await sendAndWait(
+        h,
+        chatId,
+        `List the files in ~/fd-try/in into a note at ~/fd-try/out/list.md${withGmail ? " and read Gmail" : ""}`,
+      );
+      const view = (await h.call("chats.get", { chatId })) as ChatView;
+      const draft = view.messages.find((item) => item.card?.type === "draft");
+      const refusal = view.messages.find((item) => item.line?.key === "chat.agentCannotRunFlow");
+      if (scope !== "local folders") {
+        expect(refusal?.line).toEqual({ key: "chat.agentCannotRunFlow", params: { agent: "Codex" } });
+        expect(draft).toBeUndefined();
+        return;
+      }
+      expect(draft).toMatchObject({
+        card: {
+          draft: {
+            steps: [{ title: "List the files and write the note" }],
+            lists: { asksFirst: [{ id: "write-note", place: { value: "~/fd-try/out" } }] },
+          },
+        },
+        chips: [
+          {
+            kind: "suggestion",
+            label: { key: "chat.codexAllowWrite", params: { place: "~/fd-try/out" } },
+          },
+        ],
+      });
+      expect(refusal).toBeUndefined();
+      if (!draft) throw new Error("Missing draft");
+      await h.call("chats.act", { chatId, messageId: draft.id, action: "save_flow" });
+      expect(h.store.listRules()).toEqual([]);
+      const offer = h.store.listMessages(chatId).find((item) => item.card?.type === "run_offer");
+      if (!offer) throw new Error("Missing run offer");
+      await h.call("chats.act", { chatId, messageId: offer.id, action: "run_now" });
+      expect(h.store.listRuns()).toEqual([]);
+      expect(h.store.listMessages(chatId).at(-1)).toMatchObject({
+        line: { key: "chat.codexPermissionRequired", params: { agent: "Codex" } },
+        chips: [{ label: { key: "chat.codexAllowWrite", params: { place: "~/fd-try/out" } } }],
+      });
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each([
+  ["claude-code", "Documents", "taxes.pdf"],
+  ["codex", "Documents", "taxes.pdf"],
+  ["codex", "fd-try/out", "list.md"],
+] as const)("R-8 follow-up scopes a typed file parent for %s in %s", async (agent, folder, file) => {
+  const home = dirname(tempPath());
+  const place = `~/${folder}`;
+  mkdirSync(join(home, folder), { recursive: true });
+  if (file === "taxes.pdf") writeFileSync(join(home, folder, file), "Example");
+  const h = await createServiceHarness(dirname(tempPath()), {
+    brain: createFakeBrain([
+      {
+        answer: {
+          intent: "make_flow",
+          language: "en",
+          reply: "Draft",
+          draft: {
+            ...draftInvoice,
+            name: "Summarise taxes",
+            steps: ["Write a summary"],
+            schedule: { type: "manual" },
+            touches: [{ id: "write-note", sentence: "Writes a summary", tool: "Write", place }],
+          },
+        },
+      },
+      {
+        answer: {
+          intent: "improve_flow",
+          flow: "Summarise taxes",
+          language: "en",
+          change: { addSteps: [{ title: "Check the totals" }] },
+        },
+      },
+    ]),
+    agents: { catalog: AGENT_CATALOG },
+    env: { HOME: home, PATH: "/usr/bin:/bin" },
+  });
+  try {
+    if (agent === "codex") seedCodexTier(h);
+    else seedReadyChatAgent(h);
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await sendAndWait(
+      h,
+      chatId,
+      file === "taxes.pdf" ? `summarise ${place}/${file}` : `Write ${place}/${file}`,
+    );
+    const draft = h.store.listDrafts(chatId)[0];
+    if (!draft) throw new Error("Missing draft");
+    const view = (await h.call("chats.get", { chatId })) as ChatView;
+    const card = view.messages.find((item) => item.id === draft.messageId);
+    expect(card?.card).toMatchObject({
+      draft: { lists: { asksFirst: [{ id: "write-note", fixedPlace: false }] } },
+    });
+    expect(draft.fixedTouchIds).not.toContain("write-note");
+    const save = { chatId, messageId: draft.messageId, action: "save_flow" };
+    h.store.putDraft({ ...draft, lists: { ...draft.lists, onItsOwn: ["write-note"], asksFirst: [] } });
+    await expect(h.call("chats.act", save)).rejects.toMatchObject({ reason: "place_not_fixed" });
+    expect(h.store.listRules()).toEqual([]);
+    h.store.putDraft(draft);
+    if (agent === "claude-code") {
+      expect(card?.chips ?? []).toEqual([]);
+      return;
+    }
+    expect(card?.chips).toEqual([
+      {
+        kind: "suggestion",
+        index: 0,
+        label: { key: "chat.codexAllowWrite", params: { place } },
+      },
+    ]);
+    await h.call("chats.act", {
+      chatId,
+      messageId: draft.messageId,
+      action: "suggestion",
+      values: { chip: 0 },
+    });
+    await h.call("chats.act", save);
+    expect(h.store.listRules()).toEqual([
+      expect.objectContaining({ touchId: "write-note", state: "active" }),
+    ]);
+    const saved = h.store.getDraft(draft.id)?.saved;
+    if (!saved) throw new Error("Missing saved flow");
+    const pins = h.store.getConfirmation(saved.flowId)?.pins.folders ?? {};
+    const confirm = {
+      flowId: saved.flowId,
+      hash: saved.hash,
+      onItsOwn: ["write-note"],
+      pins: Object.fromEntries(Object.entries(pins).map(([id, pin]) => [id, pin.path])),
+    };
+    await expect(h.call("flows.confirm", confirm)).rejects.toMatchObject({ reason: "place_not_fixed" });
+    await h.call("chats.setAgent", { chatId, agent: "claude-code", model: "claude-sonnet-5-5" });
+    await sendAndWait(h, chatId, "Improve Summarise taxes by checking the totals");
+    const change = h.store.listDrafts(chatId).find((item) => item.kind === "change");
+    expect(change).toMatchObject({ fixedTouchIds: [], lists: { asksFirst: ["write-note"], onItsOwn: [] } });
+    if (file === "list.md") {
+      if (!change) throw new Error("Missing change draft");
+      expect(h.store.getConfirmation(saved.flowId)?.codexOfferTouchIds).toEqual(["write-note"]);
+      await h.call("chats.act", { chatId, messageId: change.messageId, action: "save_change" });
+      const confirmation = h.store.getConfirmation(saved.flowId);
+      expect(confirmation?.hash).not.toBe(saved.hash);
+      expect(confirmation?.codexOfferTouchIds ?? []).toEqual([]);
+      expect(h.store.listRules().some((rule) => rule.state === "active")).toBe(false);
+      return;
+    }
+    await h.call("chats.delete", { chatId });
+    expect(h.store.getDraft(draft.id)).toBeUndefined();
+    await expect(h.call("flows.confirm", confirm)).rejects.toMatchObject({ reason: "place_not_fixed" });
+  } finally {
+    await h.close();
+  }
+});
+
+test("R-8 a replaced pinned folder offers no permission chip", async () => {
+  const home = dirname(tempPath());
+  const folder = join(home, "Documents");
+  mkdirSync(folder, { recursive: true });
+  const h = await createServiceHarness(dirname(tempPath()), {
+    brain: createFakeBrain([
+      {
+        answer: {
+          intent: "make_flow",
+          language: "en",
+          reply: "Draft",
+          draft: {
+            ...draftInvoice,
+            name: "Write summary",
+            steps: ["Write a summary"],
+            schedule: { type: "manual" },
+            touches: [
+              { id: "write-note", sentence: "Writes a summary", tool: "Write", place: "~/Documents" },
+            ],
+          },
+        },
+      },
+    ]),
+    agents: { catalog: AGENT_CATALOG },
+    env: { HOME: home, PATH: "/usr/bin:/bin" },
+  });
+  try {
+    seedCodexTier(h);
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await sendAndWait(h, chatId, "Write a summary at ~/Documents/taxes.pdf");
+    const draft = h.store.listDrafts(chatId)[0];
+    if (!draft) throw new Error("Missing draft");
+    await h.call("chats.act", { chatId, messageId: draft.messageId, action: "save_flow" });
+    const saved = h.store.getDraft(draft.id)?.saved;
+    const offer = h.store.listMessages(chatId).find((item) => item.card?.type === "run_offer");
+    if (!saved || !offer) throw new Error("Missing saved flow or run offer");
+    const target = join(home, "replacement");
+    mkdirSync(target);
+    rmSync(folder, { recursive: true });
+    symlinkSync(target, folder);
+    await h.call("chats.act", { chatId, messageId: offer.id, action: "run_now" });
+    const refusal = h.store.listMessages(chatId).at(-1);
+    expect(refusal?.line?.key).toBe("chat.agentCannotRunFlow");
+    expect(refusal?.chips ?? []).toEqual([]);
+  } finally {
+    await h.close();
+  }
+});
+
+test("R-8 a saved file-parent offer cannot grant permission when Claude Code runs", async () => {
+  const home = dirname(tempPath());
+  const folder = join(home, "Documents");
+  mkdirSync(folder, { recursive: true });
+  const h = await createServiceHarness(dirname(tempPath()), {
+    brain: createFakeBrain([
+      {
+        answer: {
+          intent: "make_flow",
+          language: "en",
+          reply: "Draft",
+          draft: {
+            ...draftInvoice,
+            name: "Write summary",
+            steps: ["Write a summary"],
+            schedule: { type: "manual" },
+            touches: [
+              { id: "write-note", sentence: "Writes a summary", tool: "Write", place: "~/Documents" },
+            ],
+          },
+        },
+      },
+    ]),
+    agents: { catalog: AGENT_CATALOG },
+    env: { HOME: home, PATH: "/usr/bin:/bin" },
+  });
+  try {
+    seedCodexTier(h);
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await sendAndWait(h, chatId, "Write a summary at ~/Documents/taxes.pdf");
+    const draft = h.store.listDrafts(chatId)[0];
+    if (!draft) throw new Error("Missing draft");
+    await h.call("chats.act", { chatId, messageId: draft.messageId, action: "save_flow" });
+    const saved = h.store.getDraft(draft.id)?.saved;
+    const offer = h.store.listMessages(chatId).find((item) => item.card?.type === "run_offer");
+    if (!saved || !offer) throw new Error("Missing saved flow or run offer");
+    const run = { chatId, messageId: offer.id, action: "run_now" };
+    await h.call("chats.act", run);
+    const firstRefusal = h.store.listMessages(chatId).at(-1);
+    expect(firstRefusal).toMatchObject({
+      line: { key: "chat.codexPermissionRequired", params: { agent: "Codex" } },
+      chips: [{ label: { key: "chat.codexAllowWrite", params: { place: "~/Documents" } } }],
+    });
+    if (!firstRefusal) throw new Error("Missing Codex refusal");
+    expect(h.store.listRuns()).toEqual([]);
+    await h.call("chats.act", {
+      chatId,
+      messageId: firstRefusal.id,
+      action: "suggestion",
+      values: { chip: 0 },
+    });
+    const rule = h.store.listRules().find((item) => item.touchId === "write-note" && item.state === "active");
+    if (!rule) throw new Error("Missing write permission");
+    await h.call("rules.revoke", { ruleId: rule.id });
+    await h.call("chats.act", run);
+    const refusal = h.store.listMessages(chatId).at(-1);
+    if (!refusal) throw new Error("Missing Codex refusal");
+
+    await h.call("chats.setAgent", { chatId, agent: "claude-code", model: "claude-sonnet-5-5" });
+    await expect(
+      h.call("chats.act", { chatId, messageId: refusal.id, action: "suggestion", values: { chip: 0 } }),
+    ).rejects.toMatchObject({ reason: "card_stale" });
+    const beforeRun = h.store.listMessages(chatId).length;
+    await h.call("chats.act", run);
+    expect(h.store.listRuns()[0]?.agent?.agent).toBe("claude-code");
+    expect(
+      h.store
+        .listMessages(chatId)
+        .slice(beforeRun)
+        .flatMap((item) => item.chips ?? []),
+    ).not.toContainEqual(
+      expect.objectContaining({ label: expect.objectContaining({ key: "chat.codexAllowWrite" }) }),
+    );
+    const detail = (await h.call("flows.get", {
+      flowId: saved.flowId,
+    })) as import("@flowdriven/contracts").FlowDetail;
+    expect(detail.touches.find((touch) => touch.id === "write-note")?.list).toBe("asks_first");
+    const pins = h.store.getConfirmation(saved.flowId)?.pins.folders ?? {};
+    await expect(
+      h.call("flows.confirm", {
+        flowId: saved.flowId,
+        hash: saved.hash,
+        onItsOwn: ["write-note"],
+        pins: Object.fromEntries(Object.entries(pins).map(([id, pin]) => [id, pin.path])),
+      }),
+    ).rejects.toMatchObject({ reason: "place_not_fixed" });
+    expect(h.store.listRules().some((item) => item.state === "active")).toBe(false);
+  } finally {
+    await h.close();
+  }
+});
+
+test("R-8 follow-up does not offer the parent of an existing dotted directory", async () => {
+  const home = dirname(tempPath());
+  mkdirSync(join(home, "Work/site.com"), { recursive: true });
+  const h = await createServiceHarness(dirname(tempPath()), {
+    brain: createFakeBrain([
+      {
+        answer: {
+          intent: "make_flow",
+          language: "en",
+          reply: "Draft",
+          draft: {
+            ...draftInvoice,
+            name: "Update site",
+            steps: ["Update site"],
+            schedule: { type: "manual" },
+            touches: [{ id: "write-note", sentence: "Updates the site", tool: "Write", place: "~/Work" }],
+          },
+        },
+      },
+    ]),
+    agents: { catalog: AGENT_CATALOG },
+    env: { HOME: home, PATH: "/usr/bin:/bin" },
+  });
+  try {
+    seedCodexTier(h);
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await sendAndWait(h, chatId, "Update ~/Work/site.com");
+    expect(h.store.listMessages(chatId).at(-1)?.line?.key).toBe("chat.agentCannotRunFlow");
+    expect(h.store.listDrafts(chatId)).toEqual([]);
+  } finally {
+    await h.close();
+  }
+});
+
 test.each(["TC-j20-55", "TC-j31-27", "TC-SR1-38"])("%s refuses mail in a Codex chat", async () => {
   const brain = createFakeBrain([
     {
@@ -13533,3 +14321,182 @@ test("B-13.T29 saved change updates summary in get and list", async () => {
     await h.close();
   }
 });
+
+test("R-8 asks again when a draft write folder changes after the click", async () => {
+  const home = dirname(tempPath());
+  const first = join(home, "first");
+  const second = join(home, "second");
+  const link = join(home, "output");
+  mkdirSync(first);
+  mkdirSync(second);
+  symlinkSync(first, link);
+  const h = await createServiceHarness(dirname(tempPath()), {
+    brain: createFakeBrain([
+      {
+        answer: {
+          intent: "make_flow",
+          language: "en",
+          draft: {
+            ...draftInvoice,
+            name: "Write output",
+            steps: ["Write the note"],
+            schedule: { type: "manual" },
+            touches: [{ id: "write-note", sentence: "Writes a note", tool: "Write", place: "~/output" }],
+          },
+        },
+      },
+    ]),
+    agents: { catalog: AGENT_CATALOG },
+    env: { HOME: home, PATH: "/usr/bin:/bin" },
+  });
+  try {
+    seedCodexTier(h);
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await sendAndWait(h, chatId, "Write a note in ~/output");
+    const draft = h.store.listDrafts(chatId)[0];
+    if (!draft) throw new Error("Missing draft");
+    const target = { chatId, messageId: draft.messageId };
+    const accept = () => h.call("chats.act", { ...target, action: "suggestion", values: { chip: 0 } });
+    const save = () => h.call("chats.act", { ...target, action: "save_flow" });
+    await accept();
+    rmSync(link);
+    symlinkSync(second, link);
+
+    const response = await save();
+    expect(h.store.listRules()).toEqual([]);
+    expect(response).toMatchObject({
+      card: { state: "open", draft: { lists: { asksFirst: [{ id: "write-note" }], onItsOwn: [] } } },
+    });
+    expect(h.store.listMessages(chatId).at(-1)?.line).toMatchObject({ key: "chat.codexWriteFolderChanged" });
+
+    await accept();
+    await save();
+    expect(h.store.listRules()).toEqual([
+      expect.objectContaining({
+        touchId: "write-note",
+        place: expect.objectContaining({ value: realpathSync(second) }),
+      }),
+    ]);
+    const rule = h.store.listRules()[0];
+    const offer = h.store.listMessages(chatId).find((message) => message.card?.type === "run_offer");
+    if (!rule || !offer) throw new Error("Missing saved rule or run offer");
+    await h.call("rules.revoke", { ruleId: rule.id });
+    await h.call("chats.act", { chatId, messageId: offer.id, action: "run_now" });
+    const refusal = h.store.listMessages(chatId).at(-1);
+    expect(refusal?.chips).toMatchObject([
+      { label: { key: "chat.codexAllowWrite", params: { place: "~/output" } } },
+    ]);
+    if (!refusal) throw new Error("Missing run refusal");
+    rmSync(second, { recursive: true });
+    symlinkSync(first, second);
+    await expect(
+      h.call("chats.act", { chatId, messageId: refusal.id, action: "suggestion", values: { chip: 0 } }),
+    ).rejects.toMatchObject({ reason: "card_stale" });
+    expect(h.store.listRules().filter((item) => item.state === "active")).toEqual([]);
+  } finally {
+    await h.close();
+  }
+});
+
+test.each(["same folder and tool", "changed folder", "changed tool"] as const)(
+  "R-8 change carries the file-parent offer only for the %s",
+  async (scope) => {
+    const home = dirname(tempPath());
+    const folder = join(home, "output");
+    mkdirSync(folder);
+    mkdirSync(join(home, "other"));
+    const h = await createServiceHarness(dirname(tempPath()), {
+      brain: createFakeBrain([
+        {
+          answer: {
+            intent: "make_flow",
+            language: "en",
+            draft: {
+              ...draftInvoice,
+              name: "Write output",
+              steps: ["Write the note"],
+              schedule: { type: "manual" },
+              touches: [{ id: "write-note", sentence: "Writes a note", tool: "Write", place: "~/output" }],
+            },
+          },
+        },
+        {
+          answer: {
+            intent: "improve_flow",
+            flow: "Write output",
+            language: "en",
+            change: {
+              addSteps: [{ title: "Check the note" }],
+              ...(scope === "same folder and tool"
+                ? {}
+                : {
+                    replaceTouches: [
+                      {
+                        id: "write-note",
+                        sentence: "Updates the note",
+                        tool: scope === "changed tool" ? "Edit" : "Write",
+                        place: scope === "changed folder" ? "~/other" : "~/output",
+                      },
+                    ],
+                  }),
+            },
+          },
+        },
+      ]),
+      agents: { catalog: AGENT_CATALOG },
+      env: { HOME: home, PATH: "/usr/bin:/bin" },
+    });
+    try {
+      seedCodexTier(h);
+      const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+      await sendAndWait(h, chatId, "Write a note at ~/output/note.md");
+      const draft = h.store.listDrafts(chatId)[0];
+      if (!draft) throw new Error("Missing draft");
+      const target = { chatId, messageId: draft.messageId };
+      await h.call("chats.act", { ...target, action: "suggestion", values: { chip: 0 } });
+      await h.call("chats.act", { ...target, action: "save_flow" });
+      const saved = h.store.getDraft(draft.id)?.saved;
+      if (!saved) throw new Error("Missing saved flow");
+      expect(h.store.getConfirmation(saved.flowId)?.codexOfferTouchIds).toEqual(["write-note"]);
+
+      await sendAndWait(h, chatId, "Improve Write output by checking the note");
+      const view = (await h.call("chats.get", { chatId })) as ChatView;
+      const change = view.messages.find((item) => item.card?.type === "change");
+      const refusal = view.messages.find((item) => item.line?.key === "chat.agentCannotRunFlow");
+      if (scope !== "same folder and tool") {
+        expect(change).toBeUndefined();
+        expect(refusal?.line?.key).toBe("chat.agentCannotRunFlow");
+        expect(refusal?.chips ?? []).toEqual([]);
+        return;
+      }
+      expect(refusal).toBeUndefined();
+      expect(change).toMatchObject({
+        card: {
+          draft: {
+            steps: expect.arrayContaining([expect.objectContaining({ title: "Check the note" })]),
+            lists: { asksFirst: [{ id: "write-note", fixedPlace: false }], onItsOwn: [] },
+          },
+        },
+        chips: [{ label: { key: "chat.codexAllowWrite" } }],
+      });
+      if (!change) throw new Error("Missing change card");
+      const changeTarget = { chatId, messageId: change.id };
+      await h.call("chats.act", { ...changeTarget, action: "suggestion", values: { chip: 0 } });
+      await h.call("chats.act", { ...changeTarget, action: "save_change" });
+      const confirmation = h.store.getConfirmation(saved.flowId);
+      expect(confirmation?.hash).not.toBe(saved.hash);
+      expect(confirmation).toMatchObject({
+        onItsOwn: ["write-note"],
+        codexOfferTouchIds: ["write-note"],
+      });
+      expect(h.store.listRules().filter((rule) => rule.state === "active")).toEqual([
+        expect.objectContaining({
+          touchId: "write-note",
+          place: expect.objectContaining({ value: realpathSync(folder) }),
+        }),
+      ]);
+    } finally {
+      await h.close();
+    }
+  },
+);

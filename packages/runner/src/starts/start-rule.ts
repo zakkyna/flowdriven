@@ -1,5 +1,11 @@
 import { type FlowManifest, parseManifest } from "@flowdriven/sdk";
-import { activeTouches, agentCapability, canRun, outsideAtStart } from "../agents/capability.ts";
+import {
+  activeTouches,
+  agentCapability,
+  canRun,
+  codexPermissionTouches,
+  outsideAtStart,
+} from "../agents/capability.ts";
 import { AGENT_CATALOG } from "../agents/catalog.ts";
 import { runsCardMessage, startingLineMessage } from "../assistant/cards.ts";
 import type { Engine, StartOptions } from "../engine.ts";
@@ -11,6 +17,7 @@ import { fillInputs, toRunInputs } from "../inputs/fill.ts";
 import { normalizeDecl } from "../inputs/parse.ts";
 import { canUseLast } from "../inputs/remember.ts";
 import type { ParseInputDecl, TypedValue } from "../inputs/types.ts";
+import { codexOfferTouchIdsForFlow, fixedTouchIdsForFlow } from "../service/flows.ts";
 import { runLinkage, toRunSummary } from "../service/map-run.ts";
 import type { SkillHash } from "../skills/pins.ts";
 import type { ChatRow, MessageRow, StartRow, Store, WaitingQuestion } from "../storage.ts";
@@ -36,6 +43,7 @@ export type StartOutcome =
       outcome: "refused";
       startId: string;
       reason: "permission_off" | "daily_limit" | "flow_deleted" | "agent_cannot_be_limited";
+      capabilityRefusal?: { agent: string; permissionTouchIds: string[] };
     };
 
 export type StartAgent = {
@@ -154,6 +162,7 @@ function toOutcomeFromRow(row: StartRow): StartOutcome {
       return {
         outcome: "refused",
         startId: row.id,
+        ...(row.agent ? { capabilityRefusal: { agent: row.agent.agent, permissionTouchIds: [] } } : {}),
         reason: (row.reason ?? "permission_off") as Extract<StartOutcome, { outcome: "refused" }>["reason"],
       };
   }
@@ -230,6 +239,25 @@ function resolveMainAgent(store: Store): { agent: string; model: string } {
     return { agent: main.agent, model };
   }
   return { agent: "claude-code", model: "claude-sonnet-5-5" };
+}
+
+export function resolveRunAgent(store: Store, source: StartSource, context: StartContext = {}): StartAgent {
+  const chat = context.chatId ? store.getChat(context.chatId) : undefined;
+  const mainAgent = resolveMainAgent(store);
+  const resolvedAgent: StartAgent =
+    context.agent ??
+    (source === "chat" && chat
+      ? { agent: chat.agent, model: chat.model, choice: "chat" }
+      : { ...mainAgent, choice: "main" });
+  if (
+    resolvedAgent.choice === "chat" &&
+    chat &&
+    chat.agentSource !== "person" &&
+    AGENT_CATALOG.find((entry) => entry.id === mainAgent.agent)?.toolFreeChat === false
+  ) {
+    return { ...mainAgent, choice: "main" };
+  }
+  return resolvedAgent;
 }
 
 function upstreamName(store: Store, id: string): string {
@@ -536,21 +564,19 @@ export function createStartRule(deps: StartRuleDeps) {
 
         const startId = newId("start");
 
-        const chatForAgent = context.chatId ? store.getChat(context.chatId) : undefined;
-        const mainAgent = resolveMainAgent(store);
-        let resolvedAgent: StartAgent =
-          context.agent ??
-          (source === "chat" && chatForAgent
-            ? { agent: chatForAgent.agent, model: chatForAgent.model, choice: "chat" }
-            : { ...mainAgent, choice: "main" });
-        if (
-          resolvedAgent.choice === "chat" &&
-          chatForAgent &&
-          chatForAgent.agentSource !== "person" &&
-          AGENT_CATALOG.find((entry) => entry.id === mainAgent.agent)?.toolFreeChat === false
-        ) {
-          resolvedAgent = { ...mainAgent, choice: "main" };
-        }
+        let resolvedAgent = resolveRunAgent(store, source, context);
+        const onItsOwn = activeTouches(store.listRules(), flowId);
+        const outside = () =>
+          outsideAtStart(
+            manifest,
+            [...effectiveOutsideSet].filter((id) =>
+              Object.hasOwn(
+                (decision.kind === "start" && decision.useRemembered ? lastFill : baseFill).values,
+                id,
+              ),
+            ),
+            trigger,
+          );
         const reason =
           decision.kind === "refuse"
             ? decision.reason
@@ -560,21 +586,7 @@ export function createStartRule(deps: StartRuleDeps) {
                 dailyLimit(manifest)
               ? "daily_limit"
               : state === "confirmed" &&
-                  !canRun(
-                    agentCapability(resolvedAgent.agent),
-                    manifest,
-                    activeTouches(store.listRules(), flowId),
-                    outsideAtStart(
-                      manifest,
-                      [...effectiveOutsideSet].filter((id) =>
-                        Object.hasOwn(
-                          (decision.kind === "start" && decision.useRemembered ? lastFill : baseFill).values,
-                          id,
-                        ),
-                      ),
-                      trigger,
-                    ),
-                  ).ok
+                  !canRun(agentCapability(resolvedAgent.agent), manifest, onItsOwn, outside()).ok
                 ? "agent_cannot_be_limited"
                 : undefined;
         if (reason) {
@@ -583,6 +595,23 @@ export function createStartRule(deps: StartRuleDeps) {
             if (store.increment(`schedule-cap:${flowId}`, day) === 1)
               flood = { flowId, flowName, day, cap: dailyLimit(manifest) };
           }
+          const agent = reason === "agent_cannot_be_limited" ? resolvedAgent : undefined;
+          const candidates = agent?.agent === "codex" ? codexPermissionTouches(manifest, onItsOwn) : [];
+          const fixedTouchIds = candidates.length ? fixedTouchIdsForFlow(store, liveFlow) : undefined;
+          const codexOfferTouchIds = candidates.length ? codexOfferTouchIdsForFlow(store, liveFlow) : [];
+          const eligibleTouchIds = candidates
+            .filter(
+              (touch) =>
+                !fixedTouchIds ||
+                fixedTouchIds.includes(touch.id) ||
+                (touch.effect === "local_write" && codexOfferTouchIds.includes(touch.id)),
+            )
+            .map((touch) => touch.id);
+          const permissionTouchIds =
+            eligibleTouchIds.length &&
+            canRun(agentCapability("codex"), manifest, [...onItsOwn, ...eligibleTouchIds], outside()).ok
+              ? eligibleTouchIds
+              : undefined;
           const recordedOutcome = source === "schedule" ? "missed" : "refused";
           const row: StartRow = {
             id: startId,
@@ -594,6 +623,7 @@ export function createStartRule(deps: StartRuleDeps) {
             ...(key !== undefined ? { key } : {}),
             ...(context.slotAt !== undefined ? { slotAt: context.slotAt } : {}),
             request: requestMeta,
+            ...(agent ? { agent } : {}),
             flowHash: liveFlow.hash,
           };
           claimStart(store, row);
@@ -611,7 +641,14 @@ export function createStartRule(deps: StartRuleDeps) {
             },
           });
           return {
-            outcome: { outcome: "refused", startId, reason },
+            outcome: {
+              outcome: "refused",
+              startId,
+              reason,
+              ...(agent
+                ? { capabilityRefusal: { agent: agent.agent, permissionTouchIds: permissionTouchIds ?? [] } }
+                : {}),
+            },
             created: true,
           };
         }

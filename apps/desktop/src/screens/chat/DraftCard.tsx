@@ -1,4 +1,4 @@
-import type { CardView, InputView, TouchView } from "@flowdriven/contracts";
+import type { CardView, ChipView, InputView, TouchView } from "@flowdriven/contracts";
 import { type ReactElement, useId, useState } from "react";
 import type { TranslationKey } from "../../i18n/t";
 import { useRunnerAction } from "../../runner/runner-context";
@@ -10,6 +10,7 @@ import { Badge, ToneIcon } from "../../ui/StatusBadge";
 import { useToast } from "../../ui/Toast";
 import { TouchLine } from "../../ui/TouchLine";
 import styles from "./DraftCard.module.css";
+import { MessageChips } from "./MessageChips";
 import { neverList } from "./neverList";
 import { scheduleWords } from "./scheduleWords";
 
@@ -100,10 +101,12 @@ export function DraftCard({
   card,
   chatId,
   messageId,
+  chips,
 }: {
   card: Extract<CardView, { type: "draft" }>;
   chatId: string;
   messageId: string;
+  chips?: readonly ChipView[];
 }): ReactElement {
   const { draft } = card;
   const { language, t } = useLanguage();
@@ -245,6 +248,9 @@ export function DraftCard({
       />
       <TouchList heading="common.neverDoes" touches={orderedNever} icon="stop" tone="bad" />
 
+      {card.state === "open" && draft.state === "drafted" && chips?.length ? (
+        <MessageChips chatId={chatId} messageId={messageId} chips={chips} disabled={!canAct} />
+      ) : null}
       {card.state === "answered" && card.answer?.action === "change_draft" && (
         <Badge tone="ok" icon="check">
           {t("chat.changeSomething")}

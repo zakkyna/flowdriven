@@ -144,6 +144,16 @@ export type StepRow = {
   attemptLog?: AttemptLogEntry[];
   outputs: Record<string, Value>;
   checks: CheckOutcome[];
+  spendingPause?: {
+    remainingMs: number;
+    failures: string[];
+    worker?: {
+      text: string;
+      outputs: Record<string, Value>;
+      workFolder?: string;
+      completedChecks: Partial<Record<number, CheckOutcome>>;
+    };
+  };
   limitMs?: number;
   note?: string;
   noteLine?: Line;
@@ -198,6 +208,7 @@ export type ApprovalRow = {
   ruleId?: string;
   outside?: boolean;
   call?: { tool: string; input: Value };
+  grantTool?: string;
   ownText?: { output: string; hash: string };
 };
 export type AuditEntry = { at: string; kind: string; runId?: string; detail: Value };
@@ -333,6 +344,7 @@ export type MessageRow = {
   pasted?: boolean;
   byButton?: boolean;
   turn?: Value;
+  codexOfferedFolders?: Record<number, string>;
 };
 export type DraftRow = {
   id: string;
@@ -349,6 +361,9 @@ export type DraftRow = {
   lists: { onItsOwn: string[]; asksFirst: string[]; never: string[] };
   madeFrom?: { skillId: string; skillHash: string; skillName: string };
   fixedTouchIds?: string[];
+  codexFileParentOfferTouchIds?: string[];
+  codexOfferTouchIds?: string[];
+  codexAcceptedFolders?: Record<string, string>;
   activeRuleIds?: string[];
   newTouchIds?: string[];
   changes?: { sign: "+" | "-" | "~"; stepTitle?: string; touchId?: string }[];
@@ -476,6 +491,7 @@ export type Confirmation = {
   at: string;
   by: "save_flow" | "save_change" | "confirm_dialog" | "chat_card" | "migration";
   onItsOwn: string[];
+  codexOfferTouchIds?: string[];
   pins: ConsentPins;
   legacy?: true;
   chatId?: string;

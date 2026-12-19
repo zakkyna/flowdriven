@@ -437,7 +437,14 @@ const en = {
       turnOnPermission: "Turn on permission",
       permissionOff: "FlowDriven may not run your AI agents.",
       agentCannotRunFlow:
-        "{agent} cannot run this flow safely yet. Choose Claude Code in the picker to run it.",
+        "{agent} cannot run this flow safely yet. Check the flow’s permissions or choose Claude Code.",
+      codexPermissionRequired: "Codex cannot run this flow until you allow the action below.",
+      codexPermissionExplanation:
+        "Codex can't stop to ask before it writes or runs a command. To run this flow on Codex, allow the action below. This rule applies whichever agent runs the flow.",
+      codexAllowWrite: "Let this flow write in {place} on its own",
+      codexWriteFolderChanged:
+        "The write folder changed. Review the folder and allow it again before saving.",
+      codexAllowCommand: "Let this flow run {place} on its own",
       nothingWaiting: "Nothing is waiting for you.",
       nothingRunning: "Nothing is running right now.",
       noSuchFlow: "I could not find that flow. Want to make a new one?",
@@ -743,6 +750,7 @@ const en = {
         startNotRun: "This flow did not start.",
         runStopped: "You stopped this run.",
         runResumed: "You chose Try again.",
+        runContinuedAfterRestart: "Continued automatically after FlowDriven restarted.",
         signInEnded: "Waiting for sign-in ended after 12 hours.",
         callHeld: "Waiting for your approval: {title}.",
         toolDenied: "This action was not allowed.",

@@ -67,6 +67,8 @@ export function auditLine(record: AuditLike, language = "en", zone = "UTC"): str
   }
   if (kind === "run_stopped") return t("activity.auditLines.runStopped", {}, language);
   if (kind === "run_resumed") return t("activity.auditLines.runResumed", {}, language);
+  if (kind === "run_continued_after_restart")
+    return t("activity.auditLines.runContinuedAfterRestart", {}, language);
   if (kind === "run_blocked" && detail.state === "blocked") {
     if (detail["cause.code"] === "agent_signed_out" || detail["cause.code"] === "site_sign_in")
       return t("activity.auditLines.signInEnded", {}, language);

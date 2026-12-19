@@ -601,6 +601,12 @@ export async function openSqliteStore(
         const at = (options?.now?.() ?? new Date()).toISOString();
         const touches =
           parsed.manifest.format === "flowdriven-flow/1.2" ? (parsed.manifest.touches ?? []) : [];
+        const codexOfferTouchIds = touches
+          .filter(
+            (touch) =>
+              touch.effect === "local_write" && draft.codexFileParentOfferTouchIds?.includes(touch.id),
+          )
+          .map((touch) => touch.id);
         const selected = draft.lists.onItsOwn.map((id) => {
           const touch = touches.find((item) => item.id === id);
           if (!touch || touch.rule === "not_allowed")
@@ -634,6 +640,7 @@ export async function openSqliteStore(
           at,
           by: "save_flow",
           onItsOwn: draft.lists.onItsOwn,
+          ...(codexOfferTouchIds.length ? { codexOfferTouchIds } : {}),
           pins: {
             skills: draft.madeFrom ? { [draft.madeFrom.skillName]: draft.madeFrom.skillHash } : {},
             folders: pins.folders,
@@ -679,6 +686,8 @@ export async function openSqliteStore(
             name: draft.name,
             chatId: draft.chatId,
             ...draft.lists,
+            // Confirmation uses this list as a fallback after the source chat is deleted.
+            onItsOwn: draft.lists.onItsOwn.filter((id) => !draft.codexFileParentOfferTouchIds?.includes(id)),
             ...(draft.madeFrom
               ? { skillId: draft.madeFrom.skillId, skillHash: draft.madeFrom.skillHash }
               : {}),

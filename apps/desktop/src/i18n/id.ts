@@ -438,7 +438,15 @@ export default {
       turnOnPermission: "Aktifkan izin",
       permissionOff: "FlowDriven tidak diizinkan menjalankan agen AI Anda.",
       agentCannotRunFlow:
-        "{agent} belum dapat menjalankan flow ini dengan aman. Pilih Claude Code untuk menjalankannya.",
+        "{agent} belum dapat menjalankan flow ini dengan aman. Periksa izin flow atau pilih Claude Code.",
+      codexPermissionRequired:
+        "Codex tidak dapat menjalankan flow ini sampai Anda mengizinkan tindakan di bawah ini.",
+      codexPermissionExplanation:
+        "Codex tidak bisa berhenti untuk meminta izin sebelum menulis atau menjalankan perintah. Untuk menjalankan flow ini di Codex, izinkan tindakan di bawah ini. Aturan ini berlaku untuk agen mana pun yang menjalankan flow ini.",
+      codexAllowWrite: "Izinkan flow ini menulis di {place} tanpa bertanya",
+      codexWriteFolderChanged:
+        "Folder tujuan penulisan berubah. Tinjau foldernya dan beri izin lagi sebelum menyimpan.",
+      codexAllowCommand: "Izinkan flow ini menjalankan {place} tanpa bertanya",
       nothingWaiting: "Tidak ada yang menunggu Anda.",
       nothingRunning: "Tidak ada yang sedang berjalan saat ini.",
       noSuchFlow: "Saya tidak menemukan flow itu. Ingin membuat yang baru?",
@@ -748,6 +756,7 @@ export default {
         startNotRun: "Flow ini tidak dimulai.",
         runStopped: "Anda menghentikan proses ini.",
         runResumed: "Anda memilih Coba lagi.",
+        runContinuedAfterRestart: "Proses dilanjutkan otomatis setelah FlowDriven dimulai ulang.",
         signInEnded: "Waktu tunggu login berakhir setelah 12 jam.",
         callHeld: "Menunggu persetujuan Anda: {title}.",
         toolDenied: "Tindakan ini tidak diizinkan.",
