@@ -99,7 +99,14 @@ export function decideConnector(
   return {
     allow: false,
     reason: CONNECTOR_DENY.held,
-    held: { requirementId: connector.requirementId, tool: name, input: copy, digest, action },
+    held: {
+      requirementId: connector.requirementId,
+      tool: name,
+      grantTool: pick,
+      input: copy,
+      digest,
+      action,
+    },
   };
 }
 export function mcpConfigText(connector: ConnectorPolicy): string {

@@ -208,6 +208,7 @@ export type ApprovalRow = {
   ruleId?: string;
   outside?: boolean;
   call?: { tool: string; input: Value };
+  grantTool?: string;
   ownText?: { output: string; hash: string };
 };
 export type AuditEntry = { at: string; kind: string; runId?: string; detail: Value };

@@ -257,6 +257,7 @@ export async function runClaude(input: RunInput, deps: RunDeps): Promise<Outcome
             ...(decision.held.outsideFlow ? { outsideFlow: true as const } : {}),
             requirementId: decision.held.requirementId,
             tool: decision.held.tool,
+            ...(decision.held.grantTool === undefined ? {} : { grantTool: decision.held.grantTool }),
             input: decision.held.input,
             digest: decision.held.digest,
             ...(decision.held.action === undefined ? {} : { action: decision.held.action }),
@@ -266,6 +267,7 @@ export async function runClaude(input: RunInput, deps: RunDeps): Promise<Outcome
                   fixedPlace: decision.held.fixedPlace,
                   ...(decision.held.touchId === undefined ? {} : { touchId: decision.held.touchId }),
                   ...(decision.held.place === undefined ? {} : { place: decision.held.place }),
+                  ...(decision.held.placeFromTouch ? { placeFromTouch: true as const } : {}),
                 }
               : {}),
           };

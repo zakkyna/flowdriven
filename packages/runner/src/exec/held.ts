@@ -14,7 +14,7 @@ import { visible } from "../claude/text.ts";
 import { catalogEntry } from "../connectors/catalog.ts";
 import { isCallGrant } from "../connectors/grants.ts";
 import { effectOf } from "../rules/effects.ts";
-import type { StepRow, Store } from "../storage.ts";
+import type { ApprovalRow, StepRow, Store } from "../storage.ts";
 
 export const MAX_HOLDS = 3;
 export const MAX_HELD_CHARS = 4000;
@@ -224,6 +224,17 @@ export function sendCapable(store: Store, row: StepRow, manifest: FlowManifest):
   });
 }
 
+export function grantToolOf(
+  row: Pick<ApprovalRow, "call" | "kind" | "grantTool">,
+  qualified: string,
+): string {
+  if (row.grantTool !== undefined) return row.grantTool;
+  // Older rows used qualified connector keys, except for full MCP names and outside-flow calls.
+  if (row.call && (row.kind === "outside_flow" || row.call.tool.startsWith("mcp__"))) return row.call.tool;
+  const mcp = qualified.indexOf(".mcp__");
+  return mcp < 0 ? qualified : qualified.slice(mcp + 1);
+}
+
 export function approvedCallsOf(
   store: Pick<Store, "listApprovals" | "findGrant">,
   runId: string,
@@ -248,7 +259,7 @@ export function approvedCallsOf(
           runId,
           stepId,
           itemKey,
-          tool: row.call.tool,
+          tool: grantToolOf(row, grant.slice(0, grant.indexOf("#"))),
           digest: row.editedDigest ?? grant.slice(grant.indexOf("#") + 1),
           kind: "approve",
           createdAt: "",

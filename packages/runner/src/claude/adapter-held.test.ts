@@ -360,6 +360,141 @@ test("a used call grant stays used in a later attempt of the same run, step and 
   expect(await t.adapter.runStep(t.request)).toMatchObject({ exit: "ok" });
   expect(await t.adapter.runStep({ ...t.request, attempt: 2 })).toMatchObject({ hold: expectedHold() });
 });
+test("approving a legacy connector hold runs the exact call on the next attempt", timeout, async () => {
+  const t = await setup([tool("before"), done]);
+  const parsed = parseManifest({
+    format: "flowdriven-flow/1.1",
+    id: "local.legacy-hold",
+    name: "Legacy connector hold",
+    kind: "build",
+    requirements: [requirement],
+    steps: [
+      {
+        id: "s",
+        do: "worker",
+        instructions: "Held test",
+        uses: ["gmail"],
+        checks: [{ type: "contains", pattern: "done" }],
+      },
+    ],
+  });
+  if (!parsed.ok) throw Error(JSON.stringify(parsed.issues));
+  const engine = createEngine({ store: t.store, harness: t.adapter, routeOf: () => [routed] });
+  engine.registerFlow(parsed.manifest, `sha256:${"0".repeat(64)}`);
+  try {
+    const run = await engine.startRun(parsed.manifest.id, { project: t.request.project });
+    expect(run.state).toBe("waiting_approval");
+    const approval = t.store.listApprovals({ runId: run.id, state: "pending" }).at(0);
+    expect(approval).toMatchObject({ call: { tool: "delete_draft" }, grantTool: "gmail.delete_draft" });
+    if (!approval) throw new Error("missing connector approval");
+    t.script([tool("after"), done]);
+    expect((await engine.decide(approval.id, "approve")).state).toBe("done");
+    expect(readFakeCalls(t.home)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ kind: "tool", id: "before", ran: false }),
+        expect.objectContaining({ kind: "tool", id: "after", ran: true }),
+      ]),
+    );
+    expect(t.audits.filter(({ kind }) => kind === "grant_used")).toHaveLength(1);
+  } finally {
+    engine.shutdown();
+  }
+});
+test.each(["Write", "Edit", "Bash"])(
+  "approving a %s held under a flow touch lets it run once",
+  timeout,
+  async (name) => {
+    const t = await setup([done]);
+    const project = t.request.project;
+    const command = "touch out.txt";
+    const file_path = join(project, "out.txt");
+    const input =
+      name === "Bash"
+        ? { command }
+        : name === "Edit"
+          ? { file_path, old_string: "a", new_string: "b" }
+          : { file_path, content: "ok" };
+    const folder = Requirement.parse({ id: "work", type: "path", access: "read_write" });
+    const cli = Requirement.parse({ id: "cli", type: "cli_tool", commands: [command] });
+    const cliRoute = routeRequirement(cli, { hooks: true, chrome: false });
+    if (!cliRoute?.routed) throw new Error("missing command route");
+    const flowId = "local.builtin-hold";
+    const requirements = name === "Bash" ? [folder, cli] : [folder];
+    const parsed = parseManifest({
+      format: "flowdriven-flow/1.1",
+      id: flowId,
+      name: "Built-in hold",
+      kind: "build",
+      requirements,
+      steps: [
+        {
+          id: "s",
+          do: "worker",
+          instructions: "Held test",
+          uses: requirements.map(({ id }) => id),
+          checks: [{ type: "contains", pattern: "done" }],
+        },
+      ],
+    });
+    if (!parsed.ok) throw Error(JSON.stringify(parsed.issues));
+    const hash = `sha256:${"0".repeat(64)}`;
+    const harness = createClaudeAdapter({
+      ...t.options,
+      confirmation: () => ({
+        confirmation: {
+          flowId,
+          hash,
+          onItsOwn: [],
+          touches: [
+            {
+              id: "write",
+              sentence: "Write with approval",
+              rule: "asks_first",
+              ...(name === "Bash"
+                ? {
+                    effect: "run_command",
+                    covers: [command],
+                    place: { kind: "command", value: command, label: command },
+                  }
+                : {
+                    effect: "local_write",
+                    covers: [],
+                    place: { kind: "folder", value: "work", label: "Project" },
+                  }),
+            },
+          ],
+        },
+      }),
+    });
+    const engine = createEngine({
+      store: t.store,
+      harness,
+      routeOf: () => (name === "Bash" ? [cliRoute] : []),
+    });
+    engine.registerFlow(parsed.manifest, hash);
+    try {
+      t.script([{ do: "tool", id: "before", name, input }, done]);
+      const run = await engine.startRun(flowId, { project });
+      expect(run.state).toBe("waiting_approval");
+      const approval = t.store.listApprovals({ runId: run.id, state: "pending" }).at(0);
+      expect(approval).toMatchObject({ kind: "risky_action", touchId: "write", grantTool: name });
+      if (!approval) throw new Error("missing built-in approval");
+      if (name !== "Bash") expect(approval.summary).toContain(project);
+      t.script([{ do: "tool", id: "after", name, input }, { do: "tool", id: "again", name, input }, done]);
+      expect((await engine.decide(approval.id, "approve")).state).toBe("waiting_approval");
+      expect(readFakeCalls(t.home).filter((call) => call.kind === "tool")).toEqual([
+        expect.objectContaining({ id: "before", ran: false }),
+        expect.objectContaining({ id: "after", ran: true }),
+        expect.objectContaining({ id: "again", ran: false }),
+      ]);
+      expect(t.audits.filter(({ kind }) => kind === "grant_used")).toEqual([
+        expect.objectContaining({ detail: expect.objectContaining({ approvalId: approval.id, tool: name }) }),
+      ]);
+    } finally {
+      engine.shutdown();
+    }
+  },
+);
 test("without a grants option every risky tool is held", timeout, async () => {
   for (const [name, action] of Object.entries(riskyActions)) {
     const t = await setup([tool("a", name), done], false);

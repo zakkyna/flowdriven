@@ -348,6 +348,7 @@ export function decide(
       held: {
         requirementId: policy.browser.requirementId,
         tool: name,
+        grantTool: name,
         input: copy,
         digest: digestCall(name, copy),
         effect: "read",
@@ -636,12 +637,14 @@ export function decide(
     requirementId: connector?.requirementId ?? (name.startsWith("mcp__") ? cover.split(".")[0] : name) ?? "",
     ...(outsideFlow ? { outsideFlow: true as const } : {}),
     tool: name,
+    grantTool: name,
     input: copy,
     digest: digestCall(name, copy),
     effect,
     ...(action ? { action } : {}),
     ...(touch ? { touchId: touch.touchId } : {}),
     ...(place ? { place } : {}),
+    ...(!external && place?.kind === "folder" ? { placeFromTouch: true as const } : {}),
     fixedPlace:
       !hiddenAddress &&
       !!touch?.fixedPlace &&

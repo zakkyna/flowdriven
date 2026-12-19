@@ -12,7 +12,7 @@ import { createGrantBook, digestCall, pickKeyUsable } from "./connectors/grants.
 import { EngineError } from "./errors.ts";
 import { runAsk } from "./exec/ask.ts";
 import { createChain } from "./exec/chain.ts";
-import { anotherWayOf, skippedDependency } from "./exec/held.ts";
+import { anotherWayOf, grantToolOf, skippedDependency } from "./exec/held.ts";
 import { runLeaf } from "./exec/leaf.ts";
 import { effectiveLimits } from "./exec/limits.ts";
 import { runLoop } from "./exec/loop.ts";
@@ -848,13 +848,11 @@ export function createEngine(input: EngineDeps): Engine {
           for (const entry of a.approves) {
             const separator = entry.indexOf("#");
             if (separator < 0) continue;
-            const qualified = entry.slice(0, separator);
-            const full = qualified.indexOf(".mcp__");
             store.putCallGrant({
               runId: run.id,
               stepId: a.stepId,
               itemKey: a.itemKey,
-              tool: a.call?.tool ?? (full < 0 ? qualified : qualified.slice(full + 1)),
+              tool: grantToolOf(a, entry.slice(0, separator)),
               digest: editedCall?.digest ?? entry.slice(separator + 1),
               kind: deferred ? "similar" : "approve",
               createdAt: at,

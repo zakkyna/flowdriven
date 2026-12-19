@@ -440,7 +440,8 @@ export async function runLeaf(
           /(?:^|__)reply$/.test(hold.tool) && recipients && recipients.length <= 150
             ? `Send reply to ${recipients}?`
             : undefined;
-        const placeLabel = hold.place?.kind === "folder" ? hold.place.value : undefined;
+        const placeLabel =
+          hold.placeFromTouch && hold.place?.kind === "folder" ? hold.place.value : undefined;
         const summary = hold.outsideFlow
           ? `${approvalTitle(step.title ?? step.id, 80)}: ${approvalTitle(hold.tool, 60)}${run.requirements.some((req) => req.id === hold.requirementId) ? ` on ${labelOf(run.requirements, hold.requirementId)}` : ""}`
           : (replyTitle ??
@@ -473,6 +474,7 @@ export async function runLeaf(
           summary,
           payload: payload ?? null,
           call: { tool: hold.tool, input: hold.input },
+          ...(hold.grantTool === undefined ? {} : { grantTool: hold.grantTool }),
           approves: [grant],
           onExpiry: "fail",
           createdAt,
