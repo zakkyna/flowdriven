@@ -153,8 +153,9 @@ export async function runLeaf(
     block(e instanceof Error ? e.message : "Invalid instructions");
     return "halt";
   }
+  const spendingPause = row.spendingPause;
   const stepNotes =
-    step.do === "builtin"
+    step.do === "builtin" || spendingPause?.worker
       ? []
       : claimStepNotes(store, run.id, stepPosition(manifest, step.id), now().toISOString());
   const hasOutsideNote = stepNotes.some((note) => note.outside);
@@ -168,7 +169,6 @@ export async function runLeaf(
   }
   const { duration, attempts, replanAt, mediumAt } = limits(step, manifest);
   row.limitMs = duration;
-  const spendingPause = row.spendingPause;
   const lastAttempt = row.attempts.at(-1);
   const failures = spendingPause?.failures ?? [];
   const start =

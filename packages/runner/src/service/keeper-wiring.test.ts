@@ -537,6 +537,9 @@ test("R-6 startup leaves approval, answer, login, and stopped or cancelled runs 
 
 test("R-6 a judge resumes after restart without rerunning its worker", async () => {
   const { w, runId } = await pausedAtRestart(true);
+  w.store.updateRun(runId, {
+    notes: [{ id: "late-note", text: "Use this next", at: NOW, state: "waiting", outside: false }],
+  });
   const { service, store } = await w.restart();
   await service.call("settings.update", { patch: { spendingLimit: 25 } });
   await service.start().settled;
@@ -544,6 +547,8 @@ test("R-6 a judge resumes after restart without rerunning its worker", async () 
   expect(w.judges.filter((id) => id === runId)).toHaveLength(1);
   expect(w.workers.filter((worker) => worker.runId === runId)).toHaveLength(1);
   expect(store.getStep(runId, "work")?.attempts).toMatchObject([{ number: 1, exit: "ok" }]);
+  expect(store.getRun(runId)?.notes).toMatchObject([{ id: "late-note", state: "not_used" }]);
+  expect(store.listAuditRecords({ runId }).filter((row) => row.kind === "run_note_used")).toEqual([]);
 });
 
 test("R-6 a legacy judge pause with no saved output cannot replay the worker", async () => {

@@ -85,7 +85,13 @@ export function createRecovery(ctx: {
       store.transaction(() => {
         for (const row of store.listSteps(id)) {
           if (row.state === "failed" || row.state === "interrupted")
-            store.upsertStep({ ...row, state: "pending", attempts: [], note: undefined });
+            store.upsertStep({
+              ...row,
+              state: "pending",
+              attempts: [],
+              note: undefined,
+              spendingPause: undefined,
+            });
         }
         for (const item of store.listItems(id)) {
           if (
@@ -198,7 +204,8 @@ export function createRecovery(ctx: {
         const risky = all.find((row) => sendCapable(store, row, manifest));
         const safe = !risky && all.every((row) => isIdempotent(row, manifest));
         store.transaction(() => {
-          for (const row of interrupted) store.upsertStep({ ...row, state: "interrupted" });
+          for (const row of interrupted)
+            store.upsertStep({ ...row, state: "interrupted", spendingPause: undefined });
           store.updateRun(run.id, {
             state: "interrupted",
             cause: { code: "crash", ...(risky ? { params: { step: risky.stepId } } : {}) },
