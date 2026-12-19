@@ -441,6 +441,8 @@ const en = {
       codexPermissionExplanation:
         "Codex can't stop to ask before it writes or runs a command. To run this flow on Codex, allow the action below. This rule applies whichever agent runs the flow.",
       codexAllowWrite: "Let this flow write in {place} on its own",
+      codexWriteFolderChanged:
+        "The write folder changed. Review the folder and allow it again before saving.",
       codexAllowCommand: "Let this flow run {place} on its own",
       nothingWaiting: "Nothing is waiting for you.",
       nothingRunning: "Nothing is running right now.",

@@ -442,6 +442,8 @@ export default {
       codexPermissionExplanation:
         "Codex tidak bisa berhenti untuk meminta izin sebelum menulis atau menjalankan perintah. Untuk menjalankan flow ini di Codex, izinkan tindakan di bawah ini. Aturan ini berlaku untuk agen mana pun yang menjalankan flow ini.",
       codexAllowWrite: "Izinkan flow ini menulis di {place} tanpa bertanya",
+      codexWriteFolderChanged:
+        "Folder tujuan penulisan berubah. Tinjau foldernya dan beri izin lagi sebelum menyimpan.",
       codexAllowCommand: "Izinkan flow ini menjalankan {place} tanpa bertanya",
       nothingWaiting: "Tidak ada yang menunggu Anda.",
       nothingRunning: "Tidak ada yang sedang berjalan saat ini.",

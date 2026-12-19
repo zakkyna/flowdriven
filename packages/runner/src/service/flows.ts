@@ -106,7 +106,7 @@ export function createRuleFromCodexOffer(
   touchId: string,
   confirmation: Confirmation,
   at: string,
-  source: { chatId: string; start: StartRow },
+  source: { chatId: string; start: StartRow; offeredPlace: string; offeredFolder?: string },
 ) {
   const { chatId, start } = source;
   if (start.agent?.agent !== "codex" || confirmation.hash !== row.hash)
@@ -123,11 +123,18 @@ export function createRuleFromCodexOffer(
   const touch = selected[0];
   if (!touch?.place)
     throw new RunnerError("not_allowed", "Place is not fixed.", { reason: "place_not_fixed" });
+  const place = pinnedPlace(touch.place, confirmation.pins.folders);
+  if (
+    place.value !== source.offeredPlace ||
+    (touch.effect === "local_write" &&
+      (!source.offeredFolder || resolveDeep(place.value) !== source.offeredFolder))
+  )
+    throw new RunnerError("conflict", "Permission offer changed.", { reason: "card_stale" });
   const rule = store.makeRule({
     flowId: row.id,
     touchId,
     effect: touch.effect,
-    place: pinnedPlace(touch.place, confirmation.pins.folders),
+    place,
     sentence: touch.sentence,
     createdAt: at,
     createdBy: "confirm",
@@ -152,6 +159,7 @@ export function createFlowHandlers(
     confirm(
       input: FlowsConfirmInput,
       by: "confirm_dialog" | "save_change" = "confirm_dialog",
+      codexOffers?: { eligible: string[]; accepted: string[] },
     ): FlowsConfirmOutput {
       const head = store.getFlowHead(input.flowId);
       const row = store.getFlow(input.flowId, input.hash);
@@ -166,7 +174,12 @@ export function createFlowHandlers(
       if (!row) throw new RunnerError("not_found", "Flow version not found.");
       const manifest = FlowManifest.parse(row.manifest);
       const fixedTouchIds = fixedTouchIdsForFlow(store, row);
-      const { touches, selected } = checkConfirmable(manifest, input.onItsOwn, fixedTouchIds);
+      const changeOffers = by === "save_change" ? codexOffers : undefined;
+      const { touches, selected } = checkConfirmable(
+        manifest,
+        input.onItsOwn,
+        changeOffers?.accepted.length ? [...(fixedTouchIds ?? []), ...changeOffers.accepted] : fixedTouchIds,
+      );
       const folders = manifest.requirements.filter((r) => r.type === "path");
       if (folders.some((r) => !input.pins?.[r.id]))
         throw new RunnerError("invalid_input", "Folder pin is missing.", { reason: "pins_missing" });
@@ -262,6 +275,7 @@ export function createFlowHandlers(
           at,
           by,
           onItsOwn: input.onItsOwn,
+          ...(changeOffers?.eligible.length ? { codexOfferTouchIds: changeOffers.eligible } : {}),
           pins: {
             skills:
               by === "save_change"

@@ -344,6 +344,7 @@ export type MessageRow = {
   pasted?: boolean;
   byButton?: boolean;
   turn?: Value;
+  codexOfferedFolders?: Record<number, string>;
 };
 export type DraftRow = {
   id: string;
@@ -362,6 +363,7 @@ export type DraftRow = {
   fixedTouchIds?: string[];
   codexFileParentOfferTouchIds?: string[];
   codexOfferTouchIds?: string[];
+  codexAcceptedFolders?: Record<string, string>;
   activeRuleIds?: string[];
   newTouchIds?: string[];
   changes?: { sign: "+" | "-" | "~"; stepTitle?: string; touchId?: string }[];
