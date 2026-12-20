@@ -378,15 +378,51 @@ export const INTENT_JSON_SCHEMA = {
         inputs: {
           type: "array",
           maxItems: 50,
+          // The same rules as an input in a flow file: one that does not follow them loses the whole draft.
           items: {
             type: "object",
+            additionalProperties: false,
+            required: ["id", "label", "type", "required"],
             properties: {
-              id: { type: "string" },
-              label: { type: "string", maxLength: 200 },
-              type: { type: "string" },
+              id: { type: "string", pattern: "^[a-z][a-z0-9_]*$" },
+              label: { type: "string", minLength: 1, maxLength: 200 },
+              type: {
+                type: "string",
+                enum: [
+                  "text",
+                  "longtext",
+                  "number",
+                  "bool",
+                  "date",
+                  "time",
+                  "duration",
+                  "choice",
+                  "url",
+                  "file",
+                  "folder",
+                  "secret_ref",
+                  "list<text>",
+                ],
+              },
               required: { type: "boolean" },
-              ask: { type: "string", maxLength: 200 },
+              ask: { type: "string", minLength: 1, maxLength: 200 },
               example: { type: "string", maxLength: 200 },
+              choices: {
+                description:
+                  "The answers to pick from: needed for the type choice, not allowed for another type.",
+                type: "array",
+                minItems: 1,
+                maxItems: 50,
+                items: {
+                  type: "object",
+                  additionalProperties: false,
+                  required: ["key", "label"],
+                  properties: {
+                    key: { type: "string", pattern: "^[a-z][a-z0-9_]*$" },
+                    label: { type: "string", minLength: 1, maxLength: 200 },
+                  },
+                },
+              },
             },
           },
         },

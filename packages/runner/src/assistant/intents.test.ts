@@ -1,4 +1,5 @@
 import { dirname } from "node:path";
+import { parseManifest } from "@flowdriven/sdk";
 import { afterEach, expect, test, vi } from "vitest";
 import { createFakeBrain } from "../test-helpers/fake-brain.ts";
 import { createServiceHarness } from "../test-helpers/service-harness.ts";
@@ -678,6 +679,44 @@ test.each<[string, number, (count: number) => object]>([
 ])("R-17 the reader and the answer format agree on the number of: %s", (_, max, part) => {
   expect(parseIntent(draftAnswer(part(max))).ok).toBe(true);
   expect(parseIntent(draftAnswer(part(max + 1)))).toMatchObject({ ok: false, reason: "shape" });
+});
+
+test("R-27 the form for a new flow asks for questions that a flow file can hold", () => {
+  const form = draftSchema.inputs.items;
+  const flowWith = (input: object) =>
+    parseManifest({
+      format: "flowdriven-flow/1.2",
+      id: "local.letter",
+      name: "Letter",
+      version: "1.0.0",
+      license: "UNLICENSED",
+      kind: "light",
+      steps: [{ id: "step-1", do: "worker", instructions: "Write", checks: [{ type: "user" }] }],
+      inputs: [input],
+    }).ok;
+  const choices = [{ key: "friendly", label: "Friendly" }];
+  for (const type of form.properties.type.enum) {
+    const input = { id: "client_name", label: "Client", type, required: true, ask: "Who?", example: "Sari" };
+    expect(flowWith(type === "choice" ? { ...input, choices } : input), type).toBe(true);
+  }
+  // What the form refuses, a flow file refuses too.
+  expect(form.additionalProperties).toBe(false);
+  expect(form.required).toEqual(["id", "label", "type", "required"]);
+  for (const wrong of [
+    { id: "x", label: "X", type: "string" },
+    { id: "x", label: "X", type: "choice" },
+    { id: "x", label: "X", type: "text", choices },
+    { id: "client-name", label: "X", type: "text" },
+    { id: "x", label: "", type: "text" },
+    { id: "x", label: "X", type: "text", options: ["A"] },
+    { id: "x", label: "X", type: "choice", choices: ["Friendly"] },
+    { id: "x", label: "X", type: "choice", choices: [{ key: "Very Friendly", label: "Very friendly" }] },
+  ])
+    expect(flowWith(wrong), JSON.stringify(wrong)).toBe(false);
+  for (const { pattern } of [form.properties.id, form.properties.choices.items.properties.key])
+    expect(
+      ["client_name", "a1", "client-name", "Very Friendly", "1a"].map((id) => new RegExp(pattern).test(id)),
+    ).toEqual([true, true, false, false, false]);
 });
 
 test.each([
