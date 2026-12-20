@@ -31,6 +31,7 @@ import {
   MAX_HOLDS,
   madeCallsOf,
   postDecisionCard,
+  ranBefore,
   rejectedCallsOf,
   sendCapable,
 } from "./held.ts";
@@ -485,6 +486,9 @@ export async function runLeaf(
           createdAt,
           expiresAt: new Date(Date.parse(createdAt) + 86400000).toISOString(),
           state: "pending",
+          ...(ranBefore(store, { runId: run.id, stepId: step.id, itemKey, grant })
+            ? { alreadyRan: true as const }
+            : {}),
           ...(row.outside === true ? { outside: true } : {}),
           ...(anotherWayText === undefined
             ? {}

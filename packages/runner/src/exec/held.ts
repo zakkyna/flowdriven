@@ -352,6 +352,31 @@ export function madeCallsOf(
     return grant?.usedAt !== undefined && (after === undefined || grant.usedAt > after) ? grant : undefined;
   });
 }
+/** Whether this call, as asked before or as the person edited it then, already ran in this step. */
+export function ranBefore(
+  store: Pick<Store, "listApprovals" | "usedGrant">,
+  next: Pick<ApprovalRow, "runId" | "stepId" | "itemKey"> & { grant: string },
+): boolean {
+  return store.listApprovals({ runId: next.runId }).some((row) => {
+    const asked = row.approves.at(0);
+    if (row.stepId !== next.stepId || row.itemKey !== next.itemKey || !row.call || !asked) return false;
+    if (!isCallGrant(asked)) return false;
+    const name = asked.slice(0, asked.indexOf("#"));
+    const digest = row.editedDigest ?? asked.slice(asked.indexOf("#") + 1);
+    if (next.grant !== asked && next.grant !== `${name}#${digest}`) return false;
+    const used = store.usedGrant({
+      runId: next.runId,
+      stepId: row.stepId ?? "",
+      itemKey: next.itemKey,
+      tool: grantToolOf(row, name),
+      digest,
+      kind: "approve",
+      createdAt: "",
+    });
+    // A second yes replaces the grant of the first, so an earlier card also remembers it.
+    return row.alreadyRan === true || (used !== undefined && used.result !== "failed");
+  });
+}
 export function rejectedCallsOf(
   store: Pick<Store, "listApprovals">,
   runId: string,

@@ -107,6 +107,7 @@ export function toDecision(row: ApprovalRow, run: RunRow, store: Store): Approva
     resolvedAt: row.resolvedAt,
     picks: row.picks,
     ...(row.outside === true ? { outside: true } : {}),
+    ...(row.alreadyRan === true ? { alreadyRan: true } : {}),
     riskyAction: row.riskyAction,
     effect: row.effect ?? row.riskyAction,
     place: row.place,

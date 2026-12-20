@@ -106,6 +106,38 @@ test("TC-j24-29 a held exact call remains pending beyond 25 hours", async () => 
   expect(c.store.getRun(run.id)?.state).toBe("waiting_approval");
   expect(c.harness.calls).toHaveLength(1);
 });
+const fullName = "mcp__claude_ai_Gmail__delete_draft";
+const fullDigest = digestCall(fullName, input);
+test.each([
+  ["an older short tool name", hold, `${hold.requirementId}.${hold.tool}`],
+  ["the full tool name", { ...hold, tool: fullName, grantTool: fullName, digest: fullDigest }, fullName],
+])("R-24 a call that is asked again after it ran says so, with %s", async (_label, held, tool) => {
+  let calls = 0;
+  const script: Script = {
+    steps: {
+      send: ({ runId }) => {
+        calls += 1;
+        if (calls === 2 || calls === 4)
+          c.store.useGrant(
+            { ...legacyGrant(runId, "send", "", grant), tool, digest: held.digest },
+            c.clock.now().toISOString(),
+          );
+        return calls === 1 || calls === 3 ? { hold: held } : { text: calls === 2 ? "bad" : "ok" };
+      },
+    },
+  };
+  const c = await ready(script);
+  const run = await c.start();
+  const first = approval(c);
+  expect(first.alreadyRan).toBeUndefined();
+  expect((await c.engine.decide(first.id, "approve")).state).toBe("blocked");
+  expect((await c.engine.resumeRun(run.id)).state).toBe("waiting_approval");
+  const second = c.store.listApprovals({ state: "pending" }).at(0);
+  if (!second) throw new Error("missing second approval");
+  expect(second.alreadyRan).toBe(true);
+  expect((await c.engine.decide(second.id, "approve")).state).toBe("done");
+  expect(calls).toBe(4);
+});
 test("the step and the run become waiting_approval, the walk halts, and the hold is not kept in row.attempts", async () => {
   const c = await ready();
   const run = await c.start();

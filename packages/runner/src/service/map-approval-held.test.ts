@@ -55,6 +55,10 @@ test("a risky_action row becomes a risky_action approval with riskyAction, the s
     outside: true,
   });
 });
+test("R-24 the risky decision exposes alreadyRan and an unmarked row leaves it absent", () => {
+  expect(toApproval({ ...risky, alreadyRan: true }, run, manifest).alreadyRan).toBe(true);
+  expect(toApproval(risky, run, manifest)).not.toHaveProperty("alreadyRan");
+});
 test("an ask row with outside true gives outside true, and without it the key is absent", () => {
   expect(toApproval({ ...ask, outside: true }, run, manifest).outside).toBe(true);
   expect(toApproval(ask, run, manifest)).not.toHaveProperty("outside");

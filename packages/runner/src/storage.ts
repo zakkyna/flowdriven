@@ -206,6 +206,7 @@ export type ApprovalRow = {
   editedDigest?: string;
   anotherWayText?: string;
   newTry?: Line;
+  alreadyRan?: true;
   ruleId?: string;
   outside?: boolean;
   call?: { tool: string; input: Value };

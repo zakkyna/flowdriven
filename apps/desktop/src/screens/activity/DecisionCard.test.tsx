@@ -3,6 +3,28 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { renderApp, renderAppBoth } from "../../test/render";
 
+test.each(["en", "id"] as const)(
+  "R-24 already ran notice appears only while pending in %s",
+  async (language) => {
+    renderApp("#/activity", {
+      scenario: "story-v2",
+      language,
+      setup(client) {
+        const decision = client.state.decisions[0];
+        if (!decision) throw new Error("Missing decision");
+        decision.alreadyRan = true;
+      },
+    });
+    const message =
+      language === "id"
+        ? "Ini sudah pernah dilakukan di proses ini. Kalau disetujui, ini dilakukan sekali lagi."
+        : "This was already done in this run. If you approve, it is done again.";
+    expect(await screen.findByText(message)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: language === "id" ? "Setujui" : "Approve" }));
+    await waitFor(() => expect(screen.queryByText(message)).toBeNull());
+  },
+);
+
 function setupEmail(client: FixtureRunnerClient) {
   const decision = client.state.decisions[0];
   if (!decision) throw new Error("Missing decision");

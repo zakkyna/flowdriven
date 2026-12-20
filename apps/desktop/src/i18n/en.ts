@@ -893,6 +893,7 @@ const en = {
       noteTitle: "Do what your note asked?",
       asked: "Asked {when}",
       newTry: "New try, after your words: “{text}”",
+      alreadyRan: "This was already done in this run. If you approve, it is done again.",
       timesheetSummary: "{date}, {start}-{end} ({duration}): {project}, {activity}.",
       timesheetSummaryQuoted: '{date}, {start}-{end} ({duration}): {project}, {activity}. "{text}"',
       cc: "Cc:",

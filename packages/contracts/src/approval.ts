@@ -78,6 +78,7 @@ const ApprovalFields = z.strictObject({
     .refine((text) => !containsHiddenText(text))
     .optional(),
   newTry: Line.optional(),
+  alreadyRan: z.literal(true).optional(),
   chatId: Id.optional(),
   ruleId: Id.optional(),
   flowId: Id.optional(),
@@ -98,6 +99,8 @@ const ApprovalFields = z.strictObject({
   outside: z.boolean().optional(),
 });
 export const Approval = ApprovalFields.superRefine((approval, ctx) => {
+  if (approval.alreadyRan && approval.kind !== "risky_action" && approval.kind !== "outside_flow")
+    ctx.addIssue({ code: "custom", path: ["alreadyRan"], message: "Only held calls can have alreadyRan." });
   if (approval.kind === "weekly_limit" || approval.kind === "budget_raise") {
     if (approval.payload.kind !== "text")
       ctx.addIssue({ code: "custom", path: ["payload"], message: "A limit approval requires text." });

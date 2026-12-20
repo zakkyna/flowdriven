@@ -900,6 +900,7 @@ export default {
       noteTitle: "Kerjakan yang diminta catatan Anda?",
       asked: "Ditanyakan {when}",
       newTry: "Dicoba lagi dengan arahan Anda: “{text}”",
+      alreadyRan: "Ini sudah pernah dilakukan di proses ini. Kalau disetujui, ini dilakukan sekali lagi.",
       timesheetSummary: "{date}, {start}-{end} ({duration}): {project}, {activity}.",
       timesheetSummaryQuoted: '{date}, {start}-{end} ({duration}): {project}, {activity}. "{text}"',
       cc: "Cc:",
