@@ -5091,6 +5091,7 @@ export function createChatHandlers({
           )
             throw new RunnerError("conflict", "Permission offer changed.", { reason: "card_stale" });
           const at = now().toISOString();
+          const posted: string[] = [];
           store.transaction(() => {
             if (draft) {
               checkConfirmable(
@@ -5118,23 +5119,60 @@ export function createChatHandlers({
                 offeredFolder,
               });
             }
+            const remainingChips =
+              cardMsg.chips?.filter((item) => {
+                const parsed = ChipView.safeParse(item);
+                return (
+                  !parsed.success || parsed.data.kind !== "suggestion" || parsed.data.index !== chip.index
+                );
+              }) ?? [];
             store.putMessage({
               ...cardMsg,
-              chips:
-                cardMsg.chips?.filter((item) => {
-                  const parsed = ChipView.safeParse(item);
-                  return (
-                    !parsed.success || parsed.data.kind !== "suggestion" || parsed.data.index !== chip.index
-                  );
-                }) ?? [],
+              chips: remainingChips,
             });
+            if (
+              !draft &&
+              start &&
+              flow &&
+              confirmation &&
+              !remainingChips.some((item) => {
+                const parsed = ChipView.safeParse(item);
+                return (
+                  parsed.success &&
+                  parsed.data.kind === "suggestion" &&
+                  "key" in parsed.data.label &&
+                  ["chat.codexAllowWrite", "chat.codexAllowCommand"].includes(parsed.data.label.key)
+                );
+              })
+            ) {
+              const id = newId("msg");
+              const currentFlow = store.getFlow(start.flowId, start.flowHash);
+              if (!currentFlow) throw new RunnerError("not_found", "Flow not found.");
+              store.putMessage({
+                id,
+                chatId: chat.id,
+                seq: (store.listMessages(chat.id).at(-1)?.seq ?? 0) + 1,
+                at,
+                role: "flowdriven",
+                kind: "card",
+                outside: false,
+                language: chat.language,
+                line: { key: "chat.flowReady", params: { flow: manifest.name } },
+                card: runOfferCard({
+                  flowId: start.flowId,
+                  name: manifest.name,
+                  schedule: toFlowSummary(currentFlow, store, now(), zone?.(), skillHash).schedule,
+                }),
+              });
+              posted.push(id);
+            }
           });
           markChanged?.("chats");
           if (!draft) {
             markChanged?.("rules");
             markChanged?.("flows");
           }
-          return { posted: [] };
+          return { posted };
         }
         const chipText = "text" in chip.label ? chip.label.text : undefined;
         const selectedFlow =

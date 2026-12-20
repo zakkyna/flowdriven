@@ -444,6 +444,9 @@ test("TC-SR4-04 uses read-only for review and a sandbox override for resume", as
     }),
   ).toMatchObject(verdict);
   const review = readFakeCodexCalls(f.home)[0]?.args ?? [];
+  const reviewPrompt = readFakeCodexCalls(f.home)[0]?.prompt ?? "";
+  expect(reviewPrompt).toContain("You have no tools here:");
+  expect(reviewPrompt).toContain("as JSON");
   expect(review.slice(review.indexOf("-s"), review.indexOf("-s") + 2)).toEqual(["-s", "read-only"]);
   expect(review).toContain("--output-schema");
   const args = buildCodexArgs(CODEX_PROFILE, {

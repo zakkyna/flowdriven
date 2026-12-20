@@ -798,6 +798,7 @@ export function createCodexAdapter(
             rubric: req.rubric,
             output: req.output,
             token: randomBytes(8).toString("hex"),
+            noTools: true,
           }).replace("with the StructuredOutput tool", "as JSON"),
         }),
       });

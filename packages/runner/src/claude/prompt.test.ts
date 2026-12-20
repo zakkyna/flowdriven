@@ -125,6 +125,17 @@ test("judge markers use a valid code and reject invalid codes", () => {
     );
 });
 
+test("judgePrompt adds the no-tools instruction only when requested", () => {
+  const token = "0123456789abcdef";
+  const line =
+    "You have no tools here: do not run commands or open files, because that ends the review without a verdict. Decide from the words of the output alone. The work may have been done with other tools than the rubric names; judge what was done, not which tool did it.";
+  const base = judgePrompt({ rubric: line, output: line, token });
+  const prompt = judgePrompt({ rubric: line, output: line, token, noTools: true });
+  expect(prompt.split("\n")[1]).toBe(line);
+  expect(prompt.split("\n").slice(2)).toEqual(base.split("\n").slice(1));
+  expect(prompt.split(line)).toHaveLength(4);
+});
+
 test("TC-SR1-48 outside approvals appear without a connector", () => {
   const prompt = buildPrompt({
     instructions: "Work",

@@ -13341,6 +13341,7 @@ test("R-8 the draft asks about the full folder before Save", async () => {
       draft: { lists: { asksFirst: [{ id: "write-note", place: { value: "~/fd-try/out" } }], onItsOwn: [] } },
     });
     if (!message) throw new Error("Missing draft");
+    const messageCountBeforeDraftPermission = h.store.listMessages(chatId).length;
     const draft = h.store.listDrafts(chatId)[0];
     if (!draft) throw new Error("Missing stored draft");
     expect(message?.chips).toEqual([
@@ -13352,6 +13353,7 @@ test("R-8 the draft asks about the full folder before Save", async () => {
     ]);
     expect(h.store.listRules()).toEqual([]);
     await h.call("chats.act", { chatId, messageId: message.id, action: "suggestion", values: { chip: 0 } });
+    expect(h.store.listMessages(chatId)).toHaveLength(messageCountBeforeDraftPermission);
     expect(h.store.listDrafts(chatId)[0]?.lists).toMatchObject({ onItsOwn: ["write-note"], asksFirst: [] });
     expect(h.store.listRules()).toEqual([]);
     const next = (await h.call("chats.get", { chatId })) as ChatView;
@@ -13476,6 +13478,205 @@ test.each(["local folders", "local folders and Gmail", "a guessed parent folder"
     }
   },
 );
+
+test("R-18 accepting the last Codex refusal permission offers the flow to run", async () => {
+  const home = dirname(tempPath());
+  mkdirSync(join(home, "fd-try/in"), { recursive: true });
+  mkdirSync(join(home, "fd-try/out"), { recursive: true });
+  mkdirSync(join(home, "fd-try/other"), { recursive: true });
+  const h = await createServiceHarness(dirname(tempPath()), {
+    brain: createFakeBrain([
+      {
+        answer: {
+          intent: "make_flow",
+          language: "en",
+          reply: "Ready",
+          draft: {
+            name: "List files",
+            summary: "Lists files in a note.",
+            steps: ["List and write"],
+            inputs: [],
+            result: { kind: "chat" },
+            schedule: { type: "manual" },
+            touches: [
+              { id: "list-files", sentence: "Lists files", tool: "Glob", place: "folder:~/fd-try/in" },
+              { id: "write-note", sentence: "Writes note", tool: "Write", place: "folder:~/fd-try/out" },
+            ],
+          },
+        },
+      },
+      {
+        answer: {
+          intent: "run",
+          flows: [{ flowId: "local.list-files", values: {} }],
+          reply: "",
+          language: "en",
+        },
+      },
+    ]),
+    agents: { catalog: AGENT_CATALOG },
+    env: { HOME: home, PATH: "/usr/bin:/bin" },
+  });
+  try {
+    seedCodexTier(h);
+    h.store.putSetting("mainAgent", { agent: "claude-code", model: "claude-sonnet-5-5" });
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await sendAndWait(h, chatId, "List files in ~/fd-try/in into ~/fd-try/out/list.md");
+    const draft = h.store.listMessages(chatId).find((message) => message.card?.type === "draft");
+    if (!draft) throw new Error("Missing draft");
+    await h.call("chats.act", { chatId, messageId: draft.id, action: "save_flow" });
+    h.store.putSetting("mainAgent", { agent: "codex", model: "gpt-6.1-sol" });
+    const runChat = (await h.call("chats.create", {})) as { chatId: string };
+    await sendAndWait(h, runChat.chatId, "Run List files");
+    const refusal = h.store.listMessages(runChat.chatId).at(-1);
+    if (!refusal) throw new Error("Missing refusal");
+    const refusalView = (await h.call("chats.get", { chatId: runChat.chatId })) as ChatView;
+    const chips = refusalView.messages.find((message) => message.id === refusal.id)?.chips ?? [];
+    expect(chips).toHaveLength(1);
+    if (chips[0]?.kind !== "suggestion") throw new Error("Missing permission");
+    const result = (await h.call("chats.act", {
+      chatId: runChat.chatId,
+      messageId: refusal.id,
+      action: "suggestion",
+      values: { chip: chips[0].index },
+    })) as { posted: string[] };
+    expect(result.posted).toHaveLength(1);
+    const offer = h.store.getMessage(result.posted[0] ?? "");
+    expect(offer).toMatchObject({
+      line: { key: "chat.flowReady", params: { flow: "List files" } },
+      card: { type: "run_offer" },
+    });
+    expect(h.store.listRuns()).toEqual([]);
+    if (!offer) throw new Error("Missing run offer");
+    await h.call("chats.act", { chatId: runChat.chatId, messageId: offer.id, action: "run_now" });
+    expect(h.store.listRuns()).toHaveLength(1);
+    expect(h.store.listRuns()[0]?.agent?.agent).toBe("codex");
+  } finally {
+    await h.close();
+  }
+});
+
+test("R-18 waits until both folder permissions on a refusal are accepted", async () => {
+  const parent = dirname(tempPath());
+  const outDir = join(parent, "fd-try/out");
+  const logDir = join(parent, "fd-try/log");
+  mkdirSync(outDir, { recursive: true });
+  mkdirSync(logDir, { recursive: true });
+  const h = await createServiceHarness(parent, {
+    brain: createFakeBrain([
+      {
+        times: 2,
+        answer: {
+          intent: "run",
+          flows: [{ flowId: "example.write-output", values: {} }],
+          reply: "",
+          language: "en",
+        },
+      },
+    ]),
+    agents: { catalog: AGENT_CATALOG },
+    env: { HOME: parent, PATH: "/usr/bin:/bin" },
+  });
+  try {
+    seedCodexTier(h);
+    const flowId = "example.write-output";
+    const { hash } = flowWithRules(
+      h.store,
+      [
+        {
+          id: "write",
+          sentence: "Writes output",
+          effect: "local_write",
+          rule: "asks_first",
+          covers: ["Write"],
+          place: { kind: "folder", value: "out", label: "Output" },
+        },
+        {
+          id: "second-write",
+          sentence: "Writes log",
+          effect: "local_write",
+          rule: "asks_first",
+          covers: ["Write"],
+          place: { kind: "folder", value: "log", label: "Log" },
+        },
+      ],
+      {
+        id: flowId,
+        name: "Write output",
+        inputs: [],
+        requirements: [
+          { id: "out", type: "path", ref: "~/fd-try/out", access: "read_write" },
+          { id: "log", type: "path", ref: "~/fd-try/log", access: "read_write" },
+        ],
+        steps: [
+          {
+            id: "work",
+            do: "worker",
+            instructions: "Write output and log.",
+            checks: [{ type: "contains", pattern: "done" }],
+          },
+        ],
+      },
+    );
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    const row = h.store.getFlow(flowId, hash);
+    if (!row) throw new Error("Missing flow");
+    const draftId = "draft-write-output-r18";
+    h.store.putDraft({
+      id: draftId,
+      chatId,
+      messageId: "msg-saved-r18",
+      kind: "new_flow",
+      state: "saved",
+      createdAt: row.registeredAt,
+      updatedAt: row.registeredAt,
+      files: row.files,
+      hash,
+      name: "Write output",
+      nameAdjusted: false,
+      lists: { onItsOwn: [], asksFirst: ["write", "second-write"], never: [] },
+      fixedTouchIds: ["write", "second-write"],
+      outside: false,
+      assumptions: [],
+      saved: { flowId, hash, at: row.registeredAt },
+    });
+    h.store.putFlow({ ...row, savedBy: { kind: "save_flow", draftId } });
+    await h.call("flows.confirm", {
+      flowId,
+      hash,
+      pins: { out: realpathSync(outDir), log: realpathSync(logDir) },
+      onItsOwn: [],
+    });
+    await sendAndWait(h, chatId, "Run Write output");
+    const refusal = h.store.listMessages(chatId).at(-1);
+    if (!refusal) throw new Error("Missing refusal");
+    const refusalView = (await h.call("chats.get", { chatId })) as ChatView;
+    const chips = refusalView.messages.find((message) => message.id === refusal.id)?.chips ?? [];
+    expect(chips).toHaveLength(2);
+    if (chips[0]?.kind !== "suggestion" || chips[1]?.kind !== "suggestion")
+      throw new Error("Missing permissions");
+    const first = (await h.call("chats.act", {
+      chatId,
+      messageId: refusal.id,
+      action: "suggestion",
+      values: { chip: chips[0].index },
+    })) as { posted: string[] };
+    expect(first.posted).toEqual([]);
+    const second = (await h.call("chats.act", {
+      chatId,
+      messageId: refusal.id,
+      action: "suggestion",
+      values: { chip: chips[1].index },
+    })) as { posted: string[] };
+    expect(second.posted).toHaveLength(1);
+    expect(h.store.listMessages(chatId).filter((message) => message.card?.type === "run_offer")).toHaveLength(
+      1,
+    );
+    expect(h.store.listRuns()).toEqual([]);
+  } finally {
+    await h.close();
+  }
+});
 
 test.each([
   [
