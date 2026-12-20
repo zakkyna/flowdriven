@@ -9,6 +9,7 @@ export function resolveDeep(path: string): string | undefined {
   if (!isAbsolute(path) || hasParentPart(path)) return undefined;
   let current = path;
   const tail: string[] = [];
+  let retried = false;
   for (;;) {
     try {
       return join(realpathSync.native(current), ...tail);
@@ -17,7 +18,11 @@ export function resolveDeep(path: string): string | undefined {
       if (code !== "ENOENT" && code !== "ENOTDIR") return undefined;
       try {
         lstatSync(current);
-        return undefined;
+        if (retried) return undefined;
+        retried = true;
+        current = path;
+        tail.length = 0;
+        continue;
       } catch (statError) {
         const statCode = (statError as NodeJS.ErrnoException).code;
         if (statCode !== "ENOENT" && statCode !== "ENOTDIR") return undefined;
