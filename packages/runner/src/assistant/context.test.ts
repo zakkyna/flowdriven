@@ -361,6 +361,7 @@ test("B-10.T7(a)(b) renderPrompt starts with standing instruction, sections in o
     "- schedule / unschedule: asks to run a flow at set times, or to end that. Give `flowId` and `schedule`.",
     "- make_flow: asks for a new flow. Give `description`. Ask at most one question, then return a draft with stated assumptions. For each required input give a short `ask` and an `example` in the chat language. For local files use Read, Glob or Grep to read and Write or Edit to write as `tool`, and the folder as `~/path`, or `/Volumes/<drive>/path` on another drive, for `place`; other folders cannot be used. improve_flow: asks to change a flow. Give `flow` and a structured `change` with addSteps, removeSteps, addTouches, replaceTouches or removeTouches, or `cannot` with a reason. make_flow_from_skill: asks to make a flow from a skill.",
     "- For improve_flow, give change.summary as a new one-line description only when the change alters what the flow does.",
+    "- A step that reads a folder can also look up each file's size, dates and number of lines. It needs no extra touch for that.",
     '`values` maps input ids to text. Take only what the person gave for this request and keep their own words ("today", "2 hours", "9:30"); for a choice use one of its labels. Write numbers and yes/no as text. Leave out every input they did not give: FlowDriven fills in the rest or asks. Never make up a value.',
     "Use only flow ids from the list. When no flow fits, use answer and say so.",
   ].join("\n");
