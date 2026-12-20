@@ -326,9 +326,14 @@ export function buildChangeFiles(
     for (const { rubric, file = rubric } of step.checks ?? [])
       if (file) checkFileUsers.set(file, (checkFileUsers.get(file) ?? new Set()).add(step.id));
   /** A check with a file of its own: never the file that another step uses. */
-  const ownJudgeCheck = (id: string, title: string) => {
+  const ownJudgeCheck = (id: string, title: string, reservedFiles: Set<string> = new Set()) => {
     const judge = judgeCheck(id, title);
-    for (let n = 2; [...(checkFileUsers.get(judge.rubric) ?? [])].some((user) => user !== id); n++)
+    for (
+      let n = 2;
+      reservedFiles.has(judge.rubric) ||
+      [...(checkFileUsers.get(judge.rubric) ?? [])].some((user) => user !== id);
+      n++
+    )
       judge.rubric = `checks/${id}-${n}.md`;
     checkFileUsers.set(judge.rubric, new Set([id]));
     return judge;
@@ -355,13 +360,23 @@ export function buildChangeFiles(
       steps.push(freshStep(title));
     } else {
       const { idempotent: _idempotent, ...previous } = source;
-      const judge = ownJudgeCheck(source.id, title);
+      const oldTitle = source.title ?? ownStepInstructions(source.instructions);
+      const oldInstructions = ownStepInstructions(source.instructions);
+      const retainedChecks = (source.checks ?? []).filter((check) => {
+        if (check.type !== "judge") return true;
+        const text = check.rubric ? baseFiles[check.rubric]?.trim() : undefined;
+        return text !== undefined && text !== oldTitle.trim() && text !== oldInstructions.trim();
+      });
+      const retainedRubrics = new Set(
+        retainedChecks.flatMap((check) => (check.type === "judge" && check.rubric ? [check.rubric] : [])),
+      );
+      const judge = ownJudgeCheck(source.id, title, retainedRubrics);
       rubrics[judge.rubric] = title;
       steps.push({
         ...previous,
         title,
         instructions: title,
-        checks: [...(source.checks ?? []).filter((check) => check.type !== "judge"), judge],
+        checks: [...retainedChecks, judge],
       });
     }
     insertAt = steps.length;

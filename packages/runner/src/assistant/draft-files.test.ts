@@ -634,6 +634,151 @@ test("R-12 a rewritten step keeps its outputs, references, permissions and own c
   ).toEqual([]);
 });
 
+test("R-28 a rewritten step keeps author judge checks and replaces the generated check", () => {
+  const base = buildDraftFiles({ ...folderDraft, steps: ["Old title", "Report"] }, folderOptions);
+  const manifest = JSON.parse(base["flow.yaml"] ?? "");
+  manifest.steps[0] = {
+    ...manifest.steps[0],
+    instructions: "Author instructions",
+    checks: [
+      { type: "judge", required: true, rubric: "checks/letter.md" },
+      { type: "judge", required: true, rubric: "checks/generated.md" },
+    ],
+  };
+  base["checks/letter.md"] = "At most 200 words, no prices";
+  base["checks/generated.md"] = "Old title";
+  const files = buildChangeFiles(
+    base,
+    manifest,
+    { removeSteps: ["Old title"], addSteps: [{ title: "New title" }] },
+    folderOptions,
+  );
+  const parsed = parseManifest(JSON.parse(files["flow.yaml"] ?? ""));
+  if (!parsed.ok) throw new Error("Expected a valid manifest");
+  const rewrittenStep = parsed.manifest.steps[0];
+  if (!rewrittenStep || !("checks" in rewrittenStep)) throw new Error("Expected a rewritten agent step");
+  expect(rewrittenStep.checks).toEqual([
+    { type: "judge", required: true, rubric: "checks/letter.md" },
+    { type: "judge", required: true, rubric: "checks/step-1.md", summary: "New title" },
+  ]);
+  expect(files["checks/letter.md"]).toBe("At most 200 words, no prices");
+  expect(files["checks/step-1.md"]).toBe("New title");
+  expect(
+    validateManifest(parsed.manifest, { files: new Set(Object.keys(files)) }).filter(
+      (issue) => issue.severity === "error",
+    ),
+  ).toEqual([]);
+});
+
+test("R-28 consecutive rewrites keep one author check and the latest generated check", () => {
+  const base = buildDraftFiles({ ...folderDraft, steps: ["Old title", "Report"] }, folderOptions);
+  const manifest = JSON.parse(base["flow.yaml"] ?? "");
+  manifest.steps[0] = {
+    ...manifest.steps[0],
+    instructions: "Author instructions",
+    checks: [
+      { type: "judge", required: true, rubric: "checks/letter.md" },
+      { type: "judge", required: true, rubric: "checks/generated.md" },
+    ],
+  };
+  base["checks/letter.md"] = "At most 200 words, no prices";
+  base["checks/generated.md"] = "Old title";
+  const first = buildChangeFiles(
+    base,
+    manifest,
+    { removeSteps: ["Old title"], addSteps: [{ title: "First title" }] },
+    folderOptions,
+  );
+  const firstManifest = JSON.parse(first["flow.yaml"] ?? "");
+  const files = buildChangeFiles(
+    first,
+    firstManifest,
+    { removeSteps: ["First title"], addSteps: [{ title: "Last title" }] },
+    folderOptions,
+  );
+  const parsed = parseManifest(JSON.parse(files["flow.yaml"] ?? ""));
+  if (!parsed.ok) throw new Error("Expected a valid manifest");
+  const rewrittenStep = parsed.manifest.steps[0];
+  if (!rewrittenStep || !("checks" in rewrittenStep)) throw new Error("Expected a rewritten agent step");
+  expect(rewrittenStep.checks).toEqual([
+    { type: "judge", required: true, rubric: "checks/letter.md" },
+    { type: "judge", required: true, rubric: "checks/step-1.md", summary: "Last title" },
+  ]);
+  expect(files["checks/letter.md"]).toBe("At most 200 words, no prices");
+  expect(files["checks/step-1.md"]).toBe("Last title");
+  expect(
+    validateManifest(parsed.manifest, { files: new Set(Object.keys(files)) }).filter(
+      (issue) => issue.severity === "error",
+    ),
+  ).toEqual([]);
+});
+
+test("R-28 a retained judge rubric named for the step is not overwritten", () => {
+  const base = buildDraftFiles({ ...folderDraft, steps: ["Old title", "Report"] }, folderOptions);
+  const manifest = JSON.parse(base["flow.yaml"] ?? "");
+  manifest.steps[0] = {
+    ...manifest.steps[0],
+    instructions: "Author instructions",
+    checks: [{ type: "judge", required: true, rubric: "checks/step-1.md" }],
+  };
+  base["checks/step-1.md"] = "At most 200 words, no prices";
+  const files = buildChangeFiles(
+    base,
+    manifest,
+    { removeSteps: ["Old title"], addSteps: [{ title: "New title" }] },
+    folderOptions,
+  );
+  const parsed = parseManifest(JSON.parse(files["flow.yaml"] ?? ""));
+  if (!parsed.ok) throw new Error("Expected a valid manifest");
+  const rewrittenStep = parsed.manifest.steps[0];
+  if (!rewrittenStep || !("checks" in rewrittenStep)) throw new Error("Expected a rewritten agent step");
+  expect(rewrittenStep.checks).toEqual([
+    { type: "judge", required: true, rubric: "checks/step-1.md" },
+    { type: "judge", required: true, rubric: "checks/step-1-2.md", summary: "New title" },
+  ]);
+  expect(files["checks/step-1.md"]).toBe("At most 200 words, no prices");
+  expect(files["checks/step-1-2.md"]).toBe("New title");
+  expect(
+    validateManifest(parsed.manifest, { files: new Set(Object.keys(files)) }).filter(
+      (issue) => issue.severity === "error",
+    ),
+  ).toEqual([]);
+});
+
+test.each([
+  ["the old instructions", "Author instructions", "Author instructions"],
+  ["the old title after trimming", "Other instructions", "Old title\n\n"],
+  ["missing", "Other instructions", undefined],
+])("R-28 removes a judge check when its text is %s", (_label, instructions, rubricText) => {
+  const base = buildDraftFiles({ ...folderDraft, steps: ["Old title", "Report"] }, folderOptions);
+  const manifest = JSON.parse(base["flow.yaml"] ?? "");
+  manifest.steps[0] = {
+    ...manifest.steps[0],
+    instructions,
+    checks: [{ type: "judge", required: true, rubric: "checks/generated.md" }],
+  };
+  if (rubricText !== undefined) base["checks/generated.md"] = rubricText;
+  const files = buildChangeFiles(
+    base,
+    manifest,
+    { removeSteps: ["Old title"], addSteps: [{ title: "New title" }] },
+    folderOptions,
+  );
+  const parsed = parseManifest(JSON.parse(files["flow.yaml"] ?? ""));
+  if (!parsed.ok) throw new Error("Expected a valid manifest");
+  const rewrittenStep = parsed.manifest.steps[0];
+  if (!rewrittenStep || !("checks" in rewrittenStep)) throw new Error("Expected a rewritten agent step");
+  expect(rewrittenStep.checks).toEqual([
+    { type: "judge", required: true, rubric: "checks/step-1.md", summary: "New title" },
+  ]);
+  expect(files["checks/step-1.md"]).toBe("New title");
+  expect(
+    validateManifest(parsed.manifest, { files: new Set(Object.keys(files)) }).filter(
+      (issue) => issue.severity === "error",
+    ),
+  ).toEqual([]);
+});
+
 test.each([
   [
     ["Write", "Find"],
@@ -925,8 +1070,8 @@ test("R-19 a change never touches the check of another step", () => {
       ...checks.map(({ type, rubric }) => files[rubric ?? ""] ?? type),
     ]),
   ).toEqual([
-    ["Draft better", "Draft better"],
-    ["Draft shorter", "Draft shorter"],
+    ["Draft better", strict, "Draft better"],
+    ["Draft shorter", strict, "Draft shorter"],
     ["New", "New"],
     ["Sort", strict, "Sort"],
     ["Count", "Count"],
