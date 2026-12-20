@@ -41,7 +41,7 @@ import {
   turnFailedCardMessage,
 } from "../assistant/cards.ts";
 import { buildContext, fixedPlaces, renderPrompt } from "../assistant/context.ts";
-import { buildChangeFiles, buildDraftFiles } from "../assistant/draft-files.ts";
+import { buildChangeFiles, buildDraftFiles, matchChange } from "../assistant/draft-files.ts";
 import {
   intentJsonSchema,
   isNoteEligibleState,
@@ -2456,33 +2456,7 @@ export function createChatHandlers({
                 ]
               : outcome.posted;
           const runAgent = resolveRunAgent(store, "chat", { chatId });
-          const invalidDraft = (
-            files: Record<string, string>,
-            onItsOwn: string[],
-            parsed = parseManifest(parseFlowYaml(files["flow.yaml"] ?? "")),
-            offeredIds: string[] = [],
-          ): boolean => {
-            const capability = agentCapability(runAgent.agent);
-            if (
-              parsed.ok &&
-              !canRun(capability, parsed.manifest, onItsOwn).ok &&
-              !(offeredIds.length && canRun(capability, parsed.manifest, [...onItsOwn, ...offeredIds]).ok)
-            ) {
-              posted.splice(0, posted.length, {
-                role: "flowdriven",
-                kind: "line",
-                outside: false,
-                language: outcome.language ?? current.language,
-                line: { key: "chat.agentCannotRunFlow", params: { agent: agentDisplayName(runAgent.agent) } },
-              });
-              return true;
-            }
-            const issues = parsed.ok
-              ? validateManifest(parsed.manifest, { files: new Set(Object.keys(files)) }).filter(
-                  (issue) => issue.severity === "error",
-                )
-              : parsed.issues;
-            if (!issues.length) return false;
+          const refuseChange = (issues: { code: string; path: string }[]) => {
             store.putMessage({
               ...message,
               turn: {
@@ -2516,6 +2490,35 @@ export function createChatHandlers({
                 issues: issues.map(({ code, path }) => ({ code, path })),
               },
             });
+          };
+          const invalidDraft = (
+            files: Record<string, string>,
+            onItsOwn: string[],
+            parsed = parseManifest(parseFlowYaml(files["flow.yaml"] ?? "")),
+            offeredIds: string[] = [],
+          ): boolean => {
+            const capability = agentCapability(runAgent.agent);
+            if (
+              parsed.ok &&
+              !canRun(capability, parsed.manifest, onItsOwn).ok &&
+              !(offeredIds.length && canRun(capability, parsed.manifest, [...onItsOwn, ...offeredIds]).ok)
+            ) {
+              posted.splice(0, posted.length, {
+                role: "flowdriven",
+                kind: "line",
+                outside: false,
+                language: outcome.language ?? current.language,
+                line: { key: "chat.agentCannotRunFlow", params: { agent: agentDisplayName(runAgent.agent) } },
+              });
+              return true;
+            }
+            const issues = parsed.ok
+              ? validateManifest(parsed.manifest, { files: new Set(Object.keys(files)) }).filter(
+                  (issue) => issue.severity === "error",
+                )
+              : parsed.issues;
+            if (!issues.length) return false;
+            refuseChange(issues);
             return true;
           };
           if (outcome.scheduleIntent) {
@@ -2635,13 +2638,17 @@ export function createChatHandlers({
               )
                 throw new Error("Invalid flow for change");
               const manifest = parsed.manifest;
+              const matched = matchChange(manifest, intent.change);
+              intent.change = matched.change;
               const duplicateStep = intent.change.addSteps?.find((step) =>
                 manifest.steps.some((existing) => existing.title === step.title),
               );
               const duplicateTouch = intent.change.addTouches?.find((touch) =>
                 manifest.touches?.some((existing) => existing.id === touch.id),
               );
-              if (duplicateStep || duplicateTouch) {
+              if (matched.issues.length) {
+                refuseChange(matched.issues);
+              } else if (duplicateStep || duplicateTouch) {
                 const touchWords = duplicateTouch?.id.toLowerCase().split("-") ?? [];
                 const existingStep =
                   duplicateTouch &&

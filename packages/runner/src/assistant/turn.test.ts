@@ -15149,6 +15149,7 @@ const fileListBlindChange = {
 async function fileListChat(
   script: Parameters<typeof createFakeBrain>[0],
   subject?: { kind: "improve"; flowId: string },
+  findStep: { title?: string } = { title: "Find files" },
 ) {
   const brain = createFakeBrain(script);
   const h = await createServiceHarness(dirname(tempPath()), { brain });
@@ -15159,7 +15160,7 @@ async function fileListChat(
       {
         id: "find",
         do: "agent",
-        title: "Find files",
+        ...findStep,
         instructions: "Find files",
         checks: [{ type: "contains", pattern: "file" }],
       },
@@ -15742,6 +15743,59 @@ test("R-12 the Alpha pick for this message wins over the Beta answer", async () 
     expect(brain.calls).toHaveLength(2);
     expect(brain.calls[1]?.text).not.toContain(betaStep);
     expect(h.store.getChat(chatId)?.subject).toEqual({ kind: "improve", flowId: alphaId });
+  } finally {
+    await h.close();
+  }
+});
+
+test.each([
+  ["with a full stop and quotes", "“find files”.", "Find files", { title: "Find files" }],
+  ["without a title", "Find files", "Find files", {}],
+])("R-19 the step the card removes is gone after Save: %s", async (_label, asked, shown, findStep) => {
+  const answer = { ...fileListRewrite, change: { removeSteps: [asked] } };
+  const { h, chatId } = await fileListChat([{ answer, times: 2 }], undefined, findStep);
+  try {
+    await sendAndWait(h, chatId, "Improve File list: leave out the step that finds files");
+    const draft = h.store.listDrafts(chatId)[0];
+    expect(draft?.changes).toEqual([{ sign: "-", stepTitle: shown }]);
+    if (!draft) throw new Error("Missing change draft");
+    await h.call("chats.act", { chatId, messageId: draft.messageId, action: "save_change" });
+    const saved = h.store.getFlow(fileListFlowId);
+    expect(saved?.hash).not.toBe(draft.baseHash);
+    expect(saved?.manifest).toMatchObject({ steps: [{ id: "write" }] });
+  } finally {
+    await h.close();
+  }
+});
+
+test.each([
+  ["step", { removeSteps: ["Send the list"] }, { code: "unknown_step", path: "removeSteps.0" }],
+  ["removed permission", { removeTouches: ["send"] }, { code: "unknown_touch", path: "removeTouches.0" }],
+  [
+    "replaced permission",
+    { replaceTouches: [{ id: "send", sentence: "Write the list", tool: "Write" }] },
+    { code: "unknown_touch", path: "replaceTouches.0.id" },
+  ],
+])("R-19 no card for a change that names a missing %s", async (_label, change, issue) => {
+  const { h, chatId } = await fileListChat([{ answer: { ...fileListRewrite, change }, times: 2 }]);
+  try {
+    const { messageId } = (await h.call("chats.send", { chatId, text: "Improve File list" })) as {
+      messageId: string;
+    };
+    await vi.waitFor(
+      () =>
+        expect(h.store.getMessage(messageId)?.turn).toMatchObject({
+          state: "failed",
+          failure: "not_understood",
+        }),
+      WAIT,
+    );
+    expect(h.store.listDrafts(chatId)).toEqual([]);
+    expect(h.store.listMessages(chatId).flatMap(({ card }) => card?.type ?? [])).toEqual(["turn_failed"]);
+    expect(h.store.listAudit().findLast(({ kind }) => kind === "chat_turn_failed")?.detail).toMatchObject({
+      failure: "not_understood",
+      issues: [issue],
+    });
   } finally {
     await h.close();
   }

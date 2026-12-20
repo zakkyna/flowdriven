@@ -1,4 +1,4 @@
-import type { Draft, DraftCatalog } from "./cards.ts";
+import type { Draft, DraftCatalog, FlowChange } from "./cards.ts";
 
 const oldResultLine = "Put the full text this step found or made, not a summary, in the output result.";
 const resultLine =
@@ -158,6 +158,51 @@ export function buildDraftFiles(
   };
 }
 
+/** The words that name a step in a change: its title, or what it does when it has none. */
+function stepName(step: { title?: string; instructions?: string }): string {
+  return step.title ?? ownStepInstructions(step.instructions ?? "");
+}
+
+function looseWords(text: string): string {
+  return text
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .replace(/^[\p{P}\p{S}\s]+|[\p{P}\p{S}\s]+$/gu, "");
+}
+
+/**
+ * Finds the steps and permissions a change removes or replaces, and reports the ones the flow does not have.
+ * A step may be named with other capitals, spaces or quotes, as long as only one step fits.
+ */
+export function matchChange(
+  manifest: {
+    steps: { title?: string; instructions?: string }[];
+    touches?: { id: string }[];
+  },
+  change: FlowChange,
+): { change: FlowChange; issues: { code: "unknown_step" | "unknown_touch"; path: string }[] } {
+  const issues: ReturnType<typeof matchChange>["issues"] = [];
+  const names = [...new Set(manifest.steps.map(stepName))];
+  const removeSteps = change.removeSteps?.map((asked, index) => {
+    if (names.includes(asked)) return asked;
+    const [match, ...others] = names.filter((name) => looseWords(name) === looseWords(asked));
+    if (match && !others.length) return match;
+    issues.push({ code: "unknown_step", path: `removeSteps.${index}` });
+    return asked;
+  });
+  const touchIds = new Set(manifest.touches?.map(({ id }) => id));
+  change.removeTouches?.forEach((id, index) => {
+    if (!touchIds.has(id)) issues.push({ code: "unknown_touch", path: `removeTouches.${index}` });
+  });
+  change.replaceTouches?.forEach(({ id }, index) => {
+    if (!touchIds.has(id)) issues.push({ code: "unknown_touch", path: `replaceTouches.${index}.id` });
+  });
+  return { change: removeSteps ? { ...change, removeSteps } : change, issues };
+}
+
+type StepChecks = { type: string; required?: boolean; own_text?: boolean; rubric?: string; file?: string }[];
+
 export function buildChangeFiles(
   baseFiles: Record<string, string>,
   manifest: {
@@ -174,10 +219,10 @@ export function buildChangeFiles(
       do?: string;
       instructions?: string;
       idempotent?: boolean;
-      steps?: { id: string }[];
+      steps?: { id: string; checks?: StepChecks }[];
       outputs?: { id: string; type: string }[];
       uses?: string[];
-      checks?: { type: string; required?: boolean; own_text?: boolean }[];
+      checks?: StepChecks;
     }[];
     touches?: {
       id: string;
@@ -187,10 +232,12 @@ export function buildChangeFiles(
     }[];
     requirements: { id: string; type?: string; ref?: string; access?: string }[];
   },
-  change: import("./cards.ts").FlowChange,
+  asked: FlowChange,
   options: { catalog: DraftCatalog; lists: { onItsOwn: string[]; asksFirst: string[]; never: string[] } },
 ): Record<string, string> {
   if (manifest.format !== "flowdriven-flow/1.2") throw new Error("Change requires a version 1.2 flow");
+  const { change, issues } = matchChange(manifest, asked);
+  if (issues.length) throw new Error(`Change names something the flow does not have: ${issues[0]?.path}`);
   const added = [...(change.addTouches ?? []), ...(change.replaceTouches ?? [])];
   const generated = buildDraftFiles(
     {
@@ -248,33 +295,45 @@ export function buildChangeFiles(
     )
     .map((item) => item.id);
   const rubrics: Record<string, string> = {};
-  const removedTitles = new Set(change.removeSteps);
+  const removedNames = new Set(change.removeSteps);
   const addedTitles = (change.addSteps ?? []).map(({ title }) => title);
   const usedIds = new Set(
     manifest.steps.flatMap((step) => [step.id, ...(step.steps ?? []).map(({ id }) => id)]),
   );
+  const checkFileUsers = new Map<string, Set<string>>();
+  for (const step of manifest.steps.flatMap((item) => [item, ...(item.steps ?? [])]))
+    for (const { rubric, file = rubric } of step.checks ?? [])
+      if (file) checkFileUsers.set(file, (checkFileUsers.get(file) ?? new Set()).add(step.id));
+  /** A check with a file of its own: never the file that another step uses. */
+  const ownJudgeCheck = (id: string, title: string) => {
+    const judge = judgeCheck(id, title);
+    for (let n = 2; [...(checkFileUsers.get(judge.rubric) ?? [])].some((user) => user !== id); n++)
+      judge.rubric = `checks/${id}-${n}.md`;
+    checkFileUsers.set(judge.rubric, new Set([id]));
+    return judge;
+  };
   let nextId = 1;
   const freshStep = (title: string) => {
     while (usedIds.has(`step-${nextId}`)) nextId++;
     const id = `step-${nextId++}`;
-    const judge = judgeCheck(id, title);
+    const judge = ownJudgeCheck(id, title);
     rubrics[judge.rubric] = title;
     return { id, title, do: "agent", instructions: title, checks: [judge] };
   };
   let insertAt: number | undefined;
   let steps: typeof manifest.steps = [];
   for (const step of manifest.steps) {
-    if (!removedTitles.has(step.title ?? "")) {
+    if (!removedNames.has(stepName(step))) {
       steps.push(step);
       continue;
     }
     const title = addedTitles.shift();
     if (title === undefined) continue;
-    if (step.instructions === undefined) {
+    if ((step.do !== "agent" && step.do !== "worker") || step.instructions === undefined) {
       steps.push(freshStep(title));
     } else {
       const { idempotent: _idempotent, ...previous } = step;
-      const judge = judgeCheck(step.id, title);
+      const judge = ownJudgeCheck(step.id, title);
       rubrics[judge.rubric] = title;
       steps.push({
         ...previous,
@@ -303,8 +362,9 @@ export function buildChangeFiles(
       }
       if (checks.some((check) => check.required !== false)) return { ...step, checks };
       const title = step.title ?? step.id;
-      const judge = judgeCheck(step.id, title);
-      rubrics[judge.rubric] = baseFiles[judge.rubric] ?? title;
+      const judge = ownJudgeCheck(step.id, title);
+      const own = step.checks?.some((check) => check.rubric === judge.rubric);
+      rubrics[judge.rubric] = (own && baseFiles[judge.rubric]) || title;
       return { ...step, checks: [...checks, judge] };
     });
   } else if (

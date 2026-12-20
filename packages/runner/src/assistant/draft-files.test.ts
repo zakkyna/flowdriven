@@ -1,7 +1,7 @@
 import { parseManifest, validateManifest } from "@flowdriven/sdk";
 import { expect, test } from "vitest";
 import { TEST_CATALOG } from "../test-helpers/test-catalog.ts";
-import { buildChangeFiles, buildDraftFiles, linkSteps } from "./draft-files.ts";
+import { buildChangeFiles, buildDraftFiles, linkSteps, matchChange } from "./draft-files.ts";
 
 test("TC-j22-05 draft files keep the declared input, touch and place", () => {
   const files = buildDraftFiles(
@@ -646,17 +646,6 @@ test.each([
     ],
   ],
   [
-    ["Missing", "Sort"],
-    ["Check", "Group"],
-    [
-      ["step-1", "Find"],
-      ["step-2", "Check"],
-      ["step-5", "Group"],
-      ["step-3", "Write"],
-      ["step-4", "Report"],
-    ],
-  ],
-  [
     ["Sort"],
     ["Check", "Group"],
     [
@@ -739,6 +728,169 @@ test("R-12 removes every step with a repeated title", () => {
     ["step-2", "List"],
     ["step-4", "Report"],
   ]);
+});
+
+test.each([
+  ["its exact title", "Write “list.md”", ["Write “list.md”"]],
+  ["other capitals, spaces and quotes", '"write  “List.md".', ["Write “list.md”"]],
+  ["what it does, when it has no title", "Count the files", ["Count the files"]],
+  ["a title that two steps have", "Find", ["Find"]],
+  ["a title that only nearly fits two steps", "send it", undefined],
+  ["its title and more", "Write “list.md” and mail it", undefined],
+  ["what it does, when it has a title", "Look in the folder", undefined],
+])("R-19 a change names a step by %s", (_label, asked, expected) => {
+  const manifest = {
+    steps: [
+      { title: "Find", instructions: "Look in the folder" },
+      { title: "Find" },
+      { title: "Write “list.md”" },
+      {
+        instructions: linkSteps([{ id: "a", do: "agent", instructions: "Count the files" }, { id: "b" }])[0]
+          ?.instructions,
+      },
+      { title: "Send it!" },
+      { title: "SEND IT" },
+    ],
+  };
+  const { change, issues } = matchChange(manifest, { removeSteps: ["Find", asked] });
+  if (expected)
+    expect({ change, issues }).toEqual({ change: { removeSteps: ["Find", ...expected] }, issues: [] });
+  else expect(issues).toEqual([{ code: "unknown_step", path: "removeSteps.1" }]);
+});
+
+test.each([
+  { removeSteps: ["Missing", "Sort"], addSteps: [{ title: "Check" }, { title: "Group" }] },
+  { removeTouches: ["missing"] },
+  { replaceTouches: [{ id: "missing", sentence: "Write notes", tool: "Write", place: "folder:~/Out" }] },
+])("R-19 no flow is built from a change that names something it does not have: %j", (change) => {
+  const base = buildDraftFiles({ ...folderDraft, steps: ["Find", "Sort", "Report"] }, folderOptions);
+  expect(() => buildChangeFiles(base, JSON.parse(base["flow.yaml"] ?? ""), change, folderOptions)).toThrow(
+    "Change names something the flow does not have",
+  );
+});
+
+test("R-19 a step without a title is rewritten and removed", () => {
+  const base = threeStepDraft();
+  const manifest = JSON.parse(base["flow.yaml"] ?? "");
+  delete manifest.steps[0].title;
+  delete manifest.steps[1].title;
+  const changed = JSON.parse(
+    buildChangeFiles(
+      base,
+      manifest,
+      { removeSteps: ["Collect", "Sort"], addSteps: [{ title: "Collect the notes" }] },
+      folderOptions,
+    )["flow.yaml"] ?? "",
+  );
+  expect(changed.steps.map(({ id, title }: { id: string; title?: string }) => [id, title])).toEqual([
+    ["step-1", "Collect the notes"],
+    ["step-3", "Report"],
+  ]);
+  expect(JSON.stringify(changed)).not.toContain("Sort");
+});
+
+test("R-19 a rewritten skill step no longer runs the skill", () => {
+  const base = threeStepDraft();
+  const manifest = JSON.parse(base["flow.yaml"] ?? "");
+  manifest.steps[1] = {
+    id: "tidy",
+    title: "Tidy with the skill",
+    do: "skill",
+    skill: "tidy",
+    instructions: "Tidy my notes",
+    checks: [{ type: "judge", required: true, rubric: "checks/step-2.md" }],
+  };
+  const files = buildChangeFiles(
+    base,
+    manifest,
+    { removeSteps: ["Tidy with the skill"], addSteps: [{ title: "Count my notes" }] },
+    folderOptions,
+  );
+  const changed = JSON.parse(files["flow.yaml"] ?? "");
+  expect(changed.steps[1]).toMatchObject({ do: "agent", title: "Count my notes" });
+  expect(changed.steps[1].instructions).toMatch(/^Count my notes\n\n/);
+  expect(changed.steps[1]).not.toHaveProperty("skill");
+  expect(files[changed.steps[1].checks[0].rubric]).toBe("Count my notes");
+});
+
+test("R-19 a change never touches the check of another step", () => {
+  const strict = "Never names a customer";
+  const judge = (file: string, required = true) => ({ type: "judge", required, rubric: `checks/${file}.md` });
+  const user = { type: "user", required: true };
+  const step = (id: string, title: string, checks: object[]) => ({
+    id,
+    title,
+    do: "agent",
+    instructions: title,
+    checks,
+  });
+  const base: Record<string, string> = {
+    ...threeStepDraft(),
+    "checks/draft.md": strict,
+    "checks/step-1.md": strict,
+    "checks/count.md": strict,
+    "checks/own.md": "The words of this step",
+    "checks/sort.md": "An old text that no step uses",
+  };
+  const manifest = JSON.parse(base["flow.yaml"] ?? "");
+  manifest.steps = [
+    step("draft", "Draft", [judge("draft")]),
+    step("draft-2", "Draft again", [judge("draft")]),
+    step("sort", "Sort", [judge("draft", false), user]),
+    step("count", "Count", [user]),
+    step("own", "Own", [judge("own", false), user]),
+    step("final", "Final", [judge("draft"), judge("step-1"), judge("count")]),
+    step("report", "Report", [user]),
+  ];
+  const files = buildChangeFiles(
+    base,
+    manifest,
+    {
+      removeSteps: ["Draft", "Draft again"],
+      addSteps: [{ title: "Draft better" }, { title: "Draft shorter" }, { title: "New" }],
+    },
+    folderOptions,
+  );
+  const { steps } = JSON.parse(files["flow.yaml"] ?? "") as {
+    steps: { title: string; checks: { type: string; rubric?: string }[] }[];
+  };
+  expect(
+    steps.map(({ title, checks }) => [
+      title,
+      ...checks.map(({ type, rubric }) => files[rubric ?? ""] ?? type),
+    ]),
+  ).toEqual([
+    ["Draft better", "Draft better"],
+    ["Draft shorter", "Draft shorter"],
+    ["New", "New"],
+    ["Sort", strict, "Sort"],
+    ["Count", "Count"],
+    ["Own", "The words of this step", "The words of this step"],
+    ["Final", strict, strict, strict],
+    ["Report", "user"],
+  ]);
+});
+
+test("R-19 a flow made here keeps its check file names", () => {
+  const base = threeStepDraft();
+  const files = buildChangeFiles(
+    base,
+    JSON.parse(base["flow.yaml"] ?? ""),
+    { removeSteps: ["Sort"], addSteps: [{ title: "Sort by date" }, { title: "Count" }] },
+    folderOptions,
+  );
+  const { steps } = JSON.parse(files["flow.yaml"] ?? "") as { steps: { checks: { rubric?: string }[] }[] };
+  expect(steps.map(({ checks }) => checks[0]?.rubric)).toEqual([
+    "checks/step-1.md",
+    "checks/step-2.md",
+    "checks/step-4.md",
+    undefined,
+  ]);
+  expect(files).toMatchObject({
+    "checks/step-1.md": "Collect",
+    "checks/step-2.md": "Sort by date",
+    "checks/step-4.md": "Count",
+  });
 });
 
 test("R-12 leaves builtin and skill steps without checks when rewriting another light step", () => {
