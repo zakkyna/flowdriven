@@ -10796,6 +10796,102 @@ test("R-2 choosing a flow without a typed change asks what to change", async () 
   }
 });
 
+test.each([
+  { outside: true, retry: false },
+  { outside: true, retry: true },
+  { outside: false, retry: false },
+])("R-11 keeps outside=$outside with a flow pick (retry=$retry)", async ({ outside, retry }) => {
+  const note = "The summary should be emailed";
+  const brain = createFakeBrain([
+    { when: note, answer: { intent: "answer", reply: "Understood", language: "en" } },
+    { answer: { intent: "improve_flow", flow: "unknown", language: "en", change: improveChange } },
+    ...(retry ? [{ answer: "bad json", times: 2 }] : []),
+    { answer: { intent: "improve_flow", flow: "Fill timesheet", language: "en" } },
+  ]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain, effectCatalog: TEST_CATALOG });
+  try {
+    seedReadyChatAgent(h);
+    seedConfirmedFlow(h, "example.fill-timesheet", "Fill timesheet");
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await sendAndWait(h, chatId, note, outside);
+    await sendAndWait(h, chatId, "Do what that note says");
+    const question = h.store.listMessages(chatId).find((m) => m.line?.key === "chat.whichFlow");
+    if (!question) throw new Error("Missing question");
+    expect(brain.calls[1]?.parts.some((part) => part.outside && part.text.includes(note))).toBe(outside);
+    for (let i = 0; i < 12; i++) {
+      h.store.putMessage({
+        id: `filler-${i}`,
+        chatId,
+        seq: question.seq + i + 1,
+        at: h.clock.now().toISOString(),
+        role: "person",
+        kind: "text",
+        text: `Filler message ${i}`,
+        outside: false,
+      });
+    }
+    await h.call("chats.act", { chatId, messageId: question.id, action: "suggestion", values: { chip: 0 } });
+    if (retry) {
+      await vi.waitFor(
+        () => expect(h.store.listMessages(chatId).some((m) => m.card?.type === "turn_failed")).toBe(true),
+        WAIT,
+      );
+      const failed = h.store.listMessages(chatId).find((m) => m.card?.type === "turn_failed");
+      if (!failed) throw new Error("Missing failed turn");
+      await h.call("chats.act", { chatId, messageId: failed.id, action: "retry_turn" });
+    }
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1), WAIT);
+    expect(brain.calls.at(-1)?.parts.some((part) => part.outside || part.text.includes(note))).toBe(false);
+    expect(h.store.listDrafts(chatId)[0]?.outside).toBe(outside);
+    expect(h.store.listMessages(chatId).find((m) => m.card?.type === "change")?.outside).toBe(outside);
+  } finally {
+    await h.close();
+  }
+});
+
+test("R-11 two quick flow picks make a change card for each flow", async () => {
+  let release = () => {};
+  const hold = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const brain = createFakeBrain([
+    { answer: { intent: "improve_flow", flow: "unknown", language: "en", change: improveChange } },
+    { when: "Alpha", hold, answer: { intent: "run", flow: "Alpha", language: "en" } },
+    { when: "Beta", answer: { intent: "improve_flow", flow: "Beta", language: "en" } },
+  ]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain, effectCatalog: TEST_CATALOG });
+  try {
+    seedReadyChatAgent(h);
+    seedConfirmedFlow(h, "example.alpha", "Alpha");
+    seedConfirmedFlow(h, "example.beta", "Beta");
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await sendAndWait(h, chatId, "Also email me a summary");
+    const view = (await h.call("chats.get", { chatId })) as ChatView;
+    const question = view.messages.find((m) => m.line?.key === "chat.whichFlow");
+    if (!question) throw new Error("Missing question");
+    for (const name of ["Alpha", "Beta"]) {
+      const chip = question.chips?.find((item) => "text" in item.label && item.label.text === name);
+      if (chip?.kind !== "suggestion") throw new Error(`Missing ${name} pick`);
+      await h.call("chats.act", {
+        chatId,
+        messageId: question.id,
+        action: "suggestion",
+        values: { chip: chip.index },
+      });
+      if (name === "Alpha") await vi.waitFor(() => expect(brain.calls).toHaveLength(2), WAIT);
+    }
+    release();
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(2), WAIT);
+    const cards = h.store.listMessages(chatId).filter((m) => m.card?.type === "change");
+    expect(
+      cards.map((m) => h.store.listDrafts(chatId).find((draft) => draft.messageId === m.id)?.flowId),
+    ).toEqual(["example.alpha", "example.beta"]);
+  } finally {
+    release();
+    await h.close();
+  }
+});
+
 test("TC-j23-03 change card leaves the confirmed flow untouched", async () => {
   const brain = createFakeBrain([
     { answer: { intent: "improve_flow", flow: "Fill timesheet", language: "en", change: improveChange } },
@@ -13015,15 +13111,20 @@ test.each(codexRefusalCases)("R-8 Codex refusal: %s", async (mode) => {
   const allowed = mode === "already allowed";
   const flowId = "example.write-output";
   const parent = dirname(tempPath());
-  let folder = join(parent, "fd-try/out");
+  const outRef = "~/fd-try/out";
+  const outDir = join(parent, "fd-try/out");
   const logFolder = join(parent, "fd-try/log");
-  mkdirSync(folder, { recursive: true });
-  if (mode === "fixed") folder = realpathSync(folder);
+  mkdirSync(outDir, { recursive: true });
+  const folder = realpathSync(outDir);
   mkdirSync(logFolder, { recursive: true });
   const brain = createFakeBrain([
     { times: 3, answer: { intent: "run", flows: [{ flowId, values: {} }], reply: "", language: "en" } },
   ]);
-  const h = await createServiceHarness(parent, { brain, agents: { catalog: AGENT_CATALOG } });
+  const h = await createServiceHarness(parent, {
+    brain,
+    agents: { catalog: AGENT_CATALOG },
+    env: { HOME: parent, PATH: "/usr/bin:/bin" },
+  });
   try {
     seedCodexTier(h);
     const touches = ["write", "second-write"].map((id) => ({
@@ -13039,8 +13140,8 @@ test.each(codexRefusalCases)("R-8 Codex refusal: %s", async (mode) => {
       name: "Write output",
       inputs: [],
       requirements: [
-        { id: "out", type: "path", ref: folder, access: "read_write" },
-        { id: "log", type: "path", ref: logFolder, access: "read_write" },
+        { id: "out", type: "path", ref: outRef, access: "read_write" },
+        { id: "log", type: "path", ref: "~/fd-try/log", access: "read_write" },
       ],
       steps: [
         {
@@ -13097,33 +13198,37 @@ test.each(codexRefusalCases)("R-8 Codex refusal: %s", async (mode) => {
         } else {
           const start = h.store.listStarts().at(-1);
           if (!refusal?.line || !start) throw new Error("Missing start refusal");
-          h.store.putMessage({
+          const forged = {
             ...refusal,
             line: { ...refusal.line, params: { ...refusal.line.params, start: start.id } },
             chips: [
               {
                 kind: "suggestion",
                 index: 0,
-                label: { key: "chat.codexAllowWrite", params: { place: folder } },
+                label: { key: "chat.codexAllowWrite", params: { place: outRef } },
               },
             ],
-          });
-          await expect(
+          };
+          const accept = () =>
             h.call("chats.act", {
               chatId,
               messageId: refusal.id,
               action: "suggestion",
               values: { chip: 0 },
-            }),
-          ).rejects.toMatchObject({ code: "not_allowed", reason: "place_not_fixed" });
+            });
+          h.store.putMessage(forged);
+          await expect(accept()).rejects.toMatchObject({ code: "conflict", reason: "card_stale" });
+          h.store.putMessage({ ...forged, codexOfferedFolders: { 0: folder } });
+          await expect(accept()).rejects.toMatchObject({ code: "not_allowed", reason: "place_not_fixed" });
         }
         expect(h.store.listRuns()).toEqual([]);
         expect(h.store.listRules()).toEqual(originalRules);
         return;
       }
       expect(refusal?.chips).toEqual([
-        { kind: "suggestion", index: 0, label: { key: "chat.codexAllowWrite", params: { place: folder } } },
+        { kind: "suggestion", index: 0, label: { key: "chat.codexAllowWrite", params: { place: outRef } } },
       ]);
+      expect(refusal?.codexOfferedFolders).toEqual({ 0: folder });
       expect(h.store.listRuns()).toEqual([]);
       expect(h.store.listRules()).toEqual(originalRules);
       if (!refusal) throw new Error("Missing refusal");
@@ -13528,6 +13633,172 @@ test("R-8 a replaced pinned folder offers no permission chip", async () => {
     await h.close();
   }
 });
+
+test("R-11 the command button allows exactly the command it shows", async () => {
+  const flowId = "example.check-code";
+  const command = "npm test";
+  const brain = createFakeBrain([
+    { answer: { intent: "run", flows: [{ flowId, values: {} }], reply: "", language: "en" } },
+  ]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain, agents: { catalog: AGENT_CATALOG } });
+  try {
+    seedCodexTier(h);
+    const { hash } = flowWithRules(
+      h.store,
+      [
+        {
+          id: "tests",
+          sentence: "Runs the tests",
+          effect: "run_command",
+          rule: "asks_first",
+          covers: [command],
+          place: { kind: "command", value: command, label: command },
+        },
+      ],
+      {
+        id: flowId,
+        name: "Check code",
+        inputs: [],
+        requirements: [{ id: "cli", type: "cli_tool", commands: [command] }],
+        steps: [
+          {
+            id: "work",
+            do: "worker",
+            instructions: "Work.",
+            uses: ["cli"],
+            checks: [{ type: "contains", pattern: "done" }],
+          },
+        ],
+      },
+    );
+    await h.call("flows.confirm", { flowId, hash, onItsOwn: [] });
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await sendAndWait(h, chatId, "Run Check code");
+    const refusal = h.store.listMessages(chatId).at(-1);
+    if (!refusal) throw new Error("Missing refusal");
+    const chip = (place: string) => ({
+      kind: "suggestion" as const,
+      index: 0,
+      label: { key: "chat.codexAllowCommand", params: { place } },
+    });
+    expect(refusal.chips).toEqual([chip(command)]);
+    const click = () =>
+      h.call("chats.act", { chatId, messageId: refusal.id, action: "suggestion", values: { chip: 0 } });
+
+    h.store.putMessage({ ...refusal, chips: [chip("npm run lint")] });
+    await expect(click()).rejects.toMatchObject({ code: "conflict", reason: "card_stale" });
+    expect(h.store.listRules()).toEqual([]);
+
+    h.store.putMessage(refusal);
+    await click();
+    expect(h.store.listRules()).toEqual([
+      expect.objectContaining({
+        touchId: "tests",
+        effect: "run_command",
+        place: expect.objectContaining({ kind: "command", value: command }),
+      }),
+    ]);
+  } finally {
+    await h.close();
+  }
+});
+
+test.each(["before refusal", "after refusal", "after change offer"] as const)(
+  "R-11 rejects a write folder moved %s",
+  async (timing) => {
+    const home = dirname(tempPath());
+    const first = join(home, "first");
+    const second = join(home, "second");
+    const link = join(home, "output");
+    mkdirSync(first);
+    mkdirSync(second);
+    symlinkSync(first, link);
+    const moveLink = () => {
+      rmSync(link);
+      symlinkSync(second, link);
+    };
+    const h = await createServiceHarness(dirname(tempPath()), {
+      brain: createFakeBrain([
+        {
+          answer: {
+            intent: "make_flow",
+            language: "en",
+            draft: {
+              ...draftInvoice,
+              name: "Write output",
+              steps: ["Write the note"],
+              schedule: { type: "manual" },
+              touches: [{ id: "write-note", sentence: "Writes a note", tool: "Write", place: "~/output" }],
+            },
+          },
+        },
+        {
+          answer: {
+            intent: "improve_flow",
+            flow: "Write output",
+            language: "en",
+            change: { addSteps: [{ title: "Check the note" }] },
+          },
+        },
+      ]),
+      agents: { catalog: AGENT_CATALOG },
+      env: { HOME: home, PATH: "/usr/bin:/bin" },
+    });
+    try {
+      seedCodexTier(h);
+      const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+      await sendAndWait(h, chatId, "Write a note at ~/output/note.md");
+      const draft = h.store.listDrafts(chatId)[0];
+      if (!draft) throw new Error("Missing draft");
+      const draftTarget = { chatId, messageId: draft.messageId };
+      const click = (messageId: string) =>
+        h.call("chats.act", { chatId, messageId, action: "suggestion", values: { chip: 0 } });
+      if (timing === "after change offer") await click(draft.messageId);
+      await h.call("chats.act", { ...draftTarget, action: "save_flow" });
+      const saved = h.store.getDraft(draft.id)?.saved;
+      const runOffer = h.store.listMessages(chatId).find((m) => m.card?.type === "run_offer");
+      if (!saved || !runOffer) throw new Error("Missing saved flow or run offer");
+      if (timing === "after change offer") {
+        await sendAndWait(h, chatId, "Improve Write output by checking the note");
+        const change = h.store.listDrafts(chatId).find((item) => item.kind === "change");
+        if (!change) throw new Error("Missing change draft");
+        expect(h.store.getMessage(change.messageId)?.chips).toMatchObject([
+          { label: { key: "chat.codexAllowWrite", params: { place: "~/output" } } },
+        ]);
+        const pins = h.store.getConfirmation(saved.flowId)?.pins.folders;
+        expect(Object.values(pins ?? {}).map((pin) => pin.path)).toEqual([realpathSync(first)]);
+        moveLink();
+        await h.call("flows.confirm", {
+          flowId: saved.flowId,
+          hash: saved.hash,
+          onItsOwn: [],
+          pins: Object.fromEntries(Object.keys(pins ?? {}).map((id) => [id, realpathSync(second)])),
+        });
+        await expect(click(change.messageId)).rejects.toMatchObject({ reason: "card_stale" });
+        expect(h.store.listRules().filter((rule) => rule.state === "active")).toEqual([]);
+        expect(h.store.getDraft(change.id)?.codexAcceptedFolders ?? {}).toEqual({});
+        return;
+      }
+      if (timing === "before refusal") moveLink();
+      await h.call("chats.act", { chatId, messageId: runOffer.id, action: "run_now" });
+      const refusal = h.store.listMessages(chatId).at(-1);
+      if (!refusal) throw new Error("Missing run refusal");
+      if (timing === "before refusal") {
+        expect(refusal.line?.key).toBe("chat.agentCannotRunFlow");
+        expect(refusal.chips ?? []).toEqual([]);
+      } else {
+        expect(refusal.chips).toMatchObject([
+          { label: { key: "chat.codexAllowWrite", params: { place: "~/output" } } },
+        ]);
+        moveLink();
+        await expect(click(refusal.id)).rejects.toMatchObject({ reason: "card_stale" });
+      }
+      expect(h.store.listRules()).toEqual([]);
+    } finally {
+      await h.close();
+    }
+  },
+);
 
 test("R-8 a saved file-parent offer cannot grant permission when Claude Code runs", async () => {
   const home = dirname(tempPath());

@@ -106,7 +106,7 @@ export function createRuleFromCodexOffer(
   touchId: string,
   confirmation: Confirmation,
   at: string,
-  source: { chatId: string; start: StartRow; offeredPlace: string; offeredFolder?: string },
+  source: { chatId: string; start: StartRow; offeredFolder?: string },
 ) {
   const { chatId, start } = source;
   if (start.agent?.agent !== "codex" || confirmation.hash !== row.hash)
@@ -125,9 +125,8 @@ export function createRuleFromCodexOffer(
     throw new RunnerError("not_allowed", "Place is not fixed.", { reason: "place_not_fixed" });
   const place = pinnedPlace(touch.place, confirmation.pins.folders);
   if (
-    place.value !== source.offeredPlace ||
-    (touch.effect === "local_write" &&
-      (!source.offeredFolder || resolveDeep(place.value) !== source.offeredFolder))
+    touch.effect === "local_write" &&
+    (!source.offeredFolder || resolveDeep(place.value) !== source.offeredFolder)
   )
     throw new RunnerError("conflict", "Permission offer changed.", { reason: "card_stale" });
   const rule = store.makeRule({
