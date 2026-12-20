@@ -77,7 +77,7 @@ export function Cards({
     ) : card?.type === "draft" ? (
       <DraftCard card={card} chatId={chatId} messageId={message.id} chips={message.chips} />
     ) : card?.type === "change" ? (
-      <ChangeCard card={card} chatId={chatId} messageId={message.id} />
+      <ChangeCard card={card} chatId={chatId} messageId={message.id} chips={message.chips} />
     ) : card?.type === "schedule" ? (
       <ScheduleCard card={card} chatId={chatId} messageId={message.id} outside={message.outside} />
     ) : card?.type === "turn_failed" ? (
@@ -106,7 +106,8 @@ export function Cards({
     message.chips?.length &&
     card?.type !== "inputs_ask" &&
     card?.type !== "turn_failed" &&
-    card?.type !== "draft" ? (
+    card?.type !== "draft" &&
+    card?.type !== "change" ? (
       <MessageChips chatId={chatId} messageId={message.id} chips={message.chips} />
     ) : null;
 

@@ -317,7 +317,7 @@ export function renderPrompt(context: ReturnType<typeof buildContext>, appLangua
 
   const blocks = [
     standing,
-    "For improve_flow, keep every existing step and touch unless the person asked to remove or replace it; prefer adding or editing steps.",
+    "For improve_flow, keep every existing step and touch unless the person asked to remove or replace it. To change what a step does, put its exact title in removeSteps and the whole rewritten step in addSteps: it takes the same place and keeps the flow's permissions. A step's title is the only instruction its agent gets, so write it as a full sentence that says what to do and, when it writes a file, what goes into the file and the file's full path. When new information belongs in a file that a step already writes, rewrite that step instead of adding one.",
   ];
   if (context.kinds.includes("skill"))
     blocks.push(

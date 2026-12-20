@@ -3,6 +3,93 @@ import { expect, test } from "vitest";
 import { t } from "../../i18n/t";
 import { renderApp, renderAppBoth } from "../../test/render";
 
+const allowWrite = "Let this flow write in ~/fd-try/out on its own";
+const changeWithPermission = (answered?: "save_change" | "cancel_change") => ({
+  id: "change-permission",
+  seq: 999,
+  at: "2026-11-20T03:00:00.000Z",
+  role: "flowdriven" as const,
+  kind: "card" as const,
+  outside: false,
+  card: {
+    type: "change" as const,
+    ...(answered
+      ? { state: "answered" as const, answer: { action: answered, at: "2026-11-20T03:01:00.000Z" } }
+      : { state: "open" as const }),
+    draft: {
+      id: "draft-permission",
+      kind: "change" as const,
+      state: "drafted" as const,
+      name: "Fill timesheet",
+      nameAdjusted: false,
+      flowId: "example.fill-timesheet",
+      steps: [],
+      inputs: [],
+      result: "chat" as const,
+      schedule: {
+        type: "manual" as const,
+        whenItsTime: "ask" as const,
+        needsAnswers: false,
+        canUseLast: false,
+      },
+      lists: { onItsOwn: [], asksFirst: [], never: [] },
+      outside: false,
+      assumptions: [],
+      changes: [],
+    },
+  },
+  chips: [
+    {
+      kind: "suggestion" as const,
+      index: 0,
+      label: { key: "chat.codexAllowWrite", params: { place: "~/fd-try/out" } },
+    },
+  ],
+});
+
+test("R-11(a) an open change keeps its permission button when a newer line follows", async () => {
+  const { client } = renderApp("#/chat/c1", {
+    scenario: "story-v2",
+    setup(client) {
+      const chat = client.state.chats.find((item) => item.chat.id === "c1");
+      if (!chat) throw new Error("Missing chat");
+      chat.messages.push(changeWithPermission(), {
+        id: "folder-changed",
+        seq: 1000,
+        at: "2026-11-20T03:01:00.000Z",
+        role: "flowdriven",
+        kind: "line",
+        line: { key: "chat.codexWriteFolderChanged" },
+        outside: false,
+      });
+    },
+  });
+  fireEvent.click(await screen.findByRole("button", { name: allowWrite }));
+  expect(screen.getAllByRole("button", { name: allowWrite })).toHaveLength(1);
+  expect(client.calls.find((call) => call.operation === "chats.act")?.input).toEqual({
+    chatId: "c1",
+    messageId: "change-permission",
+    action: "suggestion",
+    values: { chip: 0 },
+  });
+});
+
+test.each(["save_change", "cancel_change"] as const)(
+  "R-11(a) a change answered with %s shows no permission button",
+  async (answered) => {
+    renderApp("#/chat/c1", {
+      scenario: "story-v2",
+      setup(client) {
+        const chat = client.state.chats.find((item) => item.chat.id === "c1");
+        if (!chat) throw new Error("Missing chat");
+        chat.messages.push(changeWithPermission(answered));
+      },
+    });
+    expect(await screen.findByText("Change to Fill timesheet:")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: allowWrite })).toBeNull();
+  },
+);
+
 test("TC-j23-03 TC-j23-04 TC-j23-06 change card offers save", async () => {
   const { client } = renderApp("#/chat/c1", {
     scenario: "story-v2",

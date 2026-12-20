@@ -384,8 +384,8 @@ export function createSettingsHandlers(
       });
       if (resolved) {
         clearNotice(`approval:${resolved.id}`);
-        spending?.raised();
       }
+      if (limit !== undefined) spending?.raised();
       for (const approval of expired) clearNotice(`approval:${approval.id}`);
       if (patch.agentPermission === "off") {
         abortTurns?.();

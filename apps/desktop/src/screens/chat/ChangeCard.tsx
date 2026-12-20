@@ -1,4 +1,4 @@
-import type { CardView } from "@flowdriven/contracts";
+import type { CardView, ChipView } from "@flowdriven/contracts";
 import { type ReactElement, useState } from "react";
 import { useRunnerAction, useRunnerQuery } from "../../runner/runner-context";
 import { useLanguage } from "../../shell/language";
@@ -7,6 +7,7 @@ import { Button } from "../../ui/Button";
 import { Badge } from "../../ui/StatusBadge";
 import { useToast } from "../../ui/Toast";
 import { TouchList } from "./DraftCard";
+import { MessageChips } from "./MessageChips";
 import { neverList } from "./neverList";
 import styles from "./PlanCard.module.css";
 
@@ -14,10 +15,12 @@ export function ChangeCard({
   card,
   chatId,
   messageId,
+  chips,
 }: {
   card: Extract<CardView, { type: "change" }>;
   chatId: string;
   messageId: string;
+  chips?: ChipView[];
 }): ReactElement {
   const { t } = useLanguage();
   const action = useRunnerAction();
@@ -112,6 +115,9 @@ export function ChangeCard({
           !flow.touches.some((old) => old.id === touch.id)
         }
       />
+      {card.state === "open" && card.draft.state === "drafted" && chips?.length ? (
+        <MessageChips chatId={chatId} messageId={messageId} chips={chips} disabled={acting} />
+      ) : null}
       {card.state === "answered" && card.answer && (
         <Badge tone="ok" icon="check">
           {card.answer.action === "save_change" ? t("chat.saveChange") : t("common.cancel")}

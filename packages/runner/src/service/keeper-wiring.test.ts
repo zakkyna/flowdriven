@@ -497,6 +497,36 @@ test("R-6 a run left paused at restart continues after the limit is raised", asy
   ).toHaveLength(1);
 });
 
+async function expiredDecisionAfterRestart() {
+  const { w, runId } = await pausedAtRestart();
+  const { service, store } = await w.restart();
+  await service.start().settled;
+  const pause = store.getSetting("spending-pause") as { state: string } | undefined;
+  if (!pause) throw new Error("Missing spending pause");
+  store.putSetting("spending-pause", { ...pause, state: "expired", resolvedVia: "expiry" });
+  expect(store.getRun(runId)?.state).toBe("waiting_approval");
+  expect(w.workers.filter((worker) => worker.runId === runId)).toHaveLength(0);
+  return { w, runId, service, store };
+}
+
+test("R-11(b) a run left paused at restart continues when the limit is raised after the decision expired", async () => {
+  const { w, runId, service, store } = await expiredDecisionAfterRestart();
+  await service.call("settings.update", { patch: { spendingLimit: 25 } });
+  w.finish.release();
+  await vi.waitFor(() => expect(store.getRun(runId)?.state).toBe("done"), WAIT);
+  expect(w.workers.filter((worker) => worker.runId === runId)).toHaveLength(1);
+});
+
+test("R-11(b) a raise that stays below what was spent is checked and leaves the run paused", async () => {
+  const { w, runId, service, store } = await expiredDecisionAfterRestart();
+  const check = vi.spyOn(service.engine, "recoverSpendingPaused");
+  await service.call("settings.update", { patch: { spendingLimit: 10.01 } });
+  expect(check).toHaveBeenCalledTimes(1);
+  await check.mock.results[0]?.value;
+  expect(store.getRun(runId)?.state).toBe("waiting_approval");
+  expect(w.workers.filter((worker) => worker.runId === runId)).toHaveLength(0);
+});
+
 test("R-6 the paused run goes before a later run queued for the same flow", async () => {
   const { w, runId } = await pausedAtRestart();
   const paused = w.store.getRun(runId);
