@@ -2683,35 +2683,29 @@ export function createChatHandlers({
                 const baseFixed = baseDraftId
                   ? (store.getDraft(baseDraftId)?.fixedTouchIds ?? [])
                   : (manifest.touches ?? []).map((touch) => touch.id);
-                const codexFileParentOfferTouchIds =
-                  runAgent.agent === "codex"
-                    ? (manifest.touches ?? [])
-                        .filter((touch) => {
-                          if (
-                            !baseConfirmation.codexOfferTouchIds?.includes(touch.id) ||
-                            touch.effect !== "local_write" ||
-                            touch.place?.kind !== "folder" ||
-                            intent.change?.removeTouches?.includes(touch.id)
-                          )
-                            return false;
-                          const replacement = intent.change?.replaceTouches?.find(
-                            (item) => item.id === touch.id,
-                          );
-                          if (!replacement) return true;
-                          const ref = manifest.requirements.find(
-                            (item) => item.type === "path" && item.id === touch.place?.value,
-                          )?.ref;
-                          return (
-                            ref !== undefined &&
-                            replacement.place === `folder:${ref}` &&
-                            touch.covers.length === 1 &&
-                            touch.covers[0] === replacement.tool &&
-                            effectCatalog.find((item) => item.tool === replacement.tool)?.effect ===
-                              touch.effect
-                          );
-                        })
-                        .map((touch) => touch.id)
-                    : [];
+                const codexFileParentOfferTouchIds = (manifest.touches ?? [])
+                  .filter((touch) => {
+                    if (
+                      !baseConfirmation.codexOfferTouchIds?.includes(touch.id) ||
+                      touch.effect !== "local_write" ||
+                      touch.place?.kind !== "folder" ||
+                      intent.change?.removeTouches?.includes(touch.id)
+                    )
+                      return false;
+                    const replacement = intent.change?.replaceTouches?.find((item) => item.id === touch.id);
+                    if (!replacement) return true;
+                    const ref = manifest.requirements.find(
+                      (item) => item.type === "path" && item.id === touch.place?.value,
+                    )?.ref;
+                    return (
+                      ref !== undefined &&
+                      replacement.place === `folder:${ref}` &&
+                      touch.covers.length === 1 &&
+                      touch.covers[0] === replacement.tool &&
+                      effectCatalog.find((item) => item.tool === replacement.tool)?.effect === touch.effect
+                    );
+                  })
+                  .map((touch) => touch.id);
                 const fixedTouchIds = [
                   ...(manifest.touches ?? [])
                     .filter(
@@ -2781,20 +2775,29 @@ export function createChatHandlers({
                   lists: changeCard.lists,
                 });
                 const changed = parseManifest(parseFlowYaml(files["flow.yaml"] ?? ""));
-                const offer = changed.ok
-                  ? codexPermissionOffer(
-                      changed.manifest,
-                      codexPermissionTouches(changed.manifest, changeCard.lists.onItsOwn)
-                        .filter((touch) => codexFileParentOfferTouchIds.includes(touch.id))
-                        .map((touch) => touch.id),
-                      baseConfirmation.pins.folders,
-                    )
-                  : undefined;
+                const offer =
+                  changed.ok && runAgent.agent === "codex"
+                    ? codexPermissionOffer(
+                        changed.manifest,
+                        codexPermissionTouches(changed.manifest, changeCard.lists.onItsOwn)
+                          .filter((touch) => codexFileParentOfferTouchIds.includes(touch.id))
+                          .map((touch) => touch.id),
+                        baseConfirmation.pins.folders,
+                      )
+                    : undefined;
                 const touches =
                   changed.ok && "touches" in changed.manifest ? (changed.manifest.touches ?? []) : [];
                 const offeredIds = (offer?.chips ?? []).flatMap(({ index }) =>
                   touches[index] ? [touches[index].id] : [],
                 );
+                const draftOfferIds =
+                  runAgent.agent === "codex"
+                    ? offeredIds
+                    : changed.ok
+                      ? codexPermissionTouches(changed.manifest, changeCard.lists.onItsOwn)
+                          .filter((touch) => codexFileParentOfferTouchIds.includes(touch.id))
+                          .map((touch) => touch.id)
+                      : [];
                 if (!invalidDraft(files, changeCard.lists.onItsOwn, changed, offeredIds)) {
                   const draftId = newId("draft");
                   const cardId = newId("msg");
@@ -2819,7 +2822,7 @@ export function createChatHandlers({
                     newTouchIds: changeCard.newTouchIds,
                     changes: changeCard.changes,
                     fixedTouchIds,
-                    ...(offeredIds.length ? { codexFileParentOfferTouchIds: offeredIds } : {}),
+                    ...(draftOfferIds.length ? { codexFileParentOfferTouchIds: draftOfferIds } : {}),
                     flowId: selected.id,
                     baseHash: selected.headHash,
                     activeRuleIds: store
@@ -3618,11 +3621,12 @@ export function createChatHandlers({
           );
           if (checked.posted) return undefined;
           const eligible =
-            previous?.hash === draft.baseHash &&
+            previous?.hash === draft.baseHash ? (draft.codexFileParentOfferTouchIds ?? []) : [];
+          // The note outlives the agent, but only Codex turns a press on its button into a rule.
+          const accepted =
             resolveRunAgent(store, "chat", { chatId: chat.id }).agent === "codex"
-              ? (draft.codexFileParentOfferTouchIds ?? [])
+              ? eligible.filter((id) => draft.codexOfferTouchIds?.includes(id))
               : [];
-          const accepted = eligible.filter((id) => draft.codexOfferTouchIds?.includes(id));
           checkConfirmable(parsed.manifest, draft.lists.onItsOwn, [
             ...(draft.fixedTouchIds ?? []),
             ...accepted,

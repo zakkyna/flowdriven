@@ -13442,6 +13442,182 @@ test("R-8 the draft asks about the full folder before Save", async () => {
   }
 });
 
+test.each([
+  [
+    "keeps the typed folder through an improvement",
+    "List the files in ~/fd-try/in into a note at ~/fd-try/out/list.md",
+    undefined,
+    true,
+  ],
+  [
+    "does not offer a moved folder",
+    "List the files in ~/fd-try/in into a note at ~/fd-try/out/list.md",
+    "folder:~/fd-try/other",
+    false,
+  ],
+  ["does not offer an untyped folder", "List the files in ~/fd-try/in into a note", undefined, false],
+] as const)(
+  "R-21(a) Claude Code improvement %s",
+  async (_caseName, typedText, replacementPlace, expectsOffer) => {
+    const home = dirname(tempPath());
+    mkdirSync(join(home, "fd-try/in"), { recursive: true });
+    mkdirSync(join(home, "fd-try/out"), { recursive: true });
+    mkdirSync(join(home, "fd-try/other"), { recursive: true });
+    const improvement = replacementPlace
+      ? {
+          replaceTouches: [
+            { id: "write-note", sentence: "Writes the note", tool: "Write", place: replacementPlace },
+          ],
+        }
+      : { addSteps: [{ title: "Sort the files" }] };
+    const h = await createServiceHarness(dirname(tempPath()), {
+      brain: createFakeBrain([
+        {
+          answer: {
+            intent: "make_flow",
+            language: "en",
+            reply: "The draft lists the files and writes the note.",
+            draft: {
+              name: "List files",
+              summary: "Lists files in a note.",
+              steps: ["List the files and write the note"],
+              inputs: [],
+              result: { kind: "chat" },
+              schedule: { type: "manual" },
+              touches: [
+                { id: "list-files", sentence: "Lists the files", tool: "Glob", place: "folder:~/fd-try/in" },
+                {
+                  id: "write-note",
+                  sentence: "Writes the note",
+                  tool: "Write",
+                  place: "folder:~/fd-try/out",
+                },
+              ],
+            },
+          },
+        },
+        {
+          times: 2,
+          answer: { intent: "improve_flow", flow: "List files", language: "en", change: improvement },
+        },
+        {
+          times: 2,
+          answer: {
+            intent: "improve_flow",
+            flow: "List files",
+            language: "en",
+            change: { addSteps: [{ title: "Check file names" }] },
+          },
+        },
+        ...(expectsOffer
+          ? [
+              {
+                times: 2,
+                answer: {
+                  intent: "improve_flow",
+                  flow: "List files",
+                  language: "en",
+                  change: { addSteps: [{ title: "Count the files" }] },
+                },
+              },
+            ]
+          : []),
+        {
+          times: 2,
+          answer: {
+            intent: "run",
+            flows: [{ flowId: "local.list-files", values: {} }],
+            reply: "",
+            language: "en",
+          },
+        },
+      ]),
+      agents: { catalog: AGENT_CATALOG },
+      env: { HOME: home, PATH: "/usr/bin:/bin" },
+    });
+    try {
+      seedCodexTier(h);
+      h.store.putSetting("mainAgent", { agent: "claude-code", model: "claude-sonnet-5-5" });
+      const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+      await sendAndWait(h, chatId, typedText);
+      const initial = h.store.listDrafts(chatId)[0];
+      if (!initial) throw new Error("Missing flow draft");
+      await h.call("chats.act", { chatId, messageId: initial.messageId, action: "save_flow" });
+      const saved = h.store.getDraft(initial.id)?.saved;
+      if (!saved) throw new Error("Missing saved flow");
+      expect(h.store.listRules()).toEqual([]);
+
+      for (const count of [2, 3]) {
+        await h.call("chats.send", { chatId, text: "Improve List files so it also sorts them" });
+        await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(count), WAIT);
+        const change = h.store.listDrafts(chatId).at(-1);
+        if (!change) throw new Error("Missing change draft");
+        const changeView = (await h.call("chats.get", { chatId })) as ChatView;
+        const changeCard = changeView.messages.find((item) => item.id === change.messageId);
+        expect(changeCard?.chips ?? []).toEqual([]);
+        expect(h.store.listRules()).toEqual([]);
+        await h.call("chats.act", { chatId, messageId: change.messageId, action: "save_change" });
+        expect(h.store.listRules()).toEqual([]);
+        expect(h.store.getConfirmation(saved.flowId)?.codexOfferTouchIds ?? []).toEqual(
+          expectsOffer ? ["write-note"] : [],
+        );
+      }
+
+      h.store.putSetting("mainAgent", { agent: "codex", model: "gpt-6.1-sol" });
+      if (expectsOffer) {
+        // Allowed for Codex on the card, but saved on Claude Code: no rule comes out of it.
+        await h.call("chats.send", { chatId, text: "Improve List files so it also counts them" });
+        await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(4), WAIT);
+        const change = h.store.listDrafts(chatId).at(-1);
+        if (!change) throw new Error("Missing change draft");
+        const card = { chatId, messageId: change.messageId };
+        await h.call("chats.act", { ...card, action: "suggestion", values: { chip: 1 } });
+        expect(h.store.getDraft(change.id)?.lists.onItsOwn).toContain("write-note");
+        h.store.putSetting("mainAgent", { agent: "claude-code", model: "claude-sonnet-5-5" });
+        await expect(h.call("chats.act", { ...card, action: "save_change" })).rejects.toMatchObject({
+          reason: "place_not_fixed",
+        });
+        expect(h.store.listRules()).toEqual([]);
+        await h.call("chats.act", { ...card, action: "cancel_change" });
+        h.store.putSetting("mainAgent", { agent: "codex", model: "gpt-6.1-sol" });
+      }
+      await sendAndWait(h, chatId, "Run List files");
+      const refusal = h.store.listMessages(chatId).at(-1);
+      if (!refusal) throw new Error("Missing refusal");
+      if (!expectsOffer) {
+        expect(refusal.line).toEqual({ key: "chat.agentCannotRunFlow", params: { agent: "Codex" } });
+        expect(refusal.chips ?? []).toEqual([]);
+        expect(h.store.listRuns()).toEqual([]);
+        return;
+      }
+      expect(refusal).toMatchObject({
+        line: { key: "chat.codexPermissionRequired", params: { agent: "Codex" } },
+        chips: [{ label: { key: "chat.codexAllowWrite", params: { place: "~/fd-try/out" } } }],
+      });
+      expect(h.store.listRuns()).toEqual([]);
+      const view = (await h.call("chats.get", { chatId })) as ChatView;
+      const chips = view.messages.find((item) => item.id === refusal.id)?.chips ?? [];
+      const offer = chips[0];
+      if (!offer || chips.length !== 1 || offer.kind !== "suggestion")
+        throw new Error("Missing permission offer");
+      await h.call("chats.act", {
+        chatId,
+        messageId: refusal.id,
+        action: "suggestion",
+        values: { chip: offer.index },
+      });
+      expect(h.store.listRules()).toEqual([expect.objectContaining({ touchId: "write-note" })]);
+      await sendAndWait(h, chatId, "Run List files");
+      expect(h.store.listRuns()).toHaveLength(1);
+      expect(h.store.listRuns()[0]?.agent?.agent).toBe("codex");
+      expect(saved.flowId).toBe("local.list-files");
+    } finally {
+      await h.close();
+    }
+  },
+  15000,
+);
+
 test.each(["local folders", "local folders and Gmail", "a guessed parent folder"] as const)(
   "R-8 handles a file destination with %s",
   async (scope) => {
@@ -13928,7 +14104,7 @@ test.each([
       await h.call("chats.act", { chatId, messageId: change.messageId, action: "save_change" });
       const confirmation = h.store.getConfirmation(saved.flowId);
       expect(confirmation?.hash).not.toBe(saved.hash);
-      expect(confirmation?.codexOfferTouchIds ?? []).toEqual([]);
+      expect(confirmation?.codexOfferTouchIds).toEqual(["write-note"]);
       expect(h.store.listRules().some((rule) => rule.state === "active")).toBe(false);
       return;
     }
