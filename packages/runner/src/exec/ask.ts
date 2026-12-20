@@ -13,6 +13,7 @@ import { visible } from "../claude/text.ts";
 import type { ResolvedDeps } from "../engine.ts";
 import { validChoicePayload } from "../service/choice-payload.ts";
 import type { RunRow, StepRow } from "../storage.ts";
+import { chatIdForRun, postDecisionCard } from "./held.ts";
 import { takesOutsideText } from "./outside.ts";
 
 type AskStep = Extract<LeafStep, { do: "ask" }>;
@@ -116,12 +117,15 @@ export function runAsk(
     const pending = store
       .listApprovals({ runId: run.id, state: "pending" })
       .find((a) => a.kind === "ask" && a.stepId === step.id);
+    const chatId = chatIdForRun(store, run.id);
     store.transaction(() => {
       if (!pending) {
         const createdAt = now();
+        const approvalId = newId("ap");
         store.createApproval({
-          id: newId("ap"),
+          id: approvalId,
           kind: "ask",
+          ...(chatId ? { chatId } : {}),
           runId: run.id,
           stepId: step.id,
           itemKey: "",
@@ -135,6 +139,7 @@ export function runAsk(
           state: "pending",
           ...(row.outside === true ? { outside: true } : {}),
         });
+        if (chatId) postDecisionCard(store, newId, chatId, approvalId, createdAt.toISOString());
       }
       store.upsertStep({ ...row, state: "waiting_approval" });
       store.updateRun(run.id, { state: "waiting_approval" });

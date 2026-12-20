@@ -23,6 +23,31 @@ export const HOLD_TEXT = {
   tooMany: "This step asked for approval too many times.",
   tooLarge: "FlowDriven could not show the whole text, so it did not ask.",
 };
+
+export function chatIdForRun(store: Store, runId: string): string | undefined {
+  const chatId = store.getRun(runId)?.start?.chatId;
+  return chatId && store.getChat(chatId) ? chatId : undefined;
+}
+
+export function postDecisionCard(
+  store: Store,
+  newId: (prefix: string) => string,
+  chatId: string,
+  approvalId: string,
+  at: string,
+): void {
+  const card = { type: "decision", state: "open" as const, approvalId };
+  store.putMessage({
+    id: newId("message"),
+    chatId,
+    seq: (store.listMessages(chatId).at(-1)?.seq ?? 0) + 1,
+    at,
+    role: "flowdriven",
+    kind: "card",
+    outside: false,
+    card,
+  });
+}
 export function asciiAddress(address: string): string {
   const at = address.lastIndexOf("@");
   if (at < 1) return address.toLowerCase();

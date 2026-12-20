@@ -24,11 +24,13 @@ import type { ApprovalRow, RunNote, RunRow, StepRow, Store } from "../storage.ts
 import {
   anotherWayOf,
   approvedCallsOf,
+  chatIdForRun,
   HOLD_TEXT,
   heldPayload,
   labelOf,
   MAX_HOLDS,
   madeCallsOf,
+  postDecisionCard,
   rejectedCallsOf,
   sendCapable,
 } from "./held.ts";
@@ -461,7 +463,7 @@ export async function runLeaf(
             : callGrant(hold.requirementId, hold.tool, hold.digest);
         const createdAt = now().toISOString();
         const approvalId = newId("ap");
-        const chatId = store.getRun(run.id)?.start?.chatId;
+          const chatId = chatIdForRun(store, run.id);
         const candidate: ApprovalRow = {
           id: approvalId,
           ...(chatId ? { chatId } : {}),
@@ -545,19 +547,7 @@ export async function runLeaf(
           if (!pending) {
             store.createApproval(candidate);
             auditHold(approvalId);
-            if (chatId) {
-              const card = { type: "decision", state: "open" as const, approvalId };
-              store.putMessage({
-                id: newId("message"),
-                chatId,
-                seq: (store.listMessages(chatId).at(-1)?.seq ?? 0) + 1,
-                at: createdAt,
-                role: "flowdriven",
-                kind: "card",
-                outside: false,
-                card,
-              });
-            }
+            if (chatId) postDecisionCard(store, newId, chatId, approvalId, createdAt);
           }
           store.updateRun(run.id, { state: "waiting_approval" });
         });
@@ -712,12 +702,15 @@ export async function runLeaf(
             } else if (pending) {
               Object.assign(attempt, { endedAt: now().toISOString() });
               const createdAt = now().toISOString();
+              const approvalId = newId("ap");
+              const chatId = chatIdForRun(store, run.id);
               row.state = "waiting_approval";
               store.transaction(() => {
                 save();
                 store.createApproval({
-                  id: newId("ap"),
+                  id: approvalId,
                   kind: "result_sign_off",
+                  ...(chatId ? { chatId } : {}),
                   ...(row.outside === true ? { outside: true } : {}),
                   runId: run.id,
                   stepId: step.id,
@@ -738,6 +731,7 @@ export async function runLeaf(
                     ? {}
                     : { newTry: { key: "decision.newTry", params: { text: anotherWayText } } }),
                 });
+                if (chatId) postDecisionCard(store, newId, chatId, approvalId, createdAt);
                 store.updateRun(run.id, { state: "waiting_approval" });
               });
               return "halt";
