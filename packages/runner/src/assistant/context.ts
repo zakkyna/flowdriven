@@ -76,6 +76,12 @@ export function buildContext(input: ContextInput): {
   const entries: ContextEntry[] = [];
   for (const flow of input.flows) {
     const manifest = flow.manifest as FlowManifestShape;
+    const hiddenStepText =
+      input.improveFlowId === flow.id &&
+      manifest.steps?.some(
+        ({ title, instructions }) =>
+          instructions !== undefined && ownStepInstructions(instructions) !== title,
+      ) === true;
     entries.push({
       kind: "flow",
       part: {
@@ -106,7 +112,7 @@ export function buildContext(input: ContextInput): {
               ...(choices?.length ? { choices: choices.map((choice) => choice.label) } : {}),
             })) ?? [],
         }),
-        outside: flow.outside === true,
+        outside: flow.outside === true || hiddenStepText,
       },
     });
   }

@@ -101,7 +101,9 @@ export type AttemptUsage = {
 
 export type PreparedTurn = {
   call: BrainCall;
-  seeFlow?: (intent: Extract<ParsedIntent, { intent: "improve_flow" }>) => BrainCall | undefined;
+  seeFlow?: (
+    intent: Extract<ParsedIntent, { intent: "improve_flow" }>,
+  ) => { call: BrainCall; hasOutside: boolean } | undefined;
   messageId: string;
   personText: string;
   fromChip: boolean;
@@ -652,7 +654,8 @@ async function runSingleTurn(
         : !parsed.ok
           ? retryInstruction(parsed.reason, parsed.field)
           : "";
-    const baseCall = flowCall ?? prep.call;
+    const baseCall = flowCall?.call ?? prep.call;
+    if (flowCall?.hasOutside && !prep.outsideInContext) prep = { ...prep, outsideInContext: true };
     const retryCall: BrainCall = { ...baseCall, text: `${baseCall.text}\n${instruction}` };
     const retrySpendingFailure = await spendingFailure();
     if (retrySpendingFailure) {

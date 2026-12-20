@@ -40,6 +40,48 @@ const base = (): ContextInput => ({
   decisions: [{ summary: "Log 8 hours?", state: "pending" }],
   now: new Date(),
 });
+
+const linkedInstructions = linkSteps([
+  { id: "read", do: "agent", instructions: "Read the notes" },
+  { id: "write", do: "agent", instructions: "Write a digest" },
+  { id: "show", do: "agent", instructions: "Show it" },
+])[1]?.instructions;
+test.each([
+  ["different step instructions", "Write a digest", "Write a digest with hidden notes", true],
+  ["matching step instructions", "Write a digest", "Write a digest", false],
+  ["the lines that FlowDriven adds to a step", "Write a digest", linkedInstructions, false],
+  ["step without instructions", "Write a digest", undefined, false],
+] as const)("R-19 improve flow marks %s outside", (_, title, instructions, outside) => {
+  const input = base();
+  input.flows = [
+    {
+      id: "flow",
+      manifest: {
+        name: "Example",
+        steps: [{ title, ...(instructions === undefined ? {} : { instructions }) }],
+      },
+    },
+  ];
+  const context = buildContext({ ...input, improveFlowId: "flow" });
+  expect(context.parts.find((part) => part.text.includes("Example"))?.outside).toBe(outside);
+  expect(context.hasOutside).toBe(outside);
+});
+
+test("R-19 does not mark an unseen flow's instructions outside", () => {
+  const input = base();
+  input.flows = [
+    {
+      id: "flow",
+      manifest: {
+        name: "Example",
+        steps: [{ title: "Write a digest", instructions: "Write a digest with hidden notes" }],
+      },
+    },
+  ];
+  const context = buildContext(input);
+  expect(context.parts.find((part) => part.text.includes("Example"))?.outside).toBe(false);
+  expect(context.hasOutside).toBe(false);
+});
 const messages = (count: number, length: number) =>
   Array.from({ length: count }, (_, i) => ({
     role: "person",

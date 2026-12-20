@@ -2041,7 +2041,15 @@ export function createChatHandlers({
           .map((flow) => (flow.manifest as { name?: string } | undefined)?.name)
           .filter((name): name is string => typeof name === "string" && name.length > 0);
         const openCards = allMessages
-          .filter((m) => m.card?.state === "open")
+          .filter((m) => {
+            if (m.card?.state !== "open") return false;
+            const card = m.card as { type?: string; approvalId?: unknown };
+            return !(
+              card.type === "decision" &&
+              typeof card.approvalId === "string" &&
+              store.getApproval(card.approvalId)?.state !== "pending"
+            );
+          })
           .map((m) => {
             const rawCard = m.card as { type?: string; state?: string; flowId?: unknown };
             return {
@@ -2068,7 +2076,18 @@ export function createChatHandlers({
               !activeFlows.some((flow) => flow.id === selected.id)
             )
               return undefined;
-            return buildCall(selected.id).call;
+            const secondView = buildCall(selected.id);
+            if (secondView.context.hasOutside && !outsideInContext) {
+              const latest = store.getMessage(messageId);
+              if (latest) {
+                const turn =
+                  latest.turn && typeof latest.turn === "object" && !Array.isArray(latest.turn)
+                    ? (latest.turn as Record<string, unknown>)
+                    : {};
+                store.putMessage({ ...latest, turn: { ...turn, outsideInContext: true } });
+              }
+            }
+            return { call: secondView.call, hasOutside: secondView.context.hasOutside };
           },
           messageId,
           ...(skillDraft ? { skillDraft: true } : {}),
