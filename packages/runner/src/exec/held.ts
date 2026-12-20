@@ -13,6 +13,7 @@ import {
 import { visible } from "../claude/text.ts";
 import { catalogEntry } from "../connectors/catalog.ts";
 import { isCallGrant } from "../connectors/grants.ts";
+import type { StepRequest } from "../harness.ts";
 import { effectOf } from "../rules/effects.ts";
 import type { ApprovalRow, CallGrant, StepRow, Store } from "../storage.ts";
 
@@ -241,15 +242,15 @@ function callsOf(
   runId: string,
   stepId: string,
   itemKey: string,
-  matches: (key: CallGrant) => boolean,
-): { tool: string; input: Value; outsideFlow?: true }[] {
+  match: (key: CallGrant) => CallGrant | undefined,
+): NonNullable<StepRequest["madeCalls"]> {
   const listed = new Set<string>();
   return store
     .listApprovals({ runId })
     .filter(
       (row) => row.state === "approved" || row.state === "approved_edited" || row.state === "allowed_always",
     )
-    .flatMap((row): { tool: string; input: Value; outsideFlow?: true }[] => {
+    .flatMap((row): NonNullable<StepRequest["madeCalls"]> => {
       const grant = row.approves.at(0);
       if (
         (row.kind !== "risky_action" && row.kind !== "outside_flow") ||
@@ -270,14 +271,19 @@ function callsOf(
         createdAt: "",
       };
       const exact = `${key.tool}#${key.digest}`;
-      if (listed.has(exact) || !matches(key)) return [];
+      if (listed.has(exact)) return [];
+      const matched = match(key);
+      if (!matched) return [];
       listed.add(exact);
       const tool =
         row.kind !== "outside_flow" && row.call.tool.startsWith("mcp__")
           ? row.call.tool.slice(row.call.tool.lastIndexOf("__") + 2)
           : row.call.tool;
       const input = row.call.input;
-      const outside = row.kind === "outside_flow" ? { outsideFlow: true as const } : {};
+      const flags = {
+        ...(row.kind === "outside_flow" ? { outsideFlow: true as const } : {}),
+        ...(matched.result === undefined ? {} : { result: matched.result }),
+      };
       if (
         row.state === "approved_edited" &&
         row.editedText !== undefined &&
@@ -294,11 +300,11 @@ function callsOf(
               [field]: row.editedText,
               ...(row.editedSubject === undefined ? {} : { subject: row.editedSubject }),
             },
-            ...outside,
+            ...flags,
           },
         ];
       }
-      return [{ tool, input, ...outside }];
+      return [{ tool, input, ...flags }];
     });
 }
 export function approvedCallsOf(
@@ -307,15 +313,19 @@ export function approvedCallsOf(
   stepId: string,
   itemKey: string,
 ): { tool: string; input: Value; outsideFlow?: true }[] {
-  return callsOf(store, runId, stepId, itemKey, (key) => !!store.findGrant(key));
+  return callsOf(store, runId, stepId, itemKey, (key) => store.findGrant(key));
 }
 export function madeCallsOf(
-  store: Pick<Store, "listApprovals" | "grantUsed">,
+  store: Pick<Store, "listApprovals" | "usedGrant">,
   runId: string,
   stepId: string,
   itemKey: string,
-): { tool: string; input: Value; outsideFlow?: true }[] {
-  return callsOf(store, runId, stepId, itemKey, (key) => store.grantUsed(key));
+  after?: string,
+): NonNullable<StepRequest["madeCalls"]> {
+  return callsOf(store, runId, stepId, itemKey, (key) => {
+    const grant = store.usedGrant(key);
+    return grant?.usedAt !== undefined && (after === undefined || grant.usedAt > after) ? grant : undefined;
+  });
 }
 export function rejectedCallsOf(
   store: Pick<Store, "listApprovals">,

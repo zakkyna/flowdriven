@@ -428,9 +428,50 @@ test.each(["Bash", "mcp__example__send"])(
     expect(store.findGrant(key)).toMatchObject({ approvalId: second.id });
     store.useGrant(key, "2026-11-21T00:00:02Z");
     expect(store.findGrant(key)).toBeUndefined();
-    expect(store.grantUsed(key)).toBe(true);
+    expect(store.usedGrant(key)).toMatchObject({ approvalId: second.id });
   },
 );
+
+test("R-14 only a used call grant records its first result and remains unusable", async () => {
+  const store = await openSqliteStore(":memory:");
+  try {
+    const key = {
+      runId: "r",
+      stepId: "s",
+      itemKey: "",
+      tool: "Write",
+      digest: "call",
+      kind: "approve" as const,
+      createdAt: "2026-12-19T12:00:00Z",
+    };
+    const usedAt = "2026-12-19T12:00:01Z";
+    store.noteGrantResult(key, "ok");
+    expect(store.findGrant(key)).toBeUndefined();
+    expect(store.usedGrant(key)).toBeUndefined();
+
+    store.putCallGrant(key);
+    store.noteGrantResult(key, "failed");
+    expect(store.findGrant(key)).toEqual(key);
+    expect(store.usedGrant(key)).toBeUndefined();
+
+    store.useGrant(key, usedAt);
+    store.noteGrantResult({ ...key, usedAt: "2026-12-19T12:00:03Z" }, "ok");
+    store.noteGrantResult({ ...key, usedAt, approvalId: "another-approval" }, "ok");
+    expect(store.usedGrant(key)).toEqual({ ...key, usedAt });
+    store.noteGrantResult(key, "failed");
+    expect(store.findGrant(key)).toBeUndefined();
+    expect(store.usedGrant(key)).toEqual({ ...key, usedAt, result: "failed" });
+    store.noteGrantResult(key, "ok");
+    expect(store.usedGrant(key)).toEqual({ ...key, usedAt, result: "failed" });
+
+    const pick = { ...key, digest: "*", kind: "pick" as const };
+    store.putCallGrant(pick);
+    store.noteGrantResult(pick, "ok");
+    expect(store.findPickGrant(pick)).not.toHaveProperty("result");
+  } finally {
+    store.close();
+  }
+});
 
 test("TC-SR6-04 audit detail holds ids, codes, hashes and short titles, never text, and secure_delete removes deleted chat bytes", async () => {
   const { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync } = await import("node:fs");

@@ -23,6 +23,7 @@ export type FakeAction =
       write?: { path: string; text: string };
       result?: string;
       blocks?: unknown[];
+      deferResult?: boolean;
     }
   | {
       do: "ungated";

@@ -333,13 +333,11 @@ export function createClaudeAdapter(options: ClaudeAdapterOptions): ClaudeAdapte
                     (call) => call.outsideFlow || policy.tools.includes(call.tool),
                   ),
                   made: (req.madeCalls ?? []).flatMap((call) =>
-                    call.outsideFlow
-                      ? [{ tool: call.tool, input: call.input }]
-                      : policy.tools.includes(call.tool)
-                        ? [{ tool: call.tool, input: call.input }]
-                        : policy.connector?.tools.includes(call.tool)
-                          ? [{ tool: `${policy.connector.prefix ?? ""}${call.tool}`, input: call.input }]
-                          : [],
+                    call.outsideFlow || policy.tools.includes(call.tool)
+                      ? [call]
+                      : policy.connector?.tools.includes(call.tool)
+                        ? [{ ...call, tool: `${policy.connector.prefix ?? ""}${call.tool}` }]
+                        : [],
                   ),
                   ...(policy.commands
                     ? { commands: { patterns: policy.commands.patterns, cwd: policy.cwd } }

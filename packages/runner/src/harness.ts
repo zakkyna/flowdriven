@@ -63,7 +63,7 @@ export type StepRequest = {
   requirements: Requirement[];
   routes?: Routed[];
   approvedCalls?: { tool: string; input: Value; outsideFlow?: true }[];
-  madeCalls?: { tool: string; input: Value; outsideFlow?: true }[];
+  madeCalls?: { tool: string; input: Value; outsideFlow?: true; result?: "ok" | "failed" }[];
   rejectedCalls?: { tool: string; digest: string }[];
   anotherWay?: { text: string };
   notes?: { id: string; text: string; outside: boolean }[];

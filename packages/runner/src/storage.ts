@@ -270,6 +270,7 @@ export type CallGrant = {
   createdAt: string;
   approvalId?: string;
   usedAt?: string;
+  result?: "ok" | "failed";
 };
 export type WaitingQuestion = {
   id: string;
@@ -515,9 +516,10 @@ export interface Store {
   putCallGrant(row: CallGrant): void;
   hasCallGrant(runId: string, stepId: string, itemKey: string): boolean;
   findGrant(key: CallGrant): CallGrant | undefined;
-  grantUsed(key: CallGrant): boolean;
+  usedGrant(key: CallGrant): CallGrant | undefined;
   findPickGrant(key: CallGrant): CallGrant | undefined;
   useGrant(key: CallGrant, at: string): void;
+  noteGrantResult(key: CallGrant, result: "ok" | "failed"): void;
   skippedRows(): { approvals?: number; waiting_questions?: number };
   listQuestions(): WaitingQuestion[];
   putQuestion(row: WaitingQuestion): void;

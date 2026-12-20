@@ -408,7 +408,7 @@ export async function openSqliteStore(
       );
       return row && row.kind !== "pick" && !row.usedAt ? row : undefined;
     },
-    grantUsed(key) {
+    usedGrant(key) {
       const row = decode<CallGrant>(
         get(
           "SELECT data FROM call_grants WHERE run_id = ? AND step_id = ? AND item_key = ? AND tool = ? AND digest = ?",
@@ -419,7 +419,7 @@ export async function openSqliteStore(
           key.digest,
         ),
       );
-      return !!row && row.kind !== "pick" && row.usedAt !== undefined;
+      return row && row.kind !== "pick" && row.usedAt !== undefined ? row : undefined;
     },
     findPickGrant(key) {
       const row = decode<CallGrant>(
@@ -444,6 +444,26 @@ export async function openSqliteStore(
         key.itemKey,
         key.tool,
         key.digest,
+      );
+    },
+    noteGrantResult(key, result) {
+      const row = store.usedGrant(key);
+      if (!row?.usedAt || row.result !== undefined) return;
+      if (key.usedAt !== undefined && (key.usedAt !== row.usedAt || key.approvalId !== row.approvalId))
+        return;
+      execute(
+        `UPDATE call_grants SET data = json_set(data, '$.result', ?)
+         WHERE run_id = ? AND step_id = ? AND item_key = ? AND tool = ? AND digest = ?
+           AND json_extract(data, '$.usedAt') = ? AND json_extract(data, '$.approvalId') IS ?
+           AND json_extract(data, '$.kind') IS NOT 'pick' AND json_type(data, '$.result') IS NULL`,
+        result,
+        key.runId,
+        key.stepId,
+        key.itemKey,
+        key.tool,
+        key.digest,
+        row.usedAt,
+        row.approvalId ?? null,
       );
     },
     skippedRows: () => {

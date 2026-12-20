@@ -580,10 +580,11 @@ else if (command === "play") {
         }
       }
       if (!ran) denials.push({ tool_name: name, tool_use_id: id, tool_input: input });
-      emit({
-        type: "user",
-        message: { content: [{ type: "tool_result", tool_use_id: id, is_error: !ran, content }] },
-      });
+      if (action.deferResult !== true)
+        emit({
+          type: "user",
+          message: { content: [{ type: "tool_result", tool_use_id: id, is_error: !ran, content }] },
+        });
     } else throw new Error("Unknown action");
   }
 } else {

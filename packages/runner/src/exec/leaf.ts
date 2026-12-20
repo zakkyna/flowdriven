@@ -327,8 +327,10 @@ export async function runLeaf(
           );
         const pickTools = ask && "do" in ask && ask.do === "ask" ? ask.ask.approves : [];
         const approvedCalls = approvedCallsOf(store, run.id, step.id, itemKey);
-        // Only a run that goes on after an approval needs to hear what this step already did.
-        const madeCalls = approvedCalls.length ? madeCallsOf(store, run.id, step.id, itemKey) : [];
+        const lastFailedTry = row.attempts.findLast(
+          (entry) => entry.endedAt !== undefined && !entry.anotherWay,
+        );
+        const madeCalls = madeCallsOf(store, run.id, step.id, itemKey, lastFailedTry?.endedAt);
         const rejectedCalls = rejectedCallsOf(store, run.id, step.id, itemKey);
         if (replan && deps.spending && (needsFreshBilling || deps.spending.check(agentId) !== "ok"))
           await waitForSpending();
