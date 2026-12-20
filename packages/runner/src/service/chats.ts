@@ -2841,7 +2841,6 @@ export function createChatHandlers({
             });
             const fileParents = new Set<string>();
             if (
-              runAgent.agent === "codex" &&
               message.role === "person" &&
               !message.outside &&
               !message.pasted &&

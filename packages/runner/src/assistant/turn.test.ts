@@ -13474,6 +13474,105 @@ test.each(["local folders", "local folders and Gmail", "a guessed parent folder"
 );
 
 test.each([
+  [
+    "the person typed the output file",
+    "List the files in ~/fd-try/in into a note at ~/fd-try/out/list.md",
+    true,
+  ],
+  ["the person did not type the output file or folder", "List the files in ~/fd-try/in into a note", false],
+] as const)(
+  "R-13 a flow made on Claude Code gets the permission button on Codex: %s",
+  async (_caseName, text, expectsOffer) => {
+    const home = dirname(tempPath());
+    mkdirSync(join(home, "fd-try/in"), { recursive: true });
+    mkdirSync(join(home, "fd-try/out"), { recursive: true });
+    const h = await createServiceHarness(dirname(tempPath()), {
+      brain: createFakeBrain([
+        {
+          answer: {
+            intent: "make_flow",
+            language: "en",
+            reply: "The draft lists the files and writes the note.",
+            draft: {
+              name: "List files",
+              summary: "Lists files in a note.",
+              steps: ["List the files and write the note"],
+              inputs: [],
+              result: { kind: "chat" },
+              schedule: { type: "manual" },
+              touches: [
+                { id: "list-files", sentence: "Lists the files", tool: "Glob", place: "folder:~/fd-try/in" },
+                {
+                  id: "write-note",
+                  sentence: "Writes the note",
+                  tool: "Write",
+                  place: "folder:~/fd-try/out",
+                },
+              ],
+            },
+          },
+        },
+        {
+          times: 2,
+          answer: {
+            intent: "run",
+            flows: [{ flowId: "local.list-files", values: {} }],
+            reply: "",
+            language: "en",
+          },
+        },
+      ]),
+      agents: { catalog: AGENT_CATALOG },
+      env: { HOME: home, PATH: "/usr/bin:/bin" },
+    });
+    try {
+      seedCodexTier(h);
+      h.store.putSetting("mainAgent", { agent: "claude-code", model: "claude-sonnet-5-5" });
+      const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+      await sendAndWait(h, chatId, text);
+      const draft = (await h.call("chats.get", { chatId })) as ChatView;
+      const draftMessage = draft.messages.find((item) => item.card?.type === "draft");
+      expect(draftMessage?.chips ?? []).toEqual([]);
+      if (!draftMessage) throw new Error("Missing draft");
+      await h.call("chats.act", { chatId, messageId: draftMessage.id, action: "save_flow" });
+      expect(h.store.listRules()).toEqual([]);
+
+      h.store.putSetting("mainAgent", { agent: "codex", model: "gpt-6.1-sol" });
+      const nextChat = (await h.call("chats.create", {})) as { chatId: string };
+      await sendAndWait(h, nextChat.chatId, "Run List files");
+      const refusal = h.store.listMessages(nextChat.chatId).at(-1);
+      if (!refusal) throw new Error("Missing refusal");
+      if (!expectsOffer) {
+        expect(refusal.line).toEqual({ key: "chat.agentCannotRunFlow", params: { agent: "Codex" } });
+        expect(refusal.chips ?? []).toEqual([]);
+        return;
+      }
+      expect(h.store.listRuns()).toEqual([]);
+      expect(refusal).toMatchObject({
+        line: { key: "chat.codexPermissionRequired", params: { agent: "Codex" } },
+        chips: [{ label: { key: "chat.codexAllowWrite", params: { place: "~/fd-try/out" } } }],
+      });
+      const view = (await h.call("chats.get", { chatId: nextChat.chatId })) as ChatView;
+      const chips = view.messages.find((item) => item.id === refusal.id)?.chips ?? [];
+      const [offer] = chips;
+      if (chips.length !== 1 || offer?.kind !== "suggestion") throw new Error("Missing offer");
+      await h.call("chats.act", {
+        chatId: nextChat.chatId,
+        messageId: refusal.id,
+        action: "suggestion",
+        values: { chip: offer.index },
+      });
+      expect(h.store.listRules()).toEqual([expect.objectContaining({ touchId: "write-note" })]);
+      await sendAndWait(h, nextChat.chatId, "Run List files");
+      expect(h.store.listRuns()).toHaveLength(1);
+      expect(h.store.listRuns()[0]?.agent?.agent).toBe("codex");
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each([
   ["claude-code", "Documents", "taxes.pdf"],
   ["codex", "Documents", "taxes.pdf"],
   ["codex", "fd-try/out", "list.md"],
