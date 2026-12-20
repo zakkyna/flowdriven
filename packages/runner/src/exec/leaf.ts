@@ -463,7 +463,7 @@ export async function runLeaf(
             : callGrant(hold.requirementId, hold.tool, hold.digest);
         const createdAt = now().toISOString();
         const approvalId = newId("ap");
-          const chatId = chatIdForRun(store, run.id);
+        const chatId = chatIdForRun(store, run.id);
         const candidate: ApprovalRow = {
           id: approvalId,
           ...(chatId ? { chatId } : {}),

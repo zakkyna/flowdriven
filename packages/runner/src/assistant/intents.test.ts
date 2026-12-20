@@ -597,6 +597,89 @@ test("B-13.T28 change summary is limited to the change card's 200 characters", (
   });
 });
 
+const draftAnswer = (part: object) => ({
+  intent: "make_flow",
+  reply: "",
+  language: "en",
+  draft: {
+    name: "Flow",
+    summary: "Summary",
+    steps: ["Step"],
+    inputs: [],
+    result: { kind: "chat" },
+    schedule: { type: "manual" },
+    touches: [],
+    ...part,
+  },
+});
+const changeAnswer = (change: object) => ({
+  intent: "improve_flow",
+  flow: "Flow",
+  reply: "",
+  language: "en",
+  change,
+});
+const touchWith = (sentence: string, id = "list") => ({ id, sentence, tool: "Bash", place: "ls" });
+const draftSchema = INTENT_JSON_SCHEMA.properties.draft.properties;
+const changeSchema = INTENT_JSON_SCHEMA.properties.change.properties;
+
+test.each<[string, number, number, (text: string) => object]>([
+  ["name", 1, draftSchema.name.maxLength, (name) => draftAnswer({ name })],
+  ["step", 1, draftSchema.steps.items.maxLength, (step) => draftAnswer({ steps: [step] })],
+  ["assumption", 1, draftSchema.assumptions.items.maxLength, (text) => draftAnswer({ assumptions: [text] })],
+  ...(["label", "ask", "example"] as const).map((key): [string, number, number, (text: string) => object] => [
+    `input ${key}`,
+    0,
+    draftSchema.inputs.items.properties[key].maxLength,
+    (text) => draftAnswer({ inputs: [{ id: "x", label: "X", type: "text", [key]: text }] }),
+  ]),
+  [
+    "touch sentence",
+    1,
+    draftSchema.touches.items.properties.sentence.maxLength,
+    (text) => draftAnswer({ touches: [touchWith(text)] }),
+  ],
+  [
+    "added step",
+    1,
+    changeSchema.addSteps.items.properties.title.maxLength,
+    (title) => changeAnswer({ addSteps: [{ title }] }),
+  ],
+  [
+    "removed step",
+    1,
+    changeSchema.removeSteps.items.maxLength,
+    (title) => changeAnswer({ removeSteps: [title] }),
+  ],
+  ...(["addTouches", "replaceTouches"] as const).map(
+    (key): [string, number, number, (text: string) => object] => [
+      `${key} sentence`,
+      1,
+      changeSchema[key].items.properties.sentence.maxLength,
+      (text) => changeAnswer({ [key]: [touchWith(text)] }),
+    ],
+  ),
+])("R-17 the reader and the answer format agree on the length of: %s", (_, min, max, answer) => {
+  for (const length of [min, max])
+    expect(parseIntent(answer("x".repeat(length))).ok, `${length} characters`).toBe(true);
+  expect(parseIntent(answer("x".repeat(max + 1)))).toMatchObject({ ok: false, reason: "shape" });
+  if (min) expect(parseIntent(answer(""))).toMatchObject({ ok: false, reason: "shape" });
+});
+
+test.each<[string, number, (count: number) => object]>([
+  ["steps", draftSchema.steps.maxItems, (count) => ({ steps: Array(count).fill("Step") })],
+  ["inputs", draftSchema.inputs.maxItems, (count) => ({ inputs: Array(count).fill({}) })],
+  ["assumptions", draftSchema.assumptions.maxItems, (count) => ({ assumptions: Array(count).fill("One") })],
+  [
+    "touches",
+    draftSchema.touches.maxItems,
+    (count) => ({ touches: Array.from({ length: count }, (_, i) => touchWith("List", `list-${i}`)) }),
+  ],
+])("R-17 the reader and the answer format agree on the number of: %s", (_, max, part) => {
+  expect(parseIntent(draftAnswer(part(max))).ok).toBe(true);
+  expect(parseIntent(draftAnswer(part(max + 1)))).toMatchObject({ ok: false, reason: "shape" });
+});
+
 test.each([
   ["Friday", "16:00", "fri", "16:00"],
   ["fri", "9:05", "fri", "09:05"],

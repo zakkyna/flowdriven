@@ -6,6 +6,7 @@ import { InputProblem, RunState, RunSummary } from "./run.ts";
 
 const display = z.string().min(1).max(200);
 const text = z.string().max(4000);
+const draftText = z.string().min(1).max(4000);
 const labelValue = z.strictObject({ label: display, text });
 const choices = z.array(z.strictObject({ key: display, label: display })).max(50);
 const named = { flowId: Id, name: display };
@@ -105,7 +106,7 @@ export const DraftView = z.strictObject({
   flowId: Id.optional(),
   madeFromSkill: z.strictObject({ skillId: Id, name: display }).optional(),
   steps: z
-    .array(z.strictObject({ title: display, asksFirst: z.boolean(), checkedByYou: z.boolean().optional() }))
+    .array(z.strictObject({ title: draftText, asksFirst: z.boolean(), checkedByYou: z.boolean().optional() }))
     .max(50),
   inputs: z.array(InputView).max(50),
   result: z.enum(["chat", "report"]),
@@ -116,9 +117,9 @@ export const DraftView = z.strictObject({
     never: z.array(TouchView).max(50),
   }),
   outside: z.boolean(),
-  assumptions: z.array(display).max(50),
+  assumptions: z.array(draftText).max(50),
   changes: z
-    .array(z.strictObject({ sign: z.enum(["+", "-", "~"]), text: display }))
+    .array(z.strictObject({ sign: z.enum(["+", "-", "~"]), text: draftText }))
     .max(50)
     .optional(),
 });

@@ -1884,11 +1884,12 @@ export function createChatHandlers({
     const id = pendingFlowId ?? intent.flowIds[0];
     const selected = id
       ? heads.find((head) => head.id === id)
-      : matches.length === 1
-        ? matches[0]
-        : intent.change || intent.cannot
-          ? heads.find((head) => head.id === subjectFlowId)
-          : undefined;
+      : (heads.find((head) => head.id === intent.flowName?.trim()) ??
+        (matches.length === 1
+          ? matches[0]
+          : intent.change || intent.cannot
+            ? heads.find((head) => head.id === subjectFlowId)
+            : undefined));
     return { selected, matches };
   };
 

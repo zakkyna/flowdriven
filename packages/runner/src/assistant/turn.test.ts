@@ -15071,6 +15071,102 @@ test("R-12 an explicit flow id wins over an ambiguous name", async () => {
   }
 });
 
+test.each([false, true])(
+  "R-17 resolves an exact flow id from flowName (name collision=%s)",
+  async (collision) => {
+    const answer = { ...fileListRewrite, flow: fileListFlowId };
+    const { h, brain, chatId } = await fileListChat([{ answer, times: 2 }]);
+    try {
+      if (collision) seedConfirmedFlow(h, "local.same-name", fileListFlowId);
+      await sendAndWait(h, chatId, "Improve the file list");
+      expect(brain.calls).toHaveLength(2);
+      expect(h.store.listMessages(chatId).some((message) => message.line?.key === "chat.whichFlow")).toBe(
+        false,
+      );
+      expect(h.store.listDrafts(chatId)).toMatchObject([{ flowId: fileListFlowId }]);
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test("R-17 change cards preserve a 4000 character rewritten step", async () => {
+  const title = "x".repeat(4000);
+  const answer = { ...fileListRewrite, change: { addSteps: [{ title }] } };
+  const { h, chatId } = await fileListChat([{ answer, times: 2 }]);
+  try {
+    await sendAndWait(h, chatId, "Add a long step");
+    const view = (await h.call("chats.get", { chatId })) as ChatView;
+    const card = view.messages.find((message) => message.card?.type === "change")?.card;
+    expect(card).toMatchObject({ type: "change", draft: { changes: [{ text: title }] } });
+    expect(
+      (card as { draft: { steps: { title: string }[] } }).draft.steps.some((step) => step.title === title),
+    ).toBe(true);
+    expect(JSON.parse(h.store.listDrafts(chatId)[0]?.files["flow.yaml"] ?? "").steps).toContainEqual(
+      expect.objectContaining({ title }),
+    );
+  } finally {
+    await h.close();
+  }
+});
+
+test("R-17 a new flow card preserves a 4000 character step and assumption", async () => {
+  const longText = "x".repeat(4000);
+  const brain = createFakeBrain([
+    {
+      answer: {
+        intent: "make_flow",
+        language: "en",
+        draft: { ...makeDraft, steps: [longText], assumptions: [longText], touches: [] },
+      },
+    },
+  ]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain });
+  try {
+    seedReadyChatAgent(h);
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await sendAndWait(h, chatId, "Make a flow");
+    const view = (await h.call("chats.get", { chatId })) as ChatView;
+    expect(brain.calls).toHaveLength(1);
+    expect(view.messages.find((message) => message.card?.type === "draft")?.card).toMatchObject({
+      type: "draft",
+      draft: { steps: [{ title: longText }], assumptions: [longText] },
+    });
+  } finally {
+    await h.close();
+  }
+});
+
+test.each([
+  ["name", { name: "x".repeat(201) }],
+  ["step", { steps: ["x".repeat(4001)] }],
+  ["empty step", { steps: [""] }],
+  ["too many steps", { steps: Array.from({ length: 51 }, () => "Step") }],
+  ["assumption", { assumptions: ["x".repeat(4001)] }],
+  ["empty assumption", { assumptions: [""] }],
+  ["too many assumptions", { assumptions: Array.from({ length: 51 }, () => "Assumption") }],
+  ["input label", { inputs: [{ id: "x", label: "x".repeat(201), type: "text" }] }],
+  ["input ask", { inputs: [{ id: "x", label: "X", type: "text", ask: "x".repeat(201) }] }],
+  ["input example", { inputs: [{ id: "x", label: "X", type: "text", example: "x".repeat(201) }] }],
+  ["touch sentence", { touches: [{ id: "read", sentence: "x".repeat(201), tool: "Bash", place: "ls" }] }],
+])("R-17 retries an invalid new flow draft (%s)", async (_, invalid) => {
+  const brain = createFakeBrain([
+    { answer: { intent: "make_flow", language: "en", draft: { ...makeDraft, touches: [], ...invalid } } },
+    { answer: { intent: "make_flow", language: "en", draft: { ...makeDraft, touches: [] } } },
+  ]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain });
+  try {
+    seedReadyChatAgent(h);
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await sendAndWait(h, chatId, "Make a flow");
+    const view = (await h.call("chats.get", { chatId })) as ChatView;
+    expect(brain.calls).toHaveLength(2);
+    expect(view.messages.some((message) => message.card?.type === "draft")).toBe(true);
+  } finally {
+    await h.close();
+  }
+});
+
 test.each([
   ["a literal caret in a longer name", "File ^ list", "Daily File ^ list report"],
   ["the first exact name", "Fíle list", "Fíle list"],
