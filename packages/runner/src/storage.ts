@@ -515,6 +515,7 @@ export interface Store {
   putCallGrant(row: CallGrant): void;
   hasCallGrant(runId: string, stepId: string, itemKey: string): boolean;
   findGrant(key: CallGrant): CallGrant | undefined;
+  grantUsed(key: CallGrant): boolean;
   findPickGrant(key: CallGrant): CallGrant | undefined;
   useGrant(key: CallGrant, at: string): void;
   skippedRows(): { approvals?: number; waiting_questions?: number };

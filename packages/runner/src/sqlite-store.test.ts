@@ -428,6 +428,7 @@ test.each(["Bash", "mcp__example__send"])(
     expect(store.findGrant(key)).toMatchObject({ approvalId: second.id });
     store.useGrant(key, "2026-11-21T00:00:02Z");
     expect(store.findGrant(key)).toBeUndefined();
+    expect(store.grantUsed(key)).toBe(true);
   },
 );
 

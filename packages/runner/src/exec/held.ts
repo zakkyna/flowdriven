@@ -14,7 +14,7 @@ import { visible } from "../claude/text.ts";
 import { catalogEntry } from "../connectors/catalog.ts";
 import { isCallGrant } from "../connectors/grants.ts";
 import { effectOf } from "../rules/effects.ts";
-import type { ApprovalRow, StepRow, Store } from "../storage.ts";
+import type { ApprovalRow, CallGrant, StepRow, Store } from "../storage.ts";
 
 export const MAX_HOLDS = 3;
 export const MAX_HELD_CHARS = 4000;
@@ -235,12 +235,15 @@ export function grantToolOf(
   return mcp < 0 ? qualified : qualified.slice(mcp + 1);
 }
 
-export function approvedCallsOf(
-  store: Pick<Store, "listApprovals" | "findGrant">,
+/** The approved calls of one step and item whose exact grant matches, each exact call once. */
+function callsOf(
+  store: Pick<Store, "listApprovals">,
   runId: string,
   stepId: string,
   itemKey: string,
+  matches: (key: CallGrant) => boolean,
 ): { tool: string; input: Value; outsideFlow?: true }[] {
+  const listed = new Set<string>();
   return store
     .listApprovals({ runId })
     .filter(
@@ -254,23 +257,27 @@ export function approvedCallsOf(
         row.itemKey !== itemKey ||
         !row.call ||
         !grant ||
-        !isCallGrant(grant) ||
-        !store.findGrant({
-          runId,
-          stepId,
-          itemKey,
-          tool: grantToolOf(row, grant.slice(0, grant.indexOf("#"))),
-          digest: row.editedDigest ?? grant.slice(grant.indexOf("#") + 1),
-          kind: "approve",
-          createdAt: "",
-        })
+        !isCallGrant(grant)
       )
         return [];
+      const key: CallGrant = {
+        runId,
+        stepId,
+        itemKey,
+        tool: grantToolOf(row, grant.slice(0, grant.indexOf("#"))),
+        digest: row.editedDigest ?? grant.slice(grant.indexOf("#") + 1),
+        kind: "approve",
+        createdAt: "",
+      };
+      const exact = `${key.tool}#${key.digest}`;
+      if (listed.has(exact) || !matches(key)) return [];
+      listed.add(exact);
       const tool =
         row.kind !== "outside_flow" && row.call.tool.startsWith("mcp__")
           ? row.call.tool.slice(row.call.tool.lastIndexOf("__") + 2)
           : row.call.tool;
       const input = row.call.input;
+      const outside = row.kind === "outside_flow" ? { outsideFlow: true as const } : {};
       if (
         row.state === "approved_edited" &&
         row.editedText !== undefined &&
@@ -278,20 +285,37 @@ export function approvedCallsOf(
         typeof input === "object" &&
         !Array.isArray(input)
       ) {
-        const key = typeof input.body === "string" ? "body" : "text";
+        const field = typeof input.body === "string" ? "body" : "text";
         return [
           {
             tool,
             input: {
               ...input,
-              [key]: row.editedText,
+              [field]: row.editedText,
               ...(row.editedSubject === undefined ? {} : { subject: row.editedSubject }),
             },
+            ...outside,
           },
         ];
       }
-      return [{ ...row.call, tool, ...(row.kind === "outside_flow" ? { outsideFlow: true as const } : {}) }];
+      return [{ tool, input, ...outside }];
     });
+}
+export function approvedCallsOf(
+  store: Pick<Store, "listApprovals" | "findGrant">,
+  runId: string,
+  stepId: string,
+  itemKey: string,
+): { tool: string; input: Value; outsideFlow?: true }[] {
+  return callsOf(store, runId, stepId, itemKey, (key) => !!store.findGrant(key));
+}
+export function madeCallsOf(
+  store: Pick<Store, "listApprovals" | "grantUsed">,
+  runId: string,
+  stepId: string,
+  itemKey: string,
+): { tool: string; input: Value; outsideFlow?: true }[] {
+  return callsOf(store, runId, stepId, itemKey, (key) => store.grantUsed(key));
 }
 export function rejectedCallsOf(
   store: Pick<Store, "listApprovals">,

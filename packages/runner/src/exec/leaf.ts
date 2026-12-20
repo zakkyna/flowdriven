@@ -28,6 +28,7 @@ import {
   heldPayload,
   labelOf,
   MAX_HOLDS,
+  madeCallsOf,
   rejectedCallsOf,
   sendCapable,
 } from "./held.ts";
@@ -326,6 +327,8 @@ export async function runLeaf(
           );
         const pickTools = ask && "do" in ask && ask.do === "ask" ? ask.ask.approves : [];
         const approvedCalls = approvedCallsOf(store, run.id, step.id, itemKey);
+        // Only a run that goes on after an approval needs to hear what this step already did.
+        const madeCalls = approvedCalls.length ? madeCallsOf(store, run.id, step.id, itemKey) : [];
         const rejectedCalls = rejectedCallsOf(store, run.id, step.id, itemKey);
         if (replan && deps.spending && (needsFreshBilling || deps.spending.check(agentId) !== "ok"))
           await waitForSpending();
@@ -348,6 +351,7 @@ export async function runLeaf(
             takesOutside:
               hasOutsideNote || stepTakesOutsideText(step, manifest, run, itemKey, store.listSteps(run.id)),
             ...(approvedCalls.length ? { approvedCalls } : {}),
+            ...(madeCalls.length ? { madeCalls } : {}),
             ...(rejectedCalls.length ? { rejectedCalls } : {}),
             ...(anotherWayText === undefined ? {} : { anotherWay: { text: anotherWayText } }),
             ...(stepNotes.length

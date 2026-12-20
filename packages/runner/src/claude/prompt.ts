@@ -7,6 +7,7 @@ export function modelFor(effort: "low" | "medium" | "high" | undefined): ClaudeM
   return effort === "low" ? "haiku" : effort === "high" ? "opus" : "sonnet";
 }
 export function buildPrompt(input: {
+  made?: { tool: string; input: Value }[];
   approved?: { tool: string; input: Value }[];
   skill?: { name: string; description: string; body: string; folder: string };
   cwd?: string;
@@ -79,6 +80,10 @@ export function buildPrompt(input: {
             : []),
         ]
       : []),
+    ...(input.made ?? []).flatMap((call) => [
+      "FlowDriven let this approved call run in an earlier try of this step. Do not make it again unless you can see that it failed:",
+      `${call.tool} ${JSON.stringify(call.input)}`,
+    ]),
     ...(input.approved ?? []).flatMap((call) => [
       "The owner approved this call. Make it once, exactly as written:",
       `${call.tool} ${JSON.stringify(call.input)}`,

@@ -400,78 +400,82 @@ test("approving a legacy connector hold runs the exact call on the next attempt"
     engine.shutdown();
   }
 });
+async function heldBuiltIn(name: string) {
+  const t = await setup([done]);
+  const project = t.request.project;
+  const command = "touch out.txt";
+  const file_path = join(project, "out.txt");
+  const input =
+    name === "Bash"
+      ? { command }
+      : name === "Edit"
+        ? { file_path, old_string: "a", new_string: "b" }
+        : { file_path, content: "ok" };
+  const folder = Requirement.parse({ id: "work", type: "path", access: "read_write" });
+  const cli = Requirement.parse({ id: "cli", type: "cli_tool", commands: [command] });
+  const cliRoute = routeRequirement(cli, { hooks: true, chrome: false });
+  if (!cliRoute?.routed) throw new Error("missing command route");
+  const flowId = "local.builtin-hold";
+  const requirements = name === "Bash" ? [folder, cli] : [folder];
+  const parsed = parseManifest({
+    format: "flowdriven-flow/1.1",
+    id: flowId,
+    name: "Built-in hold",
+    kind: "build",
+    requirements,
+    steps: [
+      {
+        id: "s",
+        do: "worker",
+        instructions: "Held test",
+        uses: requirements.map(({ id }) => id),
+        checks: [{ type: "contains", pattern: "done" }],
+      },
+    ],
+  });
+  if (!parsed.ok) throw Error(JSON.stringify(parsed.issues));
+  const hash = `sha256:${"0".repeat(64)}`;
+  const harness = createClaudeAdapter({
+    ...t.options,
+    confirmation: () => ({
+      confirmation: {
+        flowId,
+        hash,
+        onItsOwn: [],
+        touches: [
+          {
+            id: "write",
+            sentence: "Write with approval",
+            rule: "asks_first",
+            ...(name === "Bash"
+              ? {
+                  effect: "run_command",
+                  covers: [command],
+                  place: { kind: "command", value: command, label: command },
+                }
+              : {
+                  effect: "local_write",
+                  covers: [],
+                  place: { kind: "folder", value: "work", label: "Project" },
+                }),
+          },
+        ],
+      },
+    }),
+  });
+  const engine = createEngine({
+    store: t.store,
+    harness,
+    routeOf: () => (name === "Bash" ? [cliRoute] : []),
+  });
+  engine.registerFlow(parsed.manifest, hash);
+  return { t, project, input, engine, flowId };
+}
 test.each(["Write", "Edit", "Bash"])(
   "approving a %s held under a flow touch lets it run once",
   timeout,
   async (name) => {
-    const t = await setup([done]);
-    const project = t.request.project;
-    const command = "touch out.txt";
-    const file_path = join(project, "out.txt");
-    const input =
-      name === "Bash"
-        ? { command }
-        : name === "Edit"
-          ? { file_path, old_string: "a", new_string: "b" }
-          : { file_path, content: "ok" };
-    const folder = Requirement.parse({ id: "work", type: "path", access: "read_write" });
-    const cli = Requirement.parse({ id: "cli", type: "cli_tool", commands: [command] });
-    const cliRoute = routeRequirement(cli, { hooks: true, chrome: false });
-    if (!cliRoute?.routed) throw new Error("missing command route");
-    const flowId = "local.builtin-hold";
-    const requirements = name === "Bash" ? [folder, cli] : [folder];
-    const parsed = parseManifest({
-      format: "flowdriven-flow/1.1",
-      id: flowId,
-      name: "Built-in hold",
-      kind: "build",
-      requirements,
-      steps: [
-        {
-          id: "s",
-          do: "worker",
-          instructions: "Held test",
-          uses: requirements.map(({ id }) => id),
-          checks: [{ type: "contains", pattern: "done" }],
-        },
-      ],
-    });
-    if (!parsed.ok) throw Error(JSON.stringify(parsed.issues));
-    const hash = `sha256:${"0".repeat(64)}`;
-    const harness = createClaudeAdapter({
-      ...t.options,
-      confirmation: () => ({
-        confirmation: {
-          flowId,
-          hash,
-          onItsOwn: [],
-          touches: [
-            {
-              id: "write",
-              sentence: "Write with approval",
-              rule: "asks_first",
-              ...(name === "Bash"
-                ? {
-                    effect: "run_command",
-                    covers: [command],
-                    place: { kind: "command", value: command, label: command },
-                  }
-                : {
-                    effect: "local_write",
-                    covers: [],
-                    place: { kind: "folder", value: "work", label: "Project" },
-                  }),
-            },
-          ],
-        },
-      }),
-    });
-    const engine = createEngine({
-      store: t.store,
-      harness,
-      routeOf: () => (name === "Bash" ? [cliRoute] : []),
-    });
-    engine.registerFlow(parsed.manifest, hash);
+    const { t, project, input, engine, flowId } = await heldBuiltIn(name);
     try {
       t.script([{ do: "tool", id: "before", name, input }, done]);
       const run = await engine.startRun(flowId, { project });
@@ -482,6 +486,12 @@ test.each(["Write", "Edit", "Bash"])(
       if (name !== "Bash") expect(approval.summary).toContain(project);
       t.script([{ do: "tool", id: "after", name, input }, { do: "tool", id: "again", name, input }, done]);
       expect((await engine.decide(approval.id, "approve")).state).toBe("waiting_approval");
+      const prompt = readFakeCalls(t.home)
+        .filter((call) => call.kind === "call")
+        .at(-1);
+      expect(prompt?.kind === "call" && prompt.prompt).toContain(
+        `The owner approved this call. Make it once, exactly as written:\n${name} ${JSON.stringify(input)}`,
+      );
       expect(readFakeCalls(t.home).filter((call) => call.kind === "tool")).toEqual([
         expect.objectContaining({ id: "before", ran: false }),
         expect.objectContaining({ id: "after", ran: true }),
@@ -490,6 +500,72 @@ test.each(["Write", "Edit", "Bash"])(
       expect(t.audits.filter(({ kind }) => kind === "grant_used")).toEqual([
         expect.objectContaining({ detail: expect.objectContaining({ approvalId: approval.id, tool: name }) }),
       ]);
+    } finally {
+      engine.shutdown();
+    }
+  },
+);
+test("R-9 a step that writes two files asks once for each and hears what already ran", timeout, async () => {
+  const { t, project, engine, flowId } = await heldBuiltIn("Write");
+  const files = {
+    a: { file_path: join(project, "a.txt"), content: "first" },
+    b: { file_path: join(project, "b.txt"), content: "second" },
+  };
+  const write = (id: string, file: keyof typeof files) =>
+    ({ do: "tool", id, name: "Write", input: files[file] }) as const;
+  const approved = (file: keyof typeof files) =>
+    `The owner approved this call. Make it once, exactly as written:\nWrite ${JSON.stringify(files[file])}`;
+  const made = (file: keyof typeof files) =>
+    `FlowDriven let this approved call run in an earlier try of this step. Do not make it again unless you can see that it failed:\nWrite ${JSON.stringify(files[file])}`;
+  const lastPrompt = () => {
+    const call = readFakeCalls(t.home)
+      .filter((item) => item.kind === "call")
+      .at(-1);
+    return call?.kind === "call" ? call.prompt : undefined;
+  };
+  const approve = async () => {
+    const pending = t.store.listApprovals({ state: "pending" });
+    expect(pending).toHaveLength(1);
+    return (await engine.decide(pending[0]?.id ?? "", "approve")).state;
+  };
+  try {
+    t.script([write("a1", "a"), done]);
+    expect((await engine.startRun(flowId, { project })).state).toBe("waiting_approval");
+
+    t.script([write("a2", "a"), write("b1", "b"), done]);
+    expect(await approve()).toBe("waiting_approval");
+    expect(lastPrompt()).toContain(approved("a"));
+    expect(lastPrompt()).not.toContain("FlowDriven let this approved call run");
+
+    t.script([write("b2", "b"), done]);
+    expect(await approve()).toBe("done");
+    expect(lastPrompt()).toContain(made("a"));
+    expect(lastPrompt()).toContain(approved("b"));
+    expect(lastPrompt()).not.toContain(approved("a"));
+    expect(t.store.listApprovals({})).toHaveLength(2);
+  } finally {
+    engine.shutdown();
+  }
+});
+test(
+  "R-9 a try after a failed check starts over and is not told to leave the write out",
+  timeout,
+  async () => {
+    const { t, project, input, engine, flowId } = await heldBuiltIn("Write");
+    try {
+      t.script([{ do: "tool", id: "first", name: "Write", input }, done]);
+      const run = await engine.startRun(flowId, { project });
+      const approval = t.store.listApprovals({ runId: run.id, state: "pending" }).at(0);
+      if (!approval) throw new Error("missing built-in approval");
+      t.script([
+        { do: "tool", id: "ran", name: "Write", input },
+        { do: "result", result: "wrong" },
+      ]);
+      expect((await engine.decide(approval.id, "approve")).state).toBe("waiting_approval");
+      const prompts = readFakeCalls(t.home).flatMap((call) => (call.kind === "call" ? [call.prompt] : []));
+      expect(prompts).toHaveLength(3);
+      expect(prompts[2]).toContain("--- The last attempt failed ---");
+      expect(prompts[2]).not.toContain("FlowDriven let this approved call run");
     } finally {
       engine.shutdown();
     }
@@ -520,6 +596,45 @@ test(
       `The owner approved this call. Make it once, exactly as written:\n${gmail.prefix}delete_draft {"id":"d1"}`,
     );
     expect(call?.kind === "call" && call.prompt).not.toContain("create_draft");
+  },
+);
+test(
+  "approved Write without writable folder is omitted and outside-flow Write appears once",
+  timeout,
+  async () => {
+    const t = await setup([done]);
+    const input = { file_path: "/tmp/x", content: "ok" };
+    await t.adapter.runStep({ ...t.request, approvedCalls: [{ tool: "Write", input }] });
+    let prompt = readFakeCalls(t.home).find((c) => c.kind === "call");
+    expect(prompt?.kind === "call" && prompt.prompt).not.toContain("Write ");
+    await t.adapter.runStep({ ...t.request, approvedCalls: [{ tool: "Write", input, outsideFlow: true }] });
+    prompt = readFakeCalls(t.home)
+      .filter((c) => c.kind === "call")
+      .at(-1);
+    expect(prompt?.kind === "call" && prompt.prompt?.match(/The owner approved this call/g)).toHaveLength(1);
+  },
+);
+test(
+  "made outside-flow and declared connector calls are printed with the connector prefix",
+  timeout,
+  async () => {
+    const t = await setup([done]);
+    await t.adapter.runStep({
+      ...t.request,
+      madeCalls: [
+        { tool: "Write", input: { content: "outside" }, outsideFlow: true },
+        { tool: "delete_draft", input: { id: "d1" } },
+        { tool: "not_declared", input: {} },
+      ],
+    });
+    const prompt = readFakeCalls(t.home).find((call) => call.kind === "call");
+    expect(prompt?.kind === "call" && prompt.prompt).toContain(
+      'FlowDriven let this approved call run in an earlier try of this step. Do not make it again unless you can see that it failed:\nWrite {"content":"outside"}',
+    );
+    expect(prompt?.kind === "call" && prompt.prompt).toContain(
+      `FlowDriven let this approved call run in an earlier try of this step. Do not make it again unless you can see that it failed:\n${gmail.prefix}delete_draft {"id":"d1"}`,
+    );
+    expect(prompt?.kind === "call" && prompt.prompt).not.toContain("not_declared");
   },
 );
 test(

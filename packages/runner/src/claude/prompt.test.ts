@@ -149,6 +149,19 @@ test("TC-SR1-48 outside approvals appear without a connector", () => {
   expect(combined).toContain('Bash {"command":"echo hi"}');
 });
 
+test("made calls are listed before approved calls with the exact retry wording", () => {
+  const prompt = buildPrompt({
+    instructions: "Work",
+    outputs: [],
+    made: [{ tool: "Write", input: { file_path: "/tmp/a", content: "done" } }],
+    approved: [{ tool: "Write", input: { file_path: "/tmp/b", content: "next" } }],
+  });
+  const made =
+    'FlowDriven let this approved call run in an earlier try of this step. Do not make it again unless you can see that it failed:\nWrite {"file_path":"/tmp/a","content":"done"}';
+  expect(prompt.indexOf(made)).toBeGreaterThan(-1);
+  expect(prompt.indexOf(made)).toBeLessThan(prompt.indexOf("The owner approved this call."));
+});
+
 test("TC-SR5-19 anotherWay sits last inside coded marker lines while fake headers in instructions stay outside", () => {
   const token = "0123456789abcdef";
   const fakeHeader = "--- OWNER ANOTHER WAY ---";

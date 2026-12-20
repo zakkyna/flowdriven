@@ -408,6 +408,19 @@ export async function openSqliteStore(
       );
       return row && row.kind !== "pick" && !row.usedAt ? row : undefined;
     },
+    grantUsed(key) {
+      const row = decode<CallGrant>(
+        get(
+          "SELECT data FROM call_grants WHERE run_id = ? AND step_id = ? AND item_key = ? AND tool = ? AND digest = ?",
+          key.runId,
+          key.stepId,
+          key.itemKey,
+          key.tool,
+          key.digest,
+        ),
+      );
+      return !!row && row.kind !== "pick" && row.usedAt !== undefined;
+    },
     findPickGrant(key) {
       const row = decode<CallGrant>(
         get(
