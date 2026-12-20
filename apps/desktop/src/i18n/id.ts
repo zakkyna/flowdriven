@@ -374,6 +374,7 @@ export default {
       skillFlowReady: "{flow} siap. Jalankan sekarang, atau atur jadwal.",
       skillChangedReread: "Skill berubah sejak saya membacanya. Saya akan membacanya lagi.",
       flowReady: "{flow} siap. Jalankan sekarang?",
+      flowReadyValues: "{flow} siap. Jalankan sekarang dengan {values}?",
       saveFirst: "Simpan {flow} terlebih dahulu, lalu saya dapat menjalankannya.",
       draftReplaced: "Draf ini diganti. Gunakan yang terbaru.",
       scheduleDone: "Selesai. {flow} berjalan {schedule}.",
@@ -577,6 +578,7 @@ export default {
       startedAfter: "Berjalan sendiri setelah {flow} selesai.",
     },
     flows: {
+      asksYouFor: "Yang ditanyakan ke Anda",
       skillChanged: "Skill {skill} berubah",
       flowRunning: "Flow ini sedang berjalan. Hentikan terlebih dahulu.",
       aiAgent: "Agen AI",

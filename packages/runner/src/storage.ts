@@ -336,6 +336,8 @@ export type MessageRow = {
   text?: string;
   line?: Line;
   values?: { inputId: string; label: string; value: TypedValue }[];
+  typedValues?: Record<string, TypedValue>;
+  outsideInputs?: string[];
   card?: {
     type: string;
     state: "open" | "answered" | "replaced" | "cancelled" | "flow_deleted";

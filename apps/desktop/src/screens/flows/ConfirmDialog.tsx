@@ -131,6 +131,7 @@ function ConfirmDialogBody({
   const headingIds = {
     changed: `${baseId}-changed`,
     does: `${baseId}-does`,
+    inputs: `${baseId}-inputs`,
     onOwn: `${baseId}-own`,
     asks: `${baseId}-asks`,
     never: `${baseId}-never`,
@@ -183,6 +184,24 @@ function ConfirmDialogBody({
               ))}
             </ol>
           </section>
+
+          {flow.inputs.length > 0 && (
+            <section className={styles.section} aria-labelledby={headingIds.inputs}>
+              <h3 id={headingIds.inputs} className={styles.sectionHeading}>
+                {t("flows.asksYouFor")}
+              </h3>
+              <ul className={styles.list}>
+                {flow.inputs.map((input) => (
+                  <li key={input.id} className={styles.itemText}>
+                    <SafeText
+                      text={`${input.label}${input.choices?.length ? `: ${input.choices.map((choice) => choice.label).join(", ")}` : ""}`}
+                      links="text"
+                    />
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
 
           <section className={styles.section} aria-labelledby={headingIds.onOwn}>
             <h3 id={headingIds.onOwn} className={styles.sectionHeading}>

@@ -13705,6 +13705,198 @@ test.each(["local folders", "local folders and Gmail", "a guessed parent folder"
   },
 );
 
+test.each(["a message", "a pasted mail", "a chain", "flows together"] as const)(
+  "R-23 what %s asked for survives the permission for Codex",
+  async (from) => {
+    const home = dirname(tempPath());
+    const outDir = join(home, "fd-try/out");
+    const logDir = join(home, "fd-try/log");
+    mkdirSync(outDir, { recursive: true });
+    mkdirSync(logDir, { recursive: true });
+    const h = await createServiceHarness(dirname(tempPath()), {
+      brain: createFakeBrain([
+        {
+          answer: {
+            intent: from === "a chain" ? "run_chain" : from === "flows together" ? "run_together" : "run",
+            flows: [
+              {
+                flowId: "example.write-report",
+                values: {
+                  customer: "Bakery Sari",
+                  length: "2 hours",
+                  kind: "Short",
+                },
+              },
+              ...(from === "a chain" || from === "flows together"
+                ? [{ flowId: "local.alpha", values: {} }]
+                : []),
+            ],
+            reply: "",
+            language: "en",
+          },
+        },
+      ]),
+      agents: { catalog: AGENT_CATALOG },
+      env: { HOME: home, PATH: "/usr/bin:/bin" },
+    });
+    try {
+      seedCodexTier(h);
+      const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+      const flowId = "example.write-report";
+      const { hash } = flowWithRules(
+        h.store,
+        [
+          {
+            id: "write",
+            sentence: "Writes output",
+            effect: "local_write",
+            rule: "asks_first",
+            covers: ["Write"],
+            place: { kind: "folder", value: "out", label: "Output" },
+          },
+          {
+            id: "second-write",
+            sentence: "Writes log",
+            effect: "local_write",
+            rule: "asks_first",
+            covers: ["Write"],
+            place: { kind: "folder", value: "log", label: "Log" },
+          },
+        ],
+        {
+          id: flowId,
+          name: "Write report",
+          inputs: [
+            { id: "customer", type: "text", label: "Customer", required: true, remember: true },
+            { id: "period", type: "text", label: "Period", required: true, remember: true },
+            { id: "length", type: "duration", label: "Length", required: true, remember: true },
+            {
+              id: "kind",
+              type: "choice",
+              label: "Kind",
+              choices: [
+                { key: "s", label: "Short" },
+                { key: "l", label: "Long" },
+              ],
+              required: true,
+              remember: true,
+            },
+          ],
+          requirements: [
+            { id: "out", type: "path", ref: "~/fd-try/out", access: "read_write" },
+            { id: "log", type: "path", ref: "~/fd-try/log", access: "read_write" },
+          ],
+          steps: [
+            {
+              id: "work",
+              do: "worker",
+              instructions: "Write the report and log.",
+              checks: [{ type: "contains", pattern: "done" }],
+            },
+          ],
+        },
+      );
+      const flow = h.store.getFlow(flowId, hash);
+      if (!flow) throw new Error("Missing flow");
+      const draftId = "draft-write-report-r23";
+      h.store.putDraft({
+        id: draftId,
+        chatId,
+        messageId: "message-r23",
+        kind: "new_flow",
+        state: "saved",
+        createdAt: flow.registeredAt,
+        updatedAt: flow.registeredAt,
+        files: flow.files,
+        hash,
+        name: "Write report",
+        nameAdjusted: false,
+        lists: { onItsOwn: [], asksFirst: ["write", "second-write"], never: [] },
+        fixedTouchIds: ["write", "second-write"],
+        outside: false,
+        assumptions: [],
+        saved: { flowId, hash, at: flow.registeredAt },
+      });
+      h.store.putFlow({ ...flow, savedBy: { kind: "save_flow", draftId } });
+      await h.call("flows.confirm", {
+        flowId,
+        hash,
+        pins: { out: realpathSync(outDir), log: realpathSync(logDir) },
+        onItsOwn: [],
+      });
+      for (const [inputId, value] of [
+        ["period", "monthly"],
+        ["customer", "Hotel Melati"],
+      ] as const)
+        h.store.putRemembered({
+          flowId,
+          inputId,
+          kind: "remember",
+          value: { type: "text", value },
+          outside: false,
+          savedAt: h.clock.now().toISOString(),
+          runId: "run-r23-remembered",
+        });
+      seedConfirmedFlow(h, "local.alpha", "Alpha");
+      await sendAndWait(h, chatId, "Run Write report for Bakery Sari", from === "a pasted mail");
+      const asked = h.store.listMessages(chatId).at(-1);
+      if (asked?.card?.type === "ask_run")
+        await h.call("chats.act", { chatId, messageId: asked.id, action: "run" });
+      if (asked?.card?.type === "plan")
+        await h.call("chats.act", { chatId, messageId: asked.id, action: "start" });
+      const refusal = h.store
+        .listMessages(chatId)
+        .find((message) => message.line?.key === "chat.codexPermissionRequired");
+      if (!refusal) throw new Error("Missing refusal");
+      const refusalView = (await h.call("chats.get", { chatId })) as ChatView;
+      const permissions = refusalView.messages.find((message) => message.id === refusal.id)?.chips ?? [];
+      expect(permissions).toHaveLength(2);
+      for (const permission of permissions) {
+        if (permission.kind !== "suggestion") throw new Error("Missing permission");
+        await h.call("chats.act", {
+          chatId,
+          messageId: refusal.id,
+          action: "suggestion",
+          values: { chip: permission.index },
+        });
+      }
+      const offer = h.store.listMessages(chatId).find((message) => message.card?.type === "run_offer");
+      if (!offer) throw new Error("Missing run offer");
+      const pasted = from === "a pasted mail";
+      const shown = async () => {
+        const view = (await h.call("chats.get", { chatId })) as ChatView;
+        expect(JSON.stringify(view)).not.toMatch(/typedValues|outsideInputs/);
+        return view.messages.find((message) => message.id === offer.id);
+      };
+      expect(await shown()).toMatchObject({
+        outside: pasted,
+        line: { key: "chat.flowReady" },
+        values: [
+          { inputId: "customer", label: "Customer", value: { type: "text", value: "Bakery Sari" } },
+          { inputId: "period", label: "Period", value: { type: "text", value: "monthly" } },
+          { inputId: "length", label: "Length", value: { type: "duration", value: 120 } },
+          { inputId: "kind", label: "Kind", value: { type: "choice", value: "Short" } },
+        ],
+        card: { type: "run_offer", state: "open" },
+      });
+
+      await h.call("chats.act", { chatId, messageId: offer.id, action: "run_now" });
+      const runs = h.store.listRuns().filter((run) => run.flowId === flowId);
+      expect(runs).toHaveLength(1);
+      expect(runs[0]?.inputs).toMatchObject({
+        customer: "Bakery Sari",
+        period: "monthly",
+        length: 120,
+        kind: "s",
+      });
+      expect(runs[0]?.outsideInputs ?? []).toEqual(pasted ? expect.arrayContaining(["customer"]) : []);
+      expect(await shown()).toMatchObject({ card: { type: "run_offer", state: "answered" } });
+    } finally {
+      await h.close();
+    }
+  },
+);
+
 test("R-18 accepting the last Codex refusal permission offers the flow to run", async () => {
   const home = dirname(tempPath());
   mkdirSync(join(home, "fd-try/in"), { recursive: true });
@@ -13781,6 +13973,72 @@ test("R-18 accepting the last Codex refusal permission offers the flow to run", 
     await h.close();
   }
 });
+
+test.each([
+  ["imported", "import", true, false],
+  ["custom", "chat", false, true],
+] as const)(
+  "R-23 an open %s flow change marks its file outside and blocks a direct run when needed",
+  async (_kind, originKind, expectsOutside, expectsRun) => {
+    const flowId = "local.alpha";
+    const brain = createFakeBrain([
+      { answer: { intent: "run", flows: [{ flowId, values: {} }], reply: "", language: "en" } },
+    ]);
+    const h = await createServiceHarness(dirname(tempPath()), { brain });
+    try {
+      seedReadyChatAgent(h);
+      const { hash } = seedConfirmedFlow(h, flowId, "Alpha");
+      const head = h.store.getFlowHead(flowId);
+      const flow = h.store.getFlow(flowId, hash);
+      if (!head || !flow) throw new Error("Missing flow");
+      h.store.putFlowHead({ ...head, origin: originKind === "import" ? { kind: "import" } : head.origin });
+      const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+      const draftId = "draft-r23-alpha";
+      const messageId = "message-r23-alpha";
+      h.store.putDraft({
+        id: draftId,
+        chatId,
+        messageId,
+        kind: "change",
+        state: "drafted",
+        createdAt: h.clock.now().toISOString(),
+        updatedAt: h.clock.now().toISOString(),
+        files: { ...flow.files, "flow.yaml": JSON.stringify(flow.manifest) },
+        hash,
+        name: "Alpha",
+        nameAdjusted: false,
+        lists: { onItsOwn: [], asksFirst: [], never: [] },
+        outside: false,
+        assumptions: [],
+        flowId,
+        baseHash: hash,
+        activeRuleIds: [],
+      });
+      h.store.putMessage({
+        id: messageId,
+        chatId,
+        seq: (h.store.listMessages(chatId).at(-1)?.seq ?? 0) + 1,
+        at: h.clock.now().toISOString(),
+        role: "flowdriven",
+        kind: "card",
+        outside: false,
+        language: "en",
+        card: { type: "change", state: "open" },
+      });
+
+      await sendAndWait(h, chatId, "Run Alpha");
+      expect(brain.calls).toHaveLength(1);
+      const draftYaml = JSON.stringify(flow.manifest);
+      const outsideDraft = brain.calls[0]?.text.match(
+        /--- OUTSIDE ([a-f0-9]+) ---\n([\s\S]*?)\n--- END \1 ---/,
+      );
+      expect(outsideDraft?.[2]?.includes(draftYaml) ?? false).toBe(expectsOutside);
+      expect(h.store.listRuns()).toHaveLength(expectsRun ? 1 : 0);
+    } finally {
+      await h.close();
+    }
+  },
+);
 
 test("R-18 waits until both folder permissions on a refusal are accepted", async () => {
   const parent = dirname(tempPath());

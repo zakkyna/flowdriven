@@ -66,7 +66,7 @@ import { newFlowId } from "../flow-id.ts";
 import { flowState } from "../flow-state.ts";
 import { isExtraRef, resolveExtraFolder } from "../folders/extra.ts";
 import { buildAsk, buildForm, display } from "../inputs/ask.ts";
-import { fillInputs } from "../inputs/fill.ts";
+import { fillInputs, toRunInputs } from "../inputs/fill.ts";
 import { normalizeDecl } from "../inputs/parse.ts";
 import { canUseLast, isValueOutside } from "../inputs/remember.ts";
 import type { ParseInputDecl, TypedValue } from "../inputs/types.ts";
@@ -530,7 +530,10 @@ export function createChatHandlers({
             },
           };
         }
-      } else if (row.card.type === "ask_run" && "typedValues" in row.card) {
+      } else if (
+        (row.card.type === "ask_run" || row.card.type === "run_offer") &&
+        "typedValues" in row.card
+      ) {
         const {
           typedValues: _typedValues,
           outsideInputs: _outsideInputs,
@@ -880,6 +883,13 @@ export function createChatHandlers({
         kind: "line",
         outside: false,
         language,
+        ...(outcome.outcome === "refused" && parsed.ok && offer?.chips.length
+          ? {
+              typedValues: typedValuesWithoutSecrets(parsed.manifest.inputs ?? [], values),
+              outsideInputs,
+              values: lineValues(parsed.manifest.inputs ?? [], toRunInputs(values)),
+            }
+          : {}),
         line: {
           ...(outcome.outcome === "refused" && outcome.reason === "daily_limit" && parsed.ok
             ? { params: { flow: parsed.manifest.name, count: effectiveLimits(parsed.manifest).dailyRuns } }
@@ -925,20 +935,6 @@ export function createChatHandlers({
     const name = run.flowName ?? manifest?.name ?? run.flowId;
     let seq = store.listMessages(chat.id).at(-1)?.seq ?? 0;
     const at = now().toISOString();
-    const messageValues = (manifest?.inputs ?? [])
-      .flatMap((decl) => {
-        if (decl.type === "secret_ref") return [];
-        const raw = run.inputs[decl.id];
-        if (raw === undefined || raw === null || (typeof raw === "object" && !Array.isArray(raw))) return [];
-        const normalized = normalizeDecl(decl);
-        const displayValue =
-          normalized.type === "choice"
-            ? (normalized.choices?.find((choice) => choice.key === raw)?.label ?? raw)
-            : raw;
-        const value = { type: normalized.type, value: displayValue } as TypedValue;
-        return [{ inputId: decl.id, label: decl.label, value }];
-      })
-      .slice(0, 50);
     store.putMessage({
       id: newId("msg"),
       chatId: chat.id,
@@ -946,7 +942,7 @@ export function createChatHandlers({
       at,
       ...startingLineMessage({
         flowName: name,
-        values: messageValues,
+        values: lineValues(manifest?.inputs ?? [], run.inputs),
         outside: (run.outsideInputs?.length ?? 0) > 0,
         language,
       }),
@@ -1017,6 +1013,23 @@ export function createChatHandlers({
         },
       ];
     });
+
+  /** The answers that a line in the chat names: never a secret, and a choice by its label. */
+  const lineValues = (inputs: readonly ParseInputDecl[], answers: Record<string, unknown>) =>
+    inputs
+      .flatMap((decl) => {
+        if (decl.type === "secret_ref") return [];
+        const raw = answers[decl.id];
+        if (raw === undefined || raw === null || (typeof raw === "object" && !Array.isArray(raw))) return [];
+        const normalized = normalizeDecl(decl);
+        const displayValue =
+          normalized.type === "choice"
+            ? (normalized.choices?.find((choice) => choice.key === raw)?.label ?? raw)
+            : raw;
+        const value = { type: normalized.type, value: displayValue } as TypedValue;
+        return [{ inputId: decl.id, label: decl.label, value }];
+      })
+      .slice(0, 50);
 
   const typedValuesWithoutSecrets = (
     inputs: readonly ParseInputDecl[],
@@ -1973,7 +1986,17 @@ export function createChatHandlers({
           ...(skillDraft ? { skill: { text: skillDraft.text } } : {}),
           chat: currentChat,
           ...(openDraft
-            ? { draft: { text: openDraft.files["flow.yaml"] ?? "", outside: openDraft.outside } }
+            ? {
+                draft: {
+                  text: openDraft.files["flow.yaml"] ?? "",
+                  outside:
+                    openDraft.outside ||
+                    (!!openDraft.flowId &&
+                      ["import", "market", "skill"].includes(
+                        store.getFlowHead(openDraft.flowId)?.origin.kind ?? "",
+                      )),
+                },
+              }
             : {}),
           messages: allMessages.filter((item) => item.seq <= message.seq),
           flows: activeFlows.map((flow) => {
@@ -4277,7 +4300,14 @@ export function createChatHandlers({
             messageId: cardMsg.id,
             agent: { agent: chat.agent, model: chat.model, choice: "chat" },
           });
-          if (outcome) postStart(chat, outcome, {}, [], chat.language);
+          if (outcome)
+            postStart(
+              chat,
+              outcome,
+              blocked.typedValues ?? {},
+              [...(blocked.outsideInputs ?? [])],
+              chat.language,
+            );
           markChanged?.("chats");
           return {
             card: CardView.parse(planCard),
@@ -4306,7 +4336,14 @@ export function createChatHandlers({
             });
             if (!outcome) return;
             starts.push(outcome);
-            if (outcome.outcome !== "started") postStart(chat, outcome, {}, [], chat.language);
+            if (outcome.outcome !== "started")
+              postStart(
+                chat,
+                outcome,
+                first.typedValues ?? {},
+                [...(first.outsideInputs ?? [])],
+                chat.language,
+              );
             if (outcome.outcome === "started") {
               store.putMessage({
                 ...cardMsg,
@@ -4405,8 +4442,16 @@ export function createChatHandlers({
                 notStarted.push(item.name);
               }
             }
-            for (const outcome of starts) {
-              if (outcome.outcome !== "started") postStart(chat, outcome, {}, [], chat.language);
+            for (const [index, outcome] of starts.entries()) {
+              const item = planCard.items[index];
+              if (outcome.outcome !== "started")
+                postStart(
+                  chat,
+                  outcome,
+                  item?.typedValues ?? {},
+                  [...(item?.outsideInputs ?? [])],
+                  chat.language,
+                );
             }
             if (starts.some((outcome) => outcome.outcome === "started")) {
               store.putMessage({
@@ -5221,13 +5266,16 @@ export function createChatHandlers({
                 at,
                 role: "flowdriven",
                 kind: "card",
-                outside: false,
+                outside: Boolean(cardMsg.outsideInputs?.length),
                 language: chat.language,
                 line: { key: "chat.flowReady", params: { flow: manifest.name } },
+                ...(cardMsg.values?.length ? { values: cardMsg.values } : {}),
                 card: runOfferCard({
                   flowId: start.flowId,
                   name: manifest.name,
                   schedule: toFlowSummary(currentFlow, store, now(), zone?.(), skillHash).schedule,
+                  ...(cardMsg.typedValues ? { typedValues: cardMsg.typedValues } : {}),
+                  ...(cardMsg.outsideInputs ? { outsideInputs: cardMsg.outsideInputs } : {}),
                 }),
               });
               posted.push(id);

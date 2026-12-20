@@ -211,6 +211,57 @@ test("TC-j20-16 confirm dialog lists three groups, cancels cleanly, and confirms
   });
 });
 
+test("R-23 confirm dialog shows input questions and choice labels", async () => {
+  renderApp("#/chat/chat-confirm-1", {
+    scenario: "story-v2",
+    setup(client) {
+      seedConfirmSetup(client);
+      const flow = client.state.flows.find((item) => item.summary.id === "example.fill-timesheet");
+      if (!flow) throw new Error("missing fill-timesheet flow");
+      flow.inputs = [
+        { id: "client", label: "Client name", type: "text", required: true, remember: false, line: "asks" },
+        {
+          id: "report",
+          label: "Report type",
+          type: "choice",
+          choices: [
+            { key: "short", label: "Short" },
+            { key: "long", label: "Long" },
+          ],
+          required: true,
+          remember: false,
+          line: "asks",
+        },
+      ];
+    },
+  });
+
+  fireEvent.click(await screen.findByRole("button", { name: "Confirm" }));
+  const dialog = await screen.findByRole("dialog", { name: "Confirm Fill timesheet?" });
+  const heading = within(dialog).getByRole("heading", { name: "It asks you for" });
+  const section = heading.closest("section");
+  expect(section).not.toBeNull();
+  if (section) {
+    expect(within(section).getByText("Client name")).toBeTruthy();
+    expect(within(section).getByText("Report type: Short, Long")).toBeTruthy();
+  }
+});
+
+test("R-23 confirm dialog omits the input section when the flow has no inputs", async () => {
+  renderApp("#/chat/chat-confirm-1", {
+    scenario: "story-v2",
+    setup(client) {
+      seedConfirmSetup(client);
+      const flow = client.state.flows.find((item) => item.summary.id === "example.fill-timesheet");
+      if (!flow) throw new Error("missing fill-timesheet flow");
+      flow.inputs = [];
+    },
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Confirm" }));
+  const dialog = await screen.findByRole("dialog", { name: "Confirm Fill timesheet?" });
+  expect(within(dialog).queryByRole("heading", { name: "It asks you for" })).toBeNull();
+});
+
 test("moving a fixed-place change touch under Does on its own includes it in confirm_flow", async () => {
   const { client } = renderApp("#/chat/chat-confirm-1", {
     scenario: "story-v2",

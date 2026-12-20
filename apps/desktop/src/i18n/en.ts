@@ -374,6 +374,7 @@ const en = {
       skillFlowReady: "{flow} is ready. Run it now, or put it on a schedule.",
       skillChangedReread: "The skill changed since I read it. I'll read it again.",
       flowReady: "{flow} is ready. Run it now?",
+      flowReadyValues: "{flow} is ready. Run it now with {values}?",
       saveFirst: "Save {flow} first, then I can run it.",
       draftReplaced: "This draft was replaced. Use the newest one.",
       scheduleDone: "Done. {flow} runs {schedule}.",
@@ -575,6 +576,7 @@ const en = {
       startedAfter: "Started by itself after {flow} finished.",
     },
     flows: {
+      asksYouFor: "It asks you for",
       skillChanged: "The skill {skill} changed",
       flowRunning: "This flow is running. Stop it first.",
       aiAgent: "AI agent",

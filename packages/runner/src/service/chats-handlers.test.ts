@@ -21,6 +21,57 @@ import { createRunnerService } from "./service.ts";
 
 afterEach(() => cleanup());
 
+test("R-23 run offers keep server-only values out of chat views and act results", async () => {
+  const f = await fixture();
+  try {
+    const { chatId } = await f.create();
+    const card = {
+      type: "run_offer",
+      state: "open" as const,
+      flowId: "example.fill-timesheet",
+      name: "Fill timesheet",
+      schedule: {
+        type: "manual" as const,
+        whenItsTime: "ask" as const,
+        needsAnswers: false,
+        canUseLast: false,
+      },
+      typedValues: { customer: { type: "text" as const, value: "Bakery Sari" } },
+      outsideInputs: ["customer"],
+    };
+    f.store.putMessage({
+      id: "r23-run-offer",
+      chatId,
+      seq: 1,
+      at: "2026-11-23T00:00:00.000Z",
+      role: "flowdriven",
+      kind: "card",
+      outside: false,
+      line: { key: "chat.flowReady", params: { flow: "Fill timesheet" } },
+      card,
+    });
+
+    const view = await f.get(chatId);
+    expect(view.messages.find((message) => message.id === "r23-run-offer")?.card).toMatchObject({
+      type: "run_offer",
+      flowId: "example.fill-timesheet",
+    });
+    expect(JSON.stringify(view.messages)).not.toContain("typedValues");
+    expect(JSON.stringify(view.messages)).not.toContain("outsideInputs");
+
+    const result = (await f.service.call("chats.act", {
+      chatId,
+      messageId: "r23-run-offer",
+      action: "not_now",
+    })) as { card: Record<string, unknown> };
+    expect(result.card.type).toBe("run_offer");
+    expect(result.card).not.toHaveProperty("typedValues");
+    expect(result.card).not.toHaveProperty("outsideInputs");
+  } finally {
+    f.close();
+  }
+});
+
 async function fixture(
   dbPath = ":memory:",
   brain?: ReturnType<typeof createFakeBrain>,
