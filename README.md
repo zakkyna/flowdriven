@@ -60,6 +60,8 @@ AI agents send what they read and write to their makers under the makers' terms.
 
 FlowDriven decides what an agent may do and checks results, but cannot tell whether an allowed action was a good idea. Secrets inside your own files that an agent reads can reach its maker. A flow you confirm can run commands on this Mac inside the limits it lists, so read those limits before you confirm.
 
+On Claude Code, a flow asks you before it writes a file, unless you let that flow do it on its own. Codex cannot stop to ask, so there you have to allow it first, for one flow and one folder at a time. Codex can then also change or delete files in that folder. If it deletes one, FlowDriven stops the run and names the file, but cannot bring it back.
+
 FlowDriven sends nothing of its own. The only network action it starts is an agent's official installer, and Set up runs it only after you choose Set up. Until FlowDriven has checked Codex, a Codex step may read files outside the folders a flow names.
 
 ## For contributors
