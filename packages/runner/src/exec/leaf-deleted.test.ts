@@ -1,11 +1,23 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  renameSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { parseManifest } from "@flowdriven/sdk";
 import { afterEach, expect, test, vi } from "vitest";
+import { digestCall } from "../connectors/grants.ts";
 import type { StepRequest, StepResult } from "../harness.ts";
 import { scriptedHarness } from "../scripted-harness.ts";
 import { setup } from "../test-helpers/engine.ts";
 import { gate, OK, oneStepFlow } from "../test-helpers/flows.ts";
+import { stampMadeFiles, unchangedMadeFiles } from "./deleted-files.ts";
 
 const folders: string[] = [];
 afterEach(() => {
@@ -55,6 +67,161 @@ test("R-24 audits a recovered deletion once and blocks the first Try again", asy
   expect(store.getStep(run.id, "a")?.deletedFiles).toEqual([]);
   expect((await engine.resumeRun(run.id)).state).toBe("done");
   expect(runStep).toHaveBeenCalledOnce();
+});
+
+test("R-28 carries unchanged files made by a failed try into Try again", async () => {
+  const place = folder();
+  const path = join(place, "made.txt");
+  const runStep = vi.fn(async (request: StepRequest) => {
+    if (request.attempt === 1) {
+      writeFileSync(path, "made here");
+      request.madeFiles?.add(path);
+      throw new Error("try again");
+    }
+    expect(request.madeFiles?.has(path)).toBe(true);
+    return OK;
+  });
+  const { engine, store } = await setup(
+    oneStepFlow("local.r28", { retry: 1 }),
+    {},
+    { harness: harness(runStep) },
+  );
+  const run = await engine.startRun("local.r28", { project: place });
+  expect(run.state).toBe("done");
+  expect(runStep).toHaveBeenCalledTimes(2);
+  expect(store.getStep(run.id, "a")?.madeFiles).toHaveLength(1);
+});
+
+test("R-28 restores made files when resumeRun retries a fully failed step", async () => {
+  const place = folder();
+  const path = join(place, "made.txt");
+  const runStep = vi.fn(async (request: StepRequest) => {
+    if (runStep.mock.calls.length === 1) {
+      writeFileSync(path, "made here");
+      request.madeFiles?.add(path);
+      throw new Error("failed try");
+    }
+    expect(request.madeFiles?.has(path)).toBe(true);
+    return OK;
+  });
+  const { engine } = await setup(oneStepFlow("local.r28-resume"), {}, { harness: harness(runStep) });
+  const run = await engine.startRun("local.r28-resume", { project: place });
+  expect(run.state).toBe("blocked");
+  expect((await engine.resumeRun(run.id)).state).toBe("done");
+  expect(runStep).toHaveBeenCalledTimes(2);
+});
+
+test("R-28 keeps only unchanged regular files when restoring saved paths", () => {
+  const place = folder();
+  const unchanged = join(place, "unchanged.txt");
+  const changed = join(place, "changed.txt");
+  const missing = join(place, "missing.txt");
+  const directory = join(place, "directory");
+  const link = join(place, "link");
+  const replaced = join(place, "replaced.txt");
+  for (const file of [unchanged, changed, replaced]) writeFileSync(file, "before");
+  mkdirSync(directory);
+  symlinkSync(unchanged, link);
+  const saved = stampMadeFiles([unchanged, changed, replaced, missing, directory, link]);
+  expect(saved.map(({ path }) => path)).toEqual([unchanged, changed, replaced]);
+  // As long as before, so only the time tells.
+  writeFileSync(changed, "edited");
+  // Another file with the same length and the same time, so only the file itself tells.
+  const { atime, mtime } = statSync(replaced);
+  utimesSync(replaced, atime, mtime);
+  const [, , stamped] = stampMadeFiles([unchanged, changed, replaced]);
+  const other = join(place, "other.txt");
+  writeFileSync(other, "theirs");
+  utimesSync(other, atime, mtime);
+  renameSync(other, replaced);
+  expect(unchangedMadeFiles([...saved.slice(0, 2), ...(stamped ? [stamped] : [])])).toEqual([unchanged]);
+});
+
+test("R-28 leaves madeFiles undefined when a step creates no files", async () => {
+  const place = folder();
+  const { engine, store } = await setup(
+    oneStepFlow("local.r28-empty"),
+    {},
+    { harness: harness(async () => OK) },
+  );
+  const run = await engine.startRun("local.r28-empty", { project: place });
+  expect(store.getStep(run.id, "a")?.madeFiles).toBeUndefined();
+});
+
+test.each([false, true])("R-28 carries files across a result sign-off retry (edited: %s)", async (edit) => {
+  const place = folder();
+  const path = join(place, "made.txt");
+  const flow = oneStepFlow(`local.r28-result-${edit}`, { retry: 1 });
+  const step = flow.steps[0];
+  if (!step || !("do" in step) || step.do !== "worker") throw new Error("worker missing");
+  step.checks = [{ type: "user", required: true }];
+  const runStep = vi.fn(async (request: StepRequest) => {
+    if (request.attempt === 1) {
+      writeFileSync(path, "made");
+      request.madeFiles?.add(path);
+      return OK;
+    }
+    expect(request.madeFiles?.has(path)).toBe(!edit);
+    return OK;
+  });
+  const { engine, store } = await setup(flow, {}, { harness: harness(runStep) });
+  const run = await engine.startRun(flow.id, { project: place });
+  const approval = store.listApprovals({ runId: run.id }).at(0);
+  if (!approval) throw new Error("result approval missing");
+  if (edit) writeFileSync(path, "edited to a longer size");
+  expect((await engine.beginDecide(approval.id, "another_way", { text: "Try again" }).settled).state).toBe(
+    "waiting_approval",
+  );
+  expect(runStep).toHaveBeenCalledTimes(2);
+});
+
+test("R-28 carries files across a held call that is approved", async () => {
+  const place = folder();
+  const path = join(place, "made.txt");
+  const parsed = parseManifest({
+    format: "flowdriven-flow/1.1",
+    id: "local.r28-held",
+    name: "Held file",
+    kind: "build",
+    requirements: [{ id: "mail", type: "mcp_server", ref: "connector:gmail", tools: ["delete_draft"] }],
+    steps: [
+      {
+        id: "a",
+        do: "worker",
+        instructions: "Say x",
+        retry: 1,
+        uses: ["mail"],
+        outputs: [{ id: "draft", type: "text" }],
+        checks: [{ type: "contains", pattern: "x" }],
+      },
+    ],
+  });
+  if (!parsed.ok) throw new Error(JSON.stringify(parsed.issues));
+  const input = { id: "draft-1" };
+  const hold = {
+    requirementId: "mail",
+    tool: "delete_draft",
+    input,
+    digest: digestCall("delete_draft", input),
+    action: "delete" as const,
+  };
+  let calls = 0;
+  const runStep = vi.fn(async (request: StepRequest) => {
+    calls++;
+    if (calls === 1) {
+      writeFileSync(path, "made");
+      request.madeFiles?.add(path);
+      return { ...OK, hold };
+    }
+    expect(request.madeFiles?.has(path)).toBe(true);
+    return OK;
+  });
+  const { engine, store } = await setup(parsed.manifest, {}, { harness: harness(runStep) });
+  const run = await engine.startRun(parsed.manifest.id, { project: place });
+  const approval = store.listApprovals({ runId: run.id }).at(0);
+  if (!approval) throw new Error("held call approval missing");
+  expect((await engine.decide(approval.id, "approve")).state).toBe("done");
+  expect(runStep).toHaveBeenCalledTimes(2);
 });
 
 test.each([

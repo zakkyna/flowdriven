@@ -21,7 +21,13 @@ import { validChoicePayload } from "../service/choice-payload.ts";
 import { toDecision } from "../service/map-decision.ts";
 import { AgentSignedOutError, CostNotReportedError } from "../service/spending.ts";
 import type { ApprovalRow, RunNote, RunRow, StepRow, Store } from "../storage.ts";
-import { checkDeletedFiles, deletedFilesBlock, recordDeletedFile } from "./deleted-files.ts";
+import {
+  checkDeletedFiles,
+  deletedFilesBlock,
+  recordDeletedFile,
+  stampMadeFiles,
+  unchangedMadeFiles,
+} from "./deleted-files.ts";
 import {
   anotherWayOf,
   approvedCallsOf,
@@ -199,7 +205,7 @@ export async function runLeaf(
       ? lastAttempt.number + (spendingPause?.worker ? 0 : 1)
       : 1 + row.attempts.filter((a) => a.anotherWay).length;
   row.spendingPause = undefined;
-  const madeFiles = new Set<string>();
+  const madeFiles = new Set(unchangedMadeFiles(row.madeFiles ?? []));
   let lastStuck = false;
   for (let n = start; n <= attempts; n++) {
     if (stopForDeletion()) return "halt";
@@ -426,6 +432,8 @@ export async function runLeaf(
             try {
               result = await raceAbort(worker, ctl.signal);
             } finally {
+              const stamped = stampMadeFiles(madeFiles);
+              row.madeFiles = stamped.length ? stamped : undefined;
               if (ctl.signal.aborted) void worker.then(auditLateDeletion, auditLateDeletion);
             }
             break;

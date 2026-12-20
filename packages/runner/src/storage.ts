@@ -167,6 +167,7 @@ export type StepRow = {
   ruleUses?: { ruleId: string; tool: string; at: string }[];
   ownerApproved?: { output: string; hash: string; approvalId: string; at: string };
   deletedFiles?: { path: string; name: string; told?: true }[];
+  madeFiles?: { path: string; stamp: string }[]; // Files created by this step and unchanged since creation.
 };
 export type ItemRow = {
   runId: string;
