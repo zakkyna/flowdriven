@@ -2968,7 +2968,8 @@ export function createChatHandlers({
               for (const match of (message.text ?? "").matchAll(
                 /(?<![\p{L}\p{N}/])(?:~\/|\/)[^\s"'\x60<>]+/gu,
               )) {
-                const path = match[0];
+                // The full stop or bracket after the file belongs to the sentence, not to the file.
+                const path = match[0].replace(/[.,;:!?)\]}…]+$/u, "");
                 const ref = path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path;
                 if (extname(ref).length <= 1) continue;
                 const file = resolveExtraFolder(ref, { home, dataDir, volumes });

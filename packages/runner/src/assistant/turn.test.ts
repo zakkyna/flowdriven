@@ -14168,6 +14168,9 @@ test.each([
     "List the files in ~/fd-try/in into a note at ~/fd-try/out/list.md",
     true,
   ],
+  ["the sentence ends after the file", "List the files in ~/fd-try/in into ~/fd-try/out/list.md.", true],
+  ["the file is in brackets", "List the files in ~/fd-try/in (into ~/fd-try/out/list.md).", true],
+  ["more text follows the file", "Write ~/fd-try/out/list.md, with the files in ~/fd-try/in", true],
   ["the person did not type the output file or folder", "List the files in ~/fd-try/in into a note", false],
 ] as const)(
   "R-13 a flow made on Claude Code gets the permission button on Codex: %s",
