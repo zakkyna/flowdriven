@@ -141,6 +141,7 @@ export type StepRow = {
   itemKey: string;
   state: StepState;
   attempts: Attempt[];
+  lastFailedAt?: string; // End time of the last failed try; kept when Try again clears attempts.
   attemptLog?: AttemptLogEntry[];
   outputs: Record<string, Value>;
   checks: CheckOutcome[];

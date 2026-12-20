@@ -761,6 +761,104 @@ test(
     }
   },
 );
+test("R-19 Try again forgets approved calls from a failed check and asks again", timeout, async () => {
+  const { t, project, input, engine, flowId } = await heldBuiltIn("Write");
+  try {
+    t.script([{ do: "tool", id: "hold", name: "Write", input }, done]);
+    const run = await engine.startRun(flowId, { project });
+    const approval = t.store.listApprovals({ runId: run.id, state: "pending" })[0];
+    if (!approval) throw new Error("missing write approval");
+    writeFakeScript(t.home, {
+      plays: [
+        { when: "The last attempt failed", actions: [{ do: "result", result: "wrong" }] },
+        {
+          when: "Held test",
+          actions: [
+            { do: "tool", id: "write", name: "Write", input },
+            { do: "result", result: "wrong" },
+          ],
+        },
+      ],
+    });
+    expect((await engine.decide(approval.id, "approve")).state).toBe("blocked");
+    expect(t.store.getStep(run.id, "s", "")?.attempts.every((attempt) => attempt.exit === "failed")).toBe(
+      true,
+    );
+
+    t.script([{ do: "tool", id: "again", name: "Write", input }, done]);
+    expect((await engine.resumeRun(run.id)).state).toBe("waiting_approval");
+    const prompt = readFakeCalls(t.home)
+      .filter((call) => call.kind === "call")
+      .at(-1);
+    expect(prompt?.kind === "call" && prompt.prompt).not.toContain("FlowDriven let this approved call run");
+    expect(t.store.listApprovals({ runId: run.id, state: "pending" })).toHaveLength(1);
+    expect(readFakeCalls(t.home)).toContainEqual(
+      expect.objectContaining({ kind: "tool", id: "again", ran: false }),
+    );
+  } finally {
+    engine.shutdown();
+  }
+});
+test("R-19 Try again keeps approved calls after an interrupted attempt", timeout, async () => {
+  const { t, project, input, engine, flowId } = await heldBuiltIn("Write");
+  try {
+    t.script([{ do: "tool", id: "hold", name: "Write", input }, done]);
+    const run = await engine.startRun(flowId, { project });
+    const approval = t.store.listApprovals({ runId: run.id, state: "pending" })[0];
+    if (!approval) throw new Error("missing write approval");
+    t.script([{ do: "tool", id: "write", name: "Write", input }, { do: "auth_failure" }]);
+    expect((await engine.decide(approval.id, "approve")).state).toBe("needs_login");
+
+    t.script([done]);
+    expect((await engine.resumeRun(run.id)).state).toBe("done");
+    const prompt = readFakeCalls(t.home)
+      .filter((call) => call.kind === "call")
+      .at(-1);
+    expect(prompt?.kind === "call" && prompt.prompt).toContain("FlowDriven let this approved call run");
+  } finally {
+    engine.shutdown();
+  }
+});
+test(
+  "R-19 Try again starts over each time, also when the same call was approved again",
+  timeout,
+  async () => {
+    const { t, project, input, engine, flowId } = await heldBuiltIn("Write");
+    try {
+      t.script([{ do: "tool", id: "hold", name: "Write", input }, done]);
+      let run = await engine.startRun(flowId, { project });
+      for (const round of ["first", "second"]) {
+        expect(run.state).toBe("waiting_approval");
+        const [approval] = t.store.listApprovals({ runId: run.id, state: "pending" });
+        if (!approval) throw new Error("missing write approval");
+        writeFakeScript(t.home, {
+          plays: [
+            { when: "The last attempt failed", actions: [{ do: "result", result: "wrong" }] },
+            {
+              when: "Held test",
+              actions: [
+                { do: "tool", id: `write-${round}`, name: "Write", input },
+                { do: "result", result: "wrong" },
+              ],
+            },
+          ],
+        });
+        expect((await engine.decide(approval.id, "approve")).state).toBe("blocked");
+        expect(readFakeCalls(t.home)).toContainEqual(
+          expect.objectContaining({ kind: "tool", id: `write-${round}`, ran: true }),
+        );
+        t.script([{ do: "tool", id: `again-${round}`, name: "Write", input }, done]);
+        run = await engine.resumeRun(run.id);
+        const prompt = readFakeCalls(t.home).findLast((call) => call.kind === "call");
+        expect(prompt?.kind === "call" && prompt.prompt).not.toContain(
+          "FlowDriven let this approved call run",
+        );
+      }
+    } finally {
+      engine.shutdown();
+    }
+  },
+);
 test("without a grants option every risky tool is held", timeout, async () => {
   for (const [name, action] of Object.entries(riskyActions)) {
     const t = await setup([tool("a", name), done], false);

@@ -329,10 +329,7 @@ export async function runLeaf(
           );
         const pickTools = ask && "do" in ask && ask.do === "ask" ? ask.ask.approves : [];
         const approvedCalls = approvedCallsOf(store, run.id, step.id, itemKey);
-        const lastFailedTry = row.attempts.findLast(
-          (entry) => entry.endedAt !== undefined && !entry.anotherWay,
-        );
-        const madeCalls = madeCallsOf(store, run.id, step.id, itemKey, lastFailedTry?.endedAt);
+        const madeCalls = madeCallsOf(store, run.id, step.id, itemKey, row.lastFailedAt);
         const rejectedCalls = rejectedCallsOf(store, run.id, step.id, itemKey);
         if (replan && deps.spending && (needsFreshBilling || deps.spending.check(agentId) !== "ok"))
           await waitForSpending();
@@ -800,6 +797,7 @@ export async function runLeaf(
     if (store.getRun(run.id)?.state === "stopped") return "halt";
     const endedAt = now().toISOString();
     Object.assign(attempt, { endedAt, exit: "failed" });
+    row.lastFailedAt = endedAt;
     lastStuck = stuck !== undefined;
     if (stuck !== undefined) {
       const triggered = stuck;
