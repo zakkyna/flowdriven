@@ -443,6 +443,8 @@ export default {
         "Codex tidak dapat menjalankan flow ini sampai Anda mengizinkan tindakan di bawah ini.",
       codexPermissionExplanation:
         "Codex tidak bisa berhenti untuk meminta izin sebelum menulis atau menjalankan perintah. Untuk menjalankan flow ini di Codex, izinkan tindakan di bawah ini. Aturan ini berlaku untuk agen mana pun yang menjalankan flow ini.",
+      codexWriteExplanation:
+        "Codex kemudian juga bisa mengubah file yang sudah ada di folder itu. Bila Codex menghapus file, FlowDriven hanya bisa menghentikan run sesudahnya.",
       codexAllowWrite: "Izinkan flow ini menulis di {place} tanpa bertanya",
       codexWriteFolderChanged:
         "Folder tujuan penulisan berubah. Tinjau foldernya dan beri izin lagi sebelum menyimpan.",

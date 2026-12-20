@@ -94,7 +94,12 @@ export function MessageChips({
       {chips.some(isCodexPermission) && (
         <p className={styles.codexPermission}>
           <ToneIcon icon="hand" tone="wait" size={14} />
-          <span>{t("chat.codexPermissionExplanation")}</span>
+          <span>
+            {t("chat.codexPermissionExplanation")}{" "}
+            {chips.some(({ label }) => "key" in label && label.key === "chat.codexAllowWrite") && (
+              <span>{t("chat.codexWriteExplanation")}</span>
+            )}
+          </span>
         </p>
       )}
       <div className={styles.messageChips}>

@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import type { Requirement, Value } from "@flowdriven/sdk";
 import { AGENT_CATALOG, type CatalogEntry } from "../agents/catalog.ts";
 import { detect, signInStatus } from "../agents/registry.ts";
@@ -272,6 +272,7 @@ export function createCodexAdapter(
       const auditedCommands = new Set<string>();
       const answered = new Set<string>();
       const reportedFiles = new Map<string, "add" | "other">();
+      const reportedDeletes = new Set<string>();
       const ruledCommands = new Set<string>();
       let ranRuledCommand = false;
       let result: Result | undefined;
@@ -328,6 +329,7 @@ export function createCodexAdapter(
             const added =
               tools[index]?.changeKind === "add" || reportedFiles.get(decision.filePath) === "add";
             reportedFiles.set(decision.filePath, added ? "add" : "other");
+            if (tools[index]?.changeKind === "delete") reportedDeletes.add(decision.filePath);
           }
           if (decision.tool === "Bash" && decision.by === "rule") ruledCommands.add(id);
         }
@@ -373,10 +375,15 @@ export function createCodexAdapter(
             return stopForTool("unknown");
           const tools = toolCalls(item);
           const decisions = tools?.map(check);
+          const deletesOldFile = tools?.some(
+            (tool, index) =>
+              tool.changeKind === "delete" && before?.has(decisions?.[index]?.filePath ?? "") === true,
+          );
           const allowed =
             !!tools &&
             !!decisions &&
             decisions.every((checked) => checked?.allow) &&
+            !deletesOldFile &&
             !held &&
             !answered.has(event.id) &&
             !approved.has(item.id) &&
@@ -396,7 +403,13 @@ export function createCodexAdapter(
             if (waiting && !waiting.allow && waiting.held && !held) {
               held = waiting.held;
               options.audit("tool_held", input.id, { tool: waiting.tool });
-            } else denied(tools?.[0]?.tool ?? item.type, "FlowDriven refused this call.");
+            } else
+              denied(
+                tools?.[0]?.tool ?? item.type,
+                deletesOldFile
+                  ? "Codex asked to delete a file that was there before this step."
+                  : "FlowDriven refused this call.",
+              );
           }
           answered.add(event.id);
           child.approvals.write(
@@ -526,18 +539,35 @@ export function createCodexAdapter(
               ? (path) => !protectedPath(path) && !neverFolders.some((folder) => isInside(folder, path))
               : undefined,
           );
-          if (changed !== undefined) {
-            const folder = writable
-              .filter((root) => isInside(root, changed))
-              .sort((a, b) => b.length - a.length)[0];
+          const folderOf = (path: string) => {
+            const folder =
+              writable.filter((root) => isInside(root, path)).sort((a, b) => b.length - a.length)[0] ?? path;
             const place = policy?.touches?.find(
               (touch) => touch.place?.kind === "folder" && touch.place.value === folder,
             )?.place;
-            const name = visible(place?.label || folder || changed, 4096);
+            return { folder, label: place?.label || folder };
+          };
+          if (changed !== undefined)
             return {
               exit: "failed",
               text: "",
-              block: `Something in ${name} changed that Codex did not report. The step was stopped.`,
+              block: `Something in ${visible(folderOf(changed).label, 4096)} changed that Codex did not report. The step was stopped.`,
+              call,
+            };
+          // Codex may delete a file and write it again, so only what is gone at the end counts.
+          const gone = [...reportedDeletes]
+            .filter((path) => before.has(path) && !after.has(path))
+            .map((path) => {
+              const { folder, label } = folderOf(path);
+              return visible(`${label}/${relative(folder, path)}`, 4096);
+            })
+            .sort();
+          if (gone.length) {
+            const names = gone.length > 10 ? [...gone.slice(0, 10), `${gone.length - 10} more`] : gone;
+            return {
+              exit: "failed",
+              text: "",
+              block: `Codex deleted ${new Intl.ListFormat("en-GB").format(names)}, which ${gone.length === 1 ? "was" : "were"} there before this step. The step was stopped.`,
               call,
             };
           }
@@ -738,10 +768,13 @@ export function createCodexAdapter(
             lastFailure: req.lastFailure,
             anotherWay: req.anotherWay,
           }).replace("call the StructuredOutput tool once", "return the requested JSON");
+          const workerPrompt = req.outputs.some((output) => output.type === "json")
+            ? `${prompt}\nFor each json output, return JSON text as a string.`
+            : prompt;
           return {
-            prompt: req.outputs.some((output) => output.type === "json")
-              ? `${prompt}\nFor each json output, return JSON text as a string.`
-              : prompt,
+            prompt: policy.folders.some((folder) => folder.write)
+              ? `${workerPrompt}\nNever delete a file. To replace one, write it again under the same name.`
+              : workerPrompt,
             policy,
             neverFolders,
             schema: outputSchema(req.outputs.map((output) => ({ ...output, type: "text" }))),

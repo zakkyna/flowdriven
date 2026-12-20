@@ -74,6 +74,48 @@ test("R-11(a) an open change keeps its permission button when a newer line follo
   });
 });
 
+test("R-20 shows the write explanation beside a write permission", async () => {
+  const { container } = renderApp("#/chat/c1", {
+    scenario: "story-v2",
+    setup(client) {
+      const chat = client.state.chats.find((item) => item.chat.id === "c1");
+      if (!chat) throw new Error("Missing chat");
+      chat.messages.push(changeWithPermission());
+    },
+  });
+  await screen.findByRole("button", { name: allowWrite });
+  expect(container.textContent).toContain(t("chat.codexWriteExplanation"));
+});
+
+test("R-20 omits the write explanation beside a command permission only", async () => {
+  const { container } = renderApp("#/chat/c1", {
+    scenario: "story-v2",
+    setup(client) {
+      const chat = client.state.chats.find((item) => item.chat.id === "c1");
+      if (!chat) throw new Error("Missing chat");
+      chat.messages.push({
+        id: "command-permission",
+        seq: 1001,
+        at: "2026-11-20T03:02:00.000Z",
+        role: "flowdriven",
+        kind: "line",
+        line: { key: "chat.codexPermissionExplanation" },
+        outside: false,
+        chips: [
+          {
+            kind: "suggestion",
+            index: 0,
+            label: { key: "chat.codexAllowCommand", params: { place: "flutter build apk" } },
+          },
+        ],
+      });
+    },
+  });
+  await screen.findByRole("button", { name: /flutter build apk/ });
+  expect(container.textContent).toContain(t("chat.codexPermissionExplanation"));
+  expect(container.textContent).not.toContain(t("chat.codexWriteExplanation"));
+});
+
 test.each(["save_change", "cancel_change"] as const)(
   "R-11(a) a change answered with %s shows no permission button",
   async (answered) => {

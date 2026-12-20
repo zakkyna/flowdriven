@@ -1378,6 +1378,118 @@ test("B-22.T19 does not record writes in the step TMPDIR", async () => {
   expect((await createCodexAdapter(options).runStep(f.request)).exit).toBe("ok");
 });
 
+test.each([
+  ["one file", ["old.txt"], "Build output/old.txt, which was"],
+  ["a name with a comma", ["a, b.txt"], "Build output/a, b.txt, which was"],
+  [
+    "a file in a folder below",
+    ["z.txt", "in/b.txt", "a.txt"],
+    "Build output/a.txt, Build output/in/b.txt and Build output/z.txt, which were",
+  ],
+  [
+    "many files",
+    Array.from({ length: 12 }, (_, index) => `${index + 10}.txt`),
+    `${Array.from({ length: 10 }, (_, index) => `Build output/${index + 10}.txt`).join(", ")} and 2 more, which were`,
+  ],
+])(
+  "R-20 a step that leaves an old file deleted is stopped and names it: %s",
+  async (_label, names, shown) => {
+    const { createCodexAdapter } = await import("./adapter.ts");
+    const f = await folderRecordFixture([]);
+    mkdirSync(join(f.folder, "in"));
+    const paths = names.map((name) => join(f.folder, name));
+    for (const path of paths) writeFileSync(path, "old");
+    const item = fileItem(
+      "delete",
+      paths.map((path) => ({ path, kind: "delete" })),
+      "completed",
+    );
+    const options = folderRecordFake(
+      f,
+      paths.map((path) => `rmSync(${JSON.stringify(path)});`).join(" "),
+      [threadStarted, { type: "item.completed", item }],
+      [turnCompleted],
+    );
+    expect(await createCodexAdapter(options).runStep(f.request)).toMatchObject({
+      exit: "failed",
+      text: "",
+      block: `Codex deleted ${shown} there before this step. The step was stopped.`,
+    });
+  },
+);
+
+test.each([
+  ["an old file that is written again", true, 'writeFileSync(path, "new");', ["delete", "add"]],
+  ["a file that the step itself made", false, "", ["add", "delete"]],
+] as const)("R-20 a step may delete %s", async (_label, wasThere, then, kinds) => {
+  const { createCodexAdapter } = await import("./adapter.ts");
+  const f = await folderRecordFixture([]);
+  const path = join(f.folder, "titles.md");
+  if (wasThere) writeFileSync(path, "old");
+  const options = folderRecordFake(
+    f,
+    `const path = ${JSON.stringify(path)}; writeFileSync(path, "draft"); rmSync(path); ${then}`,
+    [
+      threadStarted,
+      ...kinds.map((kind, index) => ({
+        type: "item.completed",
+        item: fileItem(`change-${index}`, [{ path, kind }], "completed"),
+      })),
+    ],
+    [turnCompleted],
+  );
+  expect(await createCodexAdapter(options).runStep(f.request)).toMatchObject({ exit: "ok" });
+});
+
+test.each([
+  ["old.txt", "denied"],
+  ["made-by-this-step.txt", "approved"],
+])("R-20 a request to delete %s is %s", async (name, decision) => {
+  const { createCodexAdapter } = await import("./adapter.ts");
+  const { readFakeCodexLog, writeFakeCodexScript } = await import("../test-helpers/fake-codex-script.ts");
+  const f = await folderRecordFixture([]);
+  const old = join(f.folder, "old.txt");
+  writeFileSync(old, "old");
+  const item = fileItem("delete", [{ path: join(f.folder, name), kind: "delete" }]);
+  const audit = vi.fn();
+  writeFakeCodexScript(f.home, {
+    profile: AGENT_PROFILES.codex,
+    events: [threadStarted, approvalRequest(item), turnCompleted],
+  });
+  const result = await createCodexAdapter({
+    ...f.options,
+    policyFor: f.options.policyFor,
+    books: f.options.books,
+    profile: { ...CODEX_PROFILE, canAnswerApprovals: true },
+    audit,
+  }).runStep(f.request);
+  expect(result.exit).toBe("ok");
+  expect(readFileSync(old, "utf8")).toBe("old");
+  expect(readFakeCodexLog(f.home).filter((row) => row.kind === "answer")).toEqual([
+    { kind: "answer", id: "delete", decision },
+  ]);
+});
+
+test("R-20 worker prompt says not to delete when a writable folder exists", async () => {
+  const { createCodexAdapter } = await import("./adapter.ts");
+  const { writeFakeCodexScript } = await import("../test-helpers/fake-codex-script.ts");
+  const f = await folderRecordFixture([]);
+  writeFakeCodexScript(f.home, { profile: AGENT_PROFILES.codex, events: [threadStarted, turnCompleted] });
+  await createCodexAdapter(f.options).runStep(f.request);
+  expect(
+    readFakeCodexCalls(f.home)[0]?.prompt?.endsWith(
+      "Never delete a file. To replace one, write it again under the same name.",
+    ),
+  ).toBe(true);
+  const noFolder = fixture([threadStarted, turnCompleted]);
+  writeFakeCodexScript(noFolder.home, {
+    profile: AGENT_PROFILES.codex,
+    events: [threadStarted, turnCompleted],
+  });
+  await createCodexAdapter(noFolder.options).runStep(noFolder.request);
+  expect(readFakeCodexCalls(noFolder.home)[0]?.prompt).not.toContain("Never delete a file.");
+});
+
 test("B-22.T19 refuses 20,001 entries before spawning", async () => {
   const { createCodexAdapter } = await import("./adapter.ts");
   const f = await folderRecordFixture([threadStarted, turnCompleted]);

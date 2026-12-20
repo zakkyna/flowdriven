@@ -441,6 +441,8 @@ const en = {
       codexPermissionRequired: "Codex cannot run this flow until you allow the action below.",
       codexPermissionExplanation:
         "Codex can't stop to ask before it writes or runs a command. To run this flow on Codex, allow the action below. This rule applies whichever agent runs the flow.",
+      codexWriteExplanation:
+        "Codex can then also change files that are already in that folder. If it deletes one, FlowDriven can only stop the run afterwards.",
       codexAllowWrite: "Let this flow write in {place} on its own",
       codexWriteFolderChanged:
         "The write folder changed. Review the folder and allow it again before saving.",
