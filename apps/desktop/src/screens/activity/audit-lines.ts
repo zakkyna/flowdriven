@@ -5,6 +5,8 @@ type AuditLike = { kind: string; detail: Record<string, unknown> };
 /** Turns an audit code and its safe details into one sentence for the run page. */
 export function auditLine(record: AuditLike, language = "en", zone = "UTC"): string {
   const { kind, detail } = record;
+  if (kind === "file_deleted")
+    return t("activity.auditLines.fileDeleted", { file: String(detail.file ?? "") }, language);
   const tool = String(detail.tool ?? "unknown");
   const place =
     typeof detail.place === "string"

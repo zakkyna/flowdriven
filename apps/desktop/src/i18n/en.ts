@@ -753,6 +753,7 @@ const en = {
         runStopped: "You stopped this run.",
         runResumed: "You chose Try again.",
         runContinuedAfterRestart: "Continued automatically after FlowDriven restarted.",
+        fileDeleted: "Codex deleted the file {file}.",
         signInEnded: "Waiting for sign-in ended after 12 hours.",
         callHeld: "Waiting for your approval: {title}.",
         toolDenied: "This action was not allowed.",

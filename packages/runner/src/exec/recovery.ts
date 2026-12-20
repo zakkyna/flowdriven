@@ -3,6 +3,7 @@ import type { Begun, ResolvedDeps } from "../engine.ts";
 import { EngineError } from "../errors.ts";
 import { AgentSignedOutError } from "../service/spending.ts";
 import type { RunRow, StepRow } from "../storage.ts";
+import { checkDeletedFiles } from "./deleted-files.ts";
 import { sendCapable } from "./held.ts";
 
 export function createRecovery(ctx: {
@@ -186,6 +187,11 @@ export function createRecovery(ctx: {
     const resumed: Begun[] = [];
     const leftInterrupted: RunRow[] = [];
     const runs = store.listRuns();
+    for (const run of runs.filter((r) => r.state === "interrupted" || r.state === "stopped")) {
+      for (const row of store.listSteps(run.id)) {
+        if (row.deletedFiles?.length) checkDeletedFiles(store, row, now);
+      }
+    }
     for (const run of runs.filter((r) => ["queued", "checking", "running", "retrying"].includes(r.state))) {
       try {
         const manifest = ctx.flowFor(run);
@@ -202,8 +208,7 @@ export function createRecovery(ctx: {
         const previouslyInterrupted = store.listSteps(run.id).filter((row) => row.state === "interrupted");
         const all = [...interrupted, ...previouslyInterrupted];
         const risky = all.find((row) => sendCapable(store, row, manifest));
-        const safe = !risky && all.every((row) => isIdempotent(row, manifest));
-        store.transaction(() => {
+        const missingFiles = store.transaction(() => {
           for (const row of interrupted)
             store.upsertStep({ ...row, state: "interrupted", spendingPause: undefined });
           store.updateRun(run.id, {
@@ -211,7 +216,9 @@ export function createRecovery(ctx: {
             cause: { code: "crash", ...(risky ? { params: { step: risky.stepId } } : {}) },
           });
           store.appendAudit({ at: now().toISOString(), kind: "run_interrupted", runId: run.id, detail: {} });
+          return all.flatMap((row) => (row.deletedFiles?.length ? checkDeletedFiles(store, row, now) : []));
         });
+        const safe = !missingFiles.length && !risky && all.every((row) => isIdempotent(row, manifest));
         if (safe && store.getSetting("agentPermission") !== "off" && ctx.deps.permissionCheck?.() !== false)
           resumed.push(beginResume(run.id, false, true));
         else {

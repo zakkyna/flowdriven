@@ -166,6 +166,7 @@ export type StepRow = {
   outside?: boolean;
   ruleUses?: { ruleId: string; tool: string; at: string }[];
   ownerApproved?: { output: string; hash: string; approvalId: string; at: string };
+  deletedFiles?: { path: string; name: string; told?: true }[];
 };
 export type ItemRow = {
   runId: string;

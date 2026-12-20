@@ -7,6 +7,12 @@ test("R-6 explains automatic continuation after restart in both languages", () =
   expect(auditLine(record, "id")).toBe("Proses dilanjutkan otomatis setelah FlowDriven dimulai ulang.");
 });
 
+test("R-24 shows deleted files in both languages", () => {
+  const record = { kind: "file_deleted", detail: { file: '"notes.txt"' } };
+  expect(auditLine(record, "en")).toBe('Codex deleted the file "notes.txt".');
+  expect(auditLine(record, "id")).toBe('Codex menghapus file "notes.txt".');
+});
+
 describe("TC-j25-38 and TC-SR7-07 audit lines", () => {
   test("draws starts, stops, resumes and refusals in English and Indonesian", () => {
     const rows = [

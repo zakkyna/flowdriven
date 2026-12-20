@@ -22,6 +22,7 @@ import { protectedPath } from "../claude/protected.ts";
 import { LineReader, parseEvent } from "../claude/stream.ts";
 import { visible } from "../claude/text.ts";
 import { digestCall, type GrantBook } from "../connectors/grants.ts";
+import { deletedFilesBlock } from "../exec/deleted-files.ts";
 import type { AgentAdapter, CallInfo, HeldCall, StepRequest, StepResult } from "../harness.ts";
 import { routeAll } from "../router/route.ts";
 import type { recordRuleUse } from "../rules/standing.ts";
@@ -204,6 +205,8 @@ export function createCodexAdapter(
     setup: (cwd: string) => { prompt: string; policy?: Policy; schema?: object; neverFolders?: string[] };
     onEvent?: StepRequest["onEvent"];
     onOutside?: () => void;
+    madeFiles?: Set<string>;
+    onDeleted?: StepRequest["onDeleted"];
     recordRule?: (ruleId: string, tool: string) => void;
   }): Promise<Result> {
     if (stopped || input.signal.aborted) return { exit: "interrupted", text: "" };
@@ -267,7 +270,7 @@ export function createCodexAdapter(
       const reader = new LineReader();
       const connectorState = { calls: 0, granted: (_grant: string) => false };
       const approved = new Map<string, { tools: ToolCall[]; decisions: ReturnType<typeof check>[] }>();
-      const startedItems = new Map<string, ToolCall[]>();
+      const startedItems = new Map<string, { tools: ToolCall[]; decisions: ReturnType<typeof check>[] }>();
       const completedItems = new Set<string>();
       const auditedCommands = new Set<string>();
       const answered = new Set<string>();
@@ -277,6 +280,7 @@ export function createCodexAdapter(
       let ranRuledCommand = false;
       let result: Result | undefined;
       let proved = false;
+      let draining = false;
       let held: HeldCall | undefined;
       let text = "";
       const failProof = () => {
@@ -293,6 +297,7 @@ export function createCodexAdapter(
         options.audit("tool_denied", input.id, { tool, reason });
       };
       const stopForTool = (tool: string) => {
+        if (result) return;
         denied(tool, "A tool call was outside the step's limits.");
         result = { exit: "failed", text: "", block: "Codex tried a tool outside the step's limits." };
         child.kill();
@@ -322,21 +327,30 @@ export function createCodexAdapter(
         );
         return { ...decision, filePath };
       };
-      const noteAllowed = (id: string, tools: ToolCall[], decisions: ReturnType<typeof check>[]) => {
-        for (const [index, decision] of decisions.entries()) {
-          if (!decision?.allow) continue;
-          if (decision.filePath !== undefined) {
-            const added =
-              tools[index]?.changeKind === "add" || reportedFiles.get(decision.filePath) === "add";
-            reportedFiles.set(decision.filePath, added ? "add" : "other");
-            if (tools[index]?.changeKind === "delete") reportedDeletes.add(decision.filePath);
-          }
-          if (decision.tool === "Bash" && decision.by === "rule") ruledCommands.add(id);
-        }
+      const folderOf = (path: string) => {
+        const folder =
+          writable.filter((root) => isInside(root, path)).sort((a, b) => b.length - a.length)[0] ?? path;
+        const place = policy?.touches?.find(
+          (touch) => touch.place?.kind === "folder" && touch.place.value === folder,
+        )?.place;
+        return { folder, label: place?.label || folder };
       };
+      const deletedName = (path: string) => {
+        const { folder, label } = folderOf(path);
+        return visible(`${label}/${relative(folder, path)}`, 4096);
+      };
+      const wasOldFile = (path: string) =>
+        before?.get(path)?.directory === false && !input.madeFiles?.has(path);
       const handle = (line: string) => {
-        if (result) return;
+        const late = result !== undefined;
+        if (late && (!draining || !proved)) return;
         const event = parseEvent(line);
+        if (
+          late &&
+          ((event?.type !== "item.started" && event?.type !== "item.completed") ||
+            codexItem(event.item)?.type !== "file_change")
+        )
+          return;
         if (!proved) {
           if (event?.type !== "thread.started" || typeof event.thread_id !== "string") failProof();
           else {
@@ -455,26 +469,51 @@ export function createCodexAdapter(
         )
           return stopForTool(toolName);
         const started = startedItems.get(item.id);
+        let decisions: ReturnType<typeof check>[];
         if (started) {
-          if (event.type !== "item.completed" || !sameCalls(started, tools)) return stopForTool(toolName);
+          if (event.type !== "item.completed" || !sameCalls(started.tools, tools))
+            return stopForTool(toolName);
+          decisions = started.decisions;
         } else if (profile.canAnswerApprovals) {
           const approval = approved.get(item.id);
           if (!approval || !sameCalls(approval.tools, tools)) return stopForTool(toolName);
           approved.delete(item.id);
-          noteAllowed(item.id, tools, approval.decisions);
+          decisions = approval.decisions;
         } else {
-          const decisions = tools.map(check);
+          decisions = tools.map(check);
           if (decisions.some((checked) => !checked?.allow || checked.grant)) return stopForTool(toolName);
-          noteAllowed(item.id, tools, decisions);
-          for (const checked of decisions)
-            if (checked?.allow && checked.ruleId) input.recordRule?.(checked.ruleId, checked.tool);
+          if (!late)
+            for (const checked of decisions)
+              if (checked?.allow && checked.ruleId) input.recordRule?.(checked.ruleId, checked.tool);
+        }
+        for (const [index, decision] of decisions.entries()) {
+          if (!decision?.allow) continue;
+          const path = decision.filePath;
+          const kind = tools[index]?.changeKind;
+          if (path !== undefined && (!late || kind === "delete")) {
+            if (kind === "add" || !reportedFiles.has(path))
+              reportedFiles.set(path, kind === "add" ? "add" : "other");
+            if (kind === "delete" && wasOldFile(path)) {
+              reportedDeletes.add(path);
+              input.onDeleted?.({ path, name: deletedName(path) });
+            }
+            if (
+              kind === "add" &&
+              event.type === "item.completed" &&
+              item.status === "completed" &&
+              !before?.has(path)
+            )
+              input.madeFiles?.add(path);
+          }
+          if (!late && decision.tool === "Bash" && decision.by === "rule") ruledCommands.add(item.id);
         }
         if (event.type === "item.started") {
-          startedItems.set(item.id, tools);
+          startedItems.set(item.id, { tools, decisions });
           return;
         }
         startedItems.delete(item.id);
         completedItems.add(item.id);
+        if (late) return;
         if (
           ruledCommands.has(item.id) &&
           (item.status === "completed" || item.status === "failed") &&
@@ -491,6 +530,7 @@ export function createCodexAdapter(
           });
       };
       const abort = () => {
+        draining = true;
         result = { exit: "interrupted", text: "" };
         child.approvals?.end();
         child.stop();
@@ -500,6 +540,7 @@ export function createCodexAdapter(
       const timeout = setTimeout(() => {
         if (!proved) failProof();
         else {
+          draining = true;
           result = { exit: "failed", text: "" };
           child.stop();
         }
@@ -539,14 +580,6 @@ export function createCodexAdapter(
               ? (path) => !protectedPath(path) && !neverFolders.some((folder) => isInside(folder, path))
               : undefined,
           );
-          const folderOf = (path: string) => {
-            const folder =
-              writable.filter((root) => isInside(root, path)).sort((a, b) => b.length - a.length)[0] ?? path;
-            const place = policy?.touches?.find(
-              (touch) => touch.place?.kind === "folder" && touch.place.value === folder,
-            )?.place;
-            return { folder, label: place?.label || folder };
-          };
           if (changed !== undefined)
             return {
               exit: "failed",
@@ -556,18 +589,13 @@ export function createCodexAdapter(
             };
           // Codex may delete a file and write it again, so only what is gone at the end counts.
           const gone = [...reportedDeletes]
-            .filter((path) => before.has(path) && !after.has(path))
-            .map((path) => {
-              const { folder, label } = folderOf(path);
-              return visible(`${label}/${relative(folder, path)}`, 4096);
-            })
-            .sort();
+            .filter((path) => wasOldFile(path) && (!after.has(path) || after.get(path)?.directory === true))
+            .map(deletedName);
           if (gone.length) {
-            const names = gone.length > 10 ? [...gone.slice(0, 10), `${gone.length - 10} more`] : gone;
             return {
               exit: "failed",
               text: "",
-              block: `Codex deleted ${new Intl.ListFormat("en-GB").format(names)}, which ${gone.length === 1 ? "was" : "were"} there before this step. The step was stopped.`,
+              block: deletedFilesBlock(gone),
               call,
             };
           }
@@ -632,6 +660,8 @@ export function createCodexAdapter(
           outside = true;
           req.onOutside?.();
         },
+        madeFiles: req.madeFiles,
+        onDeleted: req.onDeleted,
         recordRule: (ruleId, tool) =>
           options.recordRule?.({
             ruleId,

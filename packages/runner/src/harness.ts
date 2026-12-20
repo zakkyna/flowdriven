@@ -69,6 +69,8 @@ export type StepRequest = {
   notes?: { id: string; text: string; outside: boolean }[];
   takesOutside?: boolean;
   onOutside?: () => void;
+  madeFiles?: Set<string>;
+  onDeleted?: (file: { path: string; name: string }) => void;
   onEvent?: (event: StepEvent) => void;
   effort?: "low" | "medium" | "high";
   skill?: string;

@@ -759,6 +759,7 @@ export default {
         runStopped: "Anda menghentikan proses ini.",
         runResumed: "Anda memilih Coba lagi.",
         runContinuedAfterRestart: "Proses dilanjutkan otomatis setelah FlowDriven dimulai ulang.",
+        fileDeleted: "Codex menghapus file {file}.",
         signInEnded: "Waktu tunggu login berakhir setelah 12 jam.",
         callHeld: "Menunggu persetujuan Anda: {title}.",
         toolDenied: "Tindakan ini tidak diizinkan.",

@@ -14,13 +14,14 @@ import { STOP } from "../claude/browser-post.ts";
 import { visible } from "../claude/text.ts";
 import { callGrant } from "../connectors/grants.ts";
 import type { ResolvedDeps } from "../engine.ts";
-import type { StepResult } from "../harness.ts";
+import type { StepRequest, StepResult } from "../harness.ts";
 import { SpendingPausedError } from "../keeper/kept-harness.ts";
 import { usedNoteLine } from "../report.ts";
 import { validChoicePayload } from "../service/choice-payload.ts";
 import { toDecision } from "../service/map-decision.ts";
 import { AgentSignedOutError, CostNotReportedError } from "../service/spending.ts";
 import type { ApprovalRow, RunNote, RunRow, StepRow, Store } from "../storage.ts";
+import { checkDeletedFiles, deletedFilesBlock, recordDeletedFile } from "./deleted-files.ts";
 import {
   anotherWayOf,
   approvedCallsOf,
@@ -120,12 +121,30 @@ export async function runLeaf(
     outputs: {},
     checks: [],
   };
-  const save = () => store.upsertStep(row);
+  const save = () => {
+    const latest = store.getStep(run.id, step.id, itemKey);
+    store.upsertStep({ ...row, deletedFiles: latest?.deletedFiles });
+  };
   const block = (note: string, stepNote = note) => {
     row.state = "failed";
     row.note = stepNote;
     save();
     store.updateRun(run.id, { state: "blocked", blockedReason: note });
+  };
+  const reportedDeletions = new Set<string>();
+  const stopForDeletion = (attempt?: StepRow["attempts"][number]) => {
+    const missing = checkDeletedFiles(store, row, now);
+    if (store.getRun(run.id)?.state === "stopped") return true;
+    if (!missing.length) return false;
+    if (attempt) Object.assign(attempt, { endedAt: now().toISOString(), exit: "failed" });
+    for (const file of missing) reportedDeletions.add(file.path);
+    row.state = "failed";
+    row.note = deletedFilesBlock(missing.map(({ name }) => name));
+    store.transaction(() => {
+      store.upsertStep({ ...row, deletedFiles: [] });
+      store.updateRun(run.id, { state: "blocked", blockedReason: row.note, cause: { code: "step_failed" } });
+    });
+    return true;
   };
   try {
     if (step.when && !truthy(evaluate(step.when, scope))) {
@@ -180,8 +199,10 @@ export async function runLeaf(
       ? lastAttempt.number + (spendingPause?.worker ? 0 : 1)
       : 1 + row.attempts.filter((a) => a.anotherWay).length;
   row.spendingPause = undefined;
+  const madeFiles = new Set<string>();
   let lastStuck = false;
   for (let n = start; n <= attempts; n++) {
+    if (stopForDeletion()) return "halt";
     const savedPause = n === start ? spendingPause : undefined;
     const replan = n === replanAt;
     const ctl = new AbortController();
@@ -300,7 +321,7 @@ export async function runLeaf(
           }),
           ctl.signal,
         );
-        if (store.getRun(run.id)?.state === "stopped") return "halt";
+        if (stopForDeletion(attempt)) return "halt";
         if (!plan) {
           row.attempts.pop();
           break;
@@ -334,7 +355,7 @@ export async function runLeaf(
         const rejectedCalls = rejectedCallsOf(store, run.id, step.id, itemKey);
         if (replan && deps.spending && (needsFreshBilling || deps.spending.check(agentId) !== "ok"))
           await waitForSpending();
-        const callWorker = () =>
+        const callWorker = (onDeleted: NonNullable<StepRequest["onDeleted"]>) =>
           harness.runStep({
             runId: run.id,
             stepId: step.id,
@@ -363,6 +384,8 @@ export async function runLeaf(
               row.outside = true;
               save();
             },
+            madeFiles,
+            onDeleted,
             onEvent: (event) => {
               if (stuck !== undefined) return;
               const trigger = guard.observe(event);
@@ -385,7 +408,26 @@ export async function runLeaf(
           });
         for (;;) {
           try {
-            result = await raceAbort(callWorker(), ctl.signal);
+            const candidates = new Map<string, Parameters<NonNullable<StepRequest["onDeleted"]>>[0]>();
+            const worker = callWorker((file) => {
+              candidates.set(file.path, file);
+              if (!reportedDeletions.has(file.path)) recordDeletedFile(store, row, file);
+            });
+            const auditLateDeletion = () => {
+              try {
+                // A candidate may still have existed when the aborted attempt was checked.
+                for (const file of candidates.values())
+                  if (!reportedDeletions.has(file.path)) recordDeletedFile(store, row, file);
+                checkDeletedFiles(store, row, now);
+              } catch {
+                // The store may have closed. Recovery checks the persisted candidates.
+              }
+            };
+            try {
+              result = await raceAbort(worker, ctl.signal);
+            } finally {
+              if (ctl.signal.aborted) void worker.then(auditLateDeletion, auditLateDeletion);
+            }
             break;
           } catch (error) {
             if (!(error instanceof SpendingPausedError)) throw error;
@@ -393,7 +435,7 @@ export async function runLeaf(
           }
         }
       }
-      if (store.getRun(run.id)?.state === "stopped") return "halt";
+      if (stopForDeletion(attempt)) return "halt";
       if (result.outside === true) row.outside = true;
       if (stuck !== undefined) {
         if (result.hold)
@@ -757,6 +799,7 @@ export async function runLeaf(
         }
       }
     } catch (e) {
+      if (stopForDeletion(attempt)) return "halt";
       if (agentSignedOut || e instanceof AgentSignedOutError) {
         Object.assign(attempt, { endedAt: now().toISOString(), exit: "auth" });
         const cause = { code: "agent_signed_out" as const, params: { agent: agentId } };

@@ -1379,17 +1379,17 @@ test("B-22.T19 does not record writes in the step TMPDIR", async () => {
 });
 
 test.each([
-  ["one file", ["old.txt"], "Build output/old.txt, which was"],
-  ["a name with a comma", ["a, b.txt"], "Build output/a, b.txt, which was"],
+  ["one file", ["old.txt"], '"Build output/old.txt"'],
+  ["a name with a comma", ["a, b.txt"], '"Build output/a, b.txt"'],
   [
     "a file in a folder below",
     ["z.txt", "in/b.txt", "a.txt"],
-    "Build output/a.txt, Build output/in/b.txt and Build output/z.txt, which were",
+    '"Build output/a.txt", "Build output/in/b.txt" and "Build output/z.txt"',
   ],
   [
     "many files",
     Array.from({ length: 12 }, (_, index) => `${index + 10}.txt`),
-    `${Array.from({ length: 10 }, (_, index) => `Build output/${index + 10}.txt`).join(", ")} and 2 more, which were`,
+    `${Array.from({ length: 10 }, (_, index) => JSON.stringify(`Build output/${index + 10}.txt`)).join(", ")} and 2 more`,
   ],
 ])(
   "R-20 a step that leaves an old file deleted is stopped and names it: %s",
@@ -1413,10 +1413,185 @@ test.each([
     expect(await createCodexAdapter(options).runStep(f.request)).toMatchObject({
       exit: "failed",
       text: "",
-      block: `Codex deleted ${shown} there before this step. The step was stopped.`,
+      block: `Codex deleted ${shown}, which ${names.length === 1 ? "was" : "were"} there before this step. The step was stopped.`,
     });
   },
 );
+
+test("R-24 quotes a deleted filename as one readable name", async () => {
+  const { createCodexAdapter } = await import("./adapter.ts");
+  const f = await folderRecordFixture([]);
+  const name = 'a, "b", which FlowDriven put back. Then c.txt';
+  const path = join(f.folder, name);
+  writeFileSync(path, "old");
+  const options = folderRecordFake(
+    f,
+    `rmSync(${JSON.stringify(path)});`,
+    [
+      threadStarted,
+      { type: "item.completed", item: fileItem("delete", [{ path, kind: "delete" }], "completed") },
+    ],
+    [turnCompleted],
+  );
+  expect(await createCodexAdapter(options).runStep(f.request)).toMatchObject({
+    exit: "failed",
+    block: `Codex deleted ${JSON.stringify(`Build output/${name}`)}, which was there before this step. The step was stopped.`,
+  });
+});
+
+test("R-24 reports one completed deletion and treats a replacement folder as missing", async () => {
+  const { createCodexAdapter } = await import("./adapter.ts");
+  const f = await folderRecordFixture([]);
+  const path = join(f.folder, "notes");
+  writeFileSync(path, "old file");
+  const deleted: { path: string; name: string }[] = [];
+  const options = folderRecordFake(
+    f,
+    `rmSync(${JSON.stringify(path)}); mkdirSync(${JSON.stringify(path)});`,
+    [
+      threadStarted,
+      { type: "item.completed", item: fileItem("delete", [{ path, kind: "delete" }], "completed") },
+    ],
+    [turnCompleted],
+  );
+  expect(
+    await createCodexAdapter(options).runStep({
+      ...f.request,
+      onDeleted: (file) => deleted.push(file),
+    }),
+  ).toMatchObject({ exit: "failed", block: expect.stringContaining('"Build output/notes"') });
+  expect(deleted).toEqual([{ path, name: "Build output/notes" }]);
+});
+
+test("R-24 reports deletions completed before and after abort", async () => {
+  const { createCodexAdapter } = await import("./adapter.ts");
+  const f = await folderRecordFixture([]);
+  const first = join(f.folder, "first.txt");
+  const second = join(f.folder, "second.txt");
+  for (const path of [first, second]) writeFileSync(path, "old file");
+  const completed = (path: string) =>
+    JSON.stringify({ type: "item.completed", item: fileItem(path, [{ path, kind: "delete" }], "completed") });
+  // Nothing else that arrives late may count: not a deletion outside the folder, not "the turn is done".
+  const late = [completed(second), completed(join(f.home, "other.txt")), JSON.stringify(turnCompleted)];
+  const options = folderRecordFake(
+    f,
+    `process.on("SIGTERM", () => {
+      rmSync(${JSON.stringify(second)});
+      process.stdout.write(${JSON.stringify(late.join("\n"))} + "\\n", () => process.exit(0));
+    });
+    setInterval(() => {}, 1000);
+    rmSync(${JSON.stringify(first)});
+    console.log(${JSON.stringify(completed(first))});`,
+    [threadStarted],
+    [],
+  );
+  const ctl = new AbortController();
+  const onDeleted = vi.fn();
+  const onEvent = vi.fn(() => ctl.abort());
+  const audits: string[] = [];
+  const adapter = createCodexAdapter({ ...options, audit: (kind) => audits.push(kind) });
+  const result = await adapter.runStep({ ...f.request, signal: ctl.signal, onDeleted, onEvent });
+  expect(onDeleted.mock.calls).toEqual([
+    [{ path: first, name: "Build output/first.txt" }],
+    [{ path: second, name: "Build output/second.txt" }],
+  ]);
+  expect(onEvent).toHaveBeenCalledOnce();
+  expect(result).toMatchObject({ exit: "failed", block: expect.stringContaining("second.txt") });
+  expect(audits).not.toContain("tool_denied");
+});
+
+test("R-24 a late end does not turn a step that was cut off into a finished one", async () => {
+  const { createCodexAdapter } = await import("./adapter.ts");
+  const f = await folderRecordFixture([]);
+  const path = join(f.folder, "report.txt");
+  const made = { type: "item.completed", item: fileItem("add", [{ path, kind: "add" }], "completed") };
+  const late = codexResult("done").map((event) => JSON.stringify(event));
+  const options = folderRecordFake(
+    f,
+    `process.on("SIGTERM", () => {
+      process.stdout.write(${JSON.stringify(late.join("\n"))} + "\\n", () => process.exit(0));
+    });
+    setInterval(() => {}, 1000);
+    writeFileSync(${JSON.stringify(path)}, "new");
+    console.log(${JSON.stringify(JSON.stringify(made))});`,
+    [threadStarted],
+    [],
+  );
+  const ctl = new AbortController();
+  const onEvent = vi.fn(() => ctl.abort());
+  const result = await createCodexAdapter(options).runStep({ ...f.request, signal: ctl.signal, onEvent });
+  expect(onEvent).toHaveBeenCalledOnce();
+  expect(result).toMatchObject({ exit: "interrupted", text: "" });
+});
+
+test("R-24 allows a failed deletion when the file is still there", async () => {
+  const { createCodexAdapter } = await import("./adapter.ts");
+  const f = await folderRecordFixture([]);
+  const path = join(f.folder, "notes.txt");
+  writeFileSync(path, "old file");
+  const changes = [{ path, kind: "delete" }] as const;
+  const options = folderRecordFake(
+    f,
+    "",
+    [
+      threadStarted,
+      { type: "item.started", item: fileItem("delete", [...changes]) },
+      { type: "item.completed", item: fileItem("delete", [...changes], "failed") },
+      turnCompleted,
+    ],
+    [],
+  );
+  expect(await createCodexAdapter(options).runStep(f.request)).toMatchObject({ exit: "ok" });
+  expect(readFileSync(path, "utf8")).toBe("old file");
+});
+
+test("R-24 remembers only the files that a try really made", async () => {
+  const { createCodexAdapter } = await import("./adapter.ts");
+  const f = await folderRecordFixture([]);
+  const [old, made, failed] = ["old.txt", "made.txt", "failed.txt"].map((name) => join(f.folder, name));
+  if (!old || !made || !failed) throw new Error("path missing");
+  writeFileSync(old, "person's file");
+  const item = (id: string, path: string, kind: "add" | "delete", status: "completed" | "failed") => ({
+    type: "item.completed",
+    item: fileItem(id, [{ path, kind }], status),
+  });
+  const options = folderRecordFake(
+    f,
+    `writeFileSync(${JSON.stringify(old)}, "again"); writeFileSync(${JSON.stringify(made)}, "new");`,
+    [
+      threadStarted,
+      item("1", old, "delete", "completed"),
+      item("2", old, "add", "completed"),
+      item("3", made, "add", "completed"),
+      item("4", failed, "add", "failed"),
+    ],
+    [turnCompleted],
+  );
+  const madeFiles = new Set<string>();
+  await createCodexAdapter(options).runStep({ ...f.request, madeFiles });
+  expect([...madeFiles]).toEqual([made]);
+});
+
+test("R-24 does not block a file made in an earlier try of this step", async () => {
+  const { createCodexAdapter } = await import("./adapter.ts");
+  const f = await folderRecordFixture([]);
+  const path = join(f.folder, "draft.txt");
+  writeFileSync(path, "draft from earlier try");
+  const options = folderRecordFake(
+    f,
+    `rmSync(${JSON.stringify(path)});`,
+    [
+      threadStarted,
+      { type: "item.completed", item: fileItem("delete", [{ path, kind: "delete" }], "completed") },
+    ],
+    [turnCompleted],
+  );
+  expect(
+    await createCodexAdapter(options).runStep({ ...f.request, madeFiles: new Set([path]) }),
+  ).toMatchObject({
+    exit: "ok",
+  });
+});
 
 test.each([
   ["an old file that is written again", true, 'writeFileSync(path, "new");', ["delete", "add"]],
