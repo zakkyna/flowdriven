@@ -639,9 +639,9 @@ test.each([
     ["Write", "Find"],
     ["Publish", "Scan"],
     [
-      ["step-1", "Publish"],
+      ["step-3", "Publish"],
       ["step-2", "Sort"],
-      ["step-3", "Scan"],
+      ["step-1", "Scan"],
       ["step-4", "Report"],
     ],
   ],
@@ -727,6 +727,71 @@ test("R-12 removes every step with a repeated title", () => {
     ["step-1", "Scan"],
     ["step-2", "List"],
     ["step-4", "Report"],
+  ]);
+});
+
+test("R-25 rewritten steps follow the assistant's removal order and keep their checks", () => {
+  const base = buildDraftFiles(
+    { ...folderDraft, steps: ["First", "Second", "Report"], touches: [] },
+    folderOptions,
+  );
+  const manifest = JSON.parse(base["flow.yaml"] ?? "");
+  manifest.steps[1].outputs = [{ id: "second-output", type: "text" }];
+  manifest.steps[0].checks = [{ type: "contains", pattern: "first" }];
+  manifest.steps[1].checks = [{ type: "contains", pattern: "second" }];
+  const files = buildChangeFiles(
+    base,
+    manifest,
+    { removeSteps: ["Second", "First"], addSteps: [{ title: "New second" }, { title: "New first" }] },
+    folderOptions,
+  );
+  const changed = JSON.parse(files["flow.yaml"] ?? "") as {
+    steps: { title: string; outputs?: unknown[]; checks: { type?: string; pattern?: string }[] }[];
+  };
+  expect(
+    changed.steps
+      .slice(0, 2)
+      .map(({ title, outputs, checks }) => [
+        title,
+        outputs,
+        checks.find((check) => check.type === "contains")?.pattern,
+      ]),
+  ).toEqual([
+    ["New second", [{ id: "second-output", type: "text" }], "second"],
+    ["New first", [{ id: "result", type: "text" }], "first"],
+  ]);
+});
+
+test("R-25 repeated removals pair named steps first and remove unpaired matches", () => {
+  const base = buildDraftFiles(
+    { ...folderDraft, steps: ["Find", "Find", "Sort", "Write"], touches: [] },
+    folderOptions,
+  );
+  const files = buildChangeFiles(
+    base,
+    JSON.parse(base["flow.yaml"] ?? ""),
+    { removeSteps: ["Find", "Write"], addSteps: [{ title: "Scan" }, { title: "Publish" }] },
+    folderOptions,
+  );
+  const changed = JSON.parse(files["flow.yaml"] ?? "") as { steps: { title: string }[] };
+  expect(changed.steps.map(({ title }) => title)).toEqual(["Scan", "Sort", "Publish"]);
+});
+
+test("R-25 rewrites in flow order keep the existing pairing", () => {
+  const base = buildDraftFiles(
+    { ...folderDraft, steps: ["First", "Second", "Report"], touches: [] },
+    folderOptions,
+  );
+  const files = buildChangeFiles(
+    base,
+    JSON.parse(base["flow.yaml"] ?? ""),
+    { removeSteps: ["First", "Second"], addSteps: [{ title: "New first" }, { title: "New second" }] },
+    folderOptions,
+  );
+  const changed = JSON.parse(files["flow.yaml"] ?? "") as { steps: { id: string; title: string }[] };
+  expect(changed.steps.slice(0, 2).map(({ id, title }) => [id, title])).toEqual([
+    ["step-1", "New first"],
+    ["step-2", "New second"],
   ]);
 });
 

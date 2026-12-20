@@ -2521,6 +2521,25 @@ export function createChatHandlers({
             refuseChange(issues);
             return true;
           };
+          /** Keeps a card only when the screen can draw it: one that does not fit would keep the chat from opening. */
+          const keepCard = (cardId: string, put: () => void) => {
+            let fits = true;
+            try {
+              store.transaction(() => {
+                put();
+                const row = store.getMessage(cardId);
+                try {
+                  fits = row !== undefined && CardView.safeParse(toMessageView(row).card).success;
+                } catch {
+                  fits = false;
+                }
+                if (!fits) throw new Error("The card does not fit.");
+              });
+            } catch (error) {
+              if (fits) throw error;
+              refuseChange([{ code: "card_limit", path: "card" }]);
+            }
+          };
           if (outcome.scheduleIntent) {
             const intent = outcome.scheduleIntent;
             const outside = Boolean(
@@ -2804,52 +2823,54 @@ export function createChatHandlers({
                   const outside = Boolean(
                     (message.turn as { outsideInContext?: boolean } | undefined)?.outsideInContext,
                   );
-                  store.putDraft({
-                    id: draftId,
-                    chatId,
-                    messageId: cardId,
-                    kind: "change",
-                    state: "drafted",
-                    createdAt: endedAt,
-                    updatedAt: endedAt,
-                    files,
-                    hash: contentHash(
-                      new Map(Object.entries(files).map(([name, value]) => [name, Buffer.from(value)])),
-                    ),
-                    name: selected.name,
-                    nameAdjusted: false,
-                    lists: changeCard.lists,
-                    newTouchIds: changeCard.newTouchIds,
-                    changes: changeCard.changes,
-                    fixedTouchIds,
-                    ...(draftOfferIds.length ? { codexFileParentOfferTouchIds: draftOfferIds } : {}),
-                    flowId: selected.id,
-                    baseHash: selected.headHash,
-                    activeRuleIds: store
-                      .listRules()
-                      .filter((rule) => rule.flowId === selected.id && rule.state === "active")
-                      .map((rule) => rule.id)
-                      .sort(),
-                    outside,
-                    assumptions: [],
-                  });
-                  store.putMessage({
-                    id: cardId,
-                    chatId,
-                    seq: (store.listMessages(chatId).at(-1)?.seq ?? 0) + 1,
-                    at: endedAt,
-                    role: "flowdriven",
-                    kind: "card",
-                    outside,
-                    ...(offer?.chips.length ? offer : {}),
-                    card: { type: "change", state: "open", draftId } as MessageRow["card"],
-                  });
-                  if (subjectFlowId && subjectFlowId !== selected.id) {
-                    store.putChat({
-                      ...(store.getChat(chatId) ?? current),
-                      subject: { kind: "improve", flowId: selected.id },
+                  keepCard(cardId, () => {
+                    store.putDraft({
+                      id: draftId,
+                      chatId,
+                      messageId: cardId,
+                      kind: "change",
+                      state: "drafted",
+                      createdAt: endedAt,
+                      updatedAt: endedAt,
+                      files,
+                      hash: contentHash(
+                        new Map(Object.entries(files).map(([name, value]) => [name, Buffer.from(value)])),
+                      ),
+                      name: selected.name,
+                      nameAdjusted: false,
+                      lists: changeCard.lists,
+                      newTouchIds: changeCard.newTouchIds,
+                      changes: changeCard.changes,
+                      fixedTouchIds,
+                      ...(draftOfferIds.length ? { codexFileParentOfferTouchIds: draftOfferIds } : {}),
+                      flowId: selected.id,
+                      baseHash: selected.headHash,
+                      activeRuleIds: store
+                        .listRules()
+                        .filter((rule) => rule.flowId === selected.id && rule.state === "active")
+                        .map((rule) => rule.id)
+                        .sort(),
+                      outside,
+                      assumptions: [],
                     });
-                  }
+                    store.putMessage({
+                      id: cardId,
+                      chatId,
+                      seq: (store.listMessages(chatId).at(-1)?.seq ?? 0) + 1,
+                      at: endedAt,
+                      role: "flowdriven",
+                      kind: "card",
+                      outside,
+                      ...(offer?.chips.length ? offer : {}),
+                      card: { type: "change", state: "open", draftId } as MessageRow["card"],
+                    });
+                    if (subjectFlowId && subjectFlowId !== selected.id) {
+                      store.putChat({
+                        ...(store.getChat(chatId) ?? current),
+                        subject: { kind: "improve", flowId: selected.id },
+                      });
+                    }
+                  });
                 }
               }
             }
@@ -3009,58 +3030,60 @@ export function createChatHandlers({
             if (!invalidDraft(files, card.lists.onItsOwn, parsed, offeredIds)) {
               const draftId = newId("draft");
               const cardId = newId("msg");
-              for (const old of store.listDrafts(chatId).filter((item) => item.state === "drafted")) {
-                store.putDraft({ ...old, state: "replaced", updatedAt: endedAt });
-                const previous = store.getMessage(old.messageId);
-                if (previous?.card)
-                  store.putMessage({ ...previous, card: { ...previous.card, state: "replaced" } });
-              }
-              const schedule =
-                card.schedule.type !== "manual" ? ScheduleSpec.safeParse(card.schedule) : undefined;
-              store.putDraft({
-                id: draftId,
-                chatId,
-                messageId: cardId,
-                kind: "new_flow",
-                state: "drafted",
-                createdAt: endedAt,
-                updatedAt: endedAt,
-                files,
-                hash: contentHash(
-                  new Map(Object.entries(files).map(([name, value]) => [name, Buffer.from(value)])),
-                ),
-                name: card.name,
-                ...(madeFrom ? { madeFrom } : {}),
-                nameAdjusted: card.nameAdjusted,
-                lists: card.lists,
-                fixedTouchIds,
-                ...(codexFileParentOfferTouchIds.length ? { codexFileParentOfferTouchIds } : {}),
-                ...(schedule?.success && schedule.data.type !== "manual"
-                  ? { schedule: { ...schedule.data, whenItsTime: schedule.data.whenItsTime ?? "ask" } }
-                  : {}),
-                outside: Boolean(madeFrom ? sourceSkill?.otherOutside : sourceSkill?.outsideInContext),
-                assumptions: card.assumptions ?? [],
-              });
-              if (madeFrom) {
-                for (const post of posted.splice(0))
-                  store.putMessage({
-                    id: newId("msg"),
-                    chatId,
-                    seq: (store.listMessages(chatId).at(-1)?.seq ?? 0) + 1,
-                    at: endedAt,
-                    ...post,
-                  });
-              }
-              store.putMessage({
-                id: cardId,
-                chatId,
-                seq: (store.listMessages(chatId).at(-1)?.seq ?? 0) + 1,
-                at: endedAt,
-                role: "flowdriven",
-                kind: "card",
-                outside: Boolean(madeFrom ? sourceSkill?.otherOutside : sourceSkill?.outsideInContext),
-                ...(offer?.chips.length ? offer : {}),
-                card: { type: "draft", state: "open", draftId } as MessageRow["card"],
+              keepCard(cardId, () => {
+                for (const old of store.listDrafts(chatId).filter((item) => item.state === "drafted")) {
+                  store.putDraft({ ...old, state: "replaced", updatedAt: endedAt });
+                  const previous = store.getMessage(old.messageId);
+                  if (previous?.card)
+                    store.putMessage({ ...previous, card: { ...previous.card, state: "replaced" } });
+                }
+                const schedule =
+                  card.schedule.type !== "manual" ? ScheduleSpec.safeParse(card.schedule) : undefined;
+                store.putDraft({
+                  id: draftId,
+                  chatId,
+                  messageId: cardId,
+                  kind: "new_flow",
+                  state: "drafted",
+                  createdAt: endedAt,
+                  updatedAt: endedAt,
+                  files,
+                  hash: contentHash(
+                    new Map(Object.entries(files).map(([name, value]) => [name, Buffer.from(value)])),
+                  ),
+                  name: card.name,
+                  ...(madeFrom ? { madeFrom } : {}),
+                  nameAdjusted: card.nameAdjusted,
+                  lists: card.lists,
+                  fixedTouchIds,
+                  ...(codexFileParentOfferTouchIds.length ? { codexFileParentOfferTouchIds } : {}),
+                  ...(schedule?.success && schedule.data.type !== "manual"
+                    ? { schedule: { ...schedule.data, whenItsTime: schedule.data.whenItsTime ?? "ask" } }
+                    : {}),
+                  outside: Boolean(madeFrom ? sourceSkill?.otherOutside : sourceSkill?.outsideInContext),
+                  assumptions: card.assumptions ?? [],
+                });
+                if (madeFrom) {
+                  for (const post of posted.splice(0))
+                    store.putMessage({
+                      id: newId("msg"),
+                      chatId,
+                      seq: (store.listMessages(chatId).at(-1)?.seq ?? 0) + 1,
+                      at: endedAt,
+                      ...post,
+                    });
+                }
+                store.putMessage({
+                  id: cardId,
+                  chatId,
+                  seq: (store.listMessages(chatId).at(-1)?.seq ?? 0) + 1,
+                  at: endedAt,
+                  role: "flowdriven",
+                  kind: "card",
+                  outside: Boolean(madeFrom ? sourceSkill?.otherOutside : sourceSkill?.outsideInContext),
+                  ...(offer?.chips.length ? offer : {}),
+                  card: { type: "draft", state: "open", draftId } as MessageRow["card"],
+                });
               });
             }
           }

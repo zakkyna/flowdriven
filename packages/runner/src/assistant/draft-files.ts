@@ -159,7 +159,7 @@ export function buildDraftFiles(
 }
 
 /** The words that name a step in a change: its title, or what it does when it has none. */
-function stepName(step: { title?: string; instructions?: string }): string {
+export function stepName(step: { title?: string; instructions?: string }): string {
   return step.title ?? ownStepInstructions(step.instructions ?? "");
 }
 
@@ -296,7 +296,28 @@ export function buildChangeFiles(
     .map((item) => item.id);
   const rubrics: Record<string, string> = {};
   const removedNames = new Set(change.removeSteps);
-  const addedTitles = (change.addSteps ?? []).map(({ title }) => title);
+  const left = manifest.steps.flatMap((step, index) =>
+    removedNames.has(stepName(step)) ? [{ step, index }] : [],
+  );
+  const claimed = new Set<number>();
+  const named = (change.removeSteps ?? []).flatMap((name) => {
+    const match = left.find(({ step, index }) => stepName(step) === name && !claimed.has(index));
+    if (!match) return [];
+    claimed.add(match.index);
+    return [match];
+  });
+  const sources = [...named, ...left.filter(({ index }) => !claimed.has(index))].slice(
+    0,
+    change.addSteps?.length ?? 0,
+  );
+  const targets = [...sources].sort((a, b) => a.index - b.index);
+  const replacements = new Map(
+    targets.map(({ index }, targetIndex) => [
+      index,
+      { title: change.addSteps?.[targetIndex]?.title ?? "", source: sources[targetIndex]?.step },
+    ]),
+  );
+  const addedTitles = (change.addSteps ?? []).slice(sources.length).map(({ title }) => title);
   const usedIds = new Set(
     manifest.steps.flatMap((step) => [step.id, ...(step.steps ?? []).map(({ id }) => id)]),
   );
@@ -322,24 +343,25 @@ export function buildChangeFiles(
   };
   let insertAt: number | undefined;
   let steps: typeof manifest.steps = [];
-  for (const step of manifest.steps) {
+  for (const [stepIndex, step] of manifest.steps.entries()) {
     if (!removedNames.has(stepName(step))) {
       steps.push(step);
       continue;
     }
-    const title = addedTitles.shift();
-    if (title === undefined) continue;
-    if ((step.do !== "agent" && step.do !== "worker") || step.instructions === undefined) {
+    const replacement = replacements.get(stepIndex);
+    if (!replacement || replacement.title === "" || !replacement.source) continue;
+    const { title, source } = replacement;
+    if ((source.do !== "agent" && source.do !== "worker") || source.instructions === undefined) {
       steps.push(freshStep(title));
     } else {
-      const { idempotent: _idempotent, ...previous } = step;
-      const judge = ownJudgeCheck(step.id, title);
+      const { idempotent: _idempotent, ...previous } = source;
+      const judge = ownJudgeCheck(source.id, title);
       rubrics[judge.rubric] = title;
       steps.push({
         ...previous,
         title,
         instructions: title,
-        checks: [...(step.checks ?? []).filter((check) => check.type !== "judge"), judge],
+        checks: [...(source.checks ?? []).filter((check) => check.type !== "judge"), judge],
       });
     }
     insertAt = steps.length;

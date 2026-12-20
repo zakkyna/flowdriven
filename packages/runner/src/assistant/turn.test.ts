@@ -15326,6 +15326,7 @@ async function fileListChat(
   script: Parameters<typeof createFakeBrain>[0],
   subject?: { kind: "improve"; flowId: string },
   findStep: { title?: string } = { title: "Find files" },
+  repeatFind = false,
 ) {
   const brain = createFakeBrain(script);
   const h = await createServiceHarness(dirname(tempPath()), { brain });
@@ -15347,6 +15348,17 @@ async function fileListChat(
         instructions: fileListWriteStep,
         checks: [{ type: "user" }],
       },
+      ...(repeatFind
+        ? [
+            {
+              id: "find-again",
+              do: "agent",
+              title: findStep.title,
+              instructions: "Find files",
+              checks: [{ type: "contains", pattern: "file" }],
+            },
+          ]
+        : []),
     ],
   });
   const { chatId } = (await h.call("chats.create", subject ? { subject } : {})) as { chatId: string };
@@ -15560,6 +15572,95 @@ test("R-17 a new flow card preserves a 4000 character step and assumption", asyn
       type: "draft",
       draft: { steps: [{ title: longText }], assumptions: [longText] },
     });
+  } finally {
+    await h.close();
+  }
+});
+
+const moreSteps = (count: number) => ({
+  addSteps: Array.from({ length: count }, (_, i) => ({ title: `Step ${i}` })),
+});
+
+test.each([
+  ["51 steps", undefined, moreSteps(49), false],
+  ["50 steps", undefined, moreSteps(48), true],
+  ["51 lines", undefined, { summary: "Lists more", removeSteps: ["Find files"], ...moreSteps(49) }, false],
+  ["a title of 4,001 characters", { title: "x".repeat(4001) }, moreSteps(1), false],
+  ["an empty title", { title: "" }, moreSteps(1), false],
+] as const)("R-25 the chat still opens after a change with %s", async (_what, findStep, change, shown) => {
+  const { h, chatId } = await fileListChat(
+    [{ answer: { ...fileListRewrite, change }, times: 2 }],
+    { kind: "improve", flowId: fileListFlowId },
+    findStep,
+  );
+  try {
+    const { messageId } = (await h.call("chats.send", { chatId, text: "Improve this flow" })) as {
+      messageId: string;
+    };
+    await vi.waitFor(
+      () =>
+        expect((h.store.getMessage(messageId)?.turn as { state?: string } | undefined)?.state).toMatch(
+          /^(done|failed)$/,
+        ),
+      WAIT,
+    );
+    const view = (await h.call("chats.get", { chatId })) as ChatView;
+    expect(view.messages.flatMap((message) => message.card?.type ?? [])).toEqual([
+      shown ? "change" : "turn_failed",
+    ]);
+    expect(h.store.listDrafts(chatId)).toHaveLength(shown ? 1 : 0);
+    if (!shown)
+      expect(h.store.listAudit().at(-1)?.detail).toMatchObject({
+        issues: [{ code: "card_limit", path: "card" }],
+      });
+  } finally {
+    await h.close();
+  }
+});
+
+test("R-25 accepts exactly 50 steps", async () => {
+  const brain = createFakeBrain([
+    {
+      answer: {
+        intent: "make_flow",
+        language: "en",
+        draft: { ...makeDraft, steps: Array.from({ length: 50 }, (_, i) => `Step ${i}`), touches: [] },
+      },
+    },
+  ]);
+  const h = await createServiceHarness(dirname(tempPath()), { brain });
+  try {
+    seedReadyChatAgent(h);
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    await sendAndWait(h, chatId, "Make a flow");
+    const view = (await h.call("chats.get", { chatId })) as ChatView;
+    expect(view.messages.some((message) => message.card?.type === "draft")).toBe(true);
+    expect(h.store.listDrafts(chatId)).toHaveLength(1);
+  } finally {
+    await h.close();
+  }
+});
+
+test("R-25 repeated removed titles match the number of steps lost after Save", async () => {
+  const { h, chatId } = await fileListChat(
+    [{ answer: { ...fileListRewrite, change: { removeSteps: ["Find files"] } } }],
+    { kind: "improve", flowId: fileListFlowId },
+    { title: "Find files" },
+    true,
+  );
+  try {
+    await sendAndWait(h, chatId, "Remove the find step");
+    const draft = h.store.listDrafts(chatId)[0];
+    if (!draft) throw new Error("Missing change draft");
+    const view = (await h.call("chats.get", { chatId })) as ChatView;
+    const card = view.messages.find((message) => message.card?.type === "change")?.card;
+    if (card?.type !== "change") throw new Error("Missing change card");
+    const removedRows = card.draft.changes?.filter((change) => change.sign === "-").length ?? 0;
+    await h.call("chats.act", { chatId, messageId: draft.messageId, action: "save_change" });
+    const saved = h.store.getFlow(fileListFlowId);
+    const savedSteps = (saved?.manifest as { steps: unknown[] } | undefined)?.steps ?? [];
+    expect(removedRows).toBe(2);
+    expect(3 - savedSteps.length).toBe(removedRows);
   } finally {
     await h.close();
   }
