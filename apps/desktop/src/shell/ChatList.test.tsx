@@ -2,6 +2,46 @@ import { screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { renderApp } from "../test/render";
 
+test("R-22.T1 draws an empty chat title in the person's language", async () => {
+  const view = renderApp("#/chat", {
+    scenario: "story-v2",
+    setup(client) {
+      const chat = client.state.chats.find((entry) => entry.chat.id === "c-empty");
+      if (!chat) throw new Error("Missing c-empty");
+      chat.chat.title = "";
+    },
+  });
+  const nav = await screen.findByRole("navigation", { name: "Main menu" });
+  const scroller = nav.querySelector<HTMLElement>('[data-scroll="chats"]');
+  if (!scroller) throw new Error("Missing chat scroller");
+  const title = await within(scroller).findByText("New chat");
+  const link = title.closest("a");
+  expect(link).toBeTruthy();
+  if (!link) throw new Error("Missing chat link");
+  expect(link.textContent).toBe("New chat");
+  expect(link.getAttribute("title")).toBe("New chat");
+  view.unmount();
+
+  renderApp("#/chat", {
+    scenario: "story-v2",
+    language: "id",
+    setup(client) {
+      const chat = client.state.chats.find((entry) => entry.chat.id === "c-empty");
+      if (!chat) throw new Error("Missing c-empty");
+      chat.chat.title = "";
+    },
+  });
+  const idNav = await screen.findByRole("navigation", { name: "Menu utama" });
+  const idScroller = idNav.querySelector<HTMLElement>('[data-scroll="chats"]');
+  if (!idScroller) throw new Error("Missing Indonesian chat scroller");
+  const idTitle = await within(idScroller).findByText("Chat baru");
+  const idLink = idTitle.closest("a");
+  expect(idLink).toBeTruthy();
+  if (!idLink) throw new Error("Missing Indonesian chat link");
+  expect(idLink.textContent).toBe("Chat baru");
+  expect(idLink.getAttribute("title")).toBe("Chat baru");
+});
+
 test("TC-j20-03 groups chats into Today, Yesterday, and Earlier in the person's zone, newest first", async () => {
   const clock = () => Date.parse("2026-11-21T02:00:00.000Z");
   const makeChats = () => [

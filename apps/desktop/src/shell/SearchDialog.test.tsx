@@ -2,6 +2,21 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { renderApp, renderAppBoth } from "../test/render";
 
+test("R-22.T2 draws empty chat titles in recent chats", async () => {
+  renderApp("#/chat", {
+    scenario: "story-v2",
+    setup(client) {
+      const chat = client.state.chats[0];
+      if (!chat) throw new Error("Missing chat");
+      chat.chat.title = "";
+    },
+  });
+  await screen.findByRole("navigation", { name: "Main menu" });
+  fireEvent.keyDown(document, { key: "k", metaKey: true });
+  const recent = await screen.findByRole("group", { name: "Recent chats" });
+  expect(within(recent).getAllByText("New chat")).toHaveLength(2);
+});
+
 function withMatchMedia(matcher: (query: string) => boolean, fn: () => void | Promise<void>): Promise<void> {
   const original = window.matchMedia;
   Object.defineProperty(window, "matchMedia", {

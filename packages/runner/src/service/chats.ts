@@ -3227,7 +3227,20 @@ export function createChatHandlers({
       const language = appLanguage(store, languages);
       const initial = resolveInitialAgent();
       return store.transaction(() => {
-        const existing = store.listChats().find((chat) => store.listMessages(chat.id).length === 0);
+        const existing = store.listChats().find((chat) => {
+          const messages = store.listMessages(chat.id);
+          if (messages.length === 0) return true;
+          if (messages.length !== 1 || !initial.fallbackNote) return false;
+          const message = messages[0];
+          return (
+            message?.kind === "note" &&
+            message.line?.key === "chat.mainAgentNotReady" &&
+            message.language === language &&
+            message.line.params?.main === initial.fallbackNote.main &&
+            message.line.params?.agent === initial.fallbackNote.agent &&
+            message.line.params?.reason === initial.fallbackNote.reason
+          );
+        });
         let chatId: string;
         let reused = false;
         if (existing) {
@@ -3261,7 +3274,7 @@ export function createChatHandlers({
             ...(input.subject ? { subject: input.subject } : {}),
           });
         }
-        if (initial.fallbackNote) {
+        if (initial.fallbackNote && store.listMessages(chatId).length === 0) {
           store.putMessage({
             id: newId("msg"),
             chatId,

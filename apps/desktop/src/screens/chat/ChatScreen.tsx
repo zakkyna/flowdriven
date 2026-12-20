@@ -72,7 +72,7 @@ export function ChatScreen({
     />
   );
   return (
-    <Page screen="chat" identity={chatId} ready title={data.chat.title} size="dock">
+    <Page screen="chat" identity={chatId} ready title={data.chat.title || t("rail.newChat")} size="dock">
       <div ref={chatRef} className={styles.chat}>
         {empty ? (
           <EmptyChat chat={data} agents={agents}>

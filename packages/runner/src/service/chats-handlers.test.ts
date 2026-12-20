@@ -1486,3 +1486,76 @@ test("B-22.T23 Codex main uses Claude Code for a chat turn and posts one fallbac
     f.close();
   }
 });
+
+test("R-22.T4 reuses only an empty chat with the current fallback note", async () => {
+  const f = await fixture();
+  try {
+    const codex = f.catalog.find((entry) => entry.id === "codex");
+    if (!codex) throw new Error("Missing Codex");
+    codex.toolFreeChat = false;
+    f.store.putHarnessState({ id: "claude-code", state: "ready", stateAt: new Date().toISOString() });
+    f.store.putHarnessState({ id: "codex", state: "ready", stateAt: new Date().toISOString() });
+    f.store.putSetting("mainAgent", { agent: "codex", model: "gpt-6.1-sol" });
+    const create = (subject?: { kind: "make" }) =>
+      f.service.call("chats.create", subject ? { subject } : {}) as Promise<{
+        chatId: string;
+        reused: boolean;
+      }>;
+    const first = await create();
+    const second = await create();
+    expect(second).toEqual({ chatId: first.chatId, reused: true });
+    expect((await f.get(first.chatId)).messages).toHaveLength(1);
+    const third = await create({ kind: "make" });
+    expect(third).toEqual({ chatId: first.chatId, reused: true });
+    expect((await f.get(first.chatId)).messages.map((message) => message.seq)).toEqual([1, 2]);
+    f.addMessage(first.chatId, "person", "A real message");
+    const afterMessage = await create();
+    expect(afterMessage.chatId).not.toBe(first.chatId);
+
+    const changed = await create();
+    codex.toolFreeChat = true;
+    writeFakeCodexScript(f.home, { profile: AGENT_PROFILES.codex, signedIn: true });
+    await f.service.call("agents.rescan", {});
+    await f.service.call("chats.setAgent", {
+      chatId: changed.chatId,
+      agent: "codex",
+      model: "gpt-6.1-sol",
+    });
+    expect((await create()).chatId).not.toBe(changed.chatId);
+
+    codex.toolFreeChat = false;
+    const stale = await create();
+    expect((await f.get(stale.chatId)).messages).toMatchObject([
+      { kind: "note", line: { key: "chat.mainAgentNotReady" } },
+    ]);
+    await f.service.call("settings.update", {
+      patch: { mainAgent: { agent: "claude-code", model: "claude-sonnet-5-5" } },
+    });
+    expect(await f.service.call("settings.get", {})).toMatchObject({
+      mainAgent: { agent: "claude-code", model: "claude-sonnet-5-5" },
+    });
+    const chosen = await create();
+    expect(chosen.chatId).not.toBe(stale.chatId);
+
+    // One note again, but about the model the person chose.
+    await f.service.call("chats.setAgent", {
+      chatId: chosen.chatId,
+      agent: "claude-code",
+      model: "claude-opus-5-5",
+    });
+    expect((await f.get(chosen.chatId)).messages).toHaveLength(1);
+    await f.service.call("settings.update", {
+      patch: { mainAgent: { agent: "codex", model: "gpt-6.1-sol" } },
+    });
+    const noted = await create();
+    expect(noted.chatId).not.toBe(chosen.chatId);
+
+    // The same note, written before the person changed the app's language.
+    const [note] = f.store.listMessages(noted.chatId);
+    if (!note) throw new Error("Missing note");
+    f.store.putMessage({ ...note, language: "id" });
+    expect((await create()).chatId).not.toBe(noted.chatId);
+  } finally {
+    f.close();
+  }
+});
