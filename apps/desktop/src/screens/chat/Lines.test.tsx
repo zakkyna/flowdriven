@@ -261,9 +261,16 @@ test.each([
         seq: 10,
         at: "2026-11-20T12:00:03Z",
         role: "flowdriven",
-        kind: "line",
+        kind: "card",
         outside: false,
         line: { key: "chat.flowReady", params: { flow: "Check timesheet" } },
+        card: {
+          type: "run_offer",
+          state: "open",
+          flowId: "example.check-timesheet",
+          name: "Check timesheet",
+          schedule: { type: "manual", whenItsTime: "ask", needsAnswers: true, canUseLast: false },
+        },
         values: [
           { inputId: "client", label: "Client", value: { type: "text", value: "Bakery Sari" } },
           { inputId: "report", label: "Report type", value: { type: "text", value: "Short" } },

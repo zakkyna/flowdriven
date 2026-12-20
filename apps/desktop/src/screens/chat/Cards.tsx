@@ -50,7 +50,10 @@ export function Cards({
             language={message.language ?? chatLanguage}
             outside={message.outside}
             agents={agents}
+            messageValues={message.values}
             message={message}
+            now={now}
+            zone={zone}
           />
         )}
         {message.text && <SafeText text={message.text} outside={message.outside} links="text" />}
