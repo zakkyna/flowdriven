@@ -585,3 +585,329 @@ test.each([
     ...added,
   ]);
 });
+
+test("R-12 a rewritten step keeps its outputs, references, permissions and own checks", () => {
+  const base = buildDraftFiles({ ...folderDraft, steps: ["Find", "Collect", "Report"] }, folderOptions);
+  const manifest = JSON.parse(base["flow.yaml"] ?? "");
+  const uses = [...manifest.steps[1].uses];
+  const outputs = [{ id: "records", type: "text" }];
+  const ownChecks = [
+    { type: "contains", pattern: "name", required: true },
+    { type: "user", own_text: true, required: true },
+  ];
+  manifest.steps[1] = {
+    id: "collect",
+    do: "worker",
+    title: "Collect",
+    instructions: "Collect file records.",
+    uses,
+    outputs,
+    checks: [...ownChecks, { type: "judge", rubric: "checks/step-2.md" }],
+  };
+  const report = "Write the report from ${steps.collect.outputs.records}";
+  manifest.steps[2].instructions = report;
+  const files = buildChangeFiles(
+    base,
+    manifest,
+    {
+      removeSteps: ["Collect"],
+      addSteps: [{ title: "Collect file records with sizes" }],
+    },
+    folderOptions,
+  );
+  const parsed = parseManifest(JSON.parse(files["flow.yaml"] ?? ""));
+  if (!parsed.ok) throw new Error("Expected a valid manifest");
+  expect(parsed.manifest.steps[1]).toMatchObject({
+    id: "collect",
+    do: "worker",
+    title: "Collect file records with sizes",
+    uses,
+    outputs,
+    checks: [...ownChecks, { type: "judge", required: true, rubric: "checks/collect.md" }],
+  });
+  expect(parsed.manifest.steps[2]).toMatchObject({ instructions: report });
+  expect(files["checks/collect.md"]).toBe("Collect file records with sizes");
+  expect(
+    validateManifest(parsed.manifest, { files: new Set(Object.keys(files)) }).filter(
+      (issue) => issue.severity === "error",
+    ),
+  ).toEqual([]);
+});
+
+test.each([
+  [
+    ["Write", "Find"],
+    ["Publish", "Scan"],
+    [
+      ["step-1", "Publish"],
+      ["step-2", "Sort"],
+      ["step-3", "Scan"],
+      ["step-4", "Report"],
+    ],
+  ],
+  [
+    ["Missing", "Sort"],
+    ["Check", "Group"],
+    [
+      ["step-1", "Find"],
+      ["step-2", "Check"],
+      ["step-5", "Group"],
+      ["step-3", "Write"],
+      ["step-4", "Report"],
+    ],
+  ],
+  [
+    ["Sort"],
+    ["Check", "Group"],
+    [
+      ["step-1", "Find"],
+      ["step-2", "Check"],
+      ["step-5", "Group"],
+      ["step-3", "Write"],
+      ["step-4", "Report"],
+    ],
+  ],
+  [
+    ["Sort", "Write"],
+    ["Check"],
+    [
+      ["step-1", "Find"],
+      ["step-2", "Check"],
+      ["step-4", "Report"],
+    ],
+  ],
+  [
+    [],
+    ["Check"],
+    [
+      ["step-1", "Find"],
+      ["step-2", "Sort"],
+      ["step-3", "Write"],
+      ["step-5", "Check"],
+      ["step-4", "Report"],
+    ],
+  ],
+  [
+    ["Report"],
+    ["Report sizes"],
+    [
+      ["step-1", "Find"],
+      ["step-2", "Sort"],
+      ["step-3", "Write"],
+      ["step-4", "Report sizes"],
+    ],
+  ],
+])("R-12 pairs removals %j with additions %j in flow order", (removeSteps, titles, expected) => {
+  const base = buildDraftFiles(
+    { ...folderDraft, steps: ["Find", "Sort", "Write", "Report"], touches: [] },
+    folderOptions,
+  );
+  const files = buildChangeFiles(
+    base,
+    JSON.parse(base["flow.yaml"] ?? ""),
+    {
+      removeSteps,
+      addSteps: titles.map((title) => ({ title })),
+    },
+    folderOptions,
+  );
+  const parsed = parseManifest(JSON.parse(files["flow.yaml"] ?? ""));
+  if (!parsed.ok) throw new Error("Expected a valid manifest");
+  expect(parsed.manifest.steps.map(({ id, title }) => [id, title])).toEqual(expected);
+  expect(
+    parsed.manifest.steps.map(
+      (step) => "checks" in step && step.checks.some((check) => check.type === "user"),
+    ),
+  ).toEqual(expected.map((_, index) => index === expected.length - 1));
+});
+
+test("R-12 removes every step with a repeated title", () => {
+  const base = buildDraftFiles(
+    { ...folderDraft, steps: ["Find", "Find", "Find", "Report"], touches: [] },
+    folderOptions,
+  );
+  const files = buildChangeFiles(
+    base,
+    JSON.parse(base["flow.yaml"] ?? ""),
+    { removeSteps: ["Find"], addSteps: [{ title: "Scan" }, { title: "List" }] },
+    folderOptions,
+  );
+  const parsed = parseManifest(JSON.parse(files["flow.yaml"] ?? ""));
+  if (!parsed.ok) throw new Error("Expected a valid manifest");
+  expect(parsed.manifest.steps.map(({ id, title }) => [id, title])).toEqual([
+    ["step-1", "Scan"],
+    ["step-2", "List"],
+    ["step-4", "Report"],
+  ]);
+});
+
+test("R-12 leaves builtin and skill steps without checks when rewriting another light step", () => {
+  const base = threeStepDraft();
+  const manifest = JSON.parse(base["flow.yaml"] ?? "");
+  const builtin = { id: "collect", title: "Collect", do: "builtin", builtin: "example", checks: [] };
+  const skill = {
+    id: "note",
+    title: "Note",
+    do: "skill",
+    skill: "notes",
+    instructions: "Make a note",
+    checks: [],
+  };
+  manifest.steps.splice(0, 1, builtin, skill);
+  const files = buildChangeFiles(
+    base,
+    manifest,
+    { removeSteps: ["Sort"], addSteps: [{ title: "Group files" }] },
+    folderOptions,
+  );
+  const changed = JSON.parse(files["flow.yaml"] ?? "");
+  expect(parseManifest(changed).ok).toBe(true);
+  expect(changed.steps.slice(0, 2)).toEqual([builtin, skill]);
+});
+
+test("R-12 leaves a step with multiple outputs unchanged when rewriting another step", () => {
+  const base = threeStepDraft();
+  const manifest = JSON.parse(base["flow.yaml"] ?? "");
+  const instructions = "Collect files and record their names.";
+  const outputs = [
+    { id: "result", type: "text" },
+    { id: "names", type: "json" },
+  ];
+  Object.assign(manifest.steps[0], { instructions, outputs });
+  const files = buildChangeFiles(
+    base,
+    manifest,
+    { removeSteps: ["Sort"], addSteps: [{ title: "Group files" }] },
+    folderOptions,
+  );
+  const changed = JSON.parse(files["flow.yaml"] ?? "");
+  expect(parseManifest(changed).ok).toBe(true);
+  expect(changed.steps[0]).toMatchObject({ instructions, outputs });
+});
+
+test.each([
+  ["builtin", { do: "builtin", builtin: "example" }],
+  [
+    "loop",
+    {
+      for_each: "${inputs.items}",
+      as: "item",
+      steps: [{ id: "step-4", do: "agent", instructions: "Read item" }],
+    },
+  ],
+])("R-12 replaces a %s with a fresh agent and reserves old ids", (_, oldStep) => {
+  const base = threeStepDraft();
+  const manifest = JSON.parse(base["flow.yaml"] ?? "");
+  manifest.steps[1] = { id: "step-2", title: "Sort", ...oldStep };
+  const files = buildChangeFiles(
+    base,
+    manifest,
+    { removeSteps: ["Sort"], addSteps: [{ title: "Group files" }, { title: "Review groups" }] },
+    folderOptions,
+  );
+  const parsed = parseManifest(JSON.parse(files["flow.yaml"] ?? ""));
+  if (!parsed.ok) throw new Error("Expected a valid manifest");
+  const ids = parsed.manifest.steps.map(({ id }) => id);
+  expect(ids).toHaveLength(4);
+  expect(new Set(ids).size).toBe(4);
+  expect(ids).not.toContain("step-2");
+  if ("steps" in oldStep) expect(ids).not.toContain("step-4");
+  expect(parsed.manifest.steps[1]).toMatchObject({
+    title: "Group files",
+    do: "agent",
+    instructions: expect.stringMatching(/^Group files\n\n/),
+    checks: [{ type: "judge", required: true, summary: "Group files" }],
+  });
+  expect(parsed.manifest.steps[2]?.title).toBe("Review groups");
+});
+
+test("R-12 clears idempotent only on a rewritten step", () => {
+  const base = threeStepDraft();
+  const manifest = JSON.parse(base["flow.yaml"] ?? "");
+  for (const step of manifest.steps) step.idempotent = true;
+  const files = buildChangeFiles(
+    base,
+    manifest,
+    { removeSteps: ["Sort"], addSteps: [{ title: "Group files" }] },
+    folderOptions,
+  );
+  const changed = JSON.parse(files["flow.yaml"] ?? "");
+  expect(changed.steps.map((step: { idempotent?: boolean }) => step.idempotent)).toEqual([
+    true,
+    undefined,
+    true,
+  ]);
+});
+
+test("R-12 a rewritten writer uses the new Write folder and the original folder", () => {
+  const base = buildDraftFiles({ ...folderDraft, touches: folderDraft.touches.slice(1) }, folderOptions);
+  const files = buildChangeFiles(
+    base,
+    JSON.parse(base["flow.yaml"] ?? ""),
+    {
+      removeSteps: ["Report"],
+      addSteps: [{ title: "Write both reports" }],
+      addTouches: [
+        { id: "extra", sentence: "Write a second report", tool: "Write", place: "folder:~/Extra" },
+      ],
+    },
+    folderOptions,
+  );
+  const parsed = parseManifest(JSON.parse(files["flow.yaml"] ?? ""));
+  if (!parsed.ok) throw new Error("Expected a valid manifest");
+  expect(parsed.manifest.steps.at(-1)).toMatchObject({
+    id: "step-2",
+    do: "worker",
+    uses: ["folder-out-notes", "folder-extra"],
+  });
+});
+
+test("R-12 a rewritten last step hands its result to the new last step", () => {
+  const base = threeStepDraft();
+  const files = buildChangeFiles(
+    base,
+    JSON.parse(base["flow.yaml"] ?? ""),
+    { removeSteps: ["Report"], addSteps: [{ title: "Report sizes" }, { title: "Review sizes" }] },
+    folderOptions,
+  );
+  const parsed = parseManifest(JSON.parse(files["flow.yaml"] ?? ""));
+  if (!parsed.ok) throw new Error("Expected a valid manifest");
+  expect(parsed.manifest.steps.slice(-2)).toMatchObject([
+    {
+      id: "step-3",
+      title: "Report sizes",
+      outputs: [{ id: "result", type: "text" }],
+      instructions: expect.stringContaining(resultInstruction),
+      checks: [{ type: "judge", required: true }],
+    },
+    {
+      title: "Review sizes",
+      instructions: expect.stringContaining("${steps.step-3.outputs.result}"),
+      checks: [
+        { type: "judge", required: true },
+        { type: "user", required: true },
+      ],
+    },
+  ]);
+});
+
+test.each([true, false])("R-12 preserves own-text checks and JSON outputs (rewrite=%s)", (rewrite) => {
+  const base = threeStepDraft();
+  const manifest = JSON.parse(base["flow.yaml"] ?? "");
+  manifest.steps[0].outputs[0].type = "json";
+  const signOff = { type: "user", own_text: true, required: true, summary: "Write your sign-off" };
+  manifest.steps[1].checks = [signOff, { type: "user", required: true, summary: "Review the result" }];
+  const files = buildChangeFiles(
+    base,
+    manifest,
+    { ...(rewrite ? { removeSteps: ["Sort"] } : {}), addSteps: [{ title: "Group files" }] },
+    folderOptions,
+  );
+  const parsed = parseManifest(JSON.parse(files["flow.yaml"] ?? ""));
+  if (!parsed.ok) throw new Error("Expected a valid manifest");
+  const middle = parsed.manifest.steps[1];
+  expect
+    .soft(middle && "checks" in middle && middle.checks.filter((check) => check.type === "user"))
+    .toEqual([signOff]);
+  expect(parsed.manifest.steps[0]).toMatchObject({ outputs: [{ id: "result", type: "json" }] });
+});

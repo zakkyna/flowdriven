@@ -87,7 +87,15 @@ import {
 } from "../starts/proactive.ts";
 import { setSchedule } from "../starts/schedules.ts";
 import { resolveRunAgent } from "../starts/start-rule.ts";
-import type { ChatRow, ConsentPins, DraftRow, MessageRow, Store, StoredAgentRow } from "../storage.ts";
+import type {
+  ChatRow,
+  ConsentPins,
+  DraftRow,
+  FlowHead,
+  MessageRow,
+  Store,
+  StoredAgentRow,
+} from "../storage.ts";
 import { readFolderPlace } from "./draft-folders.ts";
 import { auditCodexOfferRule, checkConfirmable, createRuleFromCodexOffer } from "./flows.ts";
 import { toDecision } from "./map-decision.ts";
@@ -1850,11 +1858,38 @@ export function createChatHandlers({
     return posted;
   };
 
+  type ImproveIntent = Extract<ParsedIntent, { intent: "improve_flow" }>;
   type PendingImproveTurn = {
     pendingImproveChange?: boolean;
-    pendingChange?: Extract<ParsedIntent, { intent: "improve_flow" }>["change"];
+    pendingChange?: ImproveIntent["change"];
     pendingOutside?: boolean;
     pendingFlowId?: string;
+  };
+  const improveSubjectId = (chat: ChatRow) => {
+    const subject = chat.subject as { kind?: string; flowId?: string } | undefined;
+    return subject?.kind === "improve" ? subject.flowId : undefined;
+  };
+
+  const resolveImproveFlow = (
+    heads: FlowHead[],
+    intent: ImproveIntent,
+    pendingFlowId?: string,
+    subjectFlowId?: string,
+  ) => {
+    const query = (intent.flowName ?? "").trim().toLocaleLowerCase();
+    const exact = heads.find((head) => head.name.toLocaleLowerCase() === query);
+    const words = query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const wholeWord = new RegExp(`(?<![\\p{L}\\p{N}])${words}(?![\\p{L}\\p{N}])`, "iu");
+    const matches = exact ? [exact] : heads.filter((head) => query && wholeWord.test(head.name));
+    const id = pendingFlowId ?? intent.flowIds[0];
+    const selected = id
+      ? heads.find((head) => head.id === id)
+      : matches.length === 1
+        ? matches[0]
+        : intent.change || intent.cannot
+          ? heads.find((head) => head.id === subjectFlowId)
+          : undefined;
+    return { selected, matches };
   };
 
   const enqueueMessageTurn = (chatId: string, messageId: string) => {
@@ -1871,9 +1906,8 @@ export function createChatHandlers({
         if (!message) return undefined;
         const text = message.text ?? "";
         const pending = message.turn as PendingImproveTurn | undefined;
-        const subject = currentChat.subject as { kind?: string; flowId?: string } | undefined;
-        const improveFlowId =
-          pending?.pendingFlowId ?? (subject?.kind === "improve" ? subject.flowId : undefined);
+        const subjectFlowId = improveSubjectId(currentChat);
+        const improveFlowId = pending?.pendingFlowId ?? subjectFlowId;
         const allFlows = store.listFlows();
         const activeFlows = allFlows.filter((flow) => !store.getFlowHead(flow.id)?.deletedAt);
         const openQuestions = store.listQuestions().filter((q) => q.state === "open" && q.chatId === chatId);
@@ -1934,10 +1968,9 @@ export function createChatHandlers({
             text: JSON.stringify({ name, description, body }),
           };
         }
-        const context = buildContext({
+        const contextInput = {
           ...(skillDraft ? { skill: { text: skillDraft.text } } : {}),
           chat: currentChat,
-          improveFlowId,
           ...(openDraft
             ? { draft: { text: openDraft.files["flow.yaml"] ?? "", outside: openDraft.outside } }
             : {}),
@@ -1958,7 +1991,27 @@ export function createChatHandlers({
           decisions: pendingApprovals,
           questions: openQuestions,
           now: now(),
-        });
+        };
+        const buildCall = (improveFlowId?: string) => {
+          const context = buildContext({ ...contextInput, improveFlowId });
+          const call = {
+            chatId,
+            messageId,
+            agent: currentChat.agent,
+            model: currentChat.model,
+            tools: [],
+            schema: intentJsonSchema(toolNames),
+            text:
+              renderPrompt(context, appLanguage(store, languages)) +
+              (pending?.pendingImproveChange
+                ? "\nThe person selected a flow for their earlier change request. Continue that improve request using their earlier words; do not interpret the selection as a request to run the flow."
+                : ""),
+            parts: context.parts,
+          };
+          return { call, context };
+        };
+        const { call, context } = buildCall(improveFlowId);
+        const heads = store.listFlowHeads().filter((head) => !head.deletedAt);
         const outsideInContext = context.hasOutside || pending?.pendingOutside === true;
         const existingTurn =
           typeof message.turn === "object" && message.turn !== null && !Array.isArray(message.turn)
@@ -2005,19 +2058,16 @@ export function createChatHandlers({
             };
           });
         return {
-          call: {
-            chatId,
-            messageId,
-            agent: currentChat.agent,
-            model: currentChat.model,
-            tools: [],
-            schema: intentJsonSchema(toolNames),
-            text:
-              renderPrompt(context, appLanguage(store, languages)) +
-              (pending?.pendingImproveChange
-                ? "\nThe person selected a flow for their earlier change request. Continue that improve request using their earlier words; do not interpret the selection as a request to run the flow."
-                : ""),
-            parts: context.parts,
+          call,
+          seeFlow: (intent) => {
+            const { selected } = resolveImproveFlow(heads, intent, pending?.pendingFlowId, subjectFlowId);
+            if (
+              !selected ||
+              selected.id === improveFlowId ||
+              !activeFlows.some((flow) => flow.id === selected.id)
+            )
+              return undefined;
+            return buildCall(selected.id).call;
           },
           messageId,
           ...(skillDraft ? { skillDraft: true } : {}),
@@ -2146,9 +2196,8 @@ export function createChatHandlers({
         const message = store.listMessages(chatId).find((item) => item.id === messageId);
         if (!current || !message) return;
         const pending = message.turn as PendingImproveTurn | undefined;
-        const subject = current.subject as { kind?: string; flowId?: string } | undefined;
-        const improveFlowId =
-          pending?.pendingFlowId ?? (subject?.kind === "improve" ? subject.flowId : undefined);
+        const subjectFlowId = improveSubjectId(current);
+        const improveFlowId = pending?.pendingFlowId ?? subjectFlowId;
         if (
           pending?.pendingImproveChange &&
           (outcome.inputIntent ||
@@ -2507,24 +2556,12 @@ export function createChatHandlers({
                 intent.change.replaceTouches = intent.change.replaceTouches.map(readTouch);
             }
             const heads = store.listFlowHeads().filter((head) => !head.deletedAt);
-            const query = (intent.flowName ?? "").trim().toLocaleLowerCase();
-            const exact = heads.find((head) => head.name.toLocaleLowerCase() === query);
-            const words = query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-            const matches = exact
-              ? [exact]
-              : heads.filter(
-                  (head) =>
-                    query &&
-                    new RegExp(`(?<![\\p{L}\\p{N}])${words}(?![\\p{L}\\p{N}])`, "iu").test(head.name),
-                );
-            const selected =
-              improveFlowId && (pending?.pendingFlowId || intent.change || intent.cannot)
-                ? heads.find((head) => head.id === improveFlowId)
-                : intent.flowIds[0]
-                  ? heads.find((head) => head.id === intent.flowIds[0])
-                  : matches.length === 1
-                    ? matches[0]
-                    : undefined;
+            const { selected, matches } = resolveImproveFlow(
+              heads,
+              intent,
+              pending?.pendingFlowId,
+              subjectFlowId,
+            );
             const lang = outcome.language ?? current.language;
             if (intent.cannot) {
               posted.push({
@@ -2777,6 +2814,12 @@ export function createChatHandlers({
                     ...(offer?.chips.length ? offer : {}),
                     card: { type: "change", state: "open", draftId } as MessageRow["card"],
                   });
+                  if (subjectFlowId && subjectFlowId !== selected.id) {
+                    store.putChat({
+                      ...(store.getChat(chatId) ?? current),
+                      subject: { kind: "improve", flowId: selected.id },
+                    });
+                  }
                 }
               }
             }

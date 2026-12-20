@@ -1,3 +1,5 @@
+import { ownStepInstructions } from "./draft-files.ts";
+
 export type ContextPart = { text: string; outside: boolean };
 
 export type ContextPartKind =
@@ -52,7 +54,7 @@ export type ContextInput = {
 
 type FlowManifestShape = {
   name?: string;
-  steps?: { title?: string }[];
+  steps?: { title?: string; instructions?: string }[];
   touches?: { id: string; sentence: string; effect: string; place?: { label?: string } }[];
   inputs?: {
     id: string;
@@ -82,7 +84,11 @@ export function buildContext(input: ContextInput): {
           name: manifest.name,
           ...(input.improveFlowId === flow.id
             ? {
-                steps: manifest.steps?.map((step) => step.title) ?? [],
+                steps:
+                  manifest.steps?.map(({ title, instructions }) => {
+                    const does = instructions === undefined ? title : ownStepInstructions(instructions);
+                    return does === title ? title : { title, does };
+                  }) ?? [],
                 touches:
                   manifest.touches?.map(({ id, sentence, effect, place }) => ({
                     id,
@@ -317,7 +323,7 @@ export function renderPrompt(context: ReturnType<typeof buildContext>, appLangua
 
   const blocks = [
     standing,
-    "For improve_flow, keep every existing step and touch unless the person asked to remove or replace it. To change what a step does, put its exact title in removeSteps and the whole rewritten step in addSteps: it takes the same place and keeps the flow's permissions. A step's title is the only instruction its agent gets, so write it as a full sentence that says what to do and, when it writes a file, what goes into the file and the file's full path. When new information belongs in a file that a step already writes, rewrite that step instead of adding one.",
+    "For improve_flow, keep every existing step and touch unless the person asked to remove or replace it. To rewrite steps, put their exact titles in removeSteps and the rewritten steps in addSteps, both in the flow's order. They keep their places and permissions. Each new title is the step's instruction: write a full sentence that keeps everything the old step still needs to do (see does when given), including what goes into any file it writes and the file's full path. When new information belongs in a file that a step already writes, rewrite that step instead of adding one.",
   ];
   if (context.kinds.includes("skill"))
     blocks.push(

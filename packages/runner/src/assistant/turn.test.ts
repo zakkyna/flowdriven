@@ -6299,6 +6299,7 @@ test("TC-AST-37 Note routing preserves other intents", async () => {
     { answer: { intent: "status", reply: "Checking.", language: "en" } },
     { answer: { intent: "make_flow", description: "Make a flow", reply: "Drafting.", language: "en" } },
     {
+      times: 2,
       answer: {
         intent: "improve_flow",
         flowIds: ["example.other"],
@@ -12601,6 +12602,7 @@ test("B-13.T7 L1 unfixed place stays unfixed across two changes", async () => {
   const brain = createFakeBrain([
     { answer },
     ...["First extra", "Second extra"].map((title) => ({
+      times: 2,
       answer: {
         intent: "improve_flow",
         flow: "Invoice collector",
@@ -12781,6 +12783,7 @@ async function folderPinDraft(changes: object[] = [], inputFolder = "~/In") {
     },
     ...changes.map((change) => ({
       answer: { intent: "improve_flow", flow: "List files", language: "en", change },
+      times: 2,
     })),
   ]);
   const h = await createServiceHarness(dataDir, { brain, env: { HOME: home, PATH: "/usr/bin:/bin" } });
@@ -13315,6 +13318,7 @@ test("R-8 the draft asks about the full folder before Save", async () => {
     brain: createFakeBrain([
       { answer },
       {
+        times: 2,
         answer: {
           intent: "improve_flow",
           flow: "Write output",
@@ -13598,6 +13602,7 @@ test.each([
         },
       },
       {
+        times: 2,
         answer: {
           intent: "improve_flow",
           flow: "Summarise taxes",
@@ -13832,6 +13837,7 @@ test.each(["before refusal", "after refusal", "after change offer"] as const)(
           },
         },
         {
+          times: 2,
           answer: {
             intent: "improve_flow",
             flow: "Write output",
@@ -14083,7 +14089,7 @@ test.each([
   ["TC-j23-27", { intent: "improve_flow", flow: "Fill timesheet", language: "en", change: improveChange }],
 ] as const)("%s refuses an account-tool draft", async (_id, answer) => {
   const h = await createServiceHarness(dirname(tempPath()), {
-    brain: createFakeBrain([{ answer, times: 2 }]),
+    brain: createFakeBrain([{ answer, times: answer.intent === "improve_flow" ? 4 : 2 }]),
     effectCatalog: TEST_CATALOG,
     agents: { catalog: AGENT_CATALOG.map((entry) => ({ ...entry, toolFreeChat: true })) },
   });
@@ -14791,6 +14797,7 @@ test.each(["same folder and tool", "changed folder", "changed tool"] as const)(
           },
         },
         {
+          times: 2,
           answer: {
             intent: "improve_flow",
             flow: "Write output",
@@ -14870,3 +14877,328 @@ test.each(["same folder and tool", "changed folder", "changed tool"] as const)(
     }
   },
 );
+
+const fileListFlowId = "local.file-list";
+const fileListWriteStep = "Write file names to list.md";
+const fileListBlindStep = "Find each file size";
+const fileListRewrite = {
+  intent: "improve_flow",
+  flow: "File list",
+  language: "en",
+  change: {
+    removeSteps: [fileListWriteStep],
+    addSteps: [{ title: "Write file names and sizes to list.md" }],
+  },
+};
+const fileListBlindChange = {
+  ...fileListRewrite,
+  change: { addSteps: [{ title: fileListBlindStep }] },
+};
+
+async function fileListChat(
+  script: Parameters<typeof createFakeBrain>[0],
+  subject?: { kind: "improve"; flowId: string },
+) {
+  const brain = createFakeBrain(script);
+  const h = await createServiceHarness(dirname(tempPath()), { brain });
+  seedReadyChatAgent(h);
+  seedConfirmedFlow(h, fileListFlowId, "File list", {
+    kind: "light",
+    steps: [
+      {
+        id: "find",
+        do: "agent",
+        title: "Find files",
+        instructions: "Find files",
+        checks: [{ type: "contains", pattern: "file" }],
+      },
+      {
+        id: "write",
+        do: "agent",
+        title: fileListWriteStep,
+        instructions: fileListWriteStep,
+        checks: [{ type: "user" }],
+      },
+    ],
+  });
+  const { chatId } = (await h.call("chats.create", subject ? { subject } : {})) as { chatId: string };
+  return { h, brain, chatId };
+}
+
+test.each([false, true])("R-12 a new chat rewrites the writing step (outside=%s)", async (outside) => {
+  const { h, brain, chatId } = await fileListChat([
+    { answer: fileListBlindChange },
+    { answer: fileListRewrite },
+  ]);
+  try {
+    if (outside) {
+      h.store.putMessage({
+        id: "msg-file-list-note",
+        chatId,
+        seq: (h.store.listMessages(chatId).at(-1)?.seq ?? 0) + 1,
+        at: h.clock.now().toISOString(),
+        role: "person",
+        kind: "text",
+        text: "Outside note about the file list",
+        outside: true,
+        language: "en",
+      });
+    }
+    await sendAndWait(h, chatId, "Improve File list so it also shows each file's size");
+    expect(brain.calls).toHaveLength(2);
+    expect(brain.calls[0]?.text).not.toContain(fileListWriteStep);
+    expect(brain.calls[1]?.text).toContain(fileListWriteStep);
+    const changes = h.store.listMessages(chatId).filter((message) => message.card?.type === "change");
+    expect(changes).toHaveLength(1);
+    expect(changes[0]).toMatchObject({ outside });
+    expect(h.store.getChat(chatId)?.subject).toBeUndefined();
+    const drafts = h.store.listDrafts(chatId);
+    expect(drafts).toHaveLength(1);
+    expect(drafts[0]).toMatchObject({
+      outside,
+      changes: expect.arrayContaining([
+        { sign: "-", stepTitle: fileListWriteStep },
+        { sign: "+", stepTitle: fileListRewrite.change.addSteps[0]?.title },
+      ]),
+    });
+    expect(JSON.parse(drafts[0]?.files["flow.yaml"] ?? "").steps).toMatchObject([
+      { id: "find", title: "Find files" },
+      { id: "write", title: "Write file names and sizes to list.md" },
+    ]);
+    expect(JSON.stringify([h.store.listMessages(chatId), drafts, brain.calls])).not.toContain(
+      fileListBlindStep,
+    );
+  } finally {
+    await h.close();
+  }
+});
+
+test.each(["subject", "pick"])("R-12 the writing step is already visible after %s", async (entry) => {
+  const { h, brain, chatId } = await fileListChat(
+    [
+      ...(entry === "pick" ? [{ answer: { ...fileListBlindChange, flow: "unknown" } }] : []),
+      { answer: fileListRewrite },
+    ],
+    entry === "subject" ? { kind: "improve", flowId: fileListFlowId } : undefined,
+  );
+  try {
+    if (entry === "pick") {
+      await sendAndWait(h, chatId, "Also show each file's size");
+      const question = h.store.listMessages(chatId).find((message) => message.line?.key === "chat.whichFlow");
+      if (!question) throw new Error("Missing flow question");
+      await h.call("chats.act", {
+        chatId,
+        messageId: question.id,
+        action: "suggestion",
+        values: { chip: 0 },
+      });
+      await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toHaveLength(1), WAIT);
+    } else {
+      await sendAndWait(h, chatId, "Also show each file's size");
+    }
+    expect(brain.calls).toHaveLength(entry === "pick" ? 2 : 1);
+    expect(brain.calls.at(-1)?.text).toContain(fileListWriteStep);
+    expect(h.store.listMessages(chatId).filter((message) => message.card?.type === "change")).toHaveLength(1);
+    expect(h.store.listDrafts(chatId)).toHaveLength(1);
+  } finally {
+    await h.close();
+  }
+});
+
+test.each([
+  [{ exit: "failed" }, "agent_failed"],
+  [{ answer: "{}" }, "not_understood"],
+] as const)("R-12 a failed second call leaves no change (%s)", async (second, failure) => {
+  const { h, brain, chatId } = await fileListChat([{ answer: fileListBlindChange }, second]);
+  try {
+    const { messageId } = (await h.call("chats.send", {
+      chatId,
+      text: "Improve File list so it also shows each file's size",
+    })) as { messageId: string };
+    await vi.waitFor(
+      () =>
+        expect(h.store.getMessage(messageId)?.turn).toMatchObject({
+          state: expect.stringMatching(/^(done|failed)$/),
+        }),
+      WAIT,
+    );
+    expect(brain.calls).toHaveLength(2);
+    expect(h.store.getMessage(messageId)?.turn).toMatchObject({ state: "failed", attempts: 2 });
+    expect(
+      h.store.listMessages(chatId).find((message) => message.card?.type === "turn_failed")?.card,
+    ).toMatchObject({ failure });
+    expect(h.store.listMessages(chatId).some((message) => message.card?.type === "change")).toBe(false);
+    expect(h.store.listDrafts(chatId)).toEqual([]);
+  } finally {
+    await h.close();
+  }
+});
+
+test.each(["unknown", "list"])("R-12 asks which flow when the name is %s", async (flow) => {
+  const { h, brain, chatId } = await fileListChat([{ answer: { ...fileListBlindChange, flow } }]);
+  try {
+    seedConfirmedFlow(h, "local.reading-list", "Reading list");
+    await sendAndWait(h, chatId, `Improve ${flow} so it also shows each file's size`);
+    expect(brain.calls).toHaveLength(1);
+    expect(h.store.listMessages(chatId).at(-1)?.line?.key).toBe("chat.whichFlow");
+    expect(h.store.listDrafts(chatId)).toEqual([]);
+  } finally {
+    await h.close();
+  }
+});
+
+test("R-12 an explicit flow id wins over an ambiguous name", async () => {
+  const targetId = "local.reading-list";
+  const answer = {
+    ...fileListBlindChange,
+    flow: "list",
+    flowIds: [targetId],
+  };
+  const { h, brain, chatId } = await fileListChat([{ answer, times: 2 }]);
+  try {
+    seedConfirmedFlow(h, targetId, "Reading list");
+    await sendAndWait(h, chatId, "Improve the reading list");
+    expect(h.store.listMessages(chatId).some((message) => message.line?.key === "chat.whichFlow")).toBe(
+      false,
+    );
+    expect(h.store.listDrafts(chatId)).toHaveLength(1);
+    expect(JSON.parse(h.store.listDrafts(chatId)[0]?.files["flow.yaml"] ?? "")).toMatchObject({
+      id: targetId,
+    });
+    expect(brain.calls).toHaveLength(2);
+  } finally {
+    await h.close();
+  }
+});
+
+test.each([
+  ["a literal caret in a longer name", "File ^ list", "Daily File ^ list report"],
+  ["the first exact name", "Fíle list", "Fíle list"],
+])("R-12 resolves %s", async (_, query, name) => {
+  const answer = { ...fileListBlindChange, flow: query };
+  const { h, chatId } = await fileListChat([{ answer, times: 2 }]);
+  try {
+    seedConfirmedFlow(h, "local.other-file-list", name);
+    if (query === name) seedConfirmedFlow(h, "local.accented-file-list", "FÍle list");
+    const targetId = h.store
+      .listFlowHeads()
+      .find((head) => head.name.toLowerCase() === name.toLowerCase())?.id;
+    expect(targetId).toBeDefined();
+    await sendAndWait(h, chatId, `Improve ${name} with file sizes`);
+    expect(h.store.listMessages(chatId).some((message) => message.line?.key === "chat.whichFlow")).toBe(
+      false,
+    );
+    expect(h.store.listDrafts(chatId)).toHaveLength(1);
+    expect(JSON.parse(h.store.listDrafts(chatId)[0]?.files["flow.yaml"] ?? "")).toMatchObject({
+      id: targetId,
+    });
+  } finally {
+    await h.close();
+  }
+});
+
+const alphaId = "local.alpha";
+const betaId = "local.beta";
+const betaStep = "Write the Beta report";
+const betaChange = {
+  intent: "improve_flow",
+  flow: "Beta",
+  language: "en",
+  change: { addSteps: [{ title: "Include file sizes" }] },
+};
+
+async function alphaBetaChat(script: Parameters<typeof createFakeBrain>[0], tiedToAlpha: boolean) {
+  const brain = createFakeBrain(script);
+  const h = await createServiceHarness(dirname(tempPath()), { brain });
+  seedReadyChatAgent(h);
+  seedConfirmedFlow(h, alphaId, "Alpha");
+  seedConfirmedFlow(h, betaId, "Beta", {
+    kind: "light",
+    steps: [{ id: "report", do: "agent", title: betaStep, instructions: betaStep, checks: [] }],
+  });
+  const { chatId } = (await h.call(
+    "chats.create",
+    tiedToAlpha ? { subject: { kind: "improve", flowId: alphaId } } : {},
+  )) as { chatId: string };
+  return { h, brain, chatId };
+}
+
+test.each([{ flow: "Beta" }, { flow: "Alpha", flowIds: [betaId] }])(
+  "R-12 switches an Alpha chat to the Beta change named by %j",
+  async (target) => {
+    const answer = { ...betaChange, ...target };
+    const { h, brain, chatId } = await alphaBetaChat([{ answer, times: 2 }], true);
+    try {
+      await sendAndWait(h, chatId, "Improve Beta so it includes file sizes");
+      const cards = h.store.listMessages(chatId).filter((message) => message.card?.type === "change");
+      expect(cards).toHaveLength(1);
+      expect(h.store.listDrafts(chatId)).toMatchObject([{ flowId: betaId, messageId: cards[0]?.id }]);
+      expect(brain.calls).toHaveLength(2);
+      expect(brain.calls[0]?.text).not.toContain(betaStep);
+      expect(brain.calls[1]?.text).toContain(betaStep);
+      expect(h.store.getChat(chatId)?.subject).toEqual({ kind: "improve", flowId: betaId });
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test("R-12 an answer that names two flows gets no second look", async () => {
+  const answer = { ...betaChange, flowIds: [alphaId, betaId] };
+  const { h, brain, chatId } = await alphaBetaChat([{ answer, times: 2 }], false);
+  try {
+    const { messageId } = (await h.call("chats.send", {
+      chatId,
+      text: "Improve Alpha and Beta so they include file sizes",
+    })) as { messageId: string };
+    await vi.waitFor(
+      () => expect(h.store.getMessage(messageId)?.turn).toMatchObject({ state: "failed", attempts: 1 }),
+      WAIT,
+    );
+    expect(brain.calls).toHaveLength(1);
+    expect(h.store.listDrafts(chatId)).toEqual([]);
+  } finally {
+    await h.close();
+  }
+});
+
+test("R-12 a name that fits two flows falls back to the flow of the chat", async () => {
+  const { h, brain, chatId } = await alphaBetaChat([{ answer: { ...betaChange, flow: "Report" } }], true);
+  try {
+    seedConfirmedFlow(h, "local.daily-report", "Daily Report");
+    seedConfirmedFlow(h, "local.weekly-report", "Weekly Report");
+    await sendAndWait(h, chatId, "Include file sizes");
+    expect(brain.calls).toHaveLength(1);
+    expect(h.store.listMessages(chatId).filter((message) => message.card?.type === "change")).toHaveLength(1);
+    expect(h.store.listDrafts(chatId)).toMatchObject([{ flowId: alphaId }]);
+    expect(h.store.getChat(chatId)?.subject).toEqual({ kind: "improve", flowId: alphaId });
+  } finally {
+    await h.close();
+  }
+});
+
+test("R-12 the Alpha pick for this message wins over the Beta answer", async () => {
+  const { h, brain, chatId } = await alphaBetaChat(
+    [{ answer: { ...betaChange, flow: "unknown" } }, { answer: { ...betaChange, flowIds: [betaId] } }],
+    false,
+  );
+  try {
+    await sendAndWait(h, chatId, "Include file sizes");
+    const view = (await h.call("chats.get", { chatId })) as ChatView;
+    const question = view.messages.find((message) => message.line?.key === "chat.whichFlow");
+    const chip = question?.chips?.find((item) => "text" in item.label && item.label.text === "Alpha");
+    if (!question || chip?.kind !== "suggestion") throw new Error("Missing Alpha pick");
+    await h.call("chats.act", {
+      chatId,
+      messageId: question.id,
+      action: "suggestion",
+      values: { chip: chip.index },
+    });
+    await vi.waitFor(() => expect(h.store.listDrafts(chatId)).toMatchObject([{ flowId: alphaId }]), WAIT);
+    expect(brain.calls).toHaveLength(2);
+    expect(brain.calls[1]?.text).not.toContain(betaStep);
+    expect(h.store.getChat(chatId)?.subject).toEqual({ kind: "improve", flowId: alphaId });
+  } finally {
+    await h.close();
+  }
+});

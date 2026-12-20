@@ -101,6 +101,7 @@ export type AttemptUsage = {
 
 export type PreparedTurn = {
   call: BrainCall;
+  seeFlow?: (intent: Extract<ParsedIntent, { intent: "improve_flow" }>) => BrainCall | undefined;
   messageId: string;
   personText: string;
   fromChip: boolean;
@@ -636,16 +637,23 @@ async function runSingleTurn(
     parsed = { ok: false, reason: "shape", field: "draft" };
   const secondQuestion =
     parsed.ok && parsed.intent.intent === "make_flow" && !!parsed.intent.question && prep.askedMakeQuestion;
-  if (!parsed.ok || secondQuestion) {
-    const instruction = secondQuestion
-      ? "Make a draft now with stated assumptions; do not ask another question."
-      : !parsed.ok
-        ? retryInstruction(parsed.reason, parsed.field)
-        : "";
-    const retryCall: BrainCall = {
-      ...prep.call,
-      text: `${prep.call.text}\n${instruction}`,
-    };
+  const flowCall =
+    parsed.ok &&
+    parsed.intent.intent === "improve_flow" &&
+    parsed.intent.change &&
+    validateIntent(prep.intentState, parsed.intent).ok
+      ? prep.seeFlow?.(parsed.intent)
+      : undefined;
+  if (!parsed.ok || secondQuestion || flowCall) {
+    const instruction = flowCall
+      ? "Use the flow details now in view to answer the person's change request."
+      : secondQuestion
+        ? "Make a draft now with stated assumptions; do not ask another question."
+        : !parsed.ok
+          ? retryInstruction(parsed.reason, parsed.field)
+          : "";
+    const baseCall = flowCall ?? prep.call;
+    const retryCall: BrainCall = { ...baseCall, text: `${baseCall.text}\n${instruction}` };
     const retrySpendingFailure = await spendingFailure();
     if (retrySpendingFailure) {
       return failedOutcome(prep, { state: "failed", attempts: 1, failure: retrySpendingFailure });
@@ -669,7 +677,7 @@ async function runSingleTurn(
       !parsed.ok ||
       (parsed.intent.intent === "make_flow" && !!parsed.intent.question && prep.askedMakeQuestion)
     ) {
-      if (openDraft && !parsed.ok && parsed.reason === "unknown_intent")
+      if (!flowCall && openDraft && !parsed.ok && parsed.reason === "unknown_intent")
         return useButtons(attempts, "not_understood");
       return failedOutcome(prep, { state: "failed", attempts, failure: "not_understood" });
     }
