@@ -1,6 +1,7 @@
-# Changes to these paths need the owner's approval before they merge, once branch protection
-# has "Require review from Code Owners" turned on. The Codex autofix workflow never edits them
-# (see PROTECTED_RE in .github/scripts/codex-autofix.sh; keep the two lists in step).
+# GitHub asks the owner to look at changes to these paths. This does not hold up a merge: agents
+# merge under the merge rule in AGENTS.md. Leave "Require review from Code Owners" off in branch
+# protection, because nobody can approve their own pull request. The Codex autofix workflow never
+# edits these paths (see PROTECTED_RE in .github/scripts/codex-autofix.sh; keep the two lists in step).
 
 # The runner: the engine, the agent adapters and the safety core.
 /packages/runner/ @zakkyna
