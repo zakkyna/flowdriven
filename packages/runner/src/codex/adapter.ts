@@ -424,7 +424,7 @@ export function createCodexAdapter(
               denied(
                 tools?.[0]?.tool ?? item.type,
                 deletesOldFile
-                  ? "Codex asked to delete a file that was there before this step."
+                  ? "Codex asked to delete a file that was there before this try."
                   : "FlowDriven refused this call.",
               );
           }

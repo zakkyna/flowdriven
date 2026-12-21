@@ -70,5 +70,5 @@ export function deletedFilesBlock(names: string[]): string {
     .slice(0, 10)
     .map((name) => JSON.stringify(name));
   if (names.length > 10) shown.push(`${names.length - 10} more`);
-  return `Codex deleted ${new Intl.ListFormat("en-GB").format(shown)}, which ${names.length === 1 ? "was" : "were"} there before this step. The step was stopped.`;
+  return `Codex deleted ${new Intl.ListFormat("en-GB").format(shown)}, which ${names.length === 1 ? "was" : "were"} there before this try. The step was stopped.`;
 }

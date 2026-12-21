@@ -1413,7 +1413,7 @@ test.each([
     expect(await createCodexAdapter(options).runStep(f.request)).toMatchObject({
       exit: "failed",
       text: "",
-      block: `Codex deleted ${shown}, which ${names.length === 1 ? "was" : "were"} there before this step. The step was stopped.`,
+      block: `Codex deleted ${shown}, which ${names.length === 1 ? "was" : "were"} there before this try. The step was stopped.`,
     });
   },
 );
@@ -1435,7 +1435,7 @@ test("R-24 quotes a deleted filename as one readable name", async () => {
   );
   expect(await createCodexAdapter(options).runStep(f.request)).toMatchObject({
     exit: "failed",
-    block: `Codex deleted ${JSON.stringify(`Build output/${name}`)}, which was there before this step. The step was stopped.`,
+    block: `Codex deleted ${JSON.stringify(`Build output/${name}`)}, which was there before this try. The step was stopped.`,
   });
 });
 

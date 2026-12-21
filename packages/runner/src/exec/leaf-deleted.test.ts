@@ -583,6 +583,6 @@ test("R-24 names at most ten missing files in alphabetical order", async () => {
     `Codex deleted ${names
       .slice(0, 10)
       .map((name) => JSON.stringify(name))
-      .join(", ")} and 2 more, which were there before this step. The step was stopped.`,
+      .join(", ")} and 2 more, which were there before this try. The step was stopped.`,
   );
 });
