@@ -35,6 +35,14 @@ export function sumUsage(rows: UsageEventRow[]) {
   };
 }
 
+export function usedNoteLine(
+  text: string,
+  outside = false,
+): { key: "report.usedNote"; params: { text: string }; outside?: true } {
+  let cut = text.length > 4000 ? text.slice(0, 4000) : text;
+  if (/[\uD800-\uDBFF]$/.test(cut)) cut = cut.slice(0, -1);
+  return { key: "report.usedNote", params: { text: cut }, ...(outside ? { outside: true as const } : {}) };
+}
 export function escapeText(text: string, max = 200): string {
   const escaped = text
     .replace(/\r\n|\r|\n/g, " ")
@@ -50,7 +58,7 @@ export function escapeText(text: string, max = 200): string {
     );
   return [...escaped].length > max ? `${[...escaped].slice(0, max).join("")}...` : escaped;
 }
-export function reportLines(view: RunView): [string, string, string] {
+export function reportLines(view: RunView): [string, string] | [string, string, string] {
   const { run, manifest, steps, items, approvals } = view;
   const state = run.state.replaceAll("_", " ");
   const passed = manifest.steps.filter((s) =>
@@ -68,8 +76,10 @@ export function reportLines(view: RunView): [string, string, string] {
   } else if (run.state === "failed")
     last = `Failed: ${steps.find((s) => s.state === "failed" && s.note)?.note ?? run.blockedReason ?? "see the steps"}`;
   else last = `Not finished: ${state}.`;
+  const first = `${manifest.name}: ${state}. ${passed} of ${manifest.steps.length} steps passed.`;
+  if (items.length === 0) return [first, last];
   return [
-    `${manifest.name}: ${state}. ${passed} of ${manifest.steps.length} steps passed.`,
+    first,
     `Items: ${items.filter((i) => i.status === "passed").length} processed, ${items.filter((i) => i.note === "skipped: seen in an earlier run").length} skipped as seen, ${items.filter((i) => i.status === "failed").length} failed.`,
     last,
   ];
@@ -98,6 +108,15 @@ export function renderRunReport(view: RunView): string {
   lines.push(
     ...(inputs.length ? inputs.map(([id, value]) => `- ${e(id)}: ${e(JSON.stringify(value))}`) : ["- none"]),
   );
+  if (run.notes?.length) {
+    lines.push("", "## Notes", "");
+    for (const note of run.notes) {
+      const origin = note.outside ? " [outside]" : "";
+      const usage =
+        note.state === "used" && note.fromStep !== undefined ? `used from step ${note.fromStep}` : note.state;
+      lines.push(`- ${e(note.at)} (${e(usage)})${origin}: ${e(note.text)}`);
+    }
+  }
   lines.push(
     "",
     "## Steps",
@@ -123,7 +142,14 @@ export function renderRunReport(view: RunView): string {
         (c) => `- ${e(s.stepId)}${s.itemKey ? `@${e(s.itemKey)}` : ""} ${e(c.type)}: ${e(c.evidence ?? "-")}`,
       ),
   );
-  lines.push(...(evidence.length ? evidence : ["- none"]));
+  const attemptEvidence = steps.flatMap((s) =>
+    (s.attemptLog ?? []).map(
+      (entry) =>
+        `- ${e(s.stepId)}${s.itemKey ? `@${e(s.itemKey)}` : ""} attempt ${entry.attempt} ${e(entry.reason)} (${entry.count}): ${e(entry.evidence || "-")}`,
+    ),
+  );
+  const allEvidence = [...evidence, ...attemptEvidence];
+  lines.push(...(allEvidence.length ? allEvidence : ["- none"]));
   for (const loop of manifest.steps.filter((s) => "for_each" in s)) {
     lines.push(
       "",

@@ -1,0 +1,77 @@
+.welcome {
+  width: min(100%, var(--wide-width));
+  height: 100%;
+  overflow: auto;
+  margin: 0 auto;
+  padding: var(--space-6) var(--space-5);
+  box-sizing: border-box;
+}
+.welcome h1 {
+  font-size: var(--text-2xl);
+  margin: var(--space-5) 0 var(--space-3);
+}
+.welcome h2,
+.welcome h3 {
+  font-size: var(--text-title);
+  margin: 0 0 var(--space-2);
+}
+.welcome p {
+  line-height: 1.5;
+}
+.languages {
+  margin-top: var(--space-4);
+}
+.panel,
+.agentCard {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-l);
+  padding: var(--space-4);
+  background: var(--surface-panel);
+  margin: var(--space-3) 0;
+}
+.panel p {
+  margin-bottom: 0;
+}
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  gap: var(--space-4);
+}
+.agentCard {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.agentCard h3,
+.agentCard p {
+  margin: 0;
+}
+.agentCard > p {
+  color: var(--text-muted);
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: auto;
+  padding-top: var(--space-3);
+}
+.progress {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.dialog :global([data-dialog-cancel]) {
+  display: none;
+}
+.command {
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-m);
+  background: var(--surface-sunken);
+  font-family: var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

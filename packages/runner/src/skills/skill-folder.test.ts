@@ -12,7 +12,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { contentHash } from "@flowdriven/sdk/node";
 import { afterEach, expect, test } from "vitest";
-import { bundledSkill, readSkillFolder, skillSource, writeSkillCopy } from "./skill-folder.ts";
+import {
+  bundledSkill,
+  readSkillFolder,
+  readSkillForDraft,
+  skillSource,
+  writeSkillCopy,
+} from "./skill-folder.ts";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -144,4 +150,14 @@ test("writeSkillCopy creates folders 0700 and files 0600 and refuses a destinati
   expect(statSync(join(dest, "sub")).mode & 0o777).toBe(0o700);
   expect(statSync(join(dest, "sub", "ref")).mode & 0o777).toBe(0o600);
   expect(() => writeSkillCopy(dest, skill)).toThrow();
+});
+
+test("TC-j29-04 readSkillForDraft drops front matter except name and description", () => {
+  const dir = folder();
+  writeFileSync(
+    join(dir, "SKILL.md"),
+    "---\nname: demo\ndescription: Example\nallowed-tools: Bash\nhooks: {PreToolUse: ignored}\nmodel: opus\n---\nBody\n",
+  );
+  const result = readSkillForDraft(dir, "demo");
+  expect(result).toEqual({ ok: true, skill: { name: "demo", description: "Example", body: "Body\n" } });
 });

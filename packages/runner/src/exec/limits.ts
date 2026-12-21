@@ -11,3 +11,14 @@ export function limits(step: LeafStep, manifest: FlowManifest) {
     ...(extra ? { mediumAt: step.retry + 2 } : {}),
   };
 }
+
+export function effectiveLimits(manifest: FlowManifest) {
+  const declared = manifest.limits?.max_items;
+  const items =
+    declared === undefined
+      ? manifest.triggers.some((trigger) => trigger.kind !== "manual")
+        ? 20
+        : undefined
+      : Math.min(declared, 20);
+  return { dailyRuns: Math.min(manifest.limits?.max_runs_per_day ?? 24, 24), items };
+}

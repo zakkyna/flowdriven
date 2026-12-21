@@ -9,7 +9,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { HarnessCard } from "@flowdriven/contracts";
+import { HarnessCard } from "@flowdriven/contracts/v1";
 import { FlowManifest, validateManifest } from "@flowdriven/sdk";
 import { afterEach, expect, test } from "vitest";
 import { openSqliteStore } from "../sqlite-store.ts";
@@ -104,7 +104,7 @@ test("the gate gives its sentences in order", () => {
     scan,
     finished: true,
     fileExists: () => true,
-    consent: "given" as const,
+    permission: "on" as const,
     manifest: manifest(),
   };
   const cases = [
@@ -136,8 +136,8 @@ test("the gate gives its sentences in order", () => {
       { scan: { ...scan, login: "unknown" } },
       "FlowDriven could not tell whether Claude Code is signed in. Scan again.",
     ],
-    [{ consent: "not_given" }, "Give FlowDriven consent to run Claude Code on the Harnesses screen first."],
-    [{ consent: "revoked" }, "Give FlowDriven consent to run Claude Code on the Harnesses screen first."],
+    [{ permission: "unset" }, "Give FlowDriven consent to run Claude Code on the Harnesses screen first."],
+    [{ permission: "off" }, "Give FlowDriven consent to run Claude Code on the Harnesses screen first."],
   ] satisfies [Partial<Parameters<typeof gate>[0]>, string][];
   for (const [change, reason] of cases)
     expect(gate({ ...base, ...change })).toEqual({ ready: false, reason });
@@ -165,7 +165,7 @@ test("the gate blocks what it cannot enforce, then what is marked sensitive, and
     scan,
     finished: true,
     fileExists: () => true,
-    consent: "given" as const,
+    permission: "on" as const,
   };
   const flow = manifest(
     [
@@ -324,9 +324,7 @@ test("the stored scan shows the card at once after a restart, and the gate and t
   });
   services.push(second);
   const pending = second.start().settled;
-  expect(((await second.call("harnesses.list", {})) as { version?: string }[]).at(0)?.version).toBe(
-    "2.1.318",
-  );
+  expect(s.getHarnessState("claude-code")?.scan).toMatchObject({ scan: { version: "2.1.318" } });
   expect(s.getRun("old")?.state).toBe("running");
   const direct = createHarnessService({
     store: s,
@@ -350,47 +348,26 @@ test("the stored scan shows the card at once after a restart, and the gate and t
   expect(readFakeCalls(h).filter((c) => c.kind === "call" && c.args.includes("-p"))).toEqual([]);
   direct.stop();
 });
-test("setConsent stores given and revoked with the time, audits it, and refuses an unknown harness and one that is not detected", {
-  timeout: 20_000,
-}, async () => {
-  const h = home(),
-    dataDir = temp(),
+test("the one permission is stored and audited even when Claude Code is not detected", async () => {
+  const dataDir = temp(),
     s = await store();
-  const hs = createHarnessService({
-    store: s,
-    dataDir,
-    projectDir: dataDir,
-    env: env(h),
-    claudePath: FAKE_CLAUDE_PATH,
-    now,
-    newId: ids(),
-  });
-  await hs.start().settled;
-  for (const consent of ["given", "revoked"] as const) {
-    expect(hs.setConsent(CLAUDE_ID, consent).consent).toBe(consent);
-    expect(s.getHarnessState(CLAUDE_ID)).toMatchObject({ consent, consentAt: now().toISOString() });
+  const service = createRunnerService({ store: s, dataDir, mode: "demo", now });
+  services.push(service);
+  for (const permission of ["on", "off"] as const) {
+    expect(await service.call("settings.update", { patch: { agentPermission: permission } })).toMatchObject({
+      agentPermission: permission,
+    });
+    expect(s.getSetting("agentPermission")).toBe(permission);
+    expect(s.listAudit()).toContainEqual(
+      expect.objectContaining({
+        kind: "permission_changed",
+        detail: expect.objectContaining({ to: permission, source: "window" }),
+      }),
+    );
   }
-  expect(s.listAudit()).toContainEqual(
-    expect.objectContaining({ kind: "harness_consent", detail: { harnessId: CLAUDE_ID, consent: "given" } }),
-  );
-  expect(() => hs.setConsent("x", "given")).toThrowError(
-    expect.objectContaining({ code: "not_found", message: "There is no harness x." }),
-  );
-  hs.stop();
-  const missing = createHarnessService({
-    store: s,
-    dataDir,
-    projectDir: dataDir,
-    env: env(h),
-    claudePath: join(dataDir, "missing"),
-    now,
-    newId: ids(),
-  });
-  await missing.start().settled;
-  expect(() => missing.setConsent(CLAUDE_ID, "given")).toThrowError(
-    expect.objectContaining({ code: "not_allowed", message: "This harness is not detected." }),
-  );
-  missing.stop();
+  await expect(
+    service.call("harnesses.setConsent", { harnessId: CLAUDE_ID, consent: "given" }),
+  ).rejects.toMatchObject({ code: "unavailable", reason: "retired" });
 });
 test("end to end in live mode: blocked for lack of consent, then given and the step passes on the fake", {
   timeout: 20_000,
@@ -429,18 +406,38 @@ test("end to end in live mode: blocked for lack of consent, then given and the s
   await service.start().settled;
   const m = manifest();
   service.engine.registerFlow(m, DEMO_HASH, {});
-  const run = (await service.call("flows.run", { flowId: m.id })) as { id: string };
-  await until(() => (s.getRun(run.id)?.state === "blocked" ? true : undefined));
-  expect(s.getRun(run.id)?.blockedReason).toBe(
+  await service.call("flows.confirm", {
+    flowId: m.id,
+    hash: DEMO_HASH,
+    onItsOwn: [],
+    pins: { notes: join(h, "notes") },
+  });
+  expect(await service.call("flows.start", { flowId: m.id, source: "flows" })).toMatchObject({
+    outcome: "refused",
+    reason: "permission_off",
+  });
+  expect(s.listRuns()).toEqual([]);
+  // Existing runs can be blocked by readiness and resumed after consent.
+  const blocked = await service.engine.startRun(m.id, { project: join(dataDir, "project") });
+  expect(blocked.state).toBe("blocked");
+  expect(blocked.blockedReason).toBe(
     "Give FlowDriven consent to run Claude Code on the Harnesses screen first.",
   );
-  await service.call("harnesses.setConsent", { harnessId: CLAUDE_ID, consent: "given" });
-  await service.call("runs.resume", { runId: run.id });
-  await until(() => (s.getRun(run.id)?.state === "done" ? true : undefined));
+  expect(readFakeCalls(h).filter((call) => call.kind === "call" && call.args.includes("-p"))).toEqual([]);
+  await service.call("settings.update", { patch: { agentPermission: "on" } });
+  const resumed = await service.engine.resumeRun(blocked.id);
+  expect(resumed.state).toBe("done");
+  expect(s.listSteps(blocked.id)[0]?.state).toBe("passed");
+  const started = (await service.call("flows.start", { flowId: m.id, source: "flows" })) as {
+    outcome: string;
+    runId: string;
+  };
+  expect(started.outcome).toBe("started");
+  await until(() => (s.getRun(started.runId)?.state === "done" ? true : undefined));
   expect(readFakeCalls(h)).toContainEqual(
     expect.objectContaining({ kind: "tool", name: "Write", ran: true }),
   );
-  expect(s.listAudit(run.id)).toContainEqual(expect.objectContaining({ kind: "tool_calls" }));
+  expect(s.listAudit(started.runId)).toContainEqual(expect.objectContaining({ kind: "tool_calls" }));
 });
 test("service.stop() ends a running step as interrupted", { timeout: 20_000 }, async () => {
   const h = home(),
@@ -458,14 +455,24 @@ test("service.stop() ends a running step as interrupted", { timeout: 20_000 }, a
   });
   services.push(service);
   await service.start().settled;
-  await service.call("harnesses.setConsent", { harnessId: CLAUDE_ID, consent: "given" });
+  await service.call("settings.update", { patch: { agentPermission: "on" } });
   const m = manifest();
   service.engine.registerFlow(m, DEMO_HASH, {});
-  const run = (await service.call("flows.run", { flowId: m.id })) as { id: string };
+  await service.call("flows.confirm", {
+    flowId: m.id,
+    hash: DEMO_HASH,
+    onItsOwn: [],
+    pins: { notes: join(h, "notes") },
+  });
+  const started = (await service.call("flows.start", { flowId: m.id, source: "flows" })) as {
+    outcome: string;
+    runId: string;
+  };
+  expect(started.outcome).toBe("started");
   const call = await until(() => readFakeCalls(h).find((c) => c.kind === "call" && c.args.includes("-p")));
   if (call.kind !== "call") throw Error("Missing call");
   service.stop();
-  await until(() => (s.getRun(run.id)?.state === "interrupted" ? true : undefined));
+  await until(() => (s.getRun(started.runId)?.state === "interrupted" ? true : undefined));
   expect(() => process.kill(call.pid, 0)).toThrow();
 });
 test("a revoke stops a step that is running and blocks the run with the consent sentence", {
@@ -486,17 +493,28 @@ test("a revoke stops a step that is running and blocks the run with the consent 
   });
   services.push(service);
   await service.start().settled;
-  await service.call("harnesses.setConsent", { harnessId: CLAUDE_ID, consent: "given" });
+  await service.call("settings.update", { patch: { agentPermission: "on" } });
   const m = manifest();
   service.engine.registerFlow(m, DEMO_HASH, {});
-  const run = (await service.call("flows.run", { flowId: m.id })) as { id: string };
+  await service.call("flows.confirm", {
+    flowId: m.id,
+    hash: DEMO_HASH,
+    onItsOwn: [],
+    pins: { notes: join(h, "notes") },
+  });
+  const started = (await service.call("flows.start", { flowId: m.id, source: "flows" })) as {
+    outcome: string;
+    runId: string;
+  };
+  expect(started.outcome).toBe("started");
+  const run = { id: started.runId };
   const call = await until(() => readFakeCalls(h).find((c) => c.kind === "call" && c.args.includes("-p")));
   if (call.kind !== "call") throw Error("Missing call");
-  await service.call("harnesses.setConsent", { harnessId: CLAUDE_ID, consent: "revoked" });
+  await service.call("settings.update", { patch: { agentPermission: "off" } });
   let timeout: ReturnType<typeof setTimeout> | undefined;
   try {
     await Promise.race([
-      until(() => (s.getRun(run.id)?.state === "blocked" ? true : undefined)),
+      until(() => (s.getRun(run.id)?.state === "stopped" ? true : undefined)),
       new Promise<never>((_, reject) => {
         timeout = setTimeout(() => reject(new Error("Revocation took more than five seconds")), 5000);
       }),
@@ -504,7 +522,20 @@ test("a revoke stops a step that is running and blocks the run with the consent 
   } finally {
     if (timeout !== undefined) clearTimeout(timeout);
   }
-  expect(s.getRun(run.id)?.blockedReason).toBe(GATE.noConsent);
+  expect(s.getRun(run.id)).toMatchObject({
+    state: "stopped",
+    stoppedBy: "permission_off",
+    cause: { code: "permission_off" },
+  });
+  await until(() => {
+    try {
+      process.kill(call.pid, 0);
+      return undefined;
+    } catch {
+      return true;
+    }
+  });
+  await until(() => (readdirSync(join(dataDir, "control")).length === 0 ? true : undefined));
   expect(() => process.kill(call.pid, 0)).toThrow();
   expect(readdirSync(join(dataDir, "control"))).toEqual([]);
 });
@@ -516,7 +547,7 @@ test("a flow with a command check is blocked until the install preview exists", 
     scan,
     finished: true,
     fileExists: () => true,
-    consent: "given" as const,
+    permission: "on" as const,
   };
   const agent = {
     id: "agent",

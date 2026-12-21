@@ -5,6 +5,7 @@ import { openSqliteStore } from "../sqlite-store.ts";
 import type { Store } from "../storage.ts";
 import { cleanup, tempPath } from "../test-helpers/tmp.ts";
 import { r4Flow } from "../test-helpers/trigger-rig.ts";
+import { createCapabilities } from "./capabilities.ts";
 import { nativeHostPath, WEB_FIX, webReadiness } from "./readiness-web.ts";
 import { createRunnerService, type RunnerService } from "./service.ts";
 
@@ -87,7 +88,7 @@ test("readiness.check marks the own-browser web row ok or missing with the unoff
   for (const flag of [true, false]) {
     const service = await setup(true, () => ({ chromeFlag: flag, hostFile: true }));
     const result = await service.call("readiness.check", { flowId: "local.readiness" });
-    const { ReadinessReport } = await import("@flowdriven/contracts");
+    const { ReadinessReport } = await import("@flowdriven/contracts/v1");
     const rows = ReadinessReport.parse(result).items;
     expect(rows.at(0)).toMatchObject({
       state: flag ? "ok" : "missing",
@@ -106,7 +107,7 @@ test("readiness.check marks the own-browser web row ok or missing with the unoff
 });
 test("without a check function the report is the present one", async () => {
   const service = await setup();
-  const { ReadinessReport } = await import("@flowdriven/contracts");
+  const { ReadinessReport } = await import("@flowdriven/contracts/v1");
   const rows = ReadinessReport.parse(
     await service.call("readiness.check", { flowId: "local.readiness" }),
   ).items;
@@ -125,7 +126,15 @@ test("triggers.setEnabled(true) for a flow that needs the allow is refused until
     code: "not_allowed",
     message: "Allow what this flow may touch on its screen first.",
   });
-  await service.call("flows.allowCapabilities", { flowId: input.flowId, hash });
+  await expect(service.call("flows.allowCapabilities", { flowId: input.flowId, hash })).rejects.toMatchObject(
+    { code: "unavailable", reason: "retired" },
+  );
+  const store = active.at(-1)?.store;
+  if (!store) throw new Error("Missing store");
+  createCapabilities({ store, now: () => new Date(), facts: () => ({ hooks: false, chrome: false }) }).allow(
+    input.flowId,
+    hash,
+  );
   expect(await service.call("triggers.setEnabled", input)).toMatchObject({ state: "on" });
 });
 test("for a flow that does not need the allow, and for turning a trigger off, nothing changes", async () => {
