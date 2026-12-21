@@ -26,7 +26,6 @@ import {
   checkDeletedFiles,
   deletedFilesBlock,
   recordDeletedFile,
-  stampMadeFiles,
   unchangedMadeFiles,
 } from "./deleted-files.ts";
 import {
@@ -208,7 +207,6 @@ export async function runLeaf(
       ? lastAttempt.number + (spendingPause?.worker ? 0 : 1)
       : 1 + row.attempts.filter((a) => a.anotherWay).length;
   row.spendingPause = undefined;
-  const madeFiles = new Set(unchangedMadeFiles(row.madeFiles ?? []));
   let lastStuck = false;
   for (let n = start; n <= attempts; n++) {
     if (stopForDeletion()) return "halt";
@@ -364,7 +362,10 @@ export async function runLeaf(
         const rejectedCalls = rejectedCallsOf(store, run.id, step.id, itemKey);
         if (replan && deps.spending && (needsFreshBilling || deps.spending.check(agentId) !== "ok"))
           await waitForSpending();
-        const callWorker = (onDeleted: NonNullable<StepRequest["onDeleted"]>) =>
+        const callWorker = (
+          onDeleted: NonNullable<StepRequest["onDeleted"]>,
+          madeFiles: Map<string, string>,
+        ) =>
           harness.runStep({
             runId: run.id,
             stepId: step.id,
@@ -418,10 +419,11 @@ export async function runLeaf(
         for (;;) {
           try {
             const candidates = new Map<string, Parameters<NonNullable<StepRequest["onDeleted"]>>[0]>();
+            const madeFiles = unchangedMadeFiles(row.madeFiles ?? []);
             const worker = callWorker((file) => {
               candidates.set(file.path, file);
               if (!reportedDeletions.has(file.path)) recordDeletedFile(store, row, file);
-            });
+            }, madeFiles);
             const auditLateDeletion = () => {
               try {
                 // A candidate may still have existed when the aborted attempt was checked.
@@ -435,8 +437,9 @@ export async function runLeaf(
             try {
               result = await raceAbort(worker, ctl.signal);
             } finally {
-              const stamped = stampMadeFiles(madeFiles);
-              row.madeFiles = stamped.length ? stamped : undefined;
+              row.madeFiles = madeFiles.size
+                ? Array.from(madeFiles, ([path, stamp]) => ({ path, stamp }))
+                : undefined;
               if (ctl.signal.aborted) void worker.then(auditLateDeletion, auditLateDeletion);
             }
             break;

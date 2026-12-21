@@ -22,7 +22,7 @@ import { protectedPath } from "../claude/protected.ts";
 import { LineReader, parseEvent } from "../claude/stream.ts";
 import { visible } from "../claude/text.ts";
 import { digestCall, type GrantBook } from "../connectors/grants.ts";
-import { deletedFilesBlock } from "../exec/deleted-files.ts";
+import { deletedFilesBlock, fileStamp } from "../exec/deleted-files.ts";
 import type { AgentAdapter, CallInfo, HeldCall, StepRequest, StepResult } from "../harness.ts";
 import { routeAll } from "../router/route.ts";
 import type { recordRuleUse } from "../rules/standing.ts";
@@ -205,7 +205,7 @@ export function createCodexAdapter(
     setup: (cwd: string) => { prompt: string; policy?: Policy; schema?: object; neverFolders?: string[] };
     onEvent?: StepRequest["onEvent"];
     onOutside?: () => void;
-    madeFiles?: Set<string>;
+    madeFiles?: Map<string, string>;
     onDeleted?: StepRequest["onDeleted"];
     recordRule?: (ruleId: string, tool: string) => void;
   }): Promise<Result> {
@@ -339,6 +339,7 @@ export function createCodexAdapter(
         const { folder, label } = folderOf(path);
         return visible(`${label}/${relative(folder, path)}`, 4096);
       };
+      // A change the person makes while this try is running cannot be seen here.
       const wasOldFile = (path: string) =>
         before?.get(path)?.directory === false && !input.madeFiles?.has(path);
       const handle = (line: string) => {
@@ -498,12 +499,14 @@ export function createCodexAdapter(
               input.onDeleted?.({ path, name: deletedName(path) });
             }
             if (
-              kind === "add" &&
+              kind !== "delete" &&
               event.type === "item.completed" &&
               item.status === "completed" &&
-              !before?.has(path)
-            )
-              input.madeFiles?.add(path);
+              (input.madeFiles?.has(path) || (kind === "add" && !before?.has(path)))
+            ) {
+              const stamp = fileStamp(path);
+              if (stamp) input.madeFiles?.set(path, stamp);
+            }
           }
           if (!late && decision.tool === "Bash" && decision.by === "rule") ruledCommands.add(item.id);
         }

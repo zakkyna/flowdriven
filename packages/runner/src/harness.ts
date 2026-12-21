@@ -69,7 +69,7 @@ export type StepRequest = {
   notes?: { id: string; text: string; outside: boolean }[];
   takesOutside?: boolean;
   onOutside?: () => void;
-  madeFiles?: Set<string>;
+  madeFiles?: Map<string, string>; // Files this step made, with their stamp when it last wrote them.
   onDeleted?: (file: { path: string; name: string }) => void;
   onEvent?: (event: StepEvent) => void;
   effort?: "low" | "medium" | "high";

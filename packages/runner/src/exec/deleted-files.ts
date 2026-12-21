@@ -4,23 +4,18 @@ import type { StepRow, Store } from "../storage.ts";
 type StepKey = Pick<StepRow, "runId" | "stepId" | "itemKey">;
 type DeletedFile = NonNullable<StepRow["deletedFiles"]>[number];
 
-export function stampMadeFiles(paths: Iterable<string>): { path: string; stamp: string }[] {
-  const files: { path: string; stamp: string }[] = [];
-  for (const path of paths) {
-    try {
-      const stat = lstatSync(path, { bigint: true, throwIfNoEntry: false });
-      if (stat?.isFile()) files.push({ path, stamp: `${stat.ino}:${stat.size}:${stat.mtimeNs}` });
-    } catch {
-      // Ignore files that cannot be inspected.
-    }
+/** Tells one version of a file from the next. */
+export function fileStamp(path: string): string | undefined {
+  try {
+    const stat = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+    return stat?.isFile() ? `${stat.ino}:${stat.size}:${stat.mtimeNs}` : undefined;
+  } catch {
+    return undefined;
   }
-  return files;
 }
 
-export function unchangedMadeFiles(files: { path: string; stamp: string }[]): string[] {
-  return files.flatMap(({ path, stamp }) =>
-    stampMadeFiles([path]).some((file) => file.stamp === stamp) ? [path] : [],
-  );
+export function unchangedMadeFiles(files: { path: string; stamp: string }[]): Map<string, string> {
+  return new Map(files.flatMap(({ path, stamp }) => (fileStamp(path) === stamp ? [[path, stamp]] : [])));
 }
 
 export function recordDeletedFile(store: Store, { runId, stepId, itemKey }: StepKey, file: DeletedFile) {

@@ -1547,6 +1547,7 @@ test("R-24 allows a failed deletion when the file is still there", async () => {
 
 test("R-24 remembers only the files that a try really made", async () => {
   const { createCodexAdapter } = await import("./adapter.ts");
+  const { fileStamp } = await import("../exec/deleted-files.ts");
   const f = await folderRecordFixture([]);
   const [old, made, failed] = ["old.txt", "made.txt", "failed.txt"].map((name) => join(f.folder, name));
   if (!old || !made || !failed) throw new Error("path missing");
@@ -1567,9 +1568,82 @@ test("R-24 remembers only the files that a try really made", async () => {
     ],
     [turnCompleted],
   );
-  const madeFiles = new Set<string>();
+  const madeFiles = new Map<string, string>();
   await createCodexAdapter(options).runStep({ ...f.request, madeFiles });
-  expect([...madeFiles]).toEqual([made]);
+  expect([...madeFiles]).toEqual([[made, fileStamp(made)]]);
+});
+
+test.each(["update", "add"] as const)(
+  "R-30 a file of the step gets a new stamp when Codex reports an %s, a file of the person none",
+  async (kind) => {
+    const { createCodexAdapter } = await import("./adapter.ts");
+    const { fileStamp } = await import("../exec/deleted-files.ts");
+    const f = await folderRecordFixture([]);
+    const [mine, theirs] = ["mine.md", "theirs.md"].map((name) => join(f.folder, name));
+    if (!mine || !theirs) throw new Error("path missing");
+    writeFileSync(mine, "first");
+    writeFileSync(theirs, "the person's file");
+    const options = folderRecordFake(
+      f,
+      `writeFileSync(${JSON.stringify(mine)}, "second version"); writeFileSync(${JSON.stringify(theirs)}, "changed");`,
+      [
+        threadStarted,
+        { type: "item.completed", item: fileItem("1", [{ path: mine, kind }], "completed") },
+        { type: "item.completed", item: fileItem("2", [{ path: theirs, kind }], "completed") },
+      ],
+      [turnCompleted],
+    );
+    const madeFiles = new Map([[mine, "stamp of the first version"]]);
+    await createCodexAdapter(options).runStep({ ...f.request, madeFiles });
+    expect([...madeFiles]).toEqual([[mine, fileStamp(mine)]]);
+  },
+);
+
+test.each([
+  ["a write that failed", "update", "failed"],
+  ["a deletion", "delete", "completed"],
+] as const)(
+  "R-30 %s gives no new stamp when the person has just saved the file",
+  async (_name, kind, status) => {
+    const { createCodexAdapter } = await import("./adapter.ts");
+    const f = await folderRecordFixture([]);
+    const path = join(f.folder, "notes.md");
+    writeFileSync(path, "agent");
+    const options = folderRecordFake(
+      f,
+      `writeFileSync(${JSON.stringify(path)}, "the person's own words");`,
+      [threadStarted, { type: "item.completed", item: fileItem("1", [{ path, kind }], status) }],
+      [turnCompleted],
+    );
+    const madeFiles = new Map([[path, "stamp of the agent's version"]]);
+    await createCodexAdapter(options).runStep({ ...f.request, madeFiles });
+    expect([...madeFiles]).toEqual([[path, "stamp of the agent's version"]]);
+  },
+);
+
+test("R-30 the stamp is taken when Codex reports the file, not at the end of the try", async () => {
+  const { createCodexAdapter } = await import("./adapter.ts");
+  const { fileStamp } = await import("../exec/deleted-files.ts");
+  const f = await folderRecordFixture([]);
+  const path = join(f.folder, "notes.md");
+  const options = folderRecordFake(
+    f,
+    `writeFileSync(${JSON.stringify(path)}, "agent");`,
+    [threadStarted, { type: "item.completed", item: fileItem("1", [{ path, kind: "add" }], "completed") }],
+    [turnCompleted],
+  );
+  const reported: (string | undefined)[] = [];
+  const madeFiles = new Map<string, string>();
+  const set = madeFiles.set.bind(madeFiles);
+  madeFiles.set = (name, stamp) => {
+    reported.push(fileStamp(name));
+    set(name, stamp);
+    writeFileSync(path, "the person's own words"); // The person saves the file right after the report.
+    return madeFiles;
+  };
+  await createCodexAdapter(options).runStep({ ...f.request, madeFiles });
+  expect([...madeFiles.values()]).toEqual(reported);
+  expect(madeFiles.get(path)).not.toBe(fileStamp(path));
 });
 
 test("R-24 does not block a file made in an earlier try of this step", async () => {
@@ -1587,7 +1661,7 @@ test("R-24 does not block a file made in an earlier try of this step", async () 
     [turnCompleted],
   );
   expect(
-    await createCodexAdapter(options).runStep({ ...f.request, madeFiles: new Set([path]) }),
+    await createCodexAdapter(options).runStep({ ...f.request, madeFiles: new Map([[path, "stamp"]]) }),
   ).toMatchObject({
     exit: "ok",
   });

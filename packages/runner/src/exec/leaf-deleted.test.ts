@@ -14,10 +14,11 @@ import { parseManifest } from "@flowdriven/sdk";
 import { afterEach, expect, test, vi } from "vitest";
 import { digestCall } from "../connectors/grants.ts";
 import type { StepRequest, StepResult } from "../harness.ts";
+import { SpendingPausedError } from "../keeper/kept-harness.ts";
 import { scriptedHarness } from "../scripted-harness.ts";
 import { setup } from "../test-helpers/engine.ts";
 import { gate, OK, oneStepFlow } from "../test-helpers/flows.ts";
-import { stampMadeFiles, unchangedMadeFiles } from "./deleted-files.ts";
+import { fileStamp, unchangedMadeFiles } from "./deleted-files.ts";
 
 const folders: string[] = [];
 afterEach(() => {
@@ -33,6 +34,13 @@ function folder() {
 
 function harness(runStep: (request: StepRequest) => Promise<StepResult>) {
   return { ...scriptedHarness({}), runStep };
+}
+
+/** What the Codex adapter does when Codex reports a file it wrote. */
+function make(request: StepRequest, path: string, text: string) {
+  writeFileSync(path, text);
+  const stamp = fileStamp(path);
+  if (stamp) request.madeFiles?.set(path, stamp);
 }
 
 function deletions(store: Awaited<ReturnType<typeof setup>>["store"], id: string) {
@@ -74,8 +82,7 @@ test("R-28 carries unchanged files made by a failed try into Try again", async (
   const path = join(place, "made.txt");
   const runStep = vi.fn(async (request: StepRequest) => {
     if (request.attempt === 1) {
-      writeFileSync(path, "made here");
-      request.madeFiles?.add(path);
+      make(request, path, "made here");
       throw new Error("try again");
     }
     expect(request.madeFiles?.has(path)).toBe(true);
@@ -92,13 +99,108 @@ test("R-28 carries unchanged files made by a failed try into Try again", async (
   expect(store.getStep(run.id, "a")?.madeFiles).toHaveLength(1);
 });
 
+test.each([
+  ["during the check", "deletes it in the next try"],
+  ["during the check", "deletes it after Try again"],
+  ["after the step took it away again", "deletes it in the next try"],
+  ["while the next try works", "deletes it after Try again"],
+  ["never", "deletes it in the next try"],
+  ["never", "deletes it after Try again"],
+  ["never, but the step wrote it again", "deletes it after Try again"],
+] as const)("R-30 the person changes a file of the step %s and Codex %s", async (when, later) => {
+  const place = folder();
+  const path = join(place, "notes.md");
+  const mine = when.startsWith("never");
+  let again = false;
+  let tries = 0;
+  const own: (boolean | undefined)[] = [];
+  const runStep = vi.fn(async (request: StepRequest) => {
+    tries++;
+    if (tries === 1) {
+      make(request, path, "agent");
+      if (when === "after the step took it away again") rmSync(path);
+    } else if (later === "deletes it in the next try" ? tries === 2 : again) {
+      own.push(request.madeFiles?.has(path));
+      if (!request.madeFiles?.has(path)) request.onDeleted?.({ path, name: "notes.md" });
+      rmSync(path);
+    } else if (when === "while the next try works") writeFileSync(path, "the person's own words");
+    else if (when === "never, but the step wrote it again") make(request, path, "agent, second version");
+    return OK;
+  });
+  const flow = oneStepFlow("local.r30", { retry: 0 });
+  const step = flow.steps[0];
+  if (!step || !("do" in step)) throw new Error("worker missing");
+  flow.requirements = [
+    { id: "cli", type: "cli_tool", commands: ["check"], required: true, sensitive: false, why: "Check" },
+  ];
+  step.uses = ["cli"];
+  step.checks = [{ type: "command", cmd: "check", args: [], required: true }];
+  const { engine, store } = await setup(
+    flow,
+    {},
+    {
+      harness: { ...harness(runStep), replan: async () => ({ instructions: "Say x again" }) },
+      runCommand: async () => {
+        if (tries === 1 && !mine && when !== "while the next try works")
+          writeFileSync(path, "the person's own words");
+        return own.length ? { code: 0, stderr: "" } : { code: 1, stderr: "failed" };
+      },
+    },
+  );
+  let run = await engine.startRun("local.r30", { project: place });
+  if (later === "deletes it after Try again") {
+    expect(run.state).toBe("blocked");
+    expect(tries).toBe(2);
+    again = true;
+    run = await engine.resumeRun(run.id);
+  }
+  expect(own).toEqual([mine]);
+  expect(run.state).toBe(mine ? "done" : "blocked");
+  if (!mine) expect(run.blockedReason).toContain("notes.md");
+  expect(deletions(store, run.id)).toHaveLength(mine ? 0 : 1);
+});
+
+test.each([true, false])(
+  "R-30 looks at the files again after a spending pause (edited: %s)",
+  async (edit) => {
+    const place = folder();
+    const path = join(place, "notes.md");
+    const own: (boolean | undefined)[] = [];
+    const runStep = vi.fn(async (request: StepRequest) => {
+      own.push(request.madeFiles?.has(path));
+      if (own.length === 1) {
+        make(request, path, "agent");
+        throw new SpendingPausedError();
+      }
+      return OK;
+    });
+    const { engine } = await setup(
+      oneStepFlow("local.r30-pause"),
+      {},
+      {
+        harness: harness(runStep),
+        spending: {
+          check: () => "ok",
+          checkFresh: async () => "ok" as const,
+          opened: async () => {
+            if (edit) writeFileSync(path, "the person's own words");
+          },
+          sweep: () => {},
+          raised: () => {},
+        },
+      },
+    );
+    expect((await engine.startRun("local.r30-pause", { project: place })).state).toBe("done");
+    expect(own).toEqual([false, !edit]);
+  },
+);
+
 test("R-28 restores made files when resumeRun retries a fully failed step", async () => {
   const place = folder();
   const path = join(place, "made.txt");
   const runStep = vi.fn(async (request: StepRequest) => {
     if (runStep.mock.calls.length === 1) {
-      writeFileSync(path, "made here");
-      request.madeFiles?.add(path);
+      make(request, path, "made here");
       throw new Error("failed try");
     }
     expect(request.madeFiles?.has(path)).toBe(true);
@@ -122,19 +224,26 @@ test("R-28 keeps only unchanged regular files when restoring saved paths", () =>
   for (const file of [unchanged, changed, replaced]) writeFileSync(file, "before");
   mkdirSync(directory);
   symlinkSync(unchanged, link);
-  const saved = stampMadeFiles([unchanged, changed, replaced, missing, directory, link]);
-  expect(saved.map(({ path }) => path)).toEqual([unchanged, changed, replaced]);
+  const saved = () =>
+    [unchanged, changed, replaced, missing, directory, link].flatMap((path) => {
+      const stamp = fileStamp(path);
+      return stamp ? [{ path, stamp }] : [];
+    });
+  const before = saved();
+  expect(before.map(({ path }) => path)).toEqual([unchanged, changed, replaced]);
   // As long as before, so only the time tells.
   writeFileSync(changed, "edited");
   // Another file with the same length and the same time, so only the file itself tells.
   const { atime, mtime } = statSync(replaced);
   utimesSync(replaced, atime, mtime);
-  const [, , stamped] = stampMadeFiles([unchanged, changed, replaced]);
+  const [, , stamped] = saved();
   const other = join(place, "other.txt");
   writeFileSync(other, "theirs");
   utimesSync(other, atime, mtime);
   renameSync(other, replaced);
-  expect(unchangedMadeFiles([...saved.slice(0, 2), ...(stamped ? [stamped] : [])])).toEqual([unchanged]);
+  expect([...unchangedMadeFiles([...before.slice(0, 2), ...(stamped ? [stamped] : [])]).keys()]).toEqual([
+    unchanged,
+  ]);
 });
 
 test("R-28 leaves madeFiles undefined when a step creates no files", async () => {
@@ -157,8 +266,7 @@ test.each([false, true])("R-28 carries files across a result sign-off retry (edi
   step.checks = [{ type: "user", required: true }];
   const runStep = vi.fn(async (request: StepRequest) => {
     if (request.attempt === 1) {
-      writeFileSync(path, "made");
-      request.madeFiles?.add(path);
+      make(request, path, "made");
       return OK;
     }
     expect(request.madeFiles?.has(path)).toBe(!edit);
@@ -209,8 +317,7 @@ test("R-28 carries files across a held call that is approved", async () => {
   const runStep = vi.fn(async (request: StepRequest) => {
     calls++;
     if (calls === 1) {
-      writeFileSync(path, "made");
-      request.madeFiles?.add(path);
+      make(request, path, "made");
       return { ...OK, hold };
     }
     expect(request.madeFiles?.has(path)).toBe(true);
