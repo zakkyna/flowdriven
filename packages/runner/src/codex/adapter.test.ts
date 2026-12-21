@@ -2080,10 +2080,12 @@ test.each([
 });
 
 test.each([
-  { also: "run_command" as const, ok: true },
-  { also: "delete" as const, ok: false },
+  { all: "run_command" as const, apk: "run_command" as const, ok: true },
+  { all: "delete" as const, apk: "run_command" as const, ok: false },
+  { all: "run_command" as const, apk: "delete" as const, ok: false },
+  { all: "run_command" as const, apk: "send" as const, ok: false },
 ])(
-  "R-32 a command that a second permission covers starts Codex only without a stricter effect: $also",
+  "R-32 a command that a second permission covers starts Codex only without a stricter effect: $all, $apk",
   async (input) => {
     const { createCodexAdapter } = await import("./adapter.ts");
     const f = fixture([threadStarted, ...codexResult("done")]);
@@ -2092,7 +2094,7 @@ test.each([
     const ids = ["all", "apk"] as const;
     const touches = ids.map((id) => ({
       id,
-      effect: id === "all" ? input.also : ("run_command" as const),
+      effect: input[id],
       sentence: `Run ${commands[id]}`,
       place: { kind: "command" as const, value: commands[id], label: commands[id] },
       covers: [commands[id]],

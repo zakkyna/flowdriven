@@ -740,7 +740,7 @@ export function createCodexAdapter(
           const ruledWriteFolders: string[] = [];
           for (const touch of policy.touches ?? []) {
             const write = touch.effect === "local_write";
-            if (!write && (touch.effect !== "run_command" || profile.canAnswerApprovals)) continue;
+            if (touch.effect === "read" || (!write && profile.canAnswerApprovals)) continue;
             const place = touch.place;
             const ruleFor = (touches: typeof policy.touches) => {
               if (!place) return undefined;
