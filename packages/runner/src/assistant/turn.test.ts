@@ -14756,6 +14756,64 @@ test("R-8 follow-up does not offer the parent of an existing dotted directory", 
   }
 });
 
+test.each([
+  ["Write the list to ~/Clients/J.K. Smith/list.md", "~/Clients", false],
+  ["Write the list to ~/Clients/J.K. Smith", "~/Clients", false],
+  ["Write the list to ~/Clients/acme.co Ltd/list.md", "~/Clients", false],
+  ["Write the list to ~/Reports/v1.2 final/list.md", "~/Reports", false],
+  ["Write the list in ~/Reports/v1.2", "~/Reports", false],
+  ["Write the list to ~/Reports/list.md. Then stop.", "~/Reports", true],
+  ["Write ~/Reports/list.md and ~/Other/plan.md", "~/Reports", true],
+  ["Write the list to ~/Reports/list.md, please", "~/Reports", true],
+] as const)(
+  "R-30 no button for a folder that is wider than the path the person typed: %s",
+  async (text, folder, offer) => {
+    const home = dirname(tempPath());
+    mkdirSync(join(home, "Clients/J.K. Smith"), { recursive: true });
+    mkdirSync(join(home, "Reports/v1.2 final"), { recursive: true });
+    mkdirSync(join(home, "Other"), { recursive: true });
+    const h = await createServiceHarness(dirname(tempPath()), {
+      brain: createFakeBrain([
+        {
+          answer: {
+            intent: "make_flow",
+            language: "en",
+            reply: "Draft ready.",
+            draft: {
+              name: "Write list",
+              summary: "Writes a list.",
+              steps: ["Write the list"],
+              inputs: [],
+              result: { kind: "chat" },
+              schedule: { type: "manual" },
+              touches: [
+                { id: "read-files", sentence: "Reads the files", tool: "Glob", place: "folder:~/Other" },
+                { id: "write-note", sentence: "Writes the list", tool: "Write", place: `folder:${folder}` },
+              ],
+            },
+          },
+        },
+      ]),
+      agents: { catalog: AGENT_CATALOG },
+      env: { HOME: home, PATH: "/usr/bin:/bin" },
+    });
+    try {
+      seedCodexTier(h);
+      const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+      await sendAndWait(h, chatId, text);
+      const view = (await h.call("chats.get", { chatId })) as ChatView;
+      const draft = view.messages.find((message) => message.card?.type === "draft");
+      expect(
+        Boolean(
+          draft?.chips?.some((chip) => "key" in chip.label && chip.label.key === "chat.codexAllowWrite"),
+        ),
+      ).toBe(offer);
+    } finally {
+      await h.close();
+    }
+  },
+);
+
 test.each(["TC-j20-55", "TC-j31-27", "TC-SR1-38"])("%s refuses mail in a Codex chat", async () => {
   const brain = createFakeBrain([
     {

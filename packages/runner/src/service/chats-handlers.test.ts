@@ -72,6 +72,78 @@ test("R-23 run offers keep server-only values out of chat views and act results"
   }
 });
 
+test("R-30 a chat still opens when one old card cannot be shown", async () => {
+  const f = await fixture();
+  try {
+    const { chatId } = await f.create();
+    f.addMessage(chatId, "person", "before");
+    const at = "2026-11-23T00:00:00.000Z";
+    const flow = seedSampleFlow(f.store, "example.build-apk");
+    f.store.putDraft({
+      id: "r30-invalid-draft",
+      chatId,
+      messageId: "r30-invalid-card",
+      kind: "change",
+      state: "drafted",
+      createdAt: at,
+      updatedAt: at,
+      files: f.store.getFlow(flow.manifest.id, flow.hash)?.files ?? {},
+      hash: flow.hash,
+      name: "Build APK",
+      nameAdjusted: false,
+      lists: { onItsOwn: [], asksFirst: [], never: [] },
+      outside: false,
+      assumptions: [],
+      flowId: flow.manifest.id,
+      baseHash: flow.hash,
+    });
+    const card = { type: "change", state: "open" as const, draftId: "r30-invalid-draft" };
+    f.store.putMessage({
+      id: "r30-invalid-card",
+      chatId,
+      seq: 2,
+      at,
+      role: "flowdriven",
+      kind: "card",
+      outside: false,
+      card,
+    });
+    const draft = f.store.getDraft("r30-invalid-draft");
+    if (!draft) throw new Error("Missing draft");
+    const firstStep = flow.manifest.steps[0];
+    if (!firstStep) throw new Error("Missing flow step");
+    f.store.putDraft({
+      ...draft,
+      files: {
+        ...draft.files,
+        "flow.yaml": JSON.stringify({
+          ...flow.manifest,
+          steps: Array.from({ length: 51 }, (_, index) => ({
+            ...firstStep,
+            id: `legacy-step-${index}`,
+          })),
+        }),
+      },
+    });
+    f.addMessage(chatId, "person", "after");
+
+    const view = await f.get(chatId);
+    expect(view.messages).toHaveLength(2);
+    expect(view.messages.map((message) => message.text).filter((text) => text !== undefined)).toEqual([
+      "before",
+      "after",
+    ]);
+    expect(f.store.listAudit().filter((entry) => entry.kind === "invalid_chat_message")).toEqual([
+      expect.objectContaining({
+        kind: "invalid_chat_message",
+        detail: { chatId, messageId: "r30-invalid-card" },
+      }),
+    ]);
+  } finally {
+    f.close();
+  }
+});
+
 async function fixture(
   dbPath = ":memory:",
   brain?: ReturnType<typeof createFakeBrain>,

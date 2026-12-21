@@ -2968,10 +2968,17 @@ export function createChatHandlers({
               for (const match of (message.text ?? "").matchAll(
                 /(?<![\p{L}\p{N}/])(?:~\/|\/)[^\s"'\x60<>]+/gu,
               )) {
+                if (
+                  /^ +(?:[^/\n~]{0,60}[^\s/~]\/)+[^\s/]*\.\p{L}/u.test(
+                    (message.text ?? "").slice(match.index + match[0].length),
+                  )
+                )
+                  continue;
                 // The full stop or bracket after the file belongs to the sentence, not to the file.
                 const path = match[0].replace(/[.,;:!?)\]}…]+$/u, "");
                 const ref = path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path;
-                if (extname(ref).length <= 1) continue;
+                const extension = extname(ref).slice(1);
+                if (!/\p{L}/u.test(extension) || /^[A-Z]$/u.test(extension)) continue;
                 const file = resolveExtraFolder(ref, { home, dataDir, volumes });
                 if (!file.ok) continue;
                 try {
@@ -5499,7 +5506,17 @@ export function createChatHandlers({
       const limit = input.limit ?? 200;
       const more = filtered.length > limit;
       const messages = filtered.slice(-limit).flatMap((row) => {
-        const mapped = toMessageView(row);
+        let mapped: ReturnType<typeof toMessageView>;
+        try {
+          mapped = toMessageView(row);
+        } catch {
+          store.appendAudit({
+            at: now().toISOString(),
+            kind: "invalid_chat_message",
+            detail: { chatId: chat.id, messageId: row.id },
+          });
+          return [];
+        }
         const view = MessageView.safeParse(mapped);
         if (view.success && (!row.card || mapped.card)) return [view.data];
         store.appendAudit({
