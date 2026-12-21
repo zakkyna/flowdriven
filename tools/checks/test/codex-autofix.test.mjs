@@ -191,7 +191,9 @@ test("publish refuses a newline filename that hides a protected path", () =>
 test("publish pushes a normal fix, resolves the thread and requests review", () =>
   fixture((x) => {
     patch(x, "normal");
-    assert.match(x.run("publish"), /outcome=rereview/);
+    const output = x.run("publish");
+    assert.match(output, /outcome=rereview/);
+    assert.match(output, new RegExp(`pushed_sha=${command(x.repo, "git", ["rev-parse", "HEAD"])}`));
     assert.notEqual(command(x.dir, "git", ["--git-dir", x.bare, "rev-parse", "refs/heads/feature"]), x.sha);
     const log = readFileSync(x.env.LOG, "utf8");
     assert.match(log, /resolveReviewThread/);
@@ -407,6 +409,24 @@ test("workflow checks signal job and rechecks the judged head before reporting",
   assert.match(workflow, /SIGNAL_RUN_ID: \${{ github.event.workflow_run.id }}/);
   const report = workflow.split(/^ {2}report:\s*$/m)[1];
   assert.match(report, /HEAD_SHA: \${{ needs.gate.outputs.head_sha }}/);
+  assert.match(report, /PUSHED_SHA: \${{ needs.publish.outputs.pushed_sha }}/);
+  assert.match(report, /current_head.*HEAD_SHA.*PUSHED_SHA/s);
   assert.match(report, /gh api[^\n]+pulls\/\$PR/);
   assert.ok(report.indexOf('"$HEAD_SHA"') < report.indexOf("gh label create"));
+});
+test("signal and autofix serialize only Codex review runs by branch", () => {
+  const signal = readFileSync(join(root, ".github/workflows/codex-review-signal.yml"), "utf8");
+  const workflow = readFileSync(join(root, ".github/workflows/codex-autofix.yml"), "utf8");
+  assert.match(
+    signal,
+    /run-name:.*github\.event\.sender\.login.*Codex review.*github\.event\.sender\.type.*Bot/s,
+  );
+  assert.match(workflow, /display_title == 'Codex review'/);
+  assert.match(
+    workflow.match(/ {2}gate:\n {4}if:([\s\S]*?) {4}runs-on:/)?.[1] ?? "",
+    /display_title == 'Codex review'/,
+  );
+  assert.match(workflow, /format\('run-\{0\}', github\.run_id\)/);
+  assert.match(workflow, /SIGNAL_RUN_ID: \$\{\{ github\.event\.workflow_run\.id \}\}/);
+  assert.match(readFileSync(script, "utf8"), /select\(\.name == "signal" and \.conclusion == "success"\)/);
 });

@@ -1,5 +1,6 @@
 # This unprivileged signal lets the secret-bearing workflow run from the default branch.
 name: Codex review signal
+run-name: ${{ github.event.sender.login == 'chatgpt-codex-connector[bot]' && github.event.sender.type == 'Bot' && 'Codex review' || 'Ignored' }}
 
 on:
   pull_request_review:

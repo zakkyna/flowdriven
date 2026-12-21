@@ -203,6 +203,7 @@ publish() {
       commit -q -m "Fix Codex review findings (autofix round $ROUND)" \
       -m "Assisted-by: Claude Code (codex-autofix workflow)"
     git push -q origin "HEAD:refs/heads/$HEAD_REF"
+    out pushed_sha "$(git rev-parse HEAD)"
     changed=1
   fi
 
