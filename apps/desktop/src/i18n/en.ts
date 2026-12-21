@@ -444,6 +444,8 @@ const en = {
         "Codex can't stop to ask before it writes or runs a command. To run this flow on Codex, allow the action below. This rule applies whichever agent runs the flow.",
       codexWriteExplanation:
         "Codex can then also change files that are already in that folder. If it deletes one, FlowDriven can only stop the run afterwards.",
+      codexCommandExplanation:
+        "A command can also change or delete files, and FlowDriven does not see which.",
       codexAllowWrite: "Let this flow write in {place} on its own",
       codexWriteFolderChanged:
         "The write folder changed. Review the folder and allow it again before saving.",
@@ -576,6 +578,7 @@ const en = {
       startedAfter: "Started by itself after {flow} finished.",
     },
     flows: {
+      commandNote: "A command can also change or delete files.",
       asksYouFor: "It asks you for",
       skillChanged: "The skill {skill} changed",
       flowRunning: "This flow is running. Stop it first.",
@@ -896,7 +899,8 @@ const en = {
       noteTitle: "Do what your note asked?",
       asked: "Asked {when}",
       newTry: "New try, after your words: “{text}”",
-      alreadyRan: "This was already done in this run. If you approve, it is done again.",
+      alreadyRan:
+        "You approved this before in this run, so it may already be done. If you approve again, it can happen twice.",
       timesheetSummary: "{date}, {start}-{end} ({duration}): {project}, {activity}.",
       timesheetSummaryQuoted: '{date}, {start}-{end} ({duration}): {project}, {activity}. "{text}"',
       cc: "Cc:",

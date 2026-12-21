@@ -468,3 +468,50 @@ test.each([
   expect(within(dialog).getByText("Reads the files in")).toBeTruthy();
   expect(within(dialog).getByText("~/Documents")).toBeTruthy();
 });
+
+test.each([
+  ["once with a command", true],
+  ["never without one", false],
+])("R-30 confirm dialog shows distinct input asks, and the command note %s", async (_label, command) => {
+  renderApp("#/chat/chat-confirm-1", {
+    scenario: "story-v2",
+    setup(client) {
+      seedConfirmSetup(client);
+      const flow = client.state.flows.find((item) => item.summary.id === "example.fill-timesheet");
+      if (!flow) throw new Error("missing fill-timesheet flow");
+      flow.inputs = [
+        {
+          id: "client",
+          label: "Client",
+          ask: "Which client?",
+          type: "text",
+          required: true,
+          remember: false,
+          line: "asks",
+        },
+        {
+          id: "same",
+          label: "Project",
+          ask: " Project ",
+          type: "text",
+          required: true,
+          remember: false,
+          line: "asks",
+        },
+        { id: "none", label: "Date", type: "text", required: true, remember: false, line: "asks" },
+      ];
+      const touch = flow.touches.find((item) => item.id === "read-notes");
+      if (!touch) throw new Error("missing read touch");
+      if (!command) return;
+      touch.effect = "run_command";
+      touch.sentence = "Run command";
+      touch.place = { kind: "command", value: "x", label: "command" };
+    },
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Confirm" }));
+  const dialog = await screen.findByRole("dialog", { name: "Confirm Fill timesheet?" });
+  expect(within(dialog).getByText("Which client?")).toBeTruthy();
+  expect(within(dialog).getAllByText("Project")).toHaveLength(1);
+  expect(within(dialog).queryByText("Date", { selector: "p" })).toBeNull();
+  expect(within(dialog).queryAllByText(t("flows.commandNote"))).toHaveLength(command ? 1 : 0);
+});

@@ -98,6 +98,9 @@ export function MessageChips({
             {t("chat.codexPermissionExplanation")}{" "}
             {chips.some(({ label }) => "key" in label && label.key === "chat.codexAllowWrite") && (
               <span>{t("chat.codexWriteExplanation")}</span>
+            )}{" "}
+            {chips.some(({ label }) => "key" in label && label.key === "chat.codexAllowCommand") && (
+              <span>{t("chat.codexCommandExplanation")}</span>
             )}
           </span>
         </p>

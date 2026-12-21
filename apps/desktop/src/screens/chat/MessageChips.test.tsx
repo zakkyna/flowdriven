@@ -247,3 +247,75 @@ test("B-17.T11 chips work in both languages through renderAppBoth", async () => 
     },
   );
 });
+
+test("R-30 permission chips show the explanation for each allowed action", async () => {
+  const renderPermissionChips = async (
+    chips: Array<{
+      kind: "act";
+      action: "not_now";
+      label: { key: "chat.codexAllowWrite" | "chat.codexAllowCommand"; params: { place: string } };
+    }>,
+    expected: string[],
+  ) => {
+    cleanup();
+    renderApp("#/chat/c-outside", {
+      scenario: "story-v2",
+      permission: "on",
+      setup(client) {
+        const chat = client.state.chats.find((item) => item.chat.id === "c-outside");
+        if (!chat) throw new Error("Missing chat");
+        chat.messages.push({
+          id: "r30-explanation",
+          seq: 100,
+          at: "2026-12-01T00:00:00.000Z",
+          role: "agent",
+          kind: "reply",
+          text: "Allow",
+          outside: false,
+          chips,
+        });
+      },
+    });
+    const explanation = await screen.findByText(
+      (_, element) => element?.className.includes("codexPermission") ?? false,
+    );
+    expect(explanation.textContent?.replace(/\s+/g, " ").trim()).toBe(
+      [t("chat.codexPermissionExplanation"), ...expected].join(" "),
+    );
+  };
+  await renderPermissionChips(
+    [
+      {
+        kind: "act",
+        action: "not_now",
+        label: { key: "chat.codexAllowCommand", params: { place: "a command" } },
+      },
+    ],
+    [t("chat.codexCommandExplanation")],
+  );
+  await renderPermissionChips(
+    [
+      {
+        kind: "act",
+        action: "not_now",
+        label: { key: "chat.codexAllowWrite", params: { place: "a folder" } },
+      },
+    ],
+    [t("chat.codexWriteExplanation")],
+  );
+  await renderPermissionChips(
+    [
+      {
+        kind: "act",
+        action: "not_now",
+        label: { key: "chat.codexAllowWrite", params: { place: "a folder" } },
+      },
+      {
+        kind: "act",
+        action: "not_now",
+        label: { key: "chat.codexAllowCommand", params: { place: "a command" } },
+      },
+    ],
+    [t("chat.codexWriteExplanation"), t("chat.codexCommandExplanation")],
+  );
+});

@@ -17,8 +17,8 @@ test.each(["en", "id"] as const)(
     });
     const message =
       language === "id"
-        ? "Ini sudah pernah dilakukan di proses ini. Kalau disetujui, ini dilakukan sekali lagi."
-        : "This was already done in this run. If you approve, it is done again.";
+        ? "Anda sudah pernah menyetujui ini di proses ini, jadi mungkin sudah terjadi. Kalau disetujui lagi, ini bisa terjadi dua kali."
+        : "You approved this before in this run, so it may already be done. If you approve again, it can happen twice.";
     expect(await screen.findByText(message)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: language === "id" ? "Setujui" : "Approve" }));
     await waitFor(() => expect(screen.queryByText(message)).toBeNull());

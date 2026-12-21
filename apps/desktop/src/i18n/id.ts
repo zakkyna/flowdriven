@@ -446,6 +446,8 @@ export default {
         "Codex tidak bisa berhenti untuk meminta izin sebelum menulis atau menjalankan perintah. Untuk menjalankan flow ini di Codex, izinkan tindakan di bawah ini. Aturan ini berlaku untuk agen mana pun yang menjalankan flow ini.",
       codexWriteExplanation:
         "Codex kemudian juga bisa mengubah file yang sudah ada di folder itu. Bila Codex menghapus file, FlowDriven hanya bisa menghentikan run sesudahnya.",
+      codexCommandExplanation:
+        "Sebuah perintah juga bisa mengubah atau menghapus file, dan FlowDriven tidak melihat file mana.",
       codexAllowWrite: "Izinkan flow ini menulis di {place} tanpa bertanya",
       codexWriteFolderChanged:
         "Folder tujuan penulisan berubah. Tinjau foldernya dan beri izin lagi sebelum menyimpan.",
@@ -578,6 +580,7 @@ export default {
       startedAfter: "Berjalan sendiri setelah {flow} selesai.",
     },
     flows: {
+      commandNote: "Sebuah perintah juga bisa mengubah atau menghapus file.",
       asksYouFor: "Yang ditanyakan ke Anda",
       skillChanged: "Skill {skill} berubah",
       flowRunning: "Flow ini sedang berjalan. Hentikan terlebih dahulu.",
@@ -903,7 +906,8 @@ export default {
       noteTitle: "Kerjakan yang diminta catatan Anda?",
       asked: "Ditanyakan {when}",
       newTry: "Dicoba lagi dengan arahan Anda: “{text}”",
-      alreadyRan: "Ini sudah pernah dilakukan di proses ini. Kalau disetujui, ini dilakukan sekali lagi.",
+      alreadyRan:
+        "Anda sudah pernah menyetujui ini di proses ini, jadi mungkin sudah terjadi. Kalau disetujui lagi, ini bisa terjadi dua kali.",
       timesheetSummary: "{date}, {start}-{end} ({duration}): {project}, {activity}.",
       timesheetSummaryQuoted: '{date}, {start}-{end} ({duration}): {project}, {activity}. "{text}"',
       cc: "Cc:",

@@ -197,6 +197,11 @@ function ConfirmDialogBody({
                       text={`${input.label}${input.choices?.length ? `: ${input.choices.map((choice) => choice.label).join(", ")}` : ""}`}
                       links="text"
                     />
+                    {input.ask?.trim() && input.ask.trim() !== input.label.trim() && (
+                      <p className={styles.note}>
+                        <SafeText text={input.ask} links="text" />
+                      </p>
+                    )}
                   </li>
                 ))}
               </ul>
@@ -226,6 +231,9 @@ function ConfirmDialogBody({
             ) : (
               <p className={styles.emptyLine}>{t("chat.nothing")}</p>
             )}
+            {onOwnTouches.some((touch) => touch.effect === "run_command") && (
+              <p className={styles.note}>{t("flows.commandNote")}</p>
+            )}
           </section>
 
           <section className={styles.section} aria-labelledby={headingIds.asks}>
@@ -251,6 +259,10 @@ function ConfirmDialogBody({
             ) : (
               <p className={styles.emptyLine}>{t("chat.nothing")}</p>
             )}
+            {!onOwnTouches.some((touch) => touch.effect === "run_command") &&
+              asksFirstTouches.some((touch) => touch.effect === "run_command") && (
+                <p className={styles.note}>{t("flows.commandNote")}</p>
+              )}
           </section>
 
           <section className={styles.section} aria-labelledby={headingIds.never}>

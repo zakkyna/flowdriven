@@ -35,6 +35,16 @@ function InputNeedItem({ input }: { input: InputView }): ReactElement {
   return (
     <li className={styles.listItem}>
       <SafeText text={`${input.label}: ${detail}`} links="text" />
+      {input.ask?.trim() && input.ask.trim() !== input.label.trim() && (
+        <div className={styles.inputDetail}>
+          <SafeText text={input.ask} links="text" />
+        </div>
+      )}
+      {input.choices && input.choices.length > 0 && (
+        <div className={styles.inputDetail}>
+          <SafeText text={input.choices.map((choice) => choice.label).join(", ")} links="text" />
+        </div>
+      )}
     </li>
   );
 }

@@ -797,3 +797,38 @@ test("B-13.T29 draft shows action and place for a never-prefixed allowed touch",
   expect(screen.getByText("Changes files")).toBeTruthy();
   expect(screen.getByText("~/fd-walk-test/in")).toBeTruthy();
 });
+
+test("R-30 draft shows input asks and choice labels under the existing detail", async () => {
+  renderApp("#/chat/c-r30", {
+    scenario: "story-v2",
+    setup(client) {
+      seedDraftChat(
+        client,
+        "c-r30",
+        invoiceDraft({
+          inputs: [
+            {
+              id: "tone",
+              label: "Tone",
+              ask: "How should it sound?",
+              type: "choice",
+              choices: [
+                { key: "friendly", label: "Friendly" },
+                { key: "formal", label: "Formal" },
+              ],
+              required: true,
+              remember: false,
+              line: "asks",
+            },
+            { id: "plain", label: "Plain", type: "text", required: true, remember: false, line: "asks" },
+          ],
+        }),
+      );
+    },
+  });
+  const card = await screen.findByRole("article");
+  expect(within(card).getByText("Tone: Asks you")).toBeTruthy();
+  expect(within(card).getByText("How should it sound?")).toBeTruthy();
+  expect(within(card).getByText("Friendly, Formal")).toBeTruthy();
+  expect(within(card).getByText("Plain: Asks you")).toBeTruthy();
+});
