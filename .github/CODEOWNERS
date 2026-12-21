@@ -1,0 +1,20 @@
+# GitHub asks the owner to look at changes to these paths. This does not hold up a merge: agents
+# merge under the merge rule in AGENTS.md. Leave "Require review from Code Owners" off in branch
+# protection, because nobody can approve their own pull request.
+
+# The runner: the engine, the agent adapters and the safety core.
+/packages/runner/ @zakkyna
+
+# The rules, CI, checks and dependencies that guard the safety core.
+/.github/ @zakkyna
+/.claude/ @zakkyna
+/.claude-pr/ @zakkyna
+/.codex/ @zakkyna
+/tools/checks/ @zakkyna
+AGENTS.md @zakkyna
+CLAUDE.md @zakkyna
+package.json @zakkyna
+/pnpm-lock.yaml @zakkyna
+/pnpm-workspace.yaml @zakkyna
+/.npmrc @zakkyna
+/biome.json @zakkyna
