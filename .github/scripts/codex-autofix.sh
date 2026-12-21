@@ -16,6 +16,7 @@ STOP_LABEL="needs-human"
 
 # Paths the autofix never edits. A Codex finding on one of them stops the loop for a person,
 # and a patch that touches one is refused. Keep in step with .github/CODEOWNERS.
+AGENT_RE='(^|/)(\.claude|\.codex|\.agents)(/|$)|(^|/)(\.mcp\.json|claude\.md|claude\.local\.md|agents\.md|agents\.override\.md)$'
 PROTECTED_RE='(^|/)(packages/runner|\.github|\.claude|\.claude-pr|\.codex|\.agents|tools/checks)(/|$)|(^|/)(\.mcp\.json|agents\.md|agents\.override\.md|claude\.md|claude\.local\.md|codeowners|\.gitattributes|\.gitmodules|vitest\.config\.[^/]+|vite\.config\.[^/]+|tsconfig[^/]*\.json|biome\.jsonc?|package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|\.npmrc)$'
 
 out() { printf '%s=%s\n' "$1" "$(printf '%s' "$2" | tr '\r\n' '  ')" >>"${GITHUB_OUTPUT:-/dev/stdout}"; }
@@ -68,7 +69,13 @@ select_threads() {
 }
 
 gate() {
-  local pulls pull_count
+  local pulls pull_count signal_ok
+  signal_ok=$(gh api "repos/$REPO/actions/runs/$SIGNAL_RUN_ID/jobs?per_page=100" --paginate --slurp |
+    jq '[.[].jobs[] | select(.name == "signal" and .conclusion == "success")] | length == 1')
+  if [ "$signal_ok" != "true" ]; then
+    out action none; out reason "The signal job did not succeed."
+    return
+  fi
   pulls=$(gh api "repos/$REPO/pulls" --method GET -f state=open -f base="$DEFAULT_BRANCH" -f head="${REPO%/*}:$HEAD_REF" -f per_page=100)
   pull_count=$(printf '%s\n' "$pulls" | jq -ser 'if length == 1 and (.[0] | type) == "array" then .[0] | length else error("invalid PR list") end')
   if [ "$pull_count" -ne 1 ]; then
@@ -105,7 +112,20 @@ gate() {
     out action none; out reason "The pull request already has the $STOP_LABEL label."
   elif [ "$more" = "true" ]; then
     out action needs-human; out reason "The pull request has more than 100 review threads; autofix reads at most 100."
-  elif [ "$count" -eq 0 ]; then
+  else
+    local files file_count details expected agent_files
+    files=$(gh api "repos/$REPO/pulls/$PR/files?per_page=100" --paginate --slurp)
+    file_count=$(printf '%s' "$files" | jq '[.[][]] | length')
+    details=$(gh api "repos/$REPO/pulls/$PR")
+    expected=$(printf '%s' "$details" | jq -er '.changed_files | numbers')
+    agent_files=$(printf '%s' "$files" | jq -r --arg re "$AGENT_RE"       '[.[][] | .filename, .previous_filename // empty | select(test($re; "i"))] | unique | join(", ")')
+    if [ "$(printf '%s' "$details" | jq -r '.head.sha')" != "$head_sha" ]; then
+      out action none; out reason "The pull request head changed while checking its files."
+    elif [ "$file_count" -ne "$expected" ]; then
+      out action needs-human; out reason "The pull request file list is incomplete."
+    elif [ -n "$agent_files" ]; then
+      out action needs-human; out reason "The pull request changes agent instructions or settings ($agent_files)."
+    elif [ "$count" -eq 0 ]; then
     out action none; out reason "No unresolved Codex threads."
   elif [ -n "$protected" ]; then
     out action needs-human
@@ -115,6 +135,7 @@ gate() {
     out reason "Codex still has $count unresolved finding(s) after $rounds autofix rounds (limit $MAX_ROUNDS)."
   else
     out action fix; out round "$((rounds + 1))"; out reason "Fixing $count Codex finding(s)."
+    fi
   fi
 }
 
@@ -139,7 +160,7 @@ publish() {
     out outcome none; out reason "The pull request was closed or stopped while the autofix ran."
     return
   elif [ "$(git rev-parse HEAD)" != "$HEAD_SHA" ] || [ "$(jq -r "$now.headRefOid" "$WORK/pr-now.json")" != "$HEAD_SHA" ]; then
-    out outcome needs-human
+    out outcome none
     out reason "The branch changed while the autofix ran, so the fix was not pushed."
     return
   fi
@@ -154,7 +175,8 @@ publish() {
   # Only ids that the fresh PR read selected count; anything else in Claude's answer is ignored.
   jq -n --slurpfile t "$WORK/threads.json" --slurpfile r "$FIX_DIR/result.json" '
       ($t[0] | map(.id)) as $ids
-      | [($r[0].threads // [])[] | select(.id as $id | $ids | index($id))]' >"$WORK/answers.json"
+      | [($r[0].threads // [])[] | select(.id as $id | $ids | index($id))]
+      | group_by(.id) | map(select(length == 1) | .[0])' >"$WORK/answers.json"
   local fixed not_fixed unanswered
   fixed=$(jq -r '[.[] | select(.status == "fixed") | .id] | unique | .[]' "$WORK/answers.json")
   not_fixed=$(jq -r '[.[] | select(.status != "fixed") | .id] | unique | .[]' "$WORK/answers.json")

@@ -58,11 +58,18 @@ function fixture(fn) {
       labels: { nodes: [] },
       reviewThreads: { pageInfo: { hasNextPage: false }, nodes: [thread] },
     };
-    const data = { pr, pulls: [{ number: 7 }], rounds: 0 };
+    const data = {
+      pr,
+      pulls: [{ number: 7 }],
+      rounds: 0,
+      jobs: [{ name: "signal", conclusion: "success" }],
+      files: [],
+      changedFiles: 0,
+    };
     const fake = join(bin, "gh");
     writeFileSync(
       fake,
-      `#!/usr/bin/env node\nconst fs = require('node:fs');\nconst d = JSON.parse(fs.readFileSync(process.env.FIXTURE));\nconst a = process.argv.slice(2);\nif (a[0] === 'api' && a[1] === 'graphql' && a.some(x => x.includes('query($owner'))) console.log(JSON.stringify({data:{repository:{pullRequest:d.pr}}}));\nelse if (a[0] === 'api' && a[1] === 'graphql') fs.appendFileSync(process.env.LOG, JSON.stringify(a)+'\\n');\nelse if (a[0] === 'api' && a[1].includes('/pulls')) console.log(JSON.stringify(d.pulls));\nelse if (a[0] === 'api' && a[1].includes('/comments')) console.log(d.comments ? d.comments.filter(x => x.startsWith(process.env.ROUND_PREFIX)).length : d.rounds);\nelse fs.appendFileSync(process.env.LOG, JSON.stringify(a)+'\\n');\n`,
+      `#!/usr/bin/env node\nconst fs = require('node:fs');\nconst d = JSON.parse(fs.readFileSync(process.env.FIXTURE));\nconst a = process.argv.slice(2);\nif (a[0] === 'api' && a[1] === 'graphql' && a.some(x => x.includes('query($owner'))) console.log(JSON.stringify({data:{repository:{pullRequest:d.pr}}}));\nelse if (a[0] === 'api' && a[1] === 'graphql') fs.appendFileSync(process.env.LOG, JSON.stringify(a)+'\\n');\nelse if (a[0] === 'api' && a[1].includes('/actions/runs/')) console.log(JSON.stringify([{jobs:d.jobs}]));\nelse if (a[0] === 'api' && a[1].includes('/pulls/7/files')) console.log(JSON.stringify([d.files]));\nelse if (a[0] === 'api' && a[1].includes('/pulls/7')) console.log(JSON.stringify({changed_files:d.changedFiles,head:{sha:d.pr.headRefOid}}));\nelse if (a[0] === 'api' && a[1].includes('/pulls')) console.log(JSON.stringify(d.pulls));\nelse if (a[0] === 'api' && a[1].includes('/comments')) console.log(d.comments ? d.comments.filter(x => x.startsWith(process.env.ROUND_PREFIX)).length : d.rounds);\nelse fs.appendFileSync(process.env.LOG, JSON.stringify(a)+'\\n');\n`,
     );
     chmodSync(fake, 0o755);
     const env = {
@@ -78,6 +85,7 @@ function fixture(fn) {
       HEAD_REF: "feature",
       HEAD_SHA: sha,
       SIGNAL_SHA: sha,
+      SIGNAL_RUN_ID: "123",
       ROUND: "1",
       DEFAULT_BRANCH: "main",
     };
@@ -193,7 +201,7 @@ test("publish does not push when head moved", () =>
   fixture((x) => {
     patch(x, "normal");
     x.data.pr.headRefOid = "changed";
-    assert.match(x.run("publish"), /outcome=needs-human/);
+    assert.match(x.run("publish"), /outcome=none/);
     assert.equal(command(x.dir, "git", ["--git-dir", x.bare, "rev-parse", "refs/heads/feature"]), x.sha);
   }));
 test("gate requires a bot and the default base", () => {
@@ -344,4 +352,61 @@ test("workflow security boundaries", () => {
     if (/secrets\./.test(job)) assert.match(job, /environment: codex-autofix(?:-push)?/);
   const fix = workflow.split(/^ {2}fix:\s*$/m)[1].split(/^ {2}publish:\s*$/m)[0];
   assert.doesNotMatch(fix, /github\.token|CODEX_AUTOFIX_PUSH_TOKEN/);
+});
+
+test("gate requires the signal job itself to succeed", () => {
+  for (const jobs of [
+    [],
+    [{ name: "signal", conclusion: "skipped" }],
+    [{ name: "other", conclusion: "success" }],
+  ])
+    fixture((x) => {
+      x.data.jobs = jobs;
+      assert.match(x.run("gate"), /action=none/);
+    });
+});
+test("gate stops for agent files including old names and incomplete file lists", () => {
+  for (const file of [
+    { filename: "nested/.AGENTS/a" },
+    { filename: "safe", previous_filename: "nested/CLAUDE.local.md" },
+  ])
+    fixture((x) => {
+      x.data.files = [file];
+      x.data.changedFiles = 1;
+      assert.match(x.run("gate"), /action=needs-human/);
+    });
+  fixture((x) => {
+    x.data.changedFiles = 1;
+    assert.match(x.run("gate"), /action=needs-human/);
+  });
+});
+test("duplicate answers are unanswered and cannot push or reply", () => {
+  for (const status of ["fixed", "not_fixed"])
+    fixture((x) => {
+      patch(x, "normal");
+      writeFileSync(
+        join(x.work, "result.json"),
+        JSON.stringify({
+          threads: [
+            { id: "T1", status: "fixed", note: "one" },
+            { id: "T1", status, note: "two" },
+          ],
+        }),
+      );
+      assert.match(x.run("publish"), /no answer for 1 finding/);
+      assert.equal(command(x.repo, "git", ["rev-parse", "HEAD"]), x.sha);
+      assert.doesNotMatch(
+        readFileSync(x.env.LOG, "utf8"),
+        /resolveReviewThread|addPullRequestReviewThreadReply/,
+      );
+    });
+});
+test("workflow checks signal job and rechecks the judged head before reporting", () => {
+  const workflow = readFileSync(join(root, ".github/workflows/codex-autofix.yml"), "utf8");
+  assert.match(workflow, /actions: read/);
+  assert.match(workflow, /SIGNAL_RUN_ID: \${{ github.event.workflow_run.id }}/);
+  const report = workflow.split(/^ {2}report:\s*$/m)[1];
+  assert.match(report, /HEAD_SHA: \${{ needs.gate.outputs.head_sha }}/);
+  assert.match(report, /gh api[^\n]+pulls\/\$PR/);
+  assert.ok(report.indexOf('"$HEAD_SHA"') < report.indexOf("gh label create"));
 });
