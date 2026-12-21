@@ -134,6 +134,12 @@ test("outside form values are described until edited", async () => {
       "This came from an email or a web page. Read it first: once you send the form, it counts as your own words.",
     ),
   ).toBeNull();
+  fireEvent.change(customer, { target: { value: "Acme" } });
+  expect(
+    screen.getByText(
+      "This came from an email or a web page. Read it first: once you send the form, it counts as your own words.",
+    ),
+  ).toBeTruthy();
 });
 
 test("runner-returned FieldProblem items render alert icon, error sentence, and focus first invalid field", async () => {

@@ -126,7 +126,7 @@ export function Form({
           const problem = problems.find((p) => p.inputId === field.inputId);
           const line = problem && problemLine({ ...field, ...problem });
           const value = values[field.inputId] ?? "";
-          const showOutside = field.outside === true && !edited.includes(field.inputId);
+          const showOutside = field.outside === true && value === initialFieldValue(field);
           const duration = /^(?:(\d+)h)?\s*(?:(\d+)m)?$/.exec(value);
           const formatted =
             field.type === "date"

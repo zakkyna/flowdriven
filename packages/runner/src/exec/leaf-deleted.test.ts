@@ -246,6 +246,18 @@ test("R-28 keeps only unchanged regular files when restoring saved paths", () =>
   ]);
 });
 
+test("R-34 an edit that keeps the length and the time of a file is still an edit", () => {
+  const path = join(folder(), "song.txt");
+  writeFileSync(path, "before");
+  utimesSync(path, 100, 100);
+  const stamp = fileStamp(path) ?? "";
+  expect([...unchangedMadeFiles([{ path, stamp }]).keys()]).toEqual([path]);
+  writeFileSync(path, "edited");
+  utimesSync(path, 100, 100);
+  expect(statSync(path).mtimeMs).toBe(100_000);
+  expect(unchangedMadeFiles([{ path, stamp }]).size).toBe(0);
+});
+
 test("R-28 leaves madeFiles undefined when a step creates no files", async () => {
   const place = folder();
   const { engine, store } = await setup(

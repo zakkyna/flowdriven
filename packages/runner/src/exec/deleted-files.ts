@@ -8,7 +8,7 @@ type DeletedFile = NonNullable<StepRow["deletedFiles"]>[number];
 export function fileStamp(path: string): string | undefined {
   try {
     const stat = lstatSync(path, { bigint: true, throwIfNoEntry: false });
-    return stat?.isFile() ? `${stat.ino}:${stat.size}:${stat.mtimeNs}` : undefined;
+    return stat?.isFile() ? `${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}` : undefined;
   } catch {
     return undefined;
   }
