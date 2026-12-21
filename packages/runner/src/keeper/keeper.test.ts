@@ -288,3 +288,19 @@ test("a moved run loses its front rank once it has nothing waiting", async () =>
   (await a).release();
   (await b).release();
 });
+
+test("B-08.T12: chat takes precedence even over a run moved to the front", async () => {
+  const r = rig({ ceiling: 1, reserveMb: 0, fiveHourLine: 0.9, sevenDayLine: 0.9 });
+  const active = await r.keeper.acquire(tk("active"), sig());
+  const run = r.keeper.acquire(tk("run"), sig());
+  await r.keeper.settled();
+  expect(r.keeper.move("run")).toBe(true);
+  const chat = r.keeper.acquire(tk("chat", { cls: 0, runStartedAt: "2026-11-11T10:00:00.000Z" }), sig());
+  await r.keeper.settled();
+  expect(names(r.keeper)).toEqual(["active:running", "chat:waiting", "run:waiting"]);
+  active.release();
+  const slot = await chat;
+  expect(names(r.keeper)).toEqual(["chat:running", "run:waiting"]);
+  slot.release();
+  (await run).release();
+});

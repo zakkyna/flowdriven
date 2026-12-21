@@ -2,6 +2,7 @@ import type { FlowManifest } from "@flowdriven/sdk";
 import type { Begun, ResolvedDeps } from "../engine.ts";
 import { EngineError } from "../errors.ts";
 import type { RunRow, StepRow } from "../storage.ts";
+import { sendCapable } from "./held.ts";
 
 export function createRecovery(ctx: {
   deps: ResolvedDeps;
@@ -13,15 +14,72 @@ export function createRecovery(ctx: {
   flowFor: (run: RunRow) => FlowManifest;
 }) {
   const { store, now } = ctx.deps;
-  function beginResume(id: string): Begun {
+  function resumable(id: string): RunRow {
     ctx.assertRunning();
     ctx.sweep();
     const run = store.getRun(id);
     if (!run) throw new EngineError("not_found", "Run not found.");
-    if (!["blocked", "failed", "interrupted"].includes(run.state))
-      throw new EngineError("not_allowed", "This run cannot be resumed.");
+    if (!["blocked", "failed", "interrupted", "needs_login"].includes(run.state))
+      throw new EngineError("not_allowed", "This run cannot be resumed.", "not_resumable");
+    if (store.getSetting("agentPermission") === "off" || ctx.deps.permissionCheck?.() === false)
+      throw new EngineError("not_allowed", "Permission is off.", "permission_off");
+    if (store.getFlowHead(run.flowId)?.deletedAt)
+      throw new EngineError("not_found", "Flow was deleted.", "flow_deleted");
+    return run;
+  }
+  function beginResume(id: string, checked = false, automatic = false): Begun {
+    const run = resumable(id);
+    const audit = (outcome: "resumed" | "still_stuck") => {
+      if (!automatic)
+        store.appendAudit({
+          at: now().toISOString(),
+          kind: "run_resumed",
+          runId: id,
+          detail: { runId: id, outcome },
+        });
+    };
+    const stuck = (current = run): Begun => {
+      audit("still_stuck");
+      return {
+        run: current,
+        settled: Promise.resolve(current),
+        ready: Promise.resolve({ outcome: "still_stuck", run: current }),
+      };
+    };
+    if (!checked && run.cause?.code === "agent_signed_out" && ctx.deps.agentCheck) {
+      const ready = ctx.deps.agentCheck(run.agent?.agent ?? "claude-code").then((status) => {
+        if (status === "signed_out") return stuck(resumable(id));
+        return beginResume(id, true, automatic);
+      });
+      const settled = ready.then((begun) => begun.settled);
+      const result = ready.then(
+        async (begun) => begun.ready ?? { outcome: "resumed" as const, run: begun.run },
+      );
+      void settled.catch(() => {});
+      void result.catch(() => {});
+      return {
+        run,
+        ready: result,
+        settled,
+      };
+    }
+    if (
+      !checked &&
+      run.cause?.code === "site_sign_in" &&
+      ctx.deps.siteCheck?.(String(run.cause.params?.site ?? "")) === "signed_out"
+    )
+      return stuck();
+    if (
+      !checked &&
+      run.cause?.code === "requirement_missing" &&
+      ctx.deps.readiness?.(ctx.flowFor(run), { flowId: run.flowId, hash: run.flowHash }).ready === false
+    )
+      return stuck();
     try {
       ctx.flowFor(run);
+      const waitingEarlier = store
+        .listRuns({ flowId: run.flowId })
+        .some((other) => other.id !== run.id && other.state === "waiting_approval");
       store.transaction(() => {
         for (const row of store.listSteps(id)) {
           if (row.state === "failed" || row.state === "interrupted")
@@ -35,11 +93,17 @@ export function createRecovery(ctx: {
           )
             store.upsertItem({ ...item, status: "pending", note: undefined });
         }
-        store.updateRun(id, { state: "checking", blockedReason: undefined, endedAt: undefined });
+        store.updateRun(id, {
+          state: waitingEarlier ? "queued" : "checking",
+          blockedReason: undefined,
+          endedAt: undefined,
+        });
       });
       const updated = store.getRun(id);
       if (!updated) throw new EngineError("not_found", "Run not found.");
-      return ctx.enqueue(updated, () => ctx.checkAndWalk(updated));
+      audit("resumed");
+      const begun = ctx.enqueue(updated, () => ctx.checkAndWalk(updated));
+      return { ...begun, ready: Promise.resolve({ outcome: "resumed", run: updated }) };
     } catch (error) {
       const blocked = ctx.blockError(id, error);
       return { run: blocked, settled: Promise.resolve(blocked) };
@@ -60,9 +124,10 @@ export function createRecovery(ctx: {
     });
     return matching.length === 1 && matching.at(0)?.idempotent === true;
   }
-  function beginRecover(): { runs: RunRow[]; settled: Promise<RunRow[]> } {
+  function beginRecover(): { runs: RunRow[]; interrupted: RunRow[]; settled: Promise<RunRow[]> } {
     ctx.assertRunning();
     const resumed: Begun[] = [];
+    const leftInterrupted: RunRow[] = [];
     for (const run of store
       .listRuns()
       .filter((r) => ["queued", "checking", "running", "retrying"].includes(r.state))) {
@@ -79,18 +144,32 @@ export function createRecovery(ctx: {
                 !pending.some((a) => a.stepId === row.stepId && a.itemKey === row.itemKey)),
           );
         const previouslyInterrupted = store.listSteps(run.id).filter((row) => row.state === "interrupted");
-        const safe = [...interrupted, ...previouslyInterrupted].every((row) => isIdempotent(row, manifest));
+        const all = [...interrupted, ...previouslyInterrupted];
+        const risky = all.find((row) => sendCapable(store, row, manifest));
+        const safe = !risky && all.every((row) => isIdempotent(row, manifest));
         store.transaction(() => {
           for (const row of interrupted) store.upsertStep({ ...row, state: "interrupted" });
-          store.updateRun(run.id, { state: "interrupted" });
+          store.updateRun(run.id, {
+            state: "interrupted",
+            cause: { code: "crash", ...(risky ? { params: { step: risky.stepId } } : {}) },
+          });
           store.appendAudit({ at: now().toISOString(), kind: "run_interrupted", runId: run.id, detail: {} });
         });
-        if (safe) resumed.push(beginResume(run.id));
+        if (safe && store.getSetting("agentPermission") !== "off" && ctx.deps.permissionCheck?.() !== false)
+          resumed.push(beginResume(run.id, false, true));
+        else {
+          const updated = store.getRun(run.id);
+          if (updated) leftInterrupted.push(updated);
+        }
       } catch (error) {
         ctx.blockError(run.id, error);
       }
     }
-    return { runs: resumed.map((b) => b.run), settled: Promise.all(resumed.map((b) => b.settled)) };
+    return {
+      runs: resumed.map((b) => b.run),
+      interrupted: leftInterrupted,
+      settled: Promise.all(resumed.map((b) => b.settled)),
+    };
   }
   async function resumeRun(id: string): Promise<RunRow> {
     return beginResume(id).settled;

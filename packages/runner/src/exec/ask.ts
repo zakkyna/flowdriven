@@ -9,7 +9,9 @@ import {
   truthy,
   type Value,
 } from "@flowdriven/sdk";
+import { visible } from "../claude/text.ts";
 import type { ResolvedDeps } from "../engine.ts";
+import { validChoicePayload } from "../service/choice-payload.ts";
 import type { RunRow, StepRow } from "../storage.ts";
 import { takesOutsideText } from "./outside.ts";
 
@@ -64,6 +66,10 @@ export function runAsk(
     if (typeof maxPick !== "number" || !Number.isSafeInteger(maxPick) || maxPick < 1)
       throw new Error("max_pick is not a whole number of at least 1.");
     const question = interpolate(step.ask.question, scope);
+    const fullTitle = visible(question, Infinity);
+    const prefix = fullTitle.slice(0, 199);
+    const boundary = prefix.search(/\s+\S*$/u);
+    const summary = fullTitle.length <= 200 ? fullTitle : `${boundary > 0 ? prefix.slice(0, boundary) : ""}…`;
     const options: Option[] = list.map((element) => {
       const loopItem = record(element) && Object.hasOwn(element, "key") && Object.hasOwn(element, "item");
       const src = loopItem ? element.item : element;
@@ -82,6 +88,17 @@ export function runAsk(
     });
     if (new Set(options.map((o) => o.key)).size !== options.length)
       throw new Error("Choice option keys must be unique.");
+    if (
+      options.length &&
+      !validChoicePayload({
+        kind: "choice",
+        question,
+        options: options.map(({ key, label }) => ({ key, label })),
+        maxPick,
+        approves: step.ask.approves,
+      })
+    )
+      throw new Error("The choices are too many or too long to show.");
     writing = true;
     if (!options.length) {
       if (run.trigger && run.trigger.kind !== "manual") {
@@ -108,7 +125,7 @@ export function runAsk(
           runId: run.id,
           stepId: step.id,
           itemKey: "",
-          summary: question,
+          summary,
           payload: { question, options, maxPick },
           maxPick,
           approves: step.ask.approves,

@@ -1,7 +1,7 @@
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { QueueView, RunDetail } from "@flowdriven/contracts";
+import { ActivitySummary, RunDetail } from "@flowdriven/contracts";
 import { FlowManifest } from "@flowdriven/sdk";
 import { createRunnerService, DEMO_HASH } from "../service/service.ts";
 import { openSqliteStore } from "../sqlite-store.ts";
@@ -49,7 +49,7 @@ export async function runKeeperDemo(o: { releaseFile: string }): Promise<string[
       ],
     });
     await service.start().settled;
-    await service.call("harnesses.setConsent", { harnessId: "claude-code", consent: "given" });
+    await service.call("settings.update", { patch: { agentPermission: "on" } });
     await service.call("settings.update", { patch: { keeper: { ceiling: 1 } } });
     for (const [name, marker] of [
       ["alpha", "ALPHA"],
@@ -74,34 +74,41 @@ export async function runKeeperDemo(o: { releaseFile: string }): Promise<string[
     }
     const a = service.engine.beginStart("local.alpha", { project: join(dataDir, "project") });
     const b = service.engine.beginStart("local.beta", { project: join(dataDir, "project") });
-    let queue: QueueView | undefined;
+    let detailA: RunDetail | undefined;
+    let detailB: RunDetail | undefined;
+    let activity: ActivitySummary | undefined;
     for (let turn = 0; turn < 200; turn++) {
-      const current = QueueView.parse(await service.call("queue.list", {}));
-      if (current.running === 1 && current.waiting === 1) {
-        queue = current;
+      detailA = RunDetail.parse(await service.call("runs.status", { runId: a.run.id }));
+      detailB = RunDetail.parse(await service.call("runs.status", { runId: b.run.id }));
+      activity = ActivitySummary.parse(await service.call("activity.summary", {}));
+      if (
+        detailA.state === "running" &&
+        detailB.waiting?.reason === "ceiling" &&
+        activity.running.length === 2
+      )
         break;
-      }
       await new Promise<void>((resolve) => setImmediate(resolve));
     }
-    const waiting = queue?.rows.find((row) => row.runId === b.run.id && row.state === "waiting")?.waiting;
+    const waiting = detailB?.waiting;
     if (
-      !queue ||
+      !activity ||
+      !detailA ||
+      !detailB ||
+      detailA.state !== "running" ||
+      detailB.state !== "running" ||
       waiting?.reason !== "ceiling" ||
       waiting.running === undefined ||
       waiting.ceiling === undefined ||
-      !queue.rows.some((row) => row.runId === a.run.id && row.state === "running")
+      !activity.running.some((row) => row.id === a.run.id) ||
+      !activity.running.some((row) => row.id === b.run.id)
     )
       throw new Error("Expected ceiling queue was not reached");
-    const detailA = RunDetail.parse(await service.call("runs.status", { runId: a.run.id }));
-    const detailB = RunDetail.parse(await service.call("runs.status", { runId: b.run.id }));
-    if (detailA.state !== "running" || detailB.state !== "running" || detailB.waiting?.reason !== "ceiling")
-      throw new Error("Unexpected run states");
     const label = `Waiting: ${waiting.running} of ${waiting.ceiling} running`;
     const lines = [
       `ceiling 1: ${a.run.id} running, ${b.run.id} waiting: ${label}`,
-      `queue: ${queue.running} step running, ${queue.waiting} waiting`,
+      `queue: ${waiting.running} step running, ${activity.running.filter((row) => row.waiting?.reason === "ceiling").length} waiting`,
       `${a.run.id} ${detailA.state}`,
-      `${b.run.id} ${detailB.state}, waiting: ${detailB.waiting.reason}`,
+      `${b.run.id} ${detailB.state}, waiting: ${waiting.reason}`,
     ];
     writeFileSync(o.releaseFile, "release");
     const [doneA, doneB] = await Promise.all([a.settled, b.settled]);
@@ -115,25 +122,12 @@ export async function runKeeperDemo(o: { releaseFile: string }): Promise<string[
         `usage ${step.stepId}: input ${u.input}, output ${u.output}, cache read ${u.cacheRead}, cache write ${u.cacheWrite}`,
       );
     }
-    const exported = await service.call("runs.export", { runId: a.run.id });
-    if (
-      typeof exported !== "object" ||
-      exported === null ||
-      !("markdown" in exported) ||
-      typeof exported.markdown !== "string"
-    )
-      throw new Error("Missing report");
-    // The step table of the report also has a row for step a; the usage row is the one under "## Usage".
-    const usageAt = exported.markdown.indexOf("\n## Usage\n");
-    const row =
-      usageAt < 0
-        ? undefined
-        : exported.markdown
-            .slice(usageAt)
-            .split("\n")
-            .find((line) => line.startsWith("| a |"));
-    if (!row) throw new Error("Missing usage row");
-    lines.push(row);
+    const usageStep = final.steps.find((step) => step.stepId === "a");
+    const u = usageStep?.usage;
+    if (!u) throw new Error("Missing step usage");
+    lines.push(
+      `| a | ${u.calls} | ${u.input} | ${u.output} | ${u.cacheRead} | ${u.cacheWrite} | ${u.turns} | ${u.wallSeconds} | ${u.queuedSeconds} |`,
+    );
     return lines;
   } finally {
     service.stop();

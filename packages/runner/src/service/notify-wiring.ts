@@ -1,14 +1,16 @@
 import { Notice } from "@flowdriven/contracts";
 import { createNoticePolicy, type NoticeEvent } from "../notify/policy.ts";
 import type { RunState } from "../states.ts";
-import type { ApprovalRow, Store } from "../storage.ts";
+import type { ApprovalRow, Store, WaitingQuestion } from "../storage.ts";
 import type { FloodEvent, PausedEvent } from "../triggers/service.ts";
+import { appLanguage } from "./settings.ts";
 
 type Weekly = { percent: number; resetsAtMs: number };
 type Hooks = {
   onApproval(row: ApprovalRow): void;
   onRunState(runId: string, state: RunState): void;
   onWeekly(harnessId: string, info: Weekly): void;
+  onSpending?(id: string): void;
 };
 const object = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -22,6 +24,10 @@ export function observeStore(store: Store, hooks: Hooks): Store {
       )
         return value;
       return (...args: unknown[]) => {
+        const previous =
+          key === "putSetting" && args[0] === "spending-pause"
+            ? target.getSetting("spending-pause")
+            : undefined;
         const result: unknown = Reflect.apply(value, target, args);
         let callback: (() => void) | undefined;
         if (key === "createApproval") callback = () => hooks.onApproval(args[0] as ApprovalRow);
@@ -36,6 +42,15 @@ export function observeStore(store: Store, hooks: Hooks): Store {
           callback = () => hooks.onRunState(id, state);
         }
         if (key === "putSetting" && typeof args[0] === "string" && object(args[1])) {
+          if (
+            args[0] === "spending-pause" &&
+            args[1].state === "pending" &&
+            typeof args[1].id === "string" &&
+            (!object(previous) || previous.id !== args[1].id)
+          ) {
+            const id = args[1].id;
+            callback = () => hooks.onSpending?.(id);
+          }
           const match = /^weekly:([a-z0-9-]{1,40})$/.exec(args[0]);
           const id = match?.[1],
             data = args[1];
@@ -67,10 +82,18 @@ export function observeStore(store: Store, hooks: Hooks): Store {
 }
 export function createNotifier(o: {
   store: Store;
+  languages?: readonly string[];
   now: () => Date;
   send: (notice: Notice) => void;
-}): Hooks & { onFlood(event: FloodEvent): void; onPaused(event: PausedEvent): void } {
-  const policy = createNoticePolicy({ nowMs: () => o.now().getTime() });
+}): Hooks & {
+  onQuestion(row: WaitingQuestion): void;
+  onFlood(event: FloodEvent): void;
+  onPaused(event: PausedEvent): void;
+} {
+  const policy = createNoticePolicy({
+    nowMs: () => o.now().getTime(),
+    language: () => appLanguage(o.store, o.languages ?? ["en"]),
+  });
   function send(event: NoticeEvent) {
     try {
       const notice = policy.decide(event);
@@ -88,6 +111,25 @@ export function createNotifier(o: {
     };
   }
   return {
+    onSpending(id) {
+      const notice = Notice.safeParse({
+        id: `approval:${id}`,
+        kind: "approval_waiting",
+        title: { key: "notice.decisionTitle" },
+        body: { key: "notice.decisionBody" },
+        language: appLanguage(o.store, o.languages ?? ["en"]),
+        target: { screen: "activity" },
+      });
+      if (notice.success) o.send(notice.data);
+    },
+    onQuestion(row) {
+      if (row.proactive && row.state === "open")
+        send({
+          kind: row.kind === "inputs" ? "question_waiting" : "confirm_waiting",
+          chatId: row.chatId,
+          questionId: row.id,
+        });
+    },
     onApproval(row) {
       try {
         if (o.store.getApproval(row.id)?.state !== "pending") return;
@@ -98,10 +140,14 @@ export function createNotifier(o: {
     },
     onRunState(id, state) {
       try {
-        if (state !== "blocked") return;
+        if (
+          state === "blocked" &&
+          o.store.listSteps(id).some((step) => step.noteLine?.key === "hold.tooLarge")
+        )
+          return;
         const info = runInfo(id);
-        if (info?.run.state === "blocked")
-          send({ kind: "run_blocked", runId: id, flowId: info.run.flowId, flowName: info.flowName });
+        if (info?.run.state === state)
+          send({ kind: "run_blocked", runId: id, flowId: info.run.flowId, flowName: info.flowName, state });
       } catch {}
     },
     onFlood(event) {
