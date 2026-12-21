@@ -1979,3 +1979,109 @@ test.each([
     expect(readFakeCodexCalls(f.home)).toEqual([]);
   }
 });
+
+test.each([
+  { name: "two files in one folder", second: "out", lists: "asks first", ruled: ["one", "two"], ok: true },
+  { name: "two files in one folder", second: "out", lists: "alone", ruled: ["one", "two"], ok: true },
+  {
+    name: "a folder in the folder",
+    second: "out/deep",
+    lists: "asks first",
+    ruled: ["one", "two"],
+    ok: true,
+  },
+  { name: "a folder in the folder", second: "out/deep", lists: "mixed", ruled: ["one", "two"], ok: true },
+  { name: "only the first file", second: "out", lists: "asks first", ruled: ["one"], ok: false },
+  { name: "only the second file", second: "out", lists: "asks first", ruled: ["two"], ok: false },
+  { name: "only the inner folder", second: "out/deep", lists: "asks first", ruled: ["two"], ok: false },
+  { name: "a second file set to never", second: "out", lists: "never", ruled: ["one", "two"], ok: false },
+])("R-32 Codex starts with two writes only when each is allowed: $name, $lists", async (input) => {
+  const { createCodexAdapter } = await import("./adapter.ts");
+  const f = fixture([threadStarted, ...codexResult("done")]);
+  mkdirSync(join(f.project, "out", "deep"), { recursive: true });
+  const place = { one: "out", two: input.second };
+  const ids = ["one", "two"] as const;
+  const requirements = ids.map((id) =>
+    Requirement.parse({ id: `folder-${id}`, type: "path", ref: place[id], access: "read_write" }),
+  );
+  const touches = ids.map((id) => ({
+    id,
+    effect: "local_write" as const,
+    sentence: `Write ${id}.md`,
+    place: { kind: "folder" as const, value: `folder-${id}`, label: place[id] },
+    covers: [],
+    rule: input.lists === "never" && id === "two" ? ("not_allowed" as const) : ("asks_first" as const),
+  }));
+  const rules = ids
+    .filter((id) => input.ruled.includes(id))
+    .map((id) => ({
+      ...projectWrite("example.two-files", join(f.project, place[id]), `folder-${id}`).rule,
+      id: `rule-${id}`,
+      touchId: id,
+    }));
+  const result = await createCodexAdapter({
+    ...f.options,
+    policyFor: () => ({
+      flowId: "example.two-files",
+      hash: "hash",
+      touches,
+      onItsOwn: input.lists === "alone" ? [...ids] : input.lists === "mixed" ? ["two"] : [],
+    }),
+    books: { rules: () => rules },
+  }).runStep({ ...f.request, requirements, takesOutside: false, uses: requirements.map((item) => item.id) });
+  if (input.ok) expect(result.exit, JSON.stringify(result)).toBe("ok");
+  else expect(result.cause).toEqual({ code: "agent_cannot_be_limited", params: { agent: "Codex" } });
+  expect(readFakeCodexCalls(f.home)).toHaveLength(input.ok ? 1 : 0);
+});
+
+test.each([
+  { also: "run_command" as const, ok: true },
+  { also: "delete" as const, ok: false },
+])(
+  "R-32 a command that a second permission covers starts Codex only without a stricter effect: $also",
+  async (input) => {
+    const { createCodexAdapter } = await import("./adapter.ts");
+    const f = fixture([threadStarted, ...codexResult("done")]);
+    mkdirSync(join(f.project, "in"));
+    const commands = { all: "flutter build *", apk: "flutter build apk" };
+    const ids = ["all", "apk"] as const;
+    const touches = ids.map((id) => ({
+      id,
+      effect: id === "all" ? input.also : ("run_command" as const),
+      sentence: `Run ${commands[id]}`,
+      place: { kind: "command" as const, value: commands[id], label: commands[id] },
+      covers: [commands[id]],
+      rule: "asks_first" as const,
+    }));
+    const result = await createCodexAdapter({
+      ...f.options,
+      policyFor: () => ({ flowId: "example.two-commands", hash: "hash", touches, onItsOwn: [] }),
+      books: {
+        rules: () =>
+          ids.map((id) => ({
+            ...projectWrite("example.two-commands", f.project, id).rule,
+            id: `rule-${id}`,
+            touchId: id,
+            effect: "run_command" as const,
+            place: { kind: "command" as const, value: commands[id], label: commands[id] },
+          })),
+      },
+    }).runStep({
+      ...f.request,
+      requirements: [
+        Requirement.parse({ id: "in", type: "path", ref: "in", access: "read" }),
+        Requirement.parse({
+          id: "git",
+          type: "cli_tool",
+          ref: "git",
+          commands: ids.map((id) => commands[id]),
+        }),
+      ],
+      takesOutside: false,
+      uses: ["in", "cli"],
+    });
+    if (input.ok) expect(result.exit, JSON.stringify(result)).toBe("ok");
+    else expect(result.cause).toEqual({ code: "agent_cannot_be_limited", params: { agent: "Codex" } });
+    expect(readFakeCodexCalls(f.home)).toHaveLength(input.ok ? 1 : 0);
+  },
+);

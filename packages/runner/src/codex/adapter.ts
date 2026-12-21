@@ -740,10 +740,10 @@ export function createCodexAdapter(
             const write = touch.effect === "local_write";
             if (!write && (touch.effect !== "run_command" || profile.canAnswerApprovals)) continue;
             const place = touch.place;
-            const result =
-              place &&
-              decide(
-                policy,
+            const ruleFor = (touches: typeof policy.touches) => {
+              if (!place) return undefined;
+              const result = decide(
+                { ...policy, touches },
                 {
                   hook_event_name: "PreToolUse",
                   session_id: policy.sessionId,
@@ -751,16 +751,17 @@ export function createCodexAdapter(
                   tool_use_id: touch.touchId,
                   tool_input: write
                     ? { file_path: join(place.value, "flowdriven-check"), content: "" }
-                    : { command: place.value },
+                    : { command: place.value.replace(/ \*$/, "") },
                 },
                 undefined,
                 undefined,
                 { rules },
               );
-            const ruled =
-              result?.allow &&
-              result.by === "rule" &&
-              rules?.some((rule) => rule.id === result.ruleId && rule.touchId === touch.touchId);
+              return result.allow && result.by === "rule" ? result.ruleId : undefined;
+            };
+            // One touch governs a place that several touches share, so each is also asked for its own rule.
+            const own = ruleFor(policy.touches) && ruleFor([touch]);
+            const ruled = rules?.some((rule) => rule.id === own && rule.touchId === touch.touchId);
             if (!ruled && !profile.canAnswerApprovals) throw new Error("Codex cannot limit this step.");
             if (ruled && write && place?.kind === "folder") ruledWriteFolders.push(place.value);
           }
