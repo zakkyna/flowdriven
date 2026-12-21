@@ -33,7 +33,7 @@ When goals conflict: safety, privacy, reliability, simplicity, then the rest.
 - AGENTS.md for the app: no permission-bypass or full-access flag for any agent; no send, post, pay, delete or merge on a person's accounts without an approval in the app or a standing rule the person can see and revoke (the agent permission is not such an approval); Electron keeps `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true` and loads no remote content; the renderer talks only to `RunnerClient` and holds view state only; plain CSS modules with `tokens.css`; status is icon plus words; one general safety rule over special cases.
 - AGENTS.md for the build: tests first; no test talks to the network, a real agent or a real account; Ask-first changes (section 13.5).
 - Only packages in `tools/checks/allowlist.json`; Decided for V1 (revisable): no new dependency, workspace package or CI change in V1; `node:sqlite`; no i18n library, router, state library, icon package or CSS framework.
-- macOS first, OS-specific code behind small interfaces; Node 24.14.0 or later, pnpm 10.9.0, strict TypeScript; AGPL-3.0 app, MIT SDK and flow format.
+- macOS first, OS-specific code behind small interfaces; Node 24.14.0 or later, pnpm 10.9.0, strict TypeScript; MIT licence for the app, the SDK and the flow format.
 
 ### 1.3 Scope
 
@@ -1022,5 +1022,5 @@ Each is settled by a spike before the step that needs it; a spike with a real ag
 - Stop uses a 1-second grace before SIGKILL (today 2 seconds) to meet NF-07 and M-10.
 - The color mode follows `runner-api.md` 12.7 and `data-model.md` 3.19: `window.json` in Electron's user data folder holds `{version: 1, colorMode}`.
 - The desktop window's minimum size is 480 by 600 (down from 1100 by 720); the narrow layout (drawer) applies below 768 px; widths from 320 to 479 px apply only to the browser preview and to layout tests.
-- The port and conformance suite stay in the AGPL runner in V1 (runner types); an MIT adapter kit (spec 22.4, NF-45) is a later Ask-first split.
+- The port and conformance suite stay in the runner in V1 (runner types); a separate adapter kit (spec 22.4, NF-45) is a later Ask-first split.
 - Missed starts: a 2-hour grace and a 7-day look-back (FS-j21); a missed slot is a `starts` row, not an Activity row. A per-use call that reports no cost is refused while a spending limit is set (SR-9). Bots and the gateway run inside the runner. Contract version 2 has 45 live operations plus 12 retired entries; notices are fixed text with no params.

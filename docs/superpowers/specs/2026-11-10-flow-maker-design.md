@@ -29,7 +29,7 @@ Flows use the connectors, plugins and skills the user already has in each harnes
 
 The marketplace is the business. In v1 it holds free flows only. People browse and install public flows without an account; installing a private flow needs an email sign-in (**Chair's call (owner may override)**: access control needs an identity, 8.6 and 14.4). Publishers need an account verified by phone and email. Every published version is scanned automatically, can't be changed after publishing, and can be revoked. Paid flows come later.
 
-The client app is open source (AGPL-3.0 core, MIT SDK and flow format). The marketplace server is closed source.
+The client app is open source under MIT, with its SDK and flow format. The marketplace server is closed source.
 
 ---
 
@@ -122,7 +122,7 @@ Decisions from 2026-11-08 and 2026-11-09 belong to an earlier concept ("one assi
 |---|---|
 | 2026-11-08 | Build from scratch. Keep and improve the FDD method; do not reuse FDD code. The code will be open source. |
 | 2026-11-09 | All code, UI, docs, flows and commit messages in English, because the target is global. |
-| 2026-11-09 | Licence: AGPL-3.0 for the core, MIT for the SDK (flow and connector format). |
+| 2026-11-09 | Licence: AGPL-3.0 for the core, MIT for the SDK (flow and connector format). Replaced on 2026-12-19. |
 | 2026-11-09 | Anti-goals 1 to 4 (section 3.3). |
 | 2026-11-09 (carried over) | Autonomy, "ask only about risky things": normal work runs on its own, including pushing to the user's own repos. Ask first before a merge, a delete, spending money, or sending anything to other people. |
 | 2026-11-09 (carried over) | Notifications only when a decision is needed (or a problem blocks work). |
@@ -182,6 +182,7 @@ Decisions from 2026-11-08 and 2026-11-09 belong to an earlier concept ("one assi
 | 2026-11-17 | The first release ships the Claude Code and Codex adapters only, because the other agents are mostly not used by everyday people. Codex comes next. The owner writes every adapter before the release; outside pull requests open after it (22.4). |
 | 2026-11-17 | An adapter kit ships with the Codex adapter, to make adapters for other agents easy, above all open-source and low-cost ones. Community adapters come by pull request to the main repository; a plugin path opens only after the phase-2 scanning and signing (22.4). |
 | 2026-11-17 | FlowDriven is the foreman over the user's AI agents, not a new assistant. The one-line description is "FlowDriven is an open-source app that turns your routine into a step-by-step AI workflow, runs it on the AI agent you choose, and checks every step." (22.5) |
+| 2026-12-19 | Licence: MIT for the whole repository: app, runner and SDK. Replaces the licence decision of 2026-11-09. |
 
 Where a later row differs from an earlier one, the later row wins.
 
@@ -1578,7 +1579,7 @@ Section 15 covers threats while a flow runs on a user's Mac. This section covers
    - the build/light split, leads from a sheet, and the numeric defaults.
 
    Every other chair's call is labelled inline.
-5. Before pull requests open to everyone: choose the contribution terms, either a sign-off on each commit (often called a DCO) or a contributor agreement (a CLA). The app is AGPL-3.0 and the marketplace server is closed, so which rights the project needs from contributors is a legal question this design does not answer. Under a sign-off scheme the sign-off is added by the named human, never by an agent (17.3 rule 4), so for the build agents' work the owner would add it personally (how is confirmed at build time). A contributor agreement avoids that conflict.
+5. Before pull requests open to everyone: choose the contribution terms, either a sign-off on each commit (often called a DCO) or a contributor agreement (a CLA). The app is MIT and the marketplace server is closed, so which rights the project needs from contributors is a legal question this design does not answer. Under a sign-off scheme the sign-off is added by the named human, never by an agent (17.3 rule 4), so for the build agents' work the owner would add it personally (how is confirmed at build time). A contributor agreement avoids that conflict.
 6. Before the GitHub half of stage (0), which means before the first push: decide who, if anyone, is invited during the build phase, knowing that an invitation is write access (17.2).
 7. Before the GitHub half of stage (0): create the GitHub organization (the account `flowdriven` is taken, so a variant such as `flowdriven-ai` is needed) and, on the preferred route, the machine account for the build agents (17.5); choose between that route and the fallback; choose how the build agents are kept apart from the owner's login (17.6); and apply the admin settings of 17.5 and 17.6 personally, keeping a record of what was applied. In the order given in 17.5, steps 1 and 3 are the owner's, and the owner attends steps 2 and 4. These accounts and admin actions are the owner's: no agent registers an account or holds an admin credential.
 8. Before stage (e) of phase 1: create the Apple developer account needed to sign and notarize the Mac app and the package-registry account for the SDK, and place their keys in the release environment personally (17.5). Apple enrolment can take days, so it is best started early.
@@ -1635,7 +1636,6 @@ Resolved on 2026-11-10 and no longer open: one-off work (one-time flows), build 
 |---|---|
 | Agent Skills | An open standard for skill folders built around a `SKILL.md` file, adopted by several AI vendors. |
 | AGENTS.md | A plain Markdown file of instructions for coding agents, read by several harnesses. In this repository the root `AGENTS.md` is the single source of agent rules (17.4). |
-| AGPL-3.0 | Open-source licence that requires sharing source code, including for network use. Used for FlowDriven's core. |
 | Approval inbox | The single list of decisions waiting for the user. |
 | Audit log | Append-only record of risky actions, approvals, installs and permission changes. |
 | Brain | The model the agent thinks with. |
@@ -1660,7 +1660,7 @@ Resolved on 2026-11-10 and no longer open: one-off work (one-time flows), build 
 | Native connector | A connector, plugin or skill already installed in a harness and used through it. |
 | One-time flow | An unsaved flow run right away from a one-off chat request, which can be saved afterwards. |
 | Merchant of record | A company that legally sells on your behalf and handles tax. The ones researched forbid marketplaces. |
-| MIT | Permissive open-source licence. Used for the SDK and flow format. |
+| MIT | Permissive open-source licence. Used for the whole repository. |
 | Official | Risk label: allowed by vendor text, or nothing forbids it. |
 | Probe | A short real check that something works (for example one read-only tool call). |
 | Readiness check | Checking every requirement of a flow; states ok, missing, needs login, failed. |
@@ -2168,7 +2168,7 @@ What the kit holds. **Chair's call (owner may override)**: a third adapter shoul
 - A fake agent that replays recorded event streams (17.1), a conformance suite every adapter must pass, a template adapter and a contributor guide.
 - Capability tiers with honest labels, since many open-source agents have no pre-tool hook or tool allow-list: "enforced" (scoped config, allow-list, pre-tool hook), "folder-limited" (a sandbox or the working directory, no hook) and "label only". A step that needs a guarantee the agent's tier cannot give is refused or routed elsewhere, and `sensitive` flows stay off the lower tiers unless the owner allows it (11.4).
 - Usage and cost per call in the shape of `usage_events` (21.4), so the router (11.6) can send light steps to cheap agents and the owner sees what each agent costs.
-- The interface and the test kit are published under MIT, like the SDK, so the later plugin path can build on them. Why: an interface under AGPL only would keep plugin authors away.
+- The interface and the test kit are published under MIT, like the rest of the repository, so the later plugin path can build on them.
 - Before a third adapter, a check of one generic adapter over the Agent Client Protocol (ACP): several agents speak it, so one adapter might serve several. Whether ACP lets the client deny a tool call before it runs decides that adapter's tier (22.7).
 
 ### 22.5 Positioning and the one-line description

@@ -109,4 +109,4 @@ pnpm check
 
 ## Licences
 
-FlowDriven is released under the MIT License, the app and the SDK alike. See [LICENSE](LICENSE).
+FlowDriven is open source under the [MIT License](LICENSE): the app, the SDK, the flow format and the adapter kit.
