@@ -348,6 +348,7 @@ export function decide(
       held: {
         requirementId: policy.browser.requirementId,
         tool: name,
+        grantTool: name,
         input: copy,
         digest: digestCall(name, copy),
         effect: "read",
@@ -546,6 +547,11 @@ export function decide(
   if (grant) return allowed("grant", undefined, grant);
   if (effect === "read" && !outsideFlow) return allowed("read");
   const place = hiddenRecipients ? undefined : external ? catalogPlace : touch?.place;
+  // The person saw the words of this place, so a command that only the longer list covers has no rule.
+  const shownCommand = () => {
+    const parsed = typeof input.command === "string" ? parseCommandLine(input.command) : undefined;
+    return parsed?.ok === true && commandLineAllowed([place?.value ?? ""], parsed.words);
+  };
   const findRule = () => {
     if (
       touch?.fixedPlace &&
@@ -557,7 +563,7 @@ export function decide(
         (!policy.earlierNo && policy.source !== "tool" && policy.source !== "phone")) &&
       ((effect === "change" && (place?.kind === "account" || place?.kind === "folder")) ||
         (effect === "local_write" && place?.kind === "folder") ||
-        (effect === "run_command" && place?.kind === "command"))
+        (effect === "run_command" && place?.kind === "command" && shownCommand()))
     ) {
       const book = books?.rules;
       const candidate =
@@ -636,12 +642,14 @@ export function decide(
     requirementId: connector?.requirementId ?? (name.startsWith("mcp__") ? cover.split(".")[0] : name) ?? "",
     ...(outsideFlow ? { outsideFlow: true as const } : {}),
     tool: name,
+    grantTool: name,
     input: copy,
     digest: digestCall(name, copy),
     effect,
     ...(action ? { action } : {}),
     ...(touch ? { touchId: touch.touchId } : {}),
     ...(place ? { place } : {}),
+    ...(!external && place?.kind === "folder" ? { placeFromTouch: true as const } : {}),
     fixedPlace:
       !hiddenAddress &&
       !!touch?.fixedPlace &&

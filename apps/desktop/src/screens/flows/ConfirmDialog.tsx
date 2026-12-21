@@ -9,6 +9,7 @@ import { ToneIcon } from "../../ui/StatusBadge";
 import { useToast } from "../../ui/Toast";
 import { TouchLine } from "../../ui/TouchLine";
 import styles from "./ConfirmDialog.module.css";
+import { defaultWords } from "./defaultWords";
 
 function canMoveTouch(touch: TouchView, neverSet: ReadonlySet<string>): boolean {
   if (touch.alwaysAsks || neverSet.has(touch.id) || touch.declared === "not_allowed") return false;
@@ -131,6 +132,7 @@ function ConfirmDialogBody({
   const headingIds = {
     changed: `${baseId}-changed`,
     does: `${baseId}-does`,
+    inputs: `${baseId}-inputs`,
     onOwn: `${baseId}-own`,
     asks: `${baseId}-asks`,
     never: `${baseId}-never`,
@@ -184,6 +186,37 @@ function ConfirmDialogBody({
             </ol>
           </section>
 
+          {flow.inputs.length > 0 && (
+            <section className={styles.section} aria-labelledby={headingIds.inputs}>
+              <h3 id={headingIds.inputs} className={styles.sectionHeading}>
+                {t("flows.asksYouFor")}
+              </h3>
+              <ul className={styles.list}>
+                {flow.inputs.map((input) => (
+                  <li key={input.id} className={styles.itemText}>
+                    <SafeText
+                      text={`${input.label}${input.choices?.length ? `: ${input.choices.map((choice) => choice.label).join(", ")}` : ""}`}
+                      links="text"
+                    />
+                    {input.ask?.trim() && input.ask.trim() !== input.label.trim() && (
+                      <p className={styles.note}>
+                        <SafeText text={input.ask} links="text" />
+                      </p>
+                    )}
+                    {input.default && (
+                      <p className={styles.note}>
+                        <SafeText
+                          text={t("flows.defaultAnswer", { value: defaultWords(input.default, t) })}
+                          links="text"
+                        />
+                      </p>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+
           <section className={styles.section} aria-labelledby={headingIds.onOwn}>
             <h3 id={headingIds.onOwn} className={styles.sectionHeading}>
               <ToneIcon icon="check" tone="ok" size={14} />
@@ -206,6 +239,9 @@ function ConfirmDialogBody({
               </ul>
             ) : (
               <p className={styles.emptyLine}>{t("chat.nothing")}</p>
+            )}
+            {onOwnTouches.some((touch) => touch.effect === "run_command") && (
+              <p className={styles.note}>{t("flows.commandNote")}</p>
             )}
           </section>
 
@@ -232,6 +268,10 @@ function ConfirmDialogBody({
             ) : (
               <p className={styles.emptyLine}>{t("chat.nothing")}</p>
             )}
+            {!onOwnTouches.some((touch) => touch.effect === "run_command") &&
+              asksFirstTouches.some((touch) => touch.effect === "run_command") && (
+                <p className={styles.note}>{t("flows.commandNote")}</p>
+              )}
           </section>
 
           <section className={styles.section} aria-labelledby={headingIds.never}>

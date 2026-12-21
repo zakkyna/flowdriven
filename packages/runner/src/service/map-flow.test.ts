@@ -1,5 +1,5 @@
 import { FlowDetail, FlowManifest, FlowSummary, ReadinessReport, Settings } from "@flowdriven/contracts/v1";
-import { Check, Requirement, Trigger } from "@flowdriven/sdk";
+import { Check, parseManifest, Requirement, Trigger } from "@flowdriven/sdk";
 import { expect, test } from "vitest";
 import { demoFlow } from "../demo/demo-flow.ts";
 import type { FlowRow, RunRow } from "../storage.ts";
@@ -67,6 +67,38 @@ test("check summaries fall back to a description", () => {
     "Matches checks/alerts.schema.json",
   );
 });
+
+test("R-33 a default answer reads the way the person would type it", async () => {
+  const { openSqliteStore } = await import("../sqlite-store.ts");
+  const { toFlowDetail } = await import("./map-flow.ts");
+  const r = row();
+  const parsed = parseManifest({
+    ...demoFlow().manifest,
+    format: "flowdriven-flow/1.2",
+    inputs: [
+      { id: "tone", label: "Tone", type: "choice", choices: [{ key: "w", label: "Warm" }], default: "w" },
+      { id: "time", label: "Time", type: "duration", default: 90 },
+      { id: "tags", label: "Tags", type: "list<text>", default: ["red", "blue, green"] },
+      { id: "day", label: "Day", type: "date", default: "today" },
+      { id: "client", label: "Client", type: "text", required: true },
+    ],
+  });
+  if (!parsed.ok) throw new Error("invalid manifest");
+  r.manifest = parsed.manifest;
+  const store = await openSqliteStore(":memory:");
+  try {
+    expect(toFlowDetail(r, store).inputs.map((input) => input.default)).toEqual([
+      { kind: "value", value: "Warm" },
+      { kind: "value", value: "1h 30m" },
+      { kind: "value", value: 'red, "blue, green"' },
+      { kind: "today" },
+      undefined,
+    ]);
+  } finally {
+    store.close();
+  }
+});
+
 test("toFlowSummary and toFlowDetail show the last run, the approved sign-off and the playback", () => {
   const r = row();
   const runs = [run("run-1", date), run("run-2", date)];

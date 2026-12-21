@@ -408,6 +408,19 @@ export async function openSqliteStore(
       );
       return row && row.kind !== "pick" && !row.usedAt ? row : undefined;
     },
+    usedGrant(key) {
+      const row = decode<CallGrant>(
+        get(
+          "SELECT data FROM call_grants WHERE run_id = ? AND step_id = ? AND item_key = ? AND tool = ? AND digest = ?",
+          key.runId,
+          key.stepId,
+          key.itemKey,
+          key.tool,
+          key.digest,
+        ),
+      );
+      return row && row.kind !== "pick" && row.usedAt !== undefined ? row : undefined;
+    },
     findPickGrant(key) {
       const row = decode<CallGrant>(
         get(
@@ -431,6 +444,26 @@ export async function openSqliteStore(
         key.itemKey,
         key.tool,
         key.digest,
+      );
+    },
+    noteGrantResult(key, result) {
+      const row = store.usedGrant(key);
+      if (!row?.usedAt || row.result !== undefined) return;
+      if (key.usedAt !== undefined && (key.usedAt !== row.usedAt || key.approvalId !== row.approvalId))
+        return;
+      execute(
+        `UPDATE call_grants SET data = json_set(data, '$.result', ?)
+         WHERE run_id = ? AND step_id = ? AND item_key = ? AND tool = ? AND digest = ?
+           AND json_extract(data, '$.usedAt') = ? AND json_extract(data, '$.approvalId') IS ?
+           AND json_extract(data, '$.kind') IS NOT 'pick' AND json_type(data, '$.result') IS NULL`,
+        result,
+        key.runId,
+        key.stepId,
+        key.itemKey,
+        key.tool,
+        key.digest,
+        row.usedAt,
+        row.approvalId ?? null,
       );
     },
     skippedRows: () => {
@@ -601,6 +634,12 @@ export async function openSqliteStore(
         const at = (options?.now?.() ?? new Date()).toISOString();
         const touches =
           parsed.manifest.format === "flowdriven-flow/1.2" ? (parsed.manifest.touches ?? []) : [];
+        const codexOfferTouchIds = touches
+          .filter(
+            (touch) =>
+              touch.effect === "local_write" && draft.codexFileParentOfferTouchIds?.includes(touch.id),
+          )
+          .map((touch) => touch.id);
         const selected = draft.lists.onItsOwn.map((id) => {
           const touch = touches.find((item) => item.id === id);
           if (!touch || touch.rule === "not_allowed")
@@ -634,6 +673,7 @@ export async function openSqliteStore(
           at,
           by: "save_flow",
           onItsOwn: draft.lists.onItsOwn,
+          ...(codexOfferTouchIds.length ? { codexOfferTouchIds } : {}),
           pins: {
             skills: draft.madeFrom ? { [draft.madeFrom.skillName]: draft.madeFrom.skillHash } : {},
             folders: pins.folders,
@@ -679,6 +719,8 @@ export async function openSqliteStore(
             name: draft.name,
             chatId: draft.chatId,
             ...draft.lists,
+            // Confirmation uses this list as a fallback after the source chat is deleted.
+            onItsOwn: draft.lists.onItsOwn.filter((id) => !draft.codexFileParentOfferTouchIds?.includes(id)),
             ...(draft.madeFrom
               ? { skillId: draft.madeFrom.skillId, skillHash: draft.madeFrom.skillHash }
               : {}),

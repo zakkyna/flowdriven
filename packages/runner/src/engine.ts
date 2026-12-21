@@ -12,7 +12,7 @@ import { createGrantBook, digestCall, pickKeyUsable } from "./connectors/grants.
 import { EngineError } from "./errors.ts";
 import { runAsk } from "./exec/ask.ts";
 import { createChain } from "./exec/chain.ts";
-import { anotherWayOf, skippedDependency } from "./exec/held.ts";
+import { anotherWayOf, grantToolOf, skippedDependency } from "./exec/held.ts";
 import { runLeaf } from "./exec/leaf.ts";
 import { effectiveLimits } from "./exec/limits.ts";
 import { runLoop } from "./exec/loop.ts";
@@ -114,6 +114,7 @@ export interface Engine {
   decide(approvalId: string, decision: "approve" | "reject"): Promise<RunRow>;
   resumeRun(runId: string): Promise<RunRow>;
   recoverAfterCrash(): Promise<RunRow[]>;
+  recoverSpendingPaused(): Promise<RunRow[]>;
   isApproved(runId: string, tool: string, itemKey: string): boolean;
   getRun(runId: string): RunView;
   waitingOf(runId: string): { run?: Waiting; steps: { stepId: string; itemKey: string; waiting: Waiting }[] };
@@ -372,6 +373,7 @@ export function createEngine(input: EngineDeps): Engine {
     deps,
     checkAndWalk,
     enqueue: enqueueOrDefer,
+    enqueueBeforeDeferred: enqueue,
     assertRunning,
     sweep,
     blockError,
@@ -847,18 +849,11 @@ export function createEngine(input: EngineDeps): Engine {
           for (const entry of a.approves) {
             const separator = entry.indexOf("#");
             if (separator < 0) continue;
-            const qualified = entry.slice(0, separator);
-            const full = qualified.indexOf(".mcp__");
             store.putCallGrant({
               runId: run.id,
               stepId: a.stepId,
               itemKey: a.itemKey,
-              tool:
-                a.kind === "outside_flow" && a.call
-                  ? a.call.tool
-                  : full < 0
-                    ? qualified
-                    : qualified.slice(full + 1),
+              tool: grantToolOf(a, entry.slice(0, separator)),
               digest: editedCall?.digest ?? entry.slice(separator + 1),
               kind: deferred ? "similar" : "approve",
               createdAt: at,
@@ -1121,7 +1116,7 @@ export function createEngine(input: EngineDeps): Engine {
         });
         for (const step of store.listSteps(runId)) {
           if (step.state === "running" || step.state === "retrying" || step.state === "waiting_approval")
-            store.upsertStep({ ...step, state: "stopped" });
+            store.upsertStep({ ...step, state: "stopped", spendingPause: undefined });
         }
         const stoppedLines = pending.flatMap((approval) => {
           const resolvedVia = by === "permission_off" ? "permission_off" : "stop";

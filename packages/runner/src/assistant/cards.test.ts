@@ -379,6 +379,42 @@ const changeBase = {
   ],
 };
 
+test("R-25 change cards show one removed row for each repeated step title", async () => {
+  const { buildChangeCard } = await import("./cards.ts");
+  const { TEST_CATALOG } = await import("../test-helpers/test-catalog.ts");
+  const card = buildChangeCard(
+    { ...changeBase, steps: [{ title: "Write the summary" }, { title: "Write the summary" }] },
+    { removeSteps: ["Write the summary"] },
+    { catalog: TEST_CATALOG, fixedPlaces: [] },
+  );
+  expect(card.changes.filter((change) => change.sign === "-")).toHaveLength(2);
+});
+
+test("R-25 a step title that is named twice gives one removed row per step", async () => {
+  const { buildChangeCard } = await import("./cards.ts");
+  const { TEST_CATALOG } = await import("../test-helpers/test-catalog.ts");
+  const card = buildChangeCard(
+    { ...changeBase, steps: [{ title: "Write the summary" }, { title: "Write the summary" }] },
+    {
+      removeSteps: ["Write the summary", "Write the summary"],
+      addSteps: [{ title: "Rewrite the summary" }],
+    },
+    { catalog: TEST_CATALOG, fixedPlaces: [] },
+  );
+  expect(card.changes.filter((change) => change.sign === "-")).toHaveLength(2);
+});
+
+test("R-25 a removed step without a title gets a row that says what it does", async () => {
+  const { buildChangeCard } = await import("./cards.ts");
+  const { TEST_CATALOG } = await import("../test-helpers/test-catalog.ts");
+  const card = buildChangeCard(
+    { ...changeBase, steps: [{ instructions: "Find the files" }, { title: "Write the summary" }] },
+    { removeSteps: ["Find the files"] },
+    { catalog: TEST_CATALOG, fixedPlaces: [] },
+  );
+  expect(card.changes).toEqual([{ sign: "-", stepTitle: "Find the files" }]);
+});
+
 test.each([
   ["send", "mcp__claude_ai_Gmail__send_message", "mailbox:Me"],
   ["post", "social.post", "social:Page"],

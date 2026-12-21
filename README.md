@@ -4,7 +4,7 @@ FlowDriven turns work you repeat on your computer into a step-by-step AI workflo
 
 Think of it as a foreman for your AI agents, not a new assistant. You describe a job in a chat. FlowDriven writes it down as a flow: named steps, what the flow needs from you, which folders it may touch, and where the result goes. Then it runs the flow one step at a time on your agent. It asks you before anything that changes your files, and it counts a step as done only when a check the agent does not control passes.
 
-**Status:** version 1, for macOS, for early testers. There is no signed download yet, so you run it from a copy of this repository. Claude Code works today. Codex support is still being finished.
+**Status:** version 1, for macOS, for early testers. There is no signed download yet, so you run it from a copy of this repository. Flows run on Claude Code or Codex.
 
 ## What you can do with it
 
@@ -29,7 +29,7 @@ These are design goals, backed by automated tests. They do not mean nothing can 
 - Node 24.14.0 or later, from nodejs.org
 - pnpm 10.9.0
 - Git
-- To run flows for real: Claude Code, installed and signed in with your own account. The browser preview needs no agent.
+- To run flows for real: Claude Code or Codex, installed and signed in with your own account. The browser preview needs no agent.
 
 ## Quickstart
 
@@ -59,6 +59,8 @@ Then choose one:
 AI agents send what they read and write to their makers under the makers' terms. Check those terms, especially for subscription sign-ins and flows that run while you are away. Pasted passwords go to the AI agent. A hostile program on this Mac can change FlowDriven's data. Always allow lets this flow repeat a change at one fixed place; a flow that reads email or web pages can read text written by someone else.
 
 FlowDriven decides what an agent may do and checks results, but cannot tell whether an allowed action was a good idea. Secrets inside your own files that an agent reads can reach its maker. A flow you confirm can run commands on this Mac inside the limits it lists, so read those limits before you confirm.
+
+On Claude Code, a flow asks you before it writes a file, unless you let that flow do it on its own. Codex cannot stop to ask, so there you have to allow it first, for one flow and one folder at a time. Codex can then also change or delete files in that folder. If it deletes one, FlowDriven stops the run and names the file, but cannot bring it back. It does not notice this when a command you allowed deletes a file, or when you change a file while Codex is still working on it.
 
 FlowDriven sends nothing of its own. The only network action it starts is an agent's official installer, and Set up runs it only after you choose Set up. Until FlowDriven has checked Codex, a Codex step may read files outside the folders a flow names.
 
@@ -107,4 +109,4 @@ pnpm check
 
 ## Licences
 
-The app is AGPL-3.0. The SDK, flow format and adapter kit are MIT.
+FlowDriven is open source under the [MIT License](LICENSE): the app, the SDK, the flow format and the adapter kit.

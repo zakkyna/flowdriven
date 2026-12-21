@@ -329,7 +329,16 @@ export function createClaudeAdapter(options: ClaudeAdapterOptions): ClaudeAdapte
                     ? undefined
                     : { text: req.anotherWay.text, token: notesToken };
                 return buildPrompt({
-                  approved: (req.approvedCalls ?? []).filter((call) => call.outsideFlow),
+                  approved: (req.approvedCalls ?? []).filter(
+                    (call) => call.outsideFlow || policy.tools.includes(call.tool),
+                  ),
+                  made: (req.madeCalls ?? []).flatMap((call) =>
+                    call.outsideFlow || policy.tools.includes(call.tool)
+                      ? [call]
+                      : policy.connector?.tools.includes(call.tool)
+                        ? [{ ...call, tool: `${policy.connector.prefix ?? ""}${call.tool}` }]
+                        : [],
+                  ),
                   ...(policy.commands
                     ? { commands: { patterns: policy.commands.patterns, cwd: policy.cwd } }
                     : {}),

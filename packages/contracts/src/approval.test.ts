@@ -39,6 +39,26 @@ test("a risky approval names its action and only then", () => {
   expect(Approval.safeParse({ ...base, riskyAction: undefined }).success).toBe(false);
   expect(Approval.safeParse({ ...base, kind: "flow_sign_off" }).success).toBe(false);
 });
+test("R-24 alreadyRan is only valid on risky and outside approvals", () => {
+  expect(Approval.safeParse({ ...base, alreadyRan: true }).success).toBe(true);
+  expect(
+    Approval.safeParse({
+      ...base,
+      kind: "outside_flow",
+      effect: "change",
+      riskyAction: undefined,
+      editable: false,
+      alreadyRan: true,
+    }).success,
+  ).toBe(true);
+  expect(Approval.safeParse({ ...base, kind: "ask", riskyAction: undefined, alreadyRan: true }).success).toBe(
+    false,
+  );
+  expect(
+    Approval.safeParse({ ...base, kind: "result_sign_off", riskyAction: undefined, alreadyRan: true })
+      .success,
+  ).toBe(false);
+});
 test("an approval keeps outside and is valid without it", () => {
   expect(Approval.parse({ ...base, outside: true }).outside).toBe(true);
   const plain = Approval.parse(base);

@@ -451,6 +451,39 @@ test("TC-SR1-01 covers all effect classes and held digests", async () => {
   });
 });
 
+test.each([
+  ["the shown command", "make build", "make build", true],
+  ["another command it covers without showing it", "make build", "defaults write com.example.app key", false],
+  ["a free part", "make build *", "make build apk", true],
+  ["another command beside a free part", "make build *", "defaults write com.example.app key", false],
+])("R-33 a command permission holds for the words the person saw: %s", (_name, shown, run, allowed) => {
+  const place = { kind: "command" as const, value: shown, label: shown };
+  const covers = [shown, "defaults write com.example.app key"];
+  const build = { touchId: "build", effect: "run_command" as const, place };
+  const asked: Policy = {
+    ...policy,
+    tools: ["Bash"],
+    commands: { patterns: covers },
+    flowId: "flow",
+    rules: [
+      {
+        ...build,
+        id: "build-rule",
+        flowId: "flow",
+        state: "active",
+        createdAt: "2026-12-21",
+        createdBy: "confirm",
+        sentence: "Build",
+        uses: 0,
+      },
+    ],
+    touches: [{ ...build, matcher: "command", fixedPlace: true, list: "on_its_own", covers }],
+  };
+  expect(decide(asked, call("Bash", { command: run }))).toMatchObject(
+    allowed ? { allow: true, by: "rule", ruleId: "build-rule" } : { allow: false, outcome: "hold" },
+  );
+});
+
 test("TC-SR1-02 in-scope undeclared tools hold and protected paths refuse", async () => {
   const { digestCall } = await import("../connectors/grants.ts");
   const p = { ...policy, touches: [], projectRoot: project };

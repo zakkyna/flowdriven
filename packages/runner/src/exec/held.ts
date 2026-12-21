@@ -13,8 +13,9 @@ import {
 import { visible } from "../claude/text.ts";
 import { catalogEntry } from "../connectors/catalog.ts";
 import { isCallGrant } from "../connectors/grants.ts";
+import type { StepRequest } from "../harness.ts";
 import { effectOf } from "../rules/effects.ts";
-import type { StepRow, Store } from "../storage.ts";
+import type { ApprovalRow, CallGrant, StepRow, Store } from "../storage.ts";
 
 export const MAX_HOLDS = 3;
 export const MAX_HELD_CHARS = 4000;
@@ -22,6 +23,31 @@ export const HOLD_TEXT = {
   tooMany: "This step asked for approval too many times.",
   tooLarge: "FlowDriven could not show the whole text, so it did not ask.",
 };
+
+export function chatIdForRun(store: Store, runId: string): string | undefined {
+  const chatId = store.getRun(runId)?.start?.chatId;
+  return chatId && store.getChat(chatId) ? chatId : undefined;
+}
+
+export function postDecisionCard(
+  store: Store,
+  newId: (prefix: string) => string,
+  chatId: string,
+  approvalId: string,
+  at: string,
+): void {
+  const card = { type: "decision", state: "open" as const, approvalId };
+  store.putMessage({
+    id: newId("message"),
+    chatId,
+    seq: (store.listMessages(chatId).at(-1)?.seq ?? 0) + 1,
+    at,
+    role: "flowdriven",
+    kind: "card",
+    outside: false,
+    card,
+  });
+}
 export function asciiAddress(address: string): string {
   const at = address.lastIndexOf("@");
   if (at < 1) return address.toLowerCase();
@@ -224,18 +250,32 @@ export function sendCapable(store: Store, row: StepRow, manifest: FlowManifest):
   });
 }
 
-export function approvedCallsOf(
-  store: Pick<Store, "listApprovals" | "findGrant">,
+export function grantToolOf(
+  row: Pick<ApprovalRow, "call" | "kind" | "grantTool">,
+  qualified: string,
+): string {
+  if (row.grantTool !== undefined) return row.grantTool;
+  // Older rows used qualified connector keys, except for full MCP names and outside-flow calls.
+  if (row.call && (row.kind === "outside_flow" || row.call.tool.startsWith("mcp__"))) return row.call.tool;
+  const mcp = qualified.indexOf(".mcp__");
+  return mcp < 0 ? qualified : qualified.slice(mcp + 1);
+}
+
+/** The approved calls of one step and item whose exact grant matches, each exact call once. */
+function callsOf(
+  store: Pick<Store, "listApprovals">,
   runId: string,
   stepId: string,
   itemKey: string,
-): { tool: string; input: Value; outsideFlow?: true }[] {
+  match: (key: CallGrant) => CallGrant | undefined,
+): NonNullable<StepRequest["madeCalls"]> {
+  const listed = new Set<string>();
   return store
     .listApprovals({ runId })
     .filter(
       (row) => row.state === "approved" || row.state === "approved_edited" || row.state === "allowed_always",
     )
-    .flatMap((row): { tool: string; input: Value; outsideFlow?: true }[] => {
+    .flatMap((row): NonNullable<StepRequest["madeCalls"]> => {
       const grant = row.approves.at(0);
       if (
         (row.kind !== "risky_action" && row.kind !== "outside_flow") ||
@@ -243,26 +283,32 @@ export function approvedCallsOf(
         row.itemKey !== itemKey ||
         !row.call ||
         !grant ||
-        !isCallGrant(grant) ||
-        !store.findGrant({
-          runId,
-          stepId,
-          itemKey,
-          tool:
-            row.kind === "outside_flow" || row.call.tool.startsWith("mcp__")
-              ? row.call.tool
-              : grant.slice(0, grant.indexOf("#")),
-          digest: row.editedDigest ?? grant.slice(grant.indexOf("#") + 1),
-          kind: "approve",
-          createdAt: "",
-        })
+        !isCallGrant(grant)
       )
         return [];
+      const key: CallGrant = {
+        runId,
+        stepId,
+        itemKey,
+        tool: grantToolOf(row, grant.slice(0, grant.indexOf("#"))),
+        digest: row.editedDigest ?? grant.slice(grant.indexOf("#") + 1),
+        kind: "approve",
+        createdAt: "",
+      };
+      const exact = `${key.tool}#${key.digest}`;
+      if (listed.has(exact)) return [];
+      const matched = match(key);
+      if (!matched) return [];
+      listed.add(exact);
       const tool =
         row.kind !== "outside_flow" && row.call.tool.startsWith("mcp__")
           ? row.call.tool.slice(row.call.tool.lastIndexOf("__") + 2)
           : row.call.tool;
       const input = row.call.input;
+      const flags = {
+        ...(row.kind === "outside_flow" ? { outsideFlow: true as const } : {}),
+        ...(matched.result === undefined ? {} : { result: matched.result }),
+      };
       if (
         row.state === "approved_edited" &&
         row.editedText !== undefined &&
@@ -270,20 +316,66 @@ export function approvedCallsOf(
         typeof input === "object" &&
         !Array.isArray(input)
       ) {
-        const key = typeof input.body === "string" ? "body" : "text";
+        const field = typeof input.body === "string" ? "body" : "text";
         return [
           {
             tool,
             input: {
               ...input,
-              [key]: row.editedText,
+              [field]: row.editedText,
               ...(row.editedSubject === undefined ? {} : { subject: row.editedSubject }),
             },
+            ...flags,
           },
         ];
       }
-      return [{ ...row.call, tool, ...(row.kind === "outside_flow" ? { outsideFlow: true as const } : {}) }];
+      return [{ tool, input, ...flags }];
     });
+}
+export function approvedCallsOf(
+  store: Pick<Store, "listApprovals" | "findGrant">,
+  runId: string,
+  stepId: string,
+  itemKey: string,
+): { tool: string; input: Value; outsideFlow?: true }[] {
+  return callsOf(store, runId, stepId, itemKey, (key) => store.findGrant(key));
+}
+export function madeCallsOf(
+  store: Pick<Store, "listApprovals" | "usedGrant">,
+  runId: string,
+  stepId: string,
+  itemKey: string,
+  after?: string,
+): NonNullable<StepRequest["madeCalls"]> {
+  return callsOf(store, runId, stepId, itemKey, (key) => {
+    const grant = store.usedGrant(key);
+    return grant?.usedAt !== undefined && (after === undefined || grant.usedAt > after) ? grant : undefined;
+  });
+}
+/** Whether this call, as asked before or as the person edited it then, already ran in this step. */
+export function ranBefore(
+  store: Pick<Store, "listApprovals" | "usedGrant">,
+  next: Pick<ApprovalRow, "runId" | "stepId" | "itemKey"> & { grant: string },
+): boolean {
+  return store.listApprovals({ runId: next.runId }).some((row) => {
+    const asked = row.approves.at(0);
+    if (row.stepId !== next.stepId || row.itemKey !== next.itemKey || !row.call || !asked) return false;
+    if (!isCallGrant(asked)) return false;
+    const name = asked.slice(0, asked.indexOf("#"));
+    const digest = row.editedDigest ?? asked.slice(asked.indexOf("#") + 1);
+    if (next.grant !== asked && next.grant !== `${name}#${digest}`) return false;
+    const used = store.usedGrant({
+      runId: next.runId,
+      stepId: row.stepId ?? "",
+      itemKey: next.itemKey,
+      tool: grantToolOf(row, name),
+      digest,
+      kind: "approve",
+      createdAt: "",
+    });
+    // A second yes replaces the grant of the first, so an earlier card also remembers it.
+    return row.alreadyRan === true || (used !== undefined && used.result !== "failed");
+  });
 }
 export function rejectedCallsOf(
   store: Pick<Store, "listApprovals">,

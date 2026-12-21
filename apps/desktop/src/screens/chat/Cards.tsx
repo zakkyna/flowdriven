@@ -50,7 +50,10 @@ export function Cards({
             language={message.language ?? chatLanguage}
             outside={message.outside}
             agents={agents}
+            messageValues={message.values}
             message={message}
+            now={now}
+            zone={zone}
           />
         )}
         {message.text && <SafeText text={message.text} outside={message.outside} links="text" />}
@@ -75,9 +78,9 @@ export function Cards({
     ) : card?.type === "decision" ? (
       <DecisionCard card={card} now={now} zone={zone} />
     ) : card?.type === "draft" ? (
-      <DraftCard card={card} chatId={chatId} messageId={message.id} />
+      <DraftCard card={card} chatId={chatId} messageId={message.id} chips={message.chips} />
     ) : card?.type === "change" ? (
-      <ChangeCard card={card} chatId={chatId} messageId={message.id} />
+      <ChangeCard card={card} chatId={chatId} messageId={message.id} chips={message.chips} />
     ) : card?.type === "schedule" ? (
       <ScheduleCard card={card} chatId={chatId} messageId={message.id} outside={message.outside} />
     ) : card?.type === "turn_failed" ? (
@@ -102,7 +105,12 @@ export function Cards({
     ) : null;
 
   const chips =
-    showChips && message.chips?.length && card?.type !== "inputs_ask" && card?.type !== "turn_failed" ? (
+    showChips &&
+    message.chips?.length &&
+    card?.type !== "inputs_ask" &&
+    card?.type !== "turn_failed" &&
+    card?.type !== "draft" &&
+    card?.type !== "change" ? (
       <MessageChips chatId={chatId} messageId={message.id} chips={message.chips} />
     ) : null;
 

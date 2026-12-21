@@ -1,7 +1,15 @@
-import { existsSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { hasParentPart, isInside, resolveDeep } from "./paths.ts";
 
 const roots: string[] = [];
@@ -11,7 +19,64 @@ function root() {
   return dir;
 }
 afterEach(() => {
+  vi.restoreAllMocks();
   for (const dir of roots.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+test("resolveDeep retries when a file appears between looks", () => {
+  const dir = root();
+  const file = join(dir, "new-file");
+  vi.spyOn(realpathSync, "native").mockImplementationOnce((path) => {
+    writeFileSync(path, "x");
+    throw Object.assign(new Error("not found"), { code: "ENOENT" });
+  });
+  expect(resolveDeep(file)).toBe(file);
+});
+test("resolveDeep keeps a missing tail after a folder appears between looks", () => {
+  const dir = root();
+  const folder = join(dir, "new-folder");
+  const requested = join(folder, "missing/file.txt");
+  const native = realpathSync.native;
+  vi.spyOn(realpathSync, "native").mockImplementation((path) => {
+    if (path !== folder || existsSync(folder)) return native(path);
+    mkdirSync(folder);
+    throw Object.assign(new Error("not found"), { code: "ENOENT" });
+  });
+  expect(resolveDeep(requested)).toBe(requested);
+  expect(existsSync(folder)).toBe(true);
+});
+test("resolveDeep follows a link outside the folder that appears between looks", () => {
+  const dir = root();
+  const outside = root();
+  const target = join(outside, "file");
+  const link = join(dir, "new-link");
+  writeFileSync(target, "x");
+  vi.spyOn(realpathSync, "native").mockImplementationOnce((path) => {
+    symlinkSync(target, path);
+    throw Object.assign(new Error("not found"), { code: "ENOENT" });
+  });
+  const resolved = resolveDeep(link);
+  expect(resolved).toBe(target);
+  expect(resolved === undefined ? false : isInside(dir, resolved)).toBe(false);
+});
+test("resolveDeep refuses a dangling link that appears between looks", () => {
+  const dir = root();
+  const link = join(dir, "new-dangling");
+  vi.spyOn(realpathSync, "native").mockImplementationOnce((path) => {
+    symlinkSync(join(dir, "missing"), path);
+    throw Object.assign(new Error("not found"), { code: "ENOENT" });
+  });
+  expect(resolveDeep(link)).toBeUndefined();
+});
+test("resolveDeep stops after two whole-path looks when the path keeps changing", () => {
+  const dir = root();
+  const file = join(dir, "new-file");
+  writeFileSync(file, "x");
+  const lookup = vi.spyOn(realpathSync, "native").mockImplementation(() => {
+    throw Object.assign(new Error("not found"), { code: "ENOENT" });
+  });
+  expect(resolveDeep(file)).toBeUndefined();
+  expect(lookup).toHaveBeenCalledTimes(2);
+  expect(lookup.mock.calls.map(([path]) => path)).toEqual([file, file]);
 });
 test("resolveDeep resolves what exists and keeps a missing tail", () => {
   const dir = root();

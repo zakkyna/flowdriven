@@ -141,9 +141,20 @@ export type StepRow = {
   itemKey: string;
   state: StepState;
   attempts: Attempt[];
+  lastFailedAt?: string; // End time of the last failed try; kept when Try again clears attempts.
   attemptLog?: AttemptLogEntry[];
   outputs: Record<string, Value>;
   checks: CheckOutcome[];
+  spendingPause?: {
+    remainingMs: number;
+    failures: string[];
+    worker?: {
+      text: string;
+      outputs: Record<string, Value>;
+      workFolder?: string;
+      completedChecks: Partial<Record<number, CheckOutcome>>;
+    };
+  };
   limitMs?: number;
   note?: string;
   noteLine?: Line;
@@ -155,6 +166,8 @@ export type StepRow = {
   outside?: boolean;
   ruleUses?: { ruleId: string; tool: string; at: string }[];
   ownerApproved?: { output: string; hash: string; approvalId: string; at: string };
+  deletedFiles?: { path: string; name: string; told?: true }[];
+  madeFiles?: { path: string; stamp: string }[]; // Files created by this step and unchanged since creation.
 };
 export type ItemRow = {
   runId: string;
@@ -195,9 +208,11 @@ export type ApprovalRow = {
   editedDigest?: string;
   anotherWayText?: string;
   newTry?: Line;
+  alreadyRan?: true;
   ruleId?: string;
   outside?: boolean;
   call?: { tool: string; input: Value };
+  grantTool?: string;
   ownText?: { output: string; hash: string };
 };
 export type AuditEntry = { at: string; kind: string; runId?: string; detail: Value };
@@ -259,6 +274,7 @@ export type CallGrant = {
   createdAt: string;
   approvalId?: string;
   usedAt?: string;
+  result?: "ok" | "failed";
 };
 export type WaitingQuestion = {
   id: string;
@@ -321,6 +337,8 @@ export type MessageRow = {
   text?: string;
   line?: Line;
   values?: { inputId: string; label: string; value: TypedValue }[];
+  typedValues?: Record<string, TypedValue>;
+  outsideInputs?: string[];
   card?: {
     type: string;
     state: "open" | "answered" | "replaced" | "cancelled" | "flow_deleted";
@@ -333,6 +351,7 @@ export type MessageRow = {
   pasted?: boolean;
   byButton?: boolean;
   turn?: Value;
+  codexOfferedFolders?: Record<number, string>;
 };
 export type DraftRow = {
   id: string;
@@ -349,6 +368,9 @@ export type DraftRow = {
   lists: { onItsOwn: string[]; asksFirst: string[]; never: string[] };
   madeFrom?: { skillId: string; skillHash: string; skillName: string };
   fixedTouchIds?: string[];
+  codexFileParentOfferTouchIds?: string[];
+  codexOfferTouchIds?: string[];
+  codexAcceptedFolders?: Record<string, string>;
   activeRuleIds?: string[];
   newTouchIds?: string[];
   changes?: { sign: "+" | "-" | "~"; stepTitle?: string; touchId?: string }[];
@@ -476,6 +498,7 @@ export type Confirmation = {
   at: string;
   by: "save_flow" | "save_change" | "confirm_dialog" | "chat_card" | "migration";
   onItsOwn: string[];
+  codexOfferTouchIds?: string[];
   pins: ConsentPins;
   legacy?: true;
   chatId?: string;
@@ -499,8 +522,10 @@ export interface Store {
   putCallGrant(row: CallGrant): void;
   hasCallGrant(runId: string, stepId: string, itemKey: string): boolean;
   findGrant(key: CallGrant): CallGrant | undefined;
+  usedGrant(key: CallGrant): CallGrant | undefined;
   findPickGrant(key: CallGrant): CallGrant | undefined;
   useGrant(key: CallGrant, at: string): void;
+  noteGrantResult(key: CallGrant, result: "ok" | "failed"): void;
   skippedRows(): { approvals?: number; waiting_questions?: number };
   listQuestions(): WaitingQuestion[];
   putQuestion(row: WaitingQuestion): void;

@@ -126,25 +126,28 @@ export function Form({
           const problem = problems.find((p) => p.inputId === field.inputId);
           const line = problem && problemLine({ ...field, ...problem });
           const value = values[field.inputId] ?? "";
-          const duration = /^(?:(\d+)h)?\s*(?:(\d+)m)?$/.exec(value);
-          const formatted =
-            field.type === "date"
-              ? valueWords({ type: "date", value }, language, zone, now())
-              : field.type === "duration" && duration && (duration[1] || duration[2])
-                ? valueWords(
-                    { type: "duration", value: Number(duration[1] ?? 0) * 60 + Number(duration[2] ?? 0) },
-                    language,
-                    zone,
-                    now(),
-                  )
-                : undefined;
+          const shownWords = (raw: string) => {
+            if (field.type === "date") return valueWords({ type: "date", value: raw }, language, zone, now());
+            const duration = field.type === "duration" && /^(?:(\d+)h)?\s*(?:(\d+)m)?$/.exec(raw);
+            if (!duration || !(duration[1] || duration[2])) return undefined;
+            const minutes = Number(duration[1] ?? 0) * 60 + Number(duration[2] ?? 0);
+            return valueWords({ type: "duration", value: minutes }, language, zone, now());
+          };
+          const formatted = shownWords(value);
+          const initial = initialFieldValue(field);
+          // The same value typed again, as it was sent or as it was shown, is still the outside one.
+          const showOutside =
+            field.outside === true && (value === initial || (value !== "" && value === shownWords(initial)));
           const shownValue = !edited.includes(field.inputId) ? (formatted ?? value) : value;
           const common = {
             disabled: !open || busy,
             id: fieldId,
             value: shownValue,
             "aria-invalid": problem ? true : undefined,
-            "aria-describedby": problem ? `${fieldId}-error` : undefined,
+            "aria-describedby":
+              [problem ? `${fieldId}-error` : undefined, showOutside ? `${fieldId}-outside` : undefined]
+                .filter(Boolean)
+                .join(" ") || undefined,
             placeholder: field.example ? t("inputs.formExample", { example: field.example }) : undefined,
             onChange: (
               event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>,
@@ -193,6 +196,11 @@ export function Form({
                 <p className={styles.error} id={`${fieldId}-error`}>
                   <Icon name="alert" />
                   {t(line.key as TranslationKey, line.params)}
+                </p>
+              )}
+              {showOutside && (
+                <p className={styles.note} id={`${fieldId}-outside`}>
+                  {t("chat.formOutside")}
                 </p>
               )}
             </div>

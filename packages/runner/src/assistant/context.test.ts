@@ -5,6 +5,7 @@ import { createServiceHarness } from "../test-helpers/service-harness.ts";
 import { cleanup, tempPath } from "../test-helpers/tmp.ts";
 import { WAIT } from "../test-helpers/wait.ts";
 import { buildContext, type ContextInput, fixedPlaces, renderPrompt } from "./context.ts";
+import { linkSteps } from "./draft-files.ts";
 
 afterEach(() => cleanup());
 test("B-13.T19(a) clicked flow names cannot fix a place", () => {
@@ -39,12 +40,61 @@ const base = (): ContextInput => ({
   decisions: [{ summary: "Log 8 hours?", state: "pending" }],
   now: new Date(),
 });
+
+const linkedInstructions = linkSteps([
+  { id: "read", do: "agent", instructions: "Read the notes" },
+  { id: "write", do: "agent", instructions: "Write a digest" },
+  { id: "show", do: "agent", instructions: "Show it" },
+])[1]?.instructions;
+test.each([
+  ["different step instructions", "Write a digest", "Write a digest with hidden notes", true],
+  ["matching step instructions", "Write a digest", "Write a digest", false],
+  ["the lines that FlowDriven adds to a step", "Write a digest", linkedInstructions, false],
+  ["step without instructions", "Write a digest", undefined, false],
+] as const)("R-19 improve flow marks %s outside", (_, title, instructions, outside) => {
+  const input = base();
+  input.flows = [
+    {
+      id: "flow",
+      manifest: {
+        name: "Example",
+        steps: [{ title, ...(instructions === undefined ? {} : { instructions }) }],
+      },
+    },
+  ];
+  const context = buildContext({ ...input, improveFlowId: "flow" });
+  expect(context.parts.find((part) => part.text.includes("Example"))?.outside).toBe(outside);
+  expect(context.hasOutside).toBe(outside);
+});
+
+test("R-19 does not mark an unseen flow's instructions outside", () => {
+  const input = base();
+  input.flows = [
+    {
+      id: "flow",
+      manifest: {
+        name: "Example",
+        steps: [{ title: "Write a digest", instructions: "Write a digest with hidden notes" }],
+      },
+    },
+  ];
+  const context = buildContext(input);
+  expect(context.parts.find((part) => part.text.includes("Example"))?.outside).toBe(false);
+  expect(context.hasOutside).toBe(false);
+});
 const messages = (count: number, length: number) =>
   Array.from({ length: count }, (_, i) => ({
     role: "person",
     text: `${String(i).padStart(2, "0")}${"x".repeat(length - 2)}`,
     outside: false,
   }));
+
+test("improve instructions preserve existing steps and touches", () => {
+  const prompt = renderPrompt(buildContext(base()), "en");
+  expect(prompt).toContain(
+    "For improve_flow, keep every existing step and touch unless the person asked to remove or replace it. To rewrite steps, put their exact titles in removeSteps and the rewritten steps in addSteps, both in the flow's order. They keep their places and permissions. Each new title is the step's instruction: write a full sentence that keeps everything the old step still needs to do (see does when given), including what goes into any file it writes and the file's full path. When new information belongs in a file that a step already writes, rewrite that step instead of adding one.",
+  );
+});
 
 test("TC-j20-07 retains whole recent turns and state", () => {
   for (const [count, length, kept] of [
@@ -311,6 +361,7 @@ test("B-10.T7(a)(b) renderPrompt starts with standing instruction, sections in o
     "- schedule / unschedule: asks to run a flow at set times, or to end that. Give `flowId` and `schedule`.",
     "- make_flow: asks for a new flow. Give `description`. Ask at most one question, then return a draft with stated assumptions. For each required input give a short `ask` and an `example` in the chat language. For local files use Read, Glob or Grep to read and Write or Edit to write as `tool`, and the folder as `~/path`, or `/Volumes/<drive>/path` on another drive, for `place`; other folders cannot be used. improve_flow: asks to change a flow. Give `flow` and a structured `change` with addSteps, removeSteps, addTouches, replaceTouches or removeTouches, or `cannot` with a reason. make_flow_from_skill: asks to make a flow from a skill.",
     "- For improve_flow, give change.summary as a new one-line description only when the change alters what the flow does.",
+    "- A step that reads a folder can also look up each file's size, dates and number of lines. It needs no extra touch for that.",
     '`values` maps input ids to text. Take only what the person gave for this request and keep their own words ("today", "2 hours", "9:30"); for a choice use one of its labels. Write numbers and yes/no as text. Leave out every input they did not give: FlowDriven fills in the rest or asks. Never make up a value.',
     "Use only flow ids from the list. When no flow fits, use answer and say so.",
   ].join("\n");
@@ -670,4 +721,31 @@ test.each([
       home: "/home/person",
     }),
   ).toEqual(expected ? [place] : []);
+});
+
+test("R-12 shows an in-view step's own instructions only when they add detail", () => {
+  const input = base();
+  input.improveFlowId = "flow";
+  input.flows = [
+    {
+      id: "flow",
+      manifest: {
+        name: "Example",
+        steps: linkSteps([
+          {
+            id: "collect",
+            do: "worker",
+            title: "Collect files",
+            instructions: "Collect files, including hidden files.",
+          },
+          { id: "write", do: "agent", title: "Write the list", instructions: "Write the list" },
+        ]),
+      },
+    },
+  ];
+  const context = buildContext(input);
+  const flow = context.parts.find((_, index) => context.kinds[index] === "flow");
+  expect(JSON.parse(flow?.text ?? "")).toMatchObject({
+    steps: [{ title: "Collect files", does: "Collect files, including hidden files." }, "Write the list"],
+  });
 });

@@ -20,14 +20,21 @@ export type CheckContext = {
   harness: HarnessAdapter;
   signal: AbortSignal;
   runCommand: CommandRunner;
+  completedChecks?: Partial<Record<number, CheckOutcome>>;
+  judgeNotes?: string[];
 };
 export async function runChecks(checks: Check[], ctx: CheckContext): Promise<CheckOutcome[]> {
-  const outcomes: (CheckOutcome | undefined)[] = new Array(checks.length);
+  const outcomes = ctx.completedChecks ?? {};
   let failed = false;
   const order = ["command", "files", "schema", "contains", "not_contains", "judge", "probe", "user"];
   for (const group of [order.slice(0, 5), order.slice(5, 7), order.slice(7)]) {
     for (const [i, c] of checks.entries()) {
       if (!group.includes(c.type)) continue;
+      const completed = outcomes[i];
+      if (completed) {
+        if (c.required && completed.verdict === "failed" && order.slice(0, 5).includes(c.type)) failed = true;
+        continue;
+      }
       const base = { type: c.type, required: c.required, summary: c.summary ?? c.type };
       if (failed && group !== undefined && (c.type === "judge" || c.type === "probe" || c.type === "user")) {
         outcomes[i] = { ...base, summary: "not run: an earlier check failed", verdict: "pending" };
@@ -116,7 +123,7 @@ export async function runChecks(checks: Check[], ctx: CheckContext): Promise<Che
               runId: ctx.runId,
               stepId: ctx.stepId,
               itemKey: ctx.itemKey,
-              rubric,
+              rubric: [rubric, ...(ctx.judgeNotes ?? [])].join("\n\n"),
               output: typeof value === "string" ? value : JSON.stringify(value),
               signal: ctx.signal,
             }),
@@ -147,7 +154,8 @@ export async function runChecks(checks: Check[], ctx: CheckContext): Promise<Che
       if (c.required && verdict === "failed" && order.slice(0, 5).includes(c.type)) failed = true;
     }
   }
-  return outcomes.map((o) => {
+  return checks.map((_, i) => {
+    const o = outcomes[i];
     if (!o) throw new Error("unsupported check");
     return o;
   });

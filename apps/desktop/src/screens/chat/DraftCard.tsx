@@ -1,4 +1,4 @@
-import type { CardView, InputView, TouchView } from "@flowdriven/contracts";
+import type { CardView, ChipView, InputView, TouchView } from "@flowdriven/contracts";
 import { type ReactElement, useId, useState } from "react";
 import type { TranslationKey } from "../../i18n/t";
 import { useRunnerAction } from "../../runner/runner-context";
@@ -9,7 +9,9 @@ import { Icon } from "../../ui/icons";
 import { Badge, ToneIcon } from "../../ui/StatusBadge";
 import { useToast } from "../../ui/Toast";
 import { TouchLine } from "../../ui/TouchLine";
+import { defaultWords } from "../flows/defaultWords";
 import styles from "./DraftCard.module.css";
+import { MessageChips } from "./MessageChips";
 import { neverList } from "./neverList";
 import { scheduleWords } from "./scheduleWords";
 
@@ -17,13 +19,7 @@ function InputNeedItem({ input }: { input: InputView }): ReactElement {
   const { t } = useLanguage();
   let detail: string;
   if (input.default) {
-    const defaultValue =
-      input.default.kind === "today"
-        ? t("schedule.today")
-        : input.default.kind === "now"
-          ? t("schedule.nextFreeTime")
-          : input.default.value;
-    detail = t("flows.default", { value: defaultValue });
+    detail = t("flows.default", { value: defaultWords(input.default, t) });
   } else if (input.remembered !== undefined) {
     detail = `${t("flows.rememberedAnswer")} ${input.remembered}`;
   } else if (input.required) {
@@ -34,6 +30,16 @@ function InputNeedItem({ input }: { input: InputView }): ReactElement {
   return (
     <li className={styles.listItem}>
       <SafeText text={`${input.label}: ${detail}`} links="text" />
+      {input.ask?.trim() && input.ask.trim() !== input.label.trim() && (
+        <div className={styles.inputDetail}>
+          <SafeText text={input.ask} links="text" />
+        </div>
+      )}
+      {input.choices && input.choices.length > 0 && (
+        <div className={styles.inputDetail}>
+          <SafeText text={input.choices.map((choice) => choice.label).join(", ")} links="text" />
+        </div>
+      )}
     </li>
   );
 }
@@ -100,10 +106,12 @@ export function DraftCard({
   card,
   chatId,
   messageId,
+  chips,
 }: {
   card: Extract<CardView, { type: "draft" }>;
   chatId: string;
   messageId: string;
+  chips?: readonly ChipView[];
 }): ReactElement {
   const { draft } = card;
   const { language, t } = useLanguage();
@@ -245,6 +253,9 @@ export function DraftCard({
       />
       <TouchList heading="common.neverDoes" touches={orderedNever} icon="stop" tone="bad" />
 
+      {card.state === "open" && draft.state === "drafted" && chips?.length ? (
+        <MessageChips chatId={chatId} messageId={messageId} chips={chips} disabled={!canAct} />
+      ) : null}
       {card.state === "answered" && card.answer?.action === "change_draft" && (
         <Badge tone="ok" icon="check">
           {t("chat.changeSomething")}

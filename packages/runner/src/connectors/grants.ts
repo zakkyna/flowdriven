@@ -36,11 +36,20 @@ export function grantUsedKey(runId: string, itemKey: string, grant: string): str
 }
 export type GrantBook = {
   has(runId: string, grant: string, itemKey: string, stepId?: string): boolean;
-  use(runId: string, grant: string, itemKey: string, stepId?: string): boolean;
+  use(
+    runId: string,
+    grant: string,
+    itemKey: string,
+    stepId?: string,
+    onUse?: (used: CallGrant) => void,
+  ): boolean;
   findGrant(key: CallGrant): CallGrant | undefined;
   useGrant(key: CallGrant, at: string): void;
+  noteGrantResult?(key: CallGrant, result: "ok" | "failed"): void;
 };
-export function createGrantBook(store: Pick<Store, "findGrant" | "findPickGrant" | "useGrant">): GrantBook {
+export function createGrantBook(
+  store: Pick<Store, "findGrant" | "findPickGrant" | "useGrant" | "noteGrantResult">,
+): GrantBook {
   const keyOf = (runId: string, grant: string, itemKey: string, stepId = "*"): CallGrant => {
     const separator = grant.indexOf("#");
     return {
@@ -56,6 +65,7 @@ export function createGrantBook(store: Pick<Store, "findGrant" | "findPickGrant"
   return {
     findGrant: (key) => store.findGrant(key),
     useGrant: (key, at) => store.useGrant(key, at),
+    noteGrantResult: (key, result) => store.noteGrantResult(key, result),
     has(runId, grant, itemKey, stepId) {
       const key = keyOf(runId, grant, itemKey, stepId);
       if (isCallGrant(grant)) return !!store.findGrant(key);
@@ -63,11 +73,14 @@ export function createGrantBook(store: Pick<Store, "findGrant" | "findPickGrant"
       const migrated = store.findGrant({ ...key, stepId: "*" });
       return !!store.findPickGrant(key) || migrated?.kind === "migrated";
     },
-    use(runId, grant, itemKey, stepId) {
+    use(runId, grant, itemKey, stepId, onUse) {
       if (!isCallGrant(grant)) return pickKeyUsable(itemKey);
       const key = keyOf(runId, grant, itemKey, stepId);
-      if (!store.findGrant(key)) return false;
-      store.useGrant(key, new Date().toISOString());
+      const row = store.findGrant(key);
+      if (!row) return false;
+      const usedAt = new Date().toISOString();
+      store.useGrant(key, usedAt);
+      onUse?.({ ...row, usedAt });
       return true;
     },
   };

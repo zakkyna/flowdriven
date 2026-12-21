@@ -81,15 +81,16 @@ export function ChatList({
             <ul className={styles.list}>
               {group.chats.map((chat) => {
                 const isCurrent = route.screen === "chat" && route.chatId === chat.id;
+                const title = chat.title || t("rail.newChat");
                 return (
                   <li key={chat.id}>
                     <AppLink
                       to={{ screen: "chat", chatId: chat.id }}
                       className={styles.chatLink}
                       aria-current={isCurrent ? "page" : undefined}
-                      title={chat.title}
+                      title={title}
                     >
-                      <span className={styles.chatTitle}>{chat.title}</span>
+                      <span className={styles.chatTitle}>{title}</span>
                     </AppLink>
                   </li>
                 );

@@ -136,6 +136,11 @@ export function DecisionCard({
       {typeof newTryText === "string" && newTryText.length > 0 && (
         <SafeText text={t("decision.newTry", { text: newTryText })} links="text" className={styles.newTry} />
       )}
+      {isPending && decision.alreadyRan && (
+        <div className={styles.notice} role="note">
+          <p>{t("decision.alreadyRan")}</p>
+        </div>
+      )}
       {isOutsideFlow && (
         <div className={styles.notice} role="note">
           <Badge tone="wait" icon="alert">

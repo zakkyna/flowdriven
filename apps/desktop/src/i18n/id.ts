@@ -374,6 +374,7 @@ export default {
       skillFlowReady: "{flow} siap. Jalankan sekarang, atau atur jadwal.",
       skillChangedReread: "Skill berubah sejak saya membacanya. Saya akan membacanya lagi.",
       flowReady: "{flow} siap. Jalankan sekarang?",
+      flowReadyValues: "{flow} siap. Jalankan sekarang dengan {values}?",
       saveFirst: "Simpan {flow} terlebih dahulu, lalu saya dapat menjalankannya.",
       draftReplaced: "Draf ini diganti. Gunakan yang terbaru.",
       scheduleDone: "Selesai. {flow} berjalan {schedule}.",
@@ -438,7 +439,19 @@ export default {
       turnOnPermission: "Aktifkan izin",
       permissionOff: "FlowDriven tidak diizinkan menjalankan agen AI Anda.",
       agentCannotRunFlow:
-        "{agent} belum dapat menjalankan flow ini dengan aman. Pilih Claude Code untuk menjalankannya.",
+        "{agent} belum dapat menjalankan flow ini dengan aman. Periksa izin flow atau pilih Claude Code.",
+      codexPermissionRequired:
+        "Codex tidak dapat menjalankan flow ini sampai Anda mengizinkan tindakan di bawah ini.",
+      codexPermissionExplanation:
+        "Codex tidak bisa berhenti untuk meminta izin sebelum menulis atau menjalankan perintah. Untuk menjalankan flow ini di Codex, izinkan tindakan di bawah ini. Aturan ini berlaku untuk agen mana pun yang menjalankan flow ini.",
+      codexWriteExplanation:
+        "Codex kemudian juga bisa mengubah file yang sudah ada di folder itu. Bila Codex menghapus file, FlowDriven hanya bisa menghentikan run sesudahnya.",
+      codexCommandExplanation:
+        "Sebuah perintah juga bisa mengubah atau menghapus file, dan FlowDriven tidak melihat file mana.",
+      codexAllowWrite: "Izinkan flow ini menulis di {place} tanpa bertanya",
+      codexWriteFolderChanged:
+        "Folder tujuan penulisan berubah. Tinjau foldernya dan beri izin lagi sebelum menyimpan.",
+      codexAllowCommand: "Izinkan flow ini menjalankan {place} tanpa bertanya",
       nothingWaiting: "Tidak ada yang menunggu Anda.",
       nothingRunning: "Tidak ada yang sedang berjalan saat ini.",
       noSuchFlow: "Saya tidak menemukan flow itu. Ingin membuat yang baru?",
@@ -479,6 +492,8 @@ export default {
       chooseFileAndFillIn: "Pilih file dan isi detailnya.",
       useForm: "Pakai form",
       formInstructions: "Ubah yang perlu, lalu pilih Mulai.",
+      formOutside:
+        "Isian ini berasal dari email atau halaman web. Baca dulu: setelah formulir dikirim, isian ini dianggap tulisan Anda sendiri.",
       formAllRequired: "Semua kolom perlu diisi.",
       choose: "Pilih",
       optionalLabel: "{label} (boleh kosong)",
@@ -567,6 +582,9 @@ export default {
       startedAfter: "Berjalan sendiri setelah {flow} selesai.",
     },
     flows: {
+      commandNote: "Sebuah perintah juga bisa mengubah atau menghapus file.",
+      asksYouFor: "Yang ditanyakan ke Anda",
+      defaultAnswer: "Kalau tidak dijawab: {value}",
       skillChanged: "Skill {skill} berubah",
       flowRunning: "Flow ini sedang berjalan. Hentikan terlebih dahulu.",
       aiAgent: "Agen AI",
@@ -748,6 +766,8 @@ export default {
         startNotRun: "Flow ini tidak dimulai.",
         runStopped: "Anda menghentikan proses ini.",
         runResumed: "Anda memilih Coba lagi.",
+        runContinuedAfterRestart: "Proses dilanjutkan otomatis setelah FlowDriven dimulai ulang.",
+        fileDeleted: "Codex menghapus file {file}.",
         signInEnded: "Waktu tunggu login berakhir setelah 12 jam.",
         callHeld: "Menunggu persetujuan Anda: {title}.",
         toolDenied: "Tindakan ini tidak diizinkan.",
@@ -889,6 +909,8 @@ export default {
       noteTitle: "Kerjakan yang diminta catatan Anda?",
       asked: "Ditanyakan {when}",
       newTry: "Dicoba lagi dengan arahan Anda: “{text}”",
+      alreadyRan:
+        "Anda sudah pernah menyetujui ini di proses ini, jadi mungkin sudah terjadi. Kalau disetujui lagi, ini bisa terjadi dua kali.",
       timesheetSummary: "{date}, {start}-{end} ({duration}): {project}, {activity}.",
       timesheetSummaryQuoted: '{date}, {start}-{end} ({duration}): {project}, {activity}. "{text}"',
       cc: "Cc:",

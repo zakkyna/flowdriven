@@ -257,7 +257,7 @@ function SearchDialogPanel({ onClose }: { onClose: () => void }): ReactElement {
                       }
                     }}
                   >
-                    <div className={styles.itemTitle}>{chat.title}</div>
+                    <div className={styles.itemTitle}>{chat.title || t("rail.newChat")}</div>
                     {(chat.snippet !== undefined || chat.outside) && (
                       <SafeText
                         text={chat.snippet ?? ""}

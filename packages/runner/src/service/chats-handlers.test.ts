@@ -21,6 +21,129 @@ import { createRunnerService } from "./service.ts";
 
 afterEach(() => cleanup());
 
+test("R-23 run offers keep server-only values out of chat views and act results", async () => {
+  const f = await fixture();
+  try {
+    const { chatId } = await f.create();
+    const card = {
+      type: "run_offer",
+      state: "open" as const,
+      flowId: "example.fill-timesheet",
+      name: "Fill timesheet",
+      schedule: {
+        type: "manual" as const,
+        whenItsTime: "ask" as const,
+        needsAnswers: false,
+        canUseLast: false,
+      },
+      typedValues: { customer: { type: "text" as const, value: "Bakery Sari" } },
+      outsideInputs: ["customer"],
+    };
+    f.store.putMessage({
+      id: "r23-run-offer",
+      chatId,
+      seq: 1,
+      at: "2026-11-23T00:00:00.000Z",
+      role: "flowdriven",
+      kind: "card",
+      outside: false,
+      line: { key: "chat.flowReady", params: { flow: "Fill timesheet" } },
+      card,
+    });
+
+    const view = await f.get(chatId);
+    expect(view.messages.find((message) => message.id === "r23-run-offer")?.card).toMatchObject({
+      type: "run_offer",
+      flowId: "example.fill-timesheet",
+    });
+    expect(JSON.stringify(view.messages)).not.toContain("typedValues");
+    expect(JSON.stringify(view.messages)).not.toContain("outsideInputs");
+
+    const result = (await f.service.call("chats.act", {
+      chatId,
+      messageId: "r23-run-offer",
+      action: "not_now",
+    })) as { card: Record<string, unknown> };
+    expect(result.card.type).toBe("run_offer");
+    expect(result.card).not.toHaveProperty("typedValues");
+    expect(result.card).not.toHaveProperty("outsideInputs");
+  } finally {
+    f.close();
+  }
+});
+
+test("R-30 a chat still opens when one old card cannot be shown", async () => {
+  const f = await fixture();
+  try {
+    const { chatId } = await f.create();
+    f.addMessage(chatId, "person", "before");
+    const at = "2026-11-23T00:00:00.000Z";
+    const flow = seedSampleFlow(f.store, "example.build-apk");
+    f.store.putDraft({
+      id: "r30-invalid-draft",
+      chatId,
+      messageId: "r30-invalid-card",
+      kind: "change",
+      state: "drafted",
+      createdAt: at,
+      updatedAt: at,
+      files: f.store.getFlow(flow.manifest.id, flow.hash)?.files ?? {},
+      hash: flow.hash,
+      name: "Build APK",
+      nameAdjusted: false,
+      lists: { onItsOwn: [], asksFirst: [], never: [] },
+      outside: false,
+      assumptions: [],
+      flowId: flow.manifest.id,
+      baseHash: flow.hash,
+    });
+    const card = { type: "change", state: "open" as const, draftId: "r30-invalid-draft" };
+    f.store.putMessage({
+      id: "r30-invalid-card",
+      chatId,
+      seq: 2,
+      at,
+      role: "flowdriven",
+      kind: "card",
+      outside: false,
+      card,
+    });
+    const draft = f.store.getDraft("r30-invalid-draft");
+    if (!draft) throw new Error("Missing draft");
+    const firstStep = flow.manifest.steps[0];
+    if (!firstStep) throw new Error("Missing flow step");
+    f.store.putDraft({
+      ...draft,
+      files: {
+        ...draft.files,
+        "flow.yaml": JSON.stringify({
+          ...flow.manifest,
+          steps: Array.from({ length: 51 }, (_, index) => ({
+            ...firstStep,
+            id: `legacy-step-${index}`,
+          })),
+        }),
+      },
+    });
+    f.addMessage(chatId, "person", "after");
+
+    const view = await f.get(chatId);
+    expect(view.messages).toHaveLength(2);
+    expect(view.messages.map((message) => message.text).filter((text) => text !== undefined)).toEqual([
+      "before",
+      "after",
+    ]);
+    expect(f.store.listAudit().filter((entry) => entry.kind === "invalid_chat_message")).toEqual([
+      expect.objectContaining({
+        kind: "invalid_chat_message",
+        detail: { chatId, messageId: "r30-invalid-card" },
+      }),
+    ]);
+  } finally {
+    f.close();
+  }
+});
+
 async function fixture(
   dbPath = ":memory:",
   brain?: ReturnType<typeof createFakeBrain>,
@@ -1482,6 +1605,79 @@ test("B-22.T23 Codex main uses Claude Code for a chat turn and posts one fallbac
     await f.service.call("chats.send", { chatId, text: "Hello" });
     await vi.waitFor(() => expect(brain.calls).toHaveLength(1), WAIT);
     expect(brain.calls[0]?.agent).toBe("claude-code");
+  } finally {
+    f.close();
+  }
+});
+
+test("R-22.T4 reuses only an empty chat with the current fallback note", async () => {
+  const f = await fixture();
+  try {
+    const codex = f.catalog.find((entry) => entry.id === "codex");
+    if (!codex) throw new Error("Missing Codex");
+    codex.toolFreeChat = false;
+    f.store.putHarnessState({ id: "claude-code", state: "ready", stateAt: new Date().toISOString() });
+    f.store.putHarnessState({ id: "codex", state: "ready", stateAt: new Date().toISOString() });
+    f.store.putSetting("mainAgent", { agent: "codex", model: "gpt-6.1-sol" });
+    const create = (subject?: { kind: "make" }) =>
+      f.service.call("chats.create", subject ? { subject } : {}) as Promise<{
+        chatId: string;
+        reused: boolean;
+      }>;
+    const first = await create();
+    const second = await create();
+    expect(second).toEqual({ chatId: first.chatId, reused: true });
+    expect((await f.get(first.chatId)).messages).toHaveLength(1);
+    const third = await create({ kind: "make" });
+    expect(third).toEqual({ chatId: first.chatId, reused: true });
+    expect((await f.get(first.chatId)).messages.map((message) => message.seq)).toEqual([1, 2]);
+    f.addMessage(first.chatId, "person", "A real message");
+    const afterMessage = await create();
+    expect(afterMessage.chatId).not.toBe(first.chatId);
+
+    const changed = await create();
+    codex.toolFreeChat = true;
+    writeFakeCodexScript(f.home, { profile: AGENT_PROFILES.codex, signedIn: true });
+    await f.service.call("agents.rescan", {});
+    await f.service.call("chats.setAgent", {
+      chatId: changed.chatId,
+      agent: "codex",
+      model: "gpt-6.1-sol",
+    });
+    expect((await create()).chatId).not.toBe(changed.chatId);
+
+    codex.toolFreeChat = false;
+    const stale = await create();
+    expect((await f.get(stale.chatId)).messages).toMatchObject([
+      { kind: "note", line: { key: "chat.mainAgentNotReady" } },
+    ]);
+    await f.service.call("settings.update", {
+      patch: { mainAgent: { agent: "claude-code", model: "claude-sonnet-5-5" } },
+    });
+    expect(await f.service.call("settings.get", {})).toMatchObject({
+      mainAgent: { agent: "claude-code", model: "claude-sonnet-5-5" },
+    });
+    const chosen = await create();
+    expect(chosen.chatId).not.toBe(stale.chatId);
+
+    // One note again, but about the model the person chose.
+    await f.service.call("chats.setAgent", {
+      chatId: chosen.chatId,
+      agent: "claude-code",
+      model: "claude-opus-5-5",
+    });
+    expect((await f.get(chosen.chatId)).messages).toHaveLength(1);
+    await f.service.call("settings.update", {
+      patch: { mainAgent: { agent: "codex", model: "gpt-6.1-sol" } },
+    });
+    const noted = await create();
+    expect(noted.chatId).not.toBe(chosen.chatId);
+
+    // The same note, written before the person changed the app's language.
+    const [note] = f.store.listMessages(noted.chatId);
+    if (!note) throw new Error("Missing note");
+    f.store.putMessage({ ...note, language: "id" });
+    expect((await create()).chatId).not.toBe(noted.chatId);
   } finally {
     f.close();
   }

@@ -67,6 +67,7 @@ test("a declared risky tool with no grant is refused with the hold sentence and 
     held: {
       requirementId: "gmail",
       tool: "delete_draft",
+      grantTool: "gmail.delete_draft",
       input,
       digest: digestCall("delete_draft", input),
       action: "delete",

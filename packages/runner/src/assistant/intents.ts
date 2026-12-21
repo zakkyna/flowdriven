@@ -1,4 +1,6 @@
 import type { Draft, FlowChange } from "./cards.ts";
+
+const INTENT_TEXT_MAX = 4000;
 export const INTENTS = [
   "answer",
   "run",
@@ -322,10 +324,10 @@ export const INTENT_JSON_SCHEMA = {
             type: "object",
             additionalProperties: false,
             required: ["title"],
-            properties: { title: { type: "string" } },
+            properties: { title: { type: "string", minLength: 1, maxLength: INTENT_TEXT_MAX } },
           },
         },
-        removeSteps: { type: "array", items: { type: "string" } },
+        removeSteps: { type: "array", items: { type: "string", minLength: 1, maxLength: INTENT_TEXT_MAX } },
         addTouches: {
           type: "array",
           items: {
@@ -334,7 +336,7 @@ export const INTENT_JSON_SCHEMA = {
             required: ["id", "sentence", "tool"],
             properties: {
               id: { type: "string" },
-              sentence: { type: "string" },
+              sentence: { type: "string", minLength: 1, maxLength: 200 },
               tool: { type: "string" },
               place: { type: ["string", "null"] },
               claimedList: { type: "string" },
@@ -349,7 +351,7 @@ export const INTENT_JSON_SCHEMA = {
             required: ["id", "sentence", "tool"],
             properties: {
               id: { type: "string" },
-              sentence: { type: "string" },
+              sentence: { type: "string", minLength: 1, maxLength: 200 },
               tool: { type: "string" },
               place: { type: ["string", "null"] },
             },
@@ -365,20 +367,62 @@ export const INTENT_JSON_SCHEMA = {
       type: "object",
       required: ["name", "summary", "steps", "inputs", "result", "schedule", "touches"],
       properties: {
-        name: { type: "string" },
+        name: { type: "string", minLength: 1, maxLength: 200 },
         summary: { type: "string" },
-        steps: { type: "array", minItems: 1, items: { type: "string" } },
+        steps: {
+          type: "array",
+          minItems: 1,
+          maxItems: 50,
+          items: { type: "string", minLength: 1, maxLength: INTENT_TEXT_MAX },
+        },
         inputs: {
           type: "array",
+          maxItems: 50,
+          // The same rules as an input in a flow file: one that does not follow them loses the whole draft.
           items: {
             type: "object",
+            additionalProperties: false,
+            required: ["id", "label", "type", "required"],
             properties: {
-              id: { type: "string" },
-              label: { type: "string" },
-              type: { type: "string" },
+              id: { type: "string", pattern: "^[a-z][a-z0-9_]*$" },
+              label: { type: "string", minLength: 1, maxLength: 200 },
+              type: {
+                type: "string",
+                enum: [
+                  "text",
+                  "longtext",
+                  "number",
+                  "bool",
+                  "date",
+                  "time",
+                  "duration",
+                  "choice",
+                  "url",
+                  "file",
+                  "folder",
+                  "secret_ref",
+                  "list<text>",
+                ],
+              },
               required: { type: "boolean" },
-              ask: { type: "string" },
-              example: { type: "string" },
+              ask: { type: "string", minLength: 1, maxLength: 200 },
+              example: { type: "string", maxLength: 200 },
+              choices: {
+                description:
+                  "The answers to pick from: needed for the type choice, not allowed for another type.",
+                type: "array",
+                minItems: 1,
+                maxItems: 50,
+                items: {
+                  type: "object",
+                  additionalProperties: false,
+                  required: ["key", "label"],
+                  properties: {
+                    key: { type: "string", pattern: "^[a-z][a-z0-9_]*$" },
+                    label: { type: "string", minLength: 1, maxLength: 200 },
+                  },
+                },
+              },
             },
           },
         },
@@ -396,19 +440,24 @@ export const INTENT_JSON_SCHEMA = {
         },
         touches: {
           type: "array",
+          maxItems: 50,
           items: {
             type: "object",
             required: ["id", "sentence", "tool"],
             properties: {
               id: { type: "string", pattern: "^(?!never-)[a-z][a-z0-9-]*$" },
-              sentence: { type: "string" },
+              sentence: { type: "string", minLength: 1, maxLength: 200 },
               tool: { type: "string" },
               place: { type: ["string", "null"] },
               claimedList: { type: "string" },
             },
           },
         },
-        assumptions: { type: "array", items: { type: "string" } },
+        assumptions: {
+          type: "array",
+          maxItems: 50,
+          items: { type: "string", minLength: 1, maxLength: INTENT_TEXT_MAX },
+        },
       },
     },
   },
@@ -476,17 +525,34 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function isDraft(value: unknown): value is Draft {
   if (
     !isRecord(value) ||
-    typeof value.name !== "string" ||
+    !isNonEmptyString(value.name, 200) ||
     typeof value.summary !== "string" ||
     !Array.isArray(value.steps) ||
     !value.steps.length ||
-    !value.steps.every((step: unknown) => typeof step === "string") ||
+    value.steps.length > 50 ||
+    !value.steps.every((step: unknown) => isNonEmptyString(step, INTENT_TEXT_MAX)) ||
     !Array.isArray(value.inputs) ||
+    value.inputs.length > 50 ||
     !isRecord(value.result) ||
     !["chat", "report"].includes(String(value.result.kind)) ||
     !isRecord(value.schedule) ||
     typeof value.schedule.type !== "string" ||
-    !Array.isArray(value.touches)
+    !Array.isArray(value.touches) ||
+    value.touches.length > 50 ||
+    (value.assumptions !== undefined &&
+      (!Array.isArray(value.assumptions) ||
+        value.assumptions.length > 50 ||
+        !value.assumptions.every((item: unknown) => isNonEmptyString(item, INTENT_TEXT_MAX))))
+  )
+    return false;
+  if (
+    !value.inputs.every(
+      (input: unknown) =>
+        !isRecord(input) ||
+        ["label", "ask", "example"].every(
+          (key) => input[key] === undefined || (typeof input[key] === "string" && input[key].length <= 200),
+        ),
+    )
   )
     return false;
   const ids = new Set<string>();
@@ -497,7 +563,7 @@ function isDraft(value: unknown): value is Draft {
       !/^[a-z][a-z0-9-]{0,63}$/.test(touch.id) ||
       touch.id.startsWith("never-") ||
       ids.has(touch.id) ||
-      typeof touch.sentence !== "string" ||
+      !isNonEmptyString(touch.sentence, 200) ||
       typeof touch.tool !== "string" ||
       (touch.place != null && typeof touch.place !== "string")
     )
@@ -522,7 +588,8 @@ function isFlowChange(value: unknown): value is FlowChange {
   for (const key of ["removeSteps", "removeTouches"] as const)
     if (
       value[key] !== undefined &&
-      (!Array.isArray(value[key]) || !value[key].every((v: unknown) => isNonEmptyString(v)))
+      (!Array.isArray(value[key]) ||
+        !value[key].every((v: unknown) => isNonEmptyString(v, key === "removeSteps" ? INTENT_TEXT_MAX : 200)))
     )
       return false;
   if (
@@ -530,7 +597,9 @@ function isFlowChange(value: unknown): value is FlowChange {
     (!Array.isArray(value.addSteps) ||
       !value.addSteps.every(
         (v: unknown) =>
-          isRecord(v) && Object.keys(v).every((key) => key === "title") && isNonEmptyString(v.title),
+          isRecord(v) &&
+          Object.keys(v).every((key) => key === "title") &&
+          isNonEmptyString(v.title, INTENT_TEXT_MAX),
       ))
   )
     return false;
@@ -549,7 +618,7 @@ function isFlowChange(value: unknown): value is FlowChange {
             isNonEmptyString(v.id, 64) &&
             /^[a-z][a-z0-9-]*$/.test(v.id) &&
             !v.id.startsWith("never-") &&
-            isNonEmptyString(v.sentence, 4000) &&
+            isNonEmptyString(v.sentence, 200) &&
             isNonEmptyString(v.tool) &&
             (v.place == null || typeof v.place === "string") &&
             (v.claimedList === undefined || typeof v.claimedList === "string"),

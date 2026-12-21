@@ -2,15 +2,15 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { parseManifest, Requirement } from "@flowdriven/sdk";
-import { afterEach, expect, test } from "vitest";
+import { parseManifest, Requirement, type Value } from "@flowdriven/sdk";
+import { afterEach, expect, test, vi } from "vitest";
 import { CONNECTORS } from "../connectors/catalog.ts";
 import { callGrant, createGrantBook, digestCall, pickGrant } from "../connectors/grants.ts";
 import { createEngine } from "../engine.ts";
 import type { StepRequest } from "../harness.ts";
 import { routeRequirement } from "../router/route.ts";
 import { openSqliteStore } from "../sqlite-store.ts";
-import type { Store } from "../storage.ts";
+import type { CallGrant, Store } from "../storage.ts";
 import { setup as setupEngine } from "../test-helpers/engine.ts";
 import {
   FAKE_CLAUDE_PATH,
@@ -22,6 +22,7 @@ import {
 import { legacyGrant } from "../test-helpers/policy-fixture.ts";
 import { createClaudeAdapter } from "./adapter.ts";
 import { CONNECTOR_DENY } from "./connector.ts";
+import { runClaude } from "./run.ts";
 
 const entry = CONNECTORS.at(0);
 if (!entry) throw new Error("Missing connector");
@@ -64,7 +65,7 @@ const tool = (
   id: string,
   name = "delete_draft",
   input: Record<string, unknown> = { id: "d1" },
-): FakeAction => ({ do: "tool", id, name: gmail.prefix + name, input });
+): Extract<FakeAction, { do: "tool" }> => ({ do: "tool", id, name: gmail.prefix + name, input });
 const done: FakeAction = { do: "result", result: "done" };
 async function setup(actions: FakeAction[], withGrants = true, confirmed = false) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "flowdriven- ")));
@@ -360,6 +361,504 @@ test("a used call grant stays used in a later attempt of the same run, step and 
   expect(await t.adapter.runStep(t.request)).toMatchObject({ exit: "ok" });
   expect(await t.adapter.runStep({ ...t.request, attempt: 2 })).toMatchObject({ hold: expectedHold() });
 });
+test("approving a legacy connector hold runs the exact call on the next attempt", timeout, async () => {
+  const t = await setup([tool("before"), done]);
+  const parsed = parseManifest({
+    format: "flowdriven-flow/1.1",
+    id: "local.legacy-hold",
+    name: "Legacy connector hold",
+    kind: "build",
+    requirements: [requirement],
+    steps: [
+      {
+        id: "s",
+        do: "worker",
+        instructions: "Held test",
+        uses: ["gmail"],
+        checks: [{ type: "contains", pattern: "done" }],
+      },
+    ],
+  });
+  if (!parsed.ok) throw Error(JSON.stringify(parsed.issues));
+  const engine = createEngine({ store: t.store, harness: t.adapter, routeOf: () => [routed] });
+  engine.registerFlow(parsed.manifest, `sha256:${"0".repeat(64)}`);
+  try {
+    const run = await engine.startRun(parsed.manifest.id, { project: t.request.project });
+    expect(run.state).toBe("waiting_approval");
+    const approval = t.store.listApprovals({ runId: run.id, state: "pending" }).at(0);
+    expect(approval).toMatchObject({ call: { tool: "delete_draft" }, grantTool: "gmail.delete_draft" });
+    if (!approval) throw new Error("missing connector approval");
+    t.script([tool("after"), done]);
+    expect((await engine.decide(approval.id, "approve")).state).toBe("done");
+    expect(readFakeCalls(t.home)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ kind: "tool", id: "before", ran: false }),
+        expect.objectContaining({ kind: "tool", id: "after", ran: true }),
+      ]),
+    );
+    expect(t.audits.filter(({ kind }) => kind === "grant_used")).toHaveLength(1);
+  } finally {
+    engine.shutdown();
+  }
+});
+async function heldBuiltIn(name: string, now?: () => Date) {
+  const t = await setup([done]);
+  const project = t.request.project;
+  const command = "touch out.txt";
+  const file_path = join(project, "out.txt");
+  const input: Record<string, Value> =
+    name === "Bash"
+      ? { command }
+      : name === "Edit"
+        ? { file_path, old_string: "a", new_string: "b" }
+        : { file_path, content: "ok" };
+  const folder = Requirement.parse({ id: "work", type: "path", access: "read_write" });
+  const cli = Requirement.parse({ id: "cli", type: "cli_tool", commands: [command] });
+  const cliRoute = routeRequirement(cli, { hooks: true, chrome: false });
+  if (!cliRoute?.routed) throw new Error("missing command route");
+  const flowId = "local.builtin-hold";
+  const requirements = name === "Bash" ? [folder, cli] : [folder];
+  const parsed = parseManifest({
+    format: "flowdriven-flow/1.1",
+    id: flowId,
+    name: "Built-in hold",
+    kind: "build",
+    requirements,
+    steps: [
+      {
+        id: "s",
+        do: "worker",
+        instructions: "Held test",
+        uses: requirements.map(({ id }) => id),
+        checks: [{ type: "contains", pattern: "done" }],
+      },
+    ],
+  });
+  if (!parsed.ok) throw Error(JSON.stringify(parsed.issues));
+  const hash = `sha256:${"0".repeat(64)}`;
+  const harness = createClaudeAdapter({
+    ...t.options,
+    nowMs: now && (() => now().getTime()),
+    confirmation: () => ({
+      confirmation: {
+        flowId,
+        hash,
+        onItsOwn: [],
+        touches: [
+          {
+            id: "write",
+            sentence: "Write with approval",
+            rule: "asks_first",
+            ...(name === "Bash"
+              ? {
+                  effect: "run_command",
+                  covers: [command],
+                  place: { kind: "command", value: command, label: command },
+                }
+              : {
+                  effect: "local_write",
+                  covers: [],
+                  place: { kind: "folder", value: "work", label: "Project" },
+                }),
+          },
+        ],
+      },
+    }),
+  });
+  const engine = createEngine({
+    store: t.store,
+    harness,
+    now,
+    routeOf: () => (name === "Bash" ? [cliRoute] : []),
+  });
+  engine.registerFlow(parsed.manifest, hash);
+  return { t, project, input, engine, flowId, harness, folder };
+}
+test.each(["Write", "Edit", "Bash"])(
+  "approving a %s held under a flow touch lets it run once",
+  timeout,
+  async (name) => {
+    const { t, project, input, engine, flowId } = await heldBuiltIn(name);
+    try {
+      t.script([{ do: "tool", id: "before", name, input }, done]);
+      const run = await engine.startRun(flowId, { project });
+      expect(run.state).toBe("waiting_approval");
+      const approval = t.store.listApprovals({ runId: run.id, state: "pending" }).at(0);
+      expect(approval).toMatchObject({ kind: "risky_action", touchId: "write", grantTool: name });
+      if (!approval) throw new Error("missing built-in approval");
+      if (name !== "Bash") expect(approval.summary).toContain(project);
+      t.script([{ do: "tool", id: "after", name, input }, { do: "tool", id: "again", name, input }, done]);
+      expect((await engine.decide(approval.id, "approve")).state).toBe("waiting_approval");
+      const prompt = readFakeCalls(t.home)
+        .filter((call) => call.kind === "call")
+        .at(-1);
+      expect(prompt?.kind === "call" && prompt.prompt).toContain(
+        `The owner approved this call. Make it once, exactly as written:\n${name} ${JSON.stringify(input)}`,
+      );
+      expect(readFakeCalls(t.home).filter((call) => call.kind === "tool")).toEqual([
+        expect.objectContaining({ id: "before", ran: false }),
+        expect.objectContaining({ id: "after", ran: true }),
+        expect.objectContaining({ id: "again", ran: false }),
+      ]);
+      expect(t.audits.filter(({ kind }) => kind === "grant_used")).toEqual([
+        expect.objectContaining({ detail: expect.objectContaining({ approvalId: approval.id, tool: name }) }),
+      ]);
+    } finally {
+      engine.shutdown();
+    }
+  },
+);
+test("R-9 a step that writes two files asks once for each and hears what already ran", timeout, async () => {
+  const { t, project, engine, flowId } = await heldBuiltIn("Write");
+  const files = {
+    a: { file_path: join(project, "a.txt"), content: "first" },
+    b: { file_path: join(project, "b.txt"), content: "second" },
+  };
+  const write = (id: string, file: keyof typeof files) =>
+    ({ do: "tool", id, name: "Write", input: files[file] }) as const;
+  const approved = (file: keyof typeof files) =>
+    `The owner approved this call. Make it once, exactly as written:\nWrite ${JSON.stringify(files[file])}`;
+  const made = (file: keyof typeof files) =>
+    `FlowDriven let this approved call run in an earlier try of this step. It saw no error, but did not keep the result. Do not make the call again unless you can see that it did not work or you need its result; the owner is then asked again:\nWrite ${JSON.stringify(files[file])}`;
+  const lastPrompt = () => {
+    const call = readFakeCalls(t.home)
+      .filter((item) => item.kind === "call")
+      .at(-1);
+    return call?.kind === "call" ? call.prompt : undefined;
+  };
+  const approve = async () => {
+    const pending = t.store.listApprovals({ state: "pending" });
+    expect(pending).toHaveLength(1);
+    return (await engine.decide(pending[0]?.id ?? "", "approve")).state;
+  };
+  try {
+    t.script([write("a1", "a"), done]);
+    expect((await engine.startRun(flowId, { project })).state).toBe("waiting_approval");
+
+    t.script([write("a2", "a"), write("b1", "b"), done]);
+    expect(await approve()).toBe("waiting_approval");
+    expect(lastPrompt()).toContain(approved("a"));
+    expect(lastPrompt()).not.toContain("FlowDriven let this approved call run");
+
+    t.script([write("b2", "b"), done]);
+    expect(await approve()).toBe("done");
+    expect(lastPrompt()).toContain(made("a"));
+    expect(lastPrompt()).toContain(approved("b"));
+    expect(lastPrompt()).not.toContain(approved("a"));
+    expect(t.store.listApprovals({})).toHaveLength(2);
+  } finally {
+    engine.shutdown();
+  }
+});
+const failedCallMessage =
+  "FlowDriven let this approved call run in an earlier try of this step, but the tool reported an error. See what is missing, and make it again if the step still needs it:";
+
+function resultBlock(id: string, isError?: boolean) {
+  return { type: "tool_result", tool_use_id: id, is_error: isError, content: "tool result" };
+}
+
+function toolResults(...content: ReturnType<typeof resultBlock>[]): FakeAction {
+  return { do: "raw", line: JSON.stringify({ type: "user", message: { content } }) };
+}
+
+function storedGrant(dbPath: string, key: CallGrant): CallGrant | undefined {
+  const db = new DatabaseSync(dbPath);
+  try {
+    const row = db
+      .prepare(
+        "SELECT data FROM call_grants WHERE run_id = ? AND step_id = ? AND item_key = ? AND tool = ? AND digest = ?",
+      )
+      .get(key.runId, key.stepId, key.itemKey, key.tool, key.digest);
+    return row ? (JSON.parse(String(row.data)) as CallGrant) : undefined;
+  } finally {
+    db.close();
+  }
+}
+
+test.each([
+  [true, "failed"],
+  [false, "ok"],
+  [undefined, "ok"],
+] as const)("R-14 an approved Write stays used and records result %s", timeout, async (isError, result) => {
+  const { t, input, harness, folder, engine } = await heldBuiltIn("Write");
+  try {
+    const key = legacyGrant("r1", "s", "j1", `Write#${digestCall("Write", input)}`);
+    t.store.putCallGrant(key);
+    t.script([
+      { do: "tool", id: "approved", name: "Write", input, deferResult: true },
+      toolResults(resultBlock("other", true), resultBlock("approved", isError)),
+      done,
+    ]);
+    expect(
+      await harness.runStep({ ...t.request, requirements: [folder], uses: ["work"], routes: [] }),
+    ).toMatchObject({ exit: "ok" });
+    const used = storedGrant(t.dbPath, key);
+    expect(used?.usedAt).toEqual(expect.any(String));
+    expect(t.store.findGrant(key)).toBeUndefined();
+    expect(used?.result).toBe(result);
+  } finally {
+    engine.shutdown();
+  }
+});
+
+test.each(["together", "after"])(
+  "R-14 records a connector grant failure when results arrive %s",
+  timeout,
+  async (order) => {
+    const t = await setup([done]);
+    const key = legacyGrant(
+      "r1",
+      "s",
+      "j1",
+      callGrant("gmail", "delete_draft", digestCall("delete_draft", { id: "d1" })),
+    );
+    t.store.putCallGrant(key);
+    const failed = resultBlock("approved", true);
+    const held = tool("held", "delete_draft", { id: "d2" });
+    const results: FakeAction[] =
+      order === "together"
+        ? [{ ...held, deferResult: true }, toolResults(resultBlock("held", true), failed)]
+        : [held, { do: "pause", ms: 100 }, toolResults(failed)];
+    t.script([{ ...tool("approved"), deferResult: true }, ...results, done]);
+    expect(await t.adapter.runStep(t.request)).toMatchObject({
+      hold: expectedHold("delete_draft", { id: "d2" }),
+    });
+    expect(t.store.findGrant(key)).toBeUndefined();
+    expect(storedGrant(t.dbPath, key)).toMatchObject({
+      usedAt: expect.any(String),
+      result: "failed",
+    });
+  },
+);
+
+test("R-14 the retry hears which write failed and asks again before repeating it", timeout, async () => {
+  const { t, project, input, engine, flowId } = await heldBuiltIn("Write");
+  const second = { ...input, file_path: join(project, "second.txt") };
+  const write = (id: string, payload = input, deferResult = false): FakeAction => ({
+    do: "tool",
+    id,
+    name: "Write",
+    input: payload,
+    deferResult,
+  });
+  const approve = async () => {
+    const pending = t.store.listApprovals({ state: "pending" });
+    expect(pending).toHaveLength(1);
+    return (await engine.decide(pending[0]?.id ?? "", "approve")).state;
+  };
+  try {
+    t.script([write("first"), done]);
+    expect((await engine.startRun(flowId, { project })).state).toBe("waiting_approval");
+    t.script([
+      write("approved-first", input, true),
+      write("held-second", second, true),
+      toolResults(resultBlock("held-second", true), resultBlock("approved-first", true)),
+      done,
+    ]);
+    expect(await approve()).toBe("waiting_approval");
+
+    t.script([write("approved-second", second), write("repeat-first"), done]);
+    expect(await approve()).toBe("waiting_approval");
+    const calls = readFakeCalls(t.home);
+    const prompt = calls.flatMap((call) => (call.kind === "call" ? [call.prompt] : [])).at(-1);
+    expect(prompt).toContain(`${failedCallMessage}\nWrite ${JSON.stringify(input)}`);
+    expect(prompt).toContain(
+      `The owner approved this call. Make it once, exactly as written:\nWrite ${JSON.stringify(second)}`,
+    );
+    expect(calls.filter((call) => call.kind === "tool")).toEqual([
+      expect.objectContaining({ id: "first", ran: false }),
+      expect.objectContaining({ id: "approved-first", ran: true }),
+      expect.objectContaining({ id: "held-second", ran: false }),
+      expect.objectContaining({ id: "approved-second", ran: true }),
+      expect.objectContaining({ id: "repeat-first", ran: false }),
+    ]);
+    expect(t.store.listApprovals({ state: "pending" })).toEqual([
+      expect.objectContaining({ kind: "risky_action", call: { tool: "Write", input } }),
+    ]);
+  } finally {
+    engine.shutdown();
+  }
+});
+
+test("R-14 a failure writing the grant note leaves the run outcome alone", timeout, async () => {
+  const t = await setup([done]);
+  const key = legacyGrant(
+    "r1",
+    "s",
+    "j1",
+    callGrant("gmail", "delete_draft", digestCall("delete_draft", { id: "d1" })),
+  );
+  t.store.putCallGrant(key);
+  t.script([{ ...tool("approved"), deferResult: true }, toolResults(resultBlock("approved", true)), done]);
+  const noteGrantResult = vi.fn(() => {
+    throw new Error("write failed");
+  });
+  const grants = { ...createGrantBook(t.store), noteGrantResult };
+  const adapter = createClaudeAdapter({ ...t.options, grants });
+  const result = await adapter.runStep(t.request);
+  expect(result).toMatchObject({ exit: "ok", text: "done" });
+  expect(t.store.findGrant(key)).toBeUndefined();
+  expect(noteGrantResult).toHaveBeenCalledOnce();
+});
+
+test("R-14 a held stop with no result tells the next try that work is unknown", timeout, async () => {
+  const t = await setup([done]);
+  const input = { id: "d1" };
+  const grant = legacyGrant(
+    "r1",
+    "s",
+    "j1",
+    callGrant("gmail", "delete_draft", digestCall("delete_draft", input)),
+  );
+  t.store.putCallGrant(grant);
+  const adapter = createClaudeAdapter({ ...t.options, exitWaitMs: 10 });
+  try {
+    t.script([
+      { ...tool("approved", "delete_draft", input), deferResult: true },
+      tool("held", "delete_draft", { id: "d2" }),
+      done,
+    ]);
+    expect(await adapter.runStep(t.request)).toMatchObject({
+      hold: expectedHold("delete_draft", { id: "d2" }, "delete"),
+    });
+    expect(storedGrant(t.dbPath, grant)).not.toHaveProperty("result");
+
+    t.script([done]);
+    await adapter.runStep({ ...t.request, madeCalls: [{ tool: "delete_draft", input }] });
+    expect(
+      readFakeCalls(t.home)
+        .filter((call) => call.kind === "call")
+        .at(-1)?.prompt,
+    ).toContain(
+      `FlowDriven let this approved call run in an earlier try of this step, but never saw whether it worked. Check that first, and make it again only if it did not work; the owner is then asked again:\n${gmail.prefix}delete_draft {"id":"d1"}`,
+    );
+  } finally {
+    adapter.interrupt("stop");
+  }
+});
+
+test(
+  "R-9 a try after a failed check starts over and is not told to leave the write out",
+  timeout,
+  async () => {
+    const { t, project, input, engine, flowId } = await heldBuiltIn("Write");
+    try {
+      t.script([{ do: "tool", id: "first", name: "Write", input }, done]);
+      const run = await engine.startRun(flowId, { project });
+      const approval = t.store.listApprovals({ runId: run.id, state: "pending" }).at(0);
+      if (!approval) throw new Error("missing built-in approval");
+      t.script([
+        { do: "tool", id: "ran", name: "Write", input },
+        { do: "result", result: "wrong" },
+      ]);
+      expect((await engine.decide(approval.id, "approve")).state).toBe("waiting_approval");
+      const prompts = readFakeCalls(t.home).flatMap((call) => (call.kind === "call" ? [call.prompt] : []));
+      expect(prompts).toHaveLength(3);
+      expect(prompts[2]).toContain("--- The last attempt failed ---");
+      expect(prompts[2]).not.toContain("FlowDriven let this approved call run");
+    } finally {
+      engine.shutdown();
+    }
+  },
+);
+test("R-19 Try again forgets approved calls from a failed check and asks again", timeout, async () => {
+  const { t, project, input, engine, flowId } = await heldBuiltIn("Write");
+  try {
+    t.script([{ do: "tool", id: "hold", name: "Write", input }, done]);
+    const run = await engine.startRun(flowId, { project });
+    const approval = t.store.listApprovals({ runId: run.id, state: "pending" })[0];
+    if (!approval) throw new Error("missing write approval");
+    writeFakeScript(t.home, {
+      plays: [
+        { when: "The last attempt failed", actions: [{ do: "result", result: "wrong" }] },
+        {
+          when: "Held test",
+          actions: [
+            { do: "tool", id: "write", name: "Write", input },
+            { do: "result", result: "wrong" },
+          ],
+        },
+      ],
+    });
+    expect((await engine.decide(approval.id, "approve")).state).toBe("blocked");
+    expect(t.store.getStep(run.id, "s", "")?.attempts.every((attempt) => attempt.exit === "failed")).toBe(
+      true,
+    );
+
+    t.script([{ do: "tool", id: "again", name: "Write", input }, done]);
+    expect((await engine.resumeRun(run.id)).state).toBe("waiting_approval");
+    const prompt = readFakeCalls(t.home)
+      .filter((call) => call.kind === "call")
+      .at(-1);
+    expect(prompt?.kind === "call" && prompt.prompt).not.toContain("FlowDriven let this approved call run");
+    expect(t.store.listApprovals({ runId: run.id, state: "pending" })).toHaveLength(1);
+    expect(readFakeCalls(t.home)).toContainEqual(
+      expect.objectContaining({ kind: "tool", id: "again", ran: false }),
+    );
+  } finally {
+    engine.shutdown();
+  }
+});
+test("R-19 Try again keeps approved calls after an interrupted attempt", timeout, async () => {
+  const { t, project, input, engine, flowId } = await heldBuiltIn("Write");
+  try {
+    t.script([{ do: "tool", id: "hold", name: "Write", input }, done]);
+    const run = await engine.startRun(flowId, { project });
+    const approval = t.store.listApprovals({ runId: run.id, state: "pending" })[0];
+    if (!approval) throw new Error("missing write approval");
+    t.script([{ do: "tool", id: "write", name: "Write", input }, { do: "auth_failure" }]);
+    expect((await engine.decide(approval.id, "approve")).state).toBe("needs_login");
+
+    t.script([done]);
+    expect((await engine.resumeRun(run.id)).state).toBe("done");
+    const prompt = readFakeCalls(t.home)
+      .filter((call) => call.kind === "call")
+      .at(-1);
+    expect(prompt?.kind === "call" && prompt.prompt).toContain("FlowDriven let this approved call run");
+  } finally {
+    engine.shutdown();
+  }
+});
+test(
+  "R-19 Try again starts over each time, also when the same call was approved again",
+  timeout,
+  async () => {
+    const { t, project, input, engine, flowId } = await heldBuiltIn("Write");
+    try {
+      t.script([{ do: "tool", id: "hold", name: "Write", input }, done]);
+      let run = await engine.startRun(flowId, { project });
+      for (const round of ["first", "second"]) {
+        expect(run.state).toBe("waiting_approval");
+        const [approval] = t.store.listApprovals({ runId: run.id, state: "pending" });
+        if (!approval) throw new Error("missing write approval");
+        writeFakeScript(t.home, {
+          plays: [
+            { when: "The last attempt failed", actions: [{ do: "result", result: "wrong" }] },
+            {
+              when: "Held test",
+              actions: [
+                { do: "tool", id: `write-${round}`, name: "Write", input },
+                { do: "result", result: "wrong" },
+              ],
+            },
+          ],
+        });
+        expect((await engine.decide(approval.id, "approve")).state).toBe("blocked");
+        expect(readFakeCalls(t.home)).toContainEqual(
+          expect.objectContaining({ kind: "tool", id: `write-${round}`, ran: true }),
+        );
+        t.script([{ do: "tool", id: `again-${round}`, name: "Write", input }, done]);
+        run = await engine.resumeRun(run.id);
+        const prompt = readFakeCalls(t.home).findLast((call) => call.kind === "call");
+        expect(prompt?.kind === "call" && prompt.prompt).not.toContain(
+          "FlowDriven let this approved call run",
+        );
+      }
+    } finally {
+      engine.shutdown();
+    }
+  },
+);
 test("without a grants option every risky tool is held", timeout, async () => {
   for (const [name, action] of Object.entries(riskyActions)) {
     const t = await setup([tool("a", name), done], false);
@@ -385,6 +884,45 @@ test(
       `The owner approved this call. Make it once, exactly as written:\n${gmail.prefix}delete_draft {"id":"d1"}`,
     );
     expect(call?.kind === "call" && call.prompt).not.toContain("create_draft");
+  },
+);
+test(
+  "approved Write without writable folder is omitted and outside-flow Write appears once",
+  timeout,
+  async () => {
+    const t = await setup([done]);
+    const input = { file_path: "/tmp/x", content: "ok" };
+    await t.adapter.runStep({ ...t.request, approvedCalls: [{ tool: "Write", input }] });
+    let prompt = readFakeCalls(t.home).find((c) => c.kind === "call");
+    expect(prompt?.kind === "call" && prompt.prompt).not.toContain("Write ");
+    await t.adapter.runStep({ ...t.request, approvedCalls: [{ tool: "Write", input, outsideFlow: true }] });
+    prompt = readFakeCalls(t.home)
+      .filter((c) => c.kind === "call")
+      .at(-1);
+    expect(prompt?.kind === "call" && prompt.prompt?.match(/The owner approved this call/g)).toHaveLength(1);
+  },
+);
+test(
+  "made outside-flow and declared connector calls are printed with the connector prefix",
+  timeout,
+  async () => {
+    const t = await setup([done]);
+    await t.adapter.runStep({
+      ...t.request,
+      madeCalls: [
+        { tool: "Write", input: { content: "outside" }, outsideFlow: true, result: "ok" },
+        { tool: "delete_draft", input: { id: "d1" }, result: "ok" },
+        { tool: "not_declared", input: {} },
+      ],
+    });
+    const prompt = readFakeCalls(t.home).find((call) => call.kind === "call");
+    expect(prompt?.kind === "call" && prompt.prompt).toContain(
+      'FlowDriven let this approved call run in an earlier try of this step. It saw no error, but did not keep the result. Do not make the call again unless you can see that it did not work or you need its result; the owner is then asked again:\nWrite {"content":"outside"}',
+    );
+    expect(prompt?.kind === "call" && prompt.prompt).toContain(
+      `FlowDriven let this approved call run in an earlier try of this step. It saw no error, but did not keep the result. Do not make the call again unless you can see that it did not work or you need its result; the owner is then asked again:\n${gmail.prefix}delete_draft {"id":"d1"}`,
+    );
+    expect(prompt?.kind === "call" && prompt.prompt).not.toContain("not_declared");
   },
 );
 test(
@@ -580,4 +1118,170 @@ test("TC-RUL-26 a Reject during a fake Claude session holds the next rule call",
       expect.objectContaining({ kind: "tool", id: "b", ran: false }),
     ]),
   );
+});
+
+test("R-14 approving A after a failed check does not tell the retry B already ran", timeout, async () => {
+  let time = Date.parse("2026-12-19T09:00:00.000Z");
+  const now = () => new Date(time++);
+  const { t, project, input: a, engine, flowId } = await heldBuiltIn("Write", now);
+  const b = { file_path: join(project, "b.txt"), content: "second" };
+  const write = (id: string, input: Record<string, Value>): FakeAction => ({
+    do: "tool",
+    id,
+    name: "Write",
+    input,
+  });
+  const approve = async () => {
+    const [pending] = t.store.listApprovals({ state: "pending" });
+    if (!pending) throw new Error("missing write approval");
+    return (await engine.decide(pending.id, "approve")).state;
+  };
+  try {
+    t.script([write("hold-a", a), done]);
+    const run = await engine.startRun(flowId, { project });
+    expect(run.state).toBe("waiting_approval");
+    t.script([write("run-a", a), write("hold-b", b), done]);
+    expect(await approve()).toBe("waiting_approval");
+
+    const options = {
+      plays: [
+        { when: "--- The last attempt failed ---", actions: [write("hold-a-again", a), done] },
+        { when: "Held test", actions: [write("run-b", b), { do: "result", result: "check must fail" }] },
+      ],
+    } satisfies Parameters<typeof writeFakeScript>[1];
+    writeFakeScript(t.home, options);
+    expect(await approve()).toBe("waiting_approval");
+    expect(t.store.getStep(run.id, "s", "")?.attempts).toEqual([
+      expect.objectContaining({ exit: "failed", endedAt: expect.any(String) }),
+    ]);
+    expect(t.store.listApprovals({ state: "pending" })).toEqual([
+      expect.objectContaining({ call: { tool: "Write", input: a } }),
+    ]);
+
+    t.script([write("run-a-again", a), done]);
+    expect(await approve()).toBe("done");
+    const calls = readFakeCalls(t.home);
+    const prompt = calls.flatMap((call) => (call.kind === "call" ? [call.prompt] : [])).at(-1);
+    expect(prompt).toContain(
+      `The owner approved this call. Make it once, exactly as written:\nWrite ${JSON.stringify(a)}`,
+    );
+    expect(prompt).not.toContain(`Write ${JSON.stringify(b)}`);
+    expect(calls.filter((call) => call.kind === "tool")).toEqual([
+      expect.objectContaining({ id: "hold-a", ran: false }),
+      expect.objectContaining({ id: "run-a", ran: true }),
+      expect.objectContaining({ id: "hold-b", ran: false }),
+      expect.objectContaining({ id: "run-b", ran: true }),
+      expect.objectContaining({ id: "hold-a-again", ran: false }),
+      expect.objectContaining({ id: "run-a-again", ran: true }),
+    ]);
+  } finally {
+    engine.shutdown();
+  }
+});
+
+test("R-14 Another way on the second write keeps the first write in the prompt", timeout, async () => {
+  const { t, project, input: a, engine, flowId } = await heldBuiltIn("Write");
+  const b = { file_path: join(project, "b.txt"), content: "second" };
+  const write = (id: string, input: Record<string, Value>): FakeAction => ({
+    do: "tool",
+    id,
+    name: "Write",
+    input,
+  });
+  const ownerText = "Leave out the second file.";
+  try {
+    t.script([write("hold-a", a), done]);
+    const run = await engine.startRun(flowId, { project });
+    const [first] = t.store.listApprovals({ runId: run.id, state: "pending" });
+    if (!first) throw new Error("missing first write approval");
+    t.script([write("run-a", a), write("hold-b", b), done]);
+    expect((await engine.decide(first.id, "approve")).state).toBe("waiting_approval");
+    const [second] = t.store.listApprovals({ runId: run.id, state: "pending" });
+    if (!second) throw new Error("missing second write approval");
+    expect(second.call).toEqual({ tool: "Write", input: b });
+
+    writeFakeScript(t.home, {
+      plays: [
+        { when: `Write ${JSON.stringify(a)}`, actions: [done] },
+        { when: "Held test", actions: [write("repeat-a", a), done] },
+      ],
+    });
+    const finished = await engine.beginDecide(second.id, "another_way", { text: ownerText }).settled;
+    const calls = readFakeCalls(t.home);
+    const prompt = calls.flatMap((call) => (call.kind === "call" ? [call.prompt] : [])).at(-1);
+    expect(prompt).toMatch(/--- OWNER ANOTHER WAY [a-f0-9]{16} ---\nLeave out the second file\./);
+    expect(prompt).toContain(`Write ${JSON.stringify(a)}`);
+    expect(prompt).toContain(
+      `FlowDriven let this approved call run in an earlier try of this step. It saw no error, but did not keep the result. Do not make the call again unless you can see that it did not work or you need its result; the owner is then asked again:\nWrite ${JSON.stringify(a)}`,
+    );
+    expect(finished.state).toBe("done");
+    expect(t.store.listApprovals({ runId: run.id })).toHaveLength(2);
+    expect(calls.filter((call) => call.kind === "tool")).toEqual([
+      expect.objectContaining({ id: "hold-a", ran: false }),
+      expect.objectContaining({ id: "run-a", ran: true }),
+      expect.objectContaining({ id: "hold-b", ran: false }),
+    ]);
+  } finally {
+    engine.shutdown();
+  }
+});
+
+test("R-14 a refusal after consuming a grant records the call as failed", timeout, async () => {
+  const name = "test.send";
+  const input = { text: "hello" };
+  const t = await setup([{ do: "tool", id: "refused", name, input }, done]);
+  const { runId, stepId, itemKey, signal } = t.request;
+  const key = legacyGrant(runId, stepId, itemKey, `${name}#${digestCall(name, input)}`);
+  t.store.putCallGrant(key);
+  const beforeAllow = vi.fn(() => {
+    throw new Error("Could not allow the call.");
+  });
+  await runClaude(
+    {
+      runId,
+      stepId,
+      itemKey,
+      signal,
+      attempt: 1,
+      model: "sonnet",
+      makePrompt: () => "Held test",
+      makePolicy: ({ cwd }, sessionId) => ({
+        tools: [name],
+        folders: [],
+        cwd,
+        addDirs: [],
+        schema: false,
+        sessionId,
+        runId,
+        stepId,
+        itemKey,
+        effectCatalog: [{ tool: name, effect: "send", place: undefined }],
+        touches: [
+          {
+            touchId: "send",
+            effect: "send",
+            matcher: "exact",
+            fixedPlace: false,
+            list: "asks_first",
+            covers: [name],
+          },
+        ],
+      }),
+    },
+    {
+      ...t.options,
+      claudePath: FAKE_CLAUDE_PATH,
+      env: t.options.env(),
+      pollMs: 10,
+      graceMs: 1000,
+      maxLineBytes: 100000,
+      beforeAllow,
+    },
+  );
+  expect(beforeAllow).toHaveBeenCalledOnce();
+  expect(readFakeCalls(t.home)).toContainEqual(
+    expect.objectContaining({ kind: "tool", id: "refused", ran: false }),
+  );
+  expect(storedGrant(t.dbPath, key)?.usedAt).toEqual(expect.any(String));
+  expect(storedGrant(t.dbPath, key)?.result).toBe("failed");
 });

@@ -96,13 +96,15 @@ export function Lines({
     };
   }
   const formattedValues =
-    line.key === "chat.starting"
+    line.key === "chat.starting" || line.key === "chat.flowReady"
       ? messageValues
           ?.map((entry) => valueWords(entry.value, language, zone, now()))
           .filter((value): value is string => value !== undefined)
       : undefined;
   const text = formattedValues?.length
-    ? t("chat.startingValues", { ...values, values: formattedValues.join(", ") }, lineLanguage)
+    ? line.key === "chat.flowReady"
+      ? t("chat.flowReadyValues", { ...values, values: formattedValues.join(", ") }, lineLanguage)
+      : t("chat.startingValues", { ...values, values: formattedValues.join(", ") }, lineLanguage)
     : line.key === "chat.mainAgentNotReady" && line.params?.reason === "flows_only"
       ? t("chat.chatsUseFlows", values, lineLanguage)
       : line.key.startsWith("report.")

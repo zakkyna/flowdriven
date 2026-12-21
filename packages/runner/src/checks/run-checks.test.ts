@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Check } from "@flowdriven/sdk";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { scriptedHarness } from "../scripted-harness.ts";
 import { defaultCommandRunner } from "./command.ts";
 import { type CheckContext, runChecks } from "./run-checks.ts";
@@ -127,6 +127,24 @@ test("command: exit 0 passes, otherwise fails with the end of stderr", async () 
   expect(result?.verdict).toBe("failed");
   expect(result?.evidence?.endsWith("3 errors")).toBe(true);
   expect(result?.evidence?.length).toBeLessThanOrEqual(2000);
+});
+
+test("R-29 the checker hears the notes after the rubric", async () => {
+  const judge = vi.fn(() => ({ verdict: "passed" as const, reasons: "ok", evidence: "evidence" }));
+  const judgeHarness = scriptedHarness({ judge });
+  await runChecks(
+    checks([{ type: "judge", required: true, rubric: "rubric.md" }]),
+    ctx({
+      files: new Map([["rubric.md", "Check client"]]),
+      judgeNotes: ["First note", "Second note"],
+      harness: judgeHarness,
+    }),
+  );
+  expect(judge).toHaveBeenCalledWith(
+    expect.objectContaining({
+      rubric: "Check client\n\nFirst note\n\nSecond note",
+    }),
+  );
 });
 test("the default command runner uses no shell and an explicit environment", async () => {
   process.env.FLOWDRIVEN_TEST_SECRET = "s";

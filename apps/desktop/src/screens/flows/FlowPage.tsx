@@ -14,6 +14,7 @@ import draftStyles from "../chat/DraftCard.module.css";
 import { neverList } from "../chat/neverList";
 import { PermissionDialog } from "../settings/PermissionDialog";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { defaultWords } from "./defaultWords";
 import styles from "./FlowPage.module.css";
 import { ScheduleSection } from "./ScheduleSection";
 
@@ -200,15 +201,8 @@ export function FlowPage({ flowId, zone }: { flowId: string; zone?: string }): R
                     <span>
                       {input.line === "remembers"
                         ? `${t("flows.rememberedAnswer")} ${input.remembered ?? ""}`
-                        : input.line === "default"
-                          ? t("flows.default", {
-                              value:
-                                input.default?.kind === "today"
-                                  ? t("schedule.today")
-                                  : input.default?.kind === "value"
-                                    ? input.default.value
-                                    : "",
-                            })
+                        : input.line === "default" && input.default
+                          ? t("flows.default", { value: defaultWords(input.default, t) })
                           : t(input.line === "asks" ? "flows.requiredInput" : "flows.optional")}
                       {input.example && ` ${t("flows.example")} ${input.example}`}
                     </span>
@@ -253,6 +247,13 @@ export function FlowPage({ flowId, zone }: { flowId: string; zone?: string }): R
                       : flow.touches.filter((touch) => touch.list === list)
                     ).map((touch) => {
                       const rule = rules.data?.find((item) => item.id === touch.byRule);
+                      const sentence =
+                        touch.place?.kind === "folder"
+                          ? touch.sentence.replace(
+                              `the ${touch.place.label} folder`,
+                              () => touch.place?.value ?? "",
+                            )
+                          : touch.sentence;
                       return (
                         <li key={touch.id}>
                           {list === "never" && touch.id.startsWith("never-") ? (
@@ -260,9 +261,7 @@ export function FlowPage({ flowId, zone }: { flowId: string; zone?: string }): R
                           ) : (
                             <TouchLine
                               touch={touch}
-                              sentence={
-                                rule ? t("flows.allowedRule", { sentence: touch.sentence }) : undefined
-                              }
+                              sentence={rule ? t("flows.allowedRule", { sentence }) : sentence}
                             />
                           )}
                           {rule && (

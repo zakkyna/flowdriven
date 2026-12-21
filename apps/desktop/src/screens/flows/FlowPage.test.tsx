@@ -664,3 +664,92 @@ test("B-13.T29 flow page shows the folder and action for a never-prefixed allowe
   expect(screen.getByText("Changes files")).toBeTruthy();
   expect(screen.getByText("~/fd-walk-test/in")).toBeTruthy();
 });
+
+test("R-1 own actions name the full folder in their sentence", async () => {
+  renderApp("#/flows/example.fill-timesheet", {
+    scenario: "story-v2",
+    setup(client) {
+      const flow = client.state.flows.find((item) => item.summary.id === "example.fill-timesheet");
+      if (!flow) throw new Error("Missing flow");
+      flow.touches = [
+        {
+          id: "read-folder",
+          sentence: "Reads the in folder",
+          effect: "read",
+          place: { kind: "folder", label: "in", value: "~/fd-try/in" },
+          fixedPlace: true,
+          alwaysAsks: false,
+          declared: "runs_alone",
+          list: "on_its_own",
+        },
+      ];
+    },
+  });
+  const section = (await screen.findByRole("heading", { name: "Does on its own" })).closest(
+    "section",
+  ) as HTMLElement;
+  expect(within(section).getByText("Reads ~/fd-try/in")).toBeTruthy();
+  expect(within(section).queryByText("Reads the in folder")).toBeNull();
+});
+
+test("R-1 saved change keeps its touch labels on the flow page", async () => {
+  renderApp("#/chat/c1", {
+    scenario: "story-v2",
+    setup(client) {
+      const chat = client.state.chats.find((item) => item.chat.id === "c1");
+      if (!chat) throw new Error("fixture chat missing");
+      chat.messages.push({
+        id: "page-change",
+        seq: 999,
+        at: "2026-11-20T03:00:00.000Z",
+        role: "flowdriven",
+        kind: "card",
+        outside: false,
+        card: {
+          type: "change",
+          state: "open",
+          draft: {
+            id: "page-draft",
+            kind: "change",
+            state: "drafted",
+            name: "Fill timesheet",
+            nameAdjusted: false,
+            flowId: "example.fill-timesheet",
+            steps: [{ title: "Send the saved report", asksFirst: true }],
+            inputs: [],
+            result: "chat",
+            schedule: { type: "manual", whenItsTime: "ask", needsAnswers: false, canUseLast: false },
+            lists: {
+              onItsOwn: [],
+              asksFirst: [
+                {
+                  id: "email-summary",
+                  sentence: "Send the saved report",
+                  effect: "send",
+                  fixedPlace: true,
+                  alwaysAsks: true,
+                  declared: "asks_first",
+                  list: "asks_first",
+                },
+              ],
+              never: [],
+            },
+            outside: false,
+            assumptions: [],
+            changes: [{ sign: "+", text: "Send the saved report" }],
+          },
+        },
+      });
+    },
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Save change" }));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Save change" })).toBeNull());
+  window.location.hash = "#/flows/example.fill-timesheet";
+  window.dispatchEvent(new HashChangeEvent("hashchange"));
+  const asks = (await screen.findByRole("heading", { name: "Asks you first" })).closest(
+    "section",
+  ) as HTMLElement;
+  expect(await within(asks).findByText("Send the saved report")).toBeTruthy();
+  expect(within(asks).getByText("Sends a message")).toBeTruthy();
+  expect(within(asks).queryByText("Email me a summary")).toBeNull();
+});

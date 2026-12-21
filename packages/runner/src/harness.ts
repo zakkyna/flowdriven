@@ -7,12 +7,15 @@ export type HeldCall = {
   outsideFlow?: true;
   requirementId: string;
   tool: string;
+  // Exact tool key used for grant lookup, which can differ from the call's tool name.
+  grantTool?: string;
   input: Value;
   digest: string;
   action?: RiskyAction;
   effect?: import("./rules/effects.ts").Effect;
   touchId?: string;
   place?: NonNullable<import("@flowdriven/sdk").Touch["place"]>;
+  placeFromTouch?: true;
   fixedPlace?: boolean;
 };
 export type RateLimit = {
@@ -60,11 +63,14 @@ export type StepRequest = {
   requirements: Requirement[];
   routes?: Routed[];
   approvedCalls?: { tool: string; input: Value; outsideFlow?: true }[];
+  madeCalls?: { tool: string; input: Value; outsideFlow?: true; result?: "ok" | "failed" }[];
   rejectedCalls?: { tool: string; digest: string }[];
   anotherWay?: { text: string };
   notes?: { id: string; text: string; outside: boolean }[];
   takesOutside?: boolean;
   onOutside?: () => void;
+  madeFiles?: Map<string, string>; // Files this step made, with their stamp when it last wrote them.
+  onDeleted?: (file: { path: string; name: string }) => void;
   onEvent?: (event: StepEvent) => void;
   effort?: "low" | "medium" | "high";
   skill?: string;

@@ -98,6 +98,29 @@ test("after approve the step is run again by the walk and the run ends done, and
   expect(c.store.findGrant(legacyGrant(c.run.id, "send", "", grant))).toBeDefined();
   expect(c.store.findGrant(legacyGrant(c.run.id, "send", "", grant))?.usedAt).toBeUndefined();
 });
+test("the retry gives the harness unused approved calls and used calls from this step", async () => {
+  const c = await ready();
+  const firstGrant = legacyGrant(c.run.id, "send", "", grant);
+  c.store.updateApproval("ap-1", { state: "approved" });
+  c.store.putCallGrant(firstGrant);
+  c.store.useGrant(firstGrant, c.clock.now().toISOString());
+  const nextInput = { id: "draft-2" };
+  const nextDigest = digestCall("delete_draft", nextInput);
+  const nextGrant = callGrant("mail", "delete_draft", nextDigest);
+  const second: ApprovalRow = {
+    ...c.approval,
+    id: "ap-2",
+    state: "pending",
+    call: { tool: "delete_draft", input: nextInput },
+    approves: [nextGrant],
+  };
+  c.store.createApproval(second);
+  await c.engine.decide("ap-2", "approve");
+  expect(c.harness.calls.at(-1)).toMatchObject({
+    approvedCalls: [{ tool: "delete_draft", input: nextInput }],
+    madeCalls: [{ tool: "delete_draft", input }],
+  });
+});
 test("TC-ENG-12: rejecting a held call skips it and completes the run", async () => {
   const c = await ready();
   const result = await c.engine.decide("ap-1", "reject");

@@ -247,6 +247,42 @@ test.each(["en", "id"])(
 );
 
 test.each([
+  ["en", "Check timesheet is ready. Run it now with Bakery Sari, Short?"],
+  ["id", "Check timesheet siap. Jalankan sekarang dengan Bakery Sari, Short?"],
+])("R-23 chat.flowReady renders typed values in %s", async (language, expected) => {
+  renderApp("#/chat/c1", {
+    scenario: "story-v2",
+    language,
+    setup(client) {
+      const chat = client.state.chats.find((item) => item.chat.id === "c1");
+      if (!chat) throw new Error("missing chat");
+      chat.messages.push({
+        id: "r23-flow-ready-values",
+        seq: 10,
+        at: "2026-11-20T12:00:03Z",
+        role: "flowdriven",
+        kind: "card",
+        outside: false,
+        line: { key: "chat.flowReady", params: { flow: "Check timesheet" } },
+        card: {
+          type: "run_offer",
+          state: "open",
+          flowId: "example.check-timesheet",
+          name: "Check timesheet",
+          schedule: { type: "manual", whenItsTime: "ask", needsAnswers: true, canUseLast: false },
+        },
+        values: [
+          { inputId: "client", label: "Client", value: { type: "text", value: "Bakery Sari" } },
+          { inputId: "report", label: "Report type", value: { type: "text", value: "Short" } },
+        ],
+        language,
+      });
+    },
+  });
+  expect(await screen.findByText(expected)).toBeTruthy();
+});
+
+test.each([
   ["en", "Done. Fill timesheet runs every weekday at 09:00."],
   ["id", "Selesai. Fill timesheet berjalan setiap hari kerja jam 09:00."],
 ])("TC-j23-12 schedule result renders in %s", async (language, expected) => {

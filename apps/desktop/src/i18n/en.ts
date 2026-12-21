@@ -374,6 +374,7 @@ const en = {
       skillFlowReady: "{flow} is ready. Run it now, or put it on a schedule.",
       skillChangedReread: "The skill changed since I read it. I'll read it again.",
       flowReady: "{flow} is ready. Run it now?",
+      flowReadyValues: "{flow} is ready. Run it now with {values}?",
       saveFirst: "Save {flow} first, then I can run it.",
       draftReplaced: "This draft was replaced. Use the newest one.",
       scheduleDone: "Done. {flow} runs {schedule}.",
@@ -437,7 +438,18 @@ const en = {
       turnOnPermission: "Turn on permission",
       permissionOff: "FlowDriven may not run your AI agents.",
       agentCannotRunFlow:
-        "{agent} cannot run this flow safely yet. Choose Claude Code in the picker to run it.",
+        "{agent} cannot run this flow safely yet. Check the flow’s permissions or choose Claude Code.",
+      codexPermissionRequired: "Codex cannot run this flow until you allow the action below.",
+      codexPermissionExplanation:
+        "Codex can't stop to ask before it writes or runs a command. To run this flow on Codex, allow the action below. This rule applies whichever agent runs the flow.",
+      codexWriteExplanation:
+        "Codex can then also change files that are already in that folder. If it deletes one, FlowDriven can only stop the run afterwards.",
+      codexCommandExplanation:
+        "A command can also change or delete files, and FlowDriven does not see which.",
+      codexAllowWrite: "Let this flow write in {place} on its own",
+      codexWriteFolderChanged:
+        "The write folder changed. Review the folder and allow it again before saving.",
+      codexAllowCommand: "Let this flow run {place} on its own",
       nothingWaiting: "Nothing is waiting for you.",
       nothingRunning: "Nothing is running right now.",
       noSuchFlow: "I could not find that flow. Want to make a new one?",
@@ -478,6 +490,8 @@ const en = {
       chooseFileAndFillIn: "Choose the file and fill in the details.",
       useForm: "Use a form",
       formInstructions: "Change anything, then Start.",
+      formOutside:
+        "This came from an email or a web page. Read it first: once you send the form, it counts as your own words.",
       formAllRequired: "All fields are needed.",
       choose: "Choose",
       optionalLabel: "{label} (optional)",
@@ -566,6 +580,9 @@ const en = {
       startedAfter: "Started by itself after {flow} finished.",
     },
     flows: {
+      commandNote: "A command can also change or delete files.",
+      asksYouFor: "It asks you for",
+      defaultAnswer: "If you do not answer: {value}",
       skillChanged: "The skill {skill} changed",
       flowRunning: "This flow is running. Stop it first.",
       aiAgent: "AI agent",
@@ -743,6 +760,8 @@ const en = {
         startNotRun: "This flow did not start.",
         runStopped: "You stopped this run.",
         runResumed: "You chose Try again.",
+        runContinuedAfterRestart: "Continued automatically after FlowDriven restarted.",
+        fileDeleted: "Codex deleted the file {file}.",
         signInEnded: "Waiting for sign-in ended after 12 hours.",
         callHeld: "Waiting for your approval: {title}.",
         toolDenied: "This action was not allowed.",
@@ -883,6 +902,8 @@ const en = {
       noteTitle: "Do what your note asked?",
       asked: "Asked {when}",
       newTry: "New try, after your words: “{text}”",
+      alreadyRan:
+        "You approved this before in this run, so it may already be done. If you approve again, it can happen twice.",
       timesheetSummary: "{date}, {start}-{end} ({duration}): {project}, {activity}.",
       timesheetSummaryQuoted: '{date}, {start}-{end} ({duration}): {project}, {activity}. "{text}"',
       cc: "Cc:",

@@ -5,6 +5,28 @@ import { expect, test } from "vitest";
 import { t } from "../../i18n/t";
 import { renderApp, renderAppBoth } from "../../test/render";
 
+test.each(["en", "id"] as const)(
+  "R-24 already ran notice appears only while pending in %s",
+  async (language) => {
+    renderApp("#/chat", {
+      scenario: "story-v2",
+      language,
+      setup(client) {
+        const decision = client.state.decisions[0];
+        if (!decision) throw new Error("Missing decision");
+        decision.alreadyRan = true;
+      },
+    });
+    const message =
+      language === "id"
+        ? "Anda sudah pernah menyetujui ini di proses ini, jadi mungkin sudah terjadi. Kalau disetujui lagi, ini bisa terjadi dua kali."
+        : "You approved this before in this run, so it may already be done. If you approve again, it can happen twice.";
+    expect(await screen.findByText(message)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: language === "id" ? "Setujui" : "Approve" }));
+    await waitFor(() => expect(screen.queryByText(message)).toBeNull());
+  },
+);
+
 test.each([
   ["en", 'Fri 20 Nov, 13:00-15:00 (2h): Project Example (Example Corp), Feature work. "Release build."'],
   ["id", 'Jum 20 Nov, 13:00-15:00 (2 jam): Project Example (Example Corp), Feature work. "Release build."'],

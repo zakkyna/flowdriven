@@ -3,6 +3,7 @@ import type { GrantBook } from "../connectors/grants.ts";
 import { isCallGrant } from "../connectors/grants.ts";
 import { cleanErrorLine, digestResult } from "../exec/stuck.ts";
 import type { CallInfo, HeldCall, RateLimit, StepEvent } from "../harness.ts";
+import type { CallGrant } from "../storage.ts";
 import { buildClaudeArgs, type ClaudeModel } from "./args.ts";
 import { BROWSER_DENY, CHROME_PREFIX, closeSentence } from "./browser.ts";
 import { decidePost, POST_TEXT, type PostResult, postLine, STOP } from "./browser-post.ts";
@@ -125,6 +126,7 @@ export async function runClaude(input: RunInput, deps: RunDeps): Promise<Outcome
   let forced: Outcome | undefined;
   let pendingStop: { id: string; outcome: Outcome } | undefined;
   let closing: { tab: number } | undefined;
+  let heldResultReceived = false;
   let stopTimer: ReturnType<typeof setTimeout> | undefined;
   let exitTimer: ReturnType<typeof setTimeout> | undefined;
   let result: ResultInfo | undefined;
@@ -133,6 +135,8 @@ export async function runClaude(input: RunInput, deps: RunDeps): Promise<Outcome
   let notListed = 0;
   const limits: RateLimit[] = [];
   const nowMs = deps.nowMs ?? Date.now;
+  const grants = input.books?.grants ?? deps.grants;
+  const awaitingGrantResults = new Map<string, CallGrant>();
   let startedAt: number | undefined;
   const detail = { stepId: input.stepId, itemKey: input.itemKey, attempt: input.attempt };
   const audit = (kind: string, data: Value) => {
@@ -236,11 +240,10 @@ export async function runClaude(input: RunInput, deps: RunDeps): Promise<Outcome
             calls: connectorCalls,
             granted: (grant) =>
               (isCallGrant(grant) || (input.pickTools?.includes(grant) ?? false)) &&
-              ((input.books?.grants ?? deps.grants)?.has(input.runId, grant, input.itemKey, input.stepId) ??
-                false),
+              (grants?.has(input.runId, grant, input.itemKey, input.stepId) ?? false),
           },
           {
-            grants: input.books?.grants ?? deps.grants,
+            grants,
             rules: input.books?.rules?.(),
             earlierNo: input.books?.earlierNo,
           },
@@ -257,6 +260,7 @@ export async function runClaude(input: RunInput, deps: RunDeps): Promise<Outcome
             ...(decision.held.outsideFlow ? { outsideFlow: true as const } : {}),
             requirementId: decision.held.requirementId,
             tool: decision.held.tool,
+            ...(decision.held.grantTool === undefined ? {} : { grantTool: decision.held.grantTool }),
             input: decision.held.input,
             digest: decision.held.digest,
             ...(decision.held.action === undefined ? {} : { action: decision.held.action }),
@@ -266,6 +270,7 @@ export async function runClaude(input: RunInput, deps: RunDeps): Promise<Outcome
                   fixedPlace: decision.held.fixedPlace,
                   ...(decision.held.touchId === undefined ? {} : { touchId: decision.held.touchId }),
                   ...(decision.held.place === undefined ? {} : { place: decision.held.place }),
+                  ...(decision.held.placeFromTouch ? { placeFromTouch: true as const } : {}),
                 }
               : {}),
           };
@@ -283,9 +288,16 @@ export async function runClaude(input: RunInput, deps: RunDeps): Promise<Outcome
             return { allow: false, tool: decision.tool, reason: CONNECTOR_DENY.held };
           }
         }
+        const toolUseId =
+          isRecord(call) && typeof call.tool_use_id === "string" ? call.tool_use_id : undefined;
+        const trackGrant = (grant: CallGrant) => {
+          if (grants?.noteGrantResult && toolUseId !== undefined) awaitingGrantResults.set(toolUseId, grant);
+        };
         if (decision.allow && decision.by === "grant" && decision.grant) {
           try {
-            (input.books?.grants ?? deps.grants)?.useGrant(decision.grant, new Date(nowMs()).toISOString());
+            const usedAt = new Date(nowMs()).toISOString();
+            grants?.useGrant(decision.grant, usedAt);
+            trackGrant({ ...decision.grant, usedAt });
             audit("grant_used", {
               ...detail,
               tool: decision.grant.tool,
@@ -302,14 +314,7 @@ export async function runClaude(input: RunInput, deps: RunDeps): Promise<Outcome
           const grant = decision.connector.grant;
           if (
             grant?.kind === "call" &&
-            !(
-              (input.books?.grants ?? deps.grants)?.use(
-                input.runId,
-                grant.key,
-                input.itemKey,
-                input.stepId,
-              ) ?? false
-            )
+            !grants?.use(input.runId, grant.key, input.itemKey, input.stepId, trackGrant)
           )
             return { allow: false, tool: decision.tool, reason: CONNECTOR_DENY.held };
           if (grant)
@@ -650,25 +655,30 @@ export async function runClaude(input: RunInput, deps: RunDeps): Promise<Outcome
           child?.kill();
           break;
         }
-        if (
-          pendingStop &&
-          !closing &&
-          event.type === "user" &&
-          event.message &&
-          typeof event.message === "object" &&
-          "content" in event.message &&
-          Array.isArray(event.message.content) &&
-          event.message.content.some(
-            (block: unknown) =>
-              block !== null &&
-              typeof block === "object" &&
-              "tool_use_id" in block &&
-              block.tool_use_id === pendingStop?.id,
-          )
-        ) {
-          forced = pendingStop.outcome;
-          child?.kill();
-          break;
+        if (event.type === "user" && isRecord(event.message) && Array.isArray(event.message.content)) {
+          for (const block of event.message.content as unknown[]) {
+            if (!isRecord(block) || typeof block.tool_use_id !== "string") continue;
+            const toolUseId = block.tool_use_id;
+            if (!closing && toolUseId === pendingStop?.id) heldResultReceived = true;
+            if (block.type !== "tool_result") continue;
+            const grant = awaitingGrantResults.get(toolUseId);
+            if (!grant) continue;
+            awaitingGrantResults.delete(toolUseId);
+            try {
+              grants?.noteGrantResult?.(grant, block.is_error === true ? "failed" : "ok");
+            } catch {
+              // Recording a tool result must not change the attempt's outcome.
+            }
+          }
+        }
+        if (heldResultReceived && pendingStop) {
+          // The stop timer bounds the wait for approved calls of the same turn.
+          if (awaitingGrantResults.size === 0) {
+            forced = pendingStop.outcome;
+            child?.kill();
+            break;
+          }
+          continue;
         }
         if (!abort && input.onEvent && isRecord(event.message) && Array.isArray(event.message.content)) {
           for (const block of event.message.content as unknown[]) {

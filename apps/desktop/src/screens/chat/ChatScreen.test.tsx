@@ -2,6 +2,19 @@ import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import { renderApp } from "../../test/render";
 
+test("R-22.T3 draws an empty chat page title", async () => {
+  renderApp("#/chat/c-empty", {
+    scenario: "story-v2",
+    setup(client) {
+      const chat = client.state.chats.find((entry) => entry.chat.id === "c-empty");
+      if (!chat) throw new Error("Missing c-empty");
+      chat.chat.title = "";
+    },
+  });
+  await screen.findByRole("heading", { name: "New chat" });
+  await waitFor(() => expect(document.title).toBe("New chat - FlowDriven"));
+});
+
 test("B-17.T10(a) chat uses the dock column and sticky composer", async () => {
   const { container } = renderApp("#/chat/c-outside", { scenario: "story-v2", permission: "on" });
   await screen.findByRole("log");

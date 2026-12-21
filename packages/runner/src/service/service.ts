@@ -131,6 +131,7 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
   let triggers: TriggerService;
   let chainDriver: ReturnType<typeof createChainDriver> | undefined;
   let stopped = false;
+  let startup: ReturnType<RunnerService["start"]> | undefined;
   let suppressInterrupted = false;
   const notifier = createNotifier({
     store: options.store,
@@ -503,7 +504,13 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
     engine,
     () => chatHandlers?.abortTurns(),
     options.zone,
-    spending,
+    {
+      raised() {
+        spending.raised();
+        // A failed check leaves the run paused; the next raise or restart tries again.
+        if (startup) engine.recoverSpendingPaused().catch(() => undefined);
+      },
+    },
   );
   const rules = createRuleHandlers(store, now);
   const runs = createRunHandlers(store, engine, (name) =>
@@ -818,6 +825,7 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
     }),
     knows: (name) => Object.hasOwn(operations, name),
     start() {
+      if (startup) return startup;
       prepareDataDir(projectDir);
       chats.recoverTurns();
       const runRecovery = () => {
@@ -862,7 +870,8 @@ export function createRunnerService(options: ServiceOptions): RunnerService {
         const demo = demoFlow();
         engine.registerFlow(demo.manifest, DEMO_HASH, demo.files);
       }
-      return { settled: Promise.all([settled, registry.list()]) };
+      startup = { settled: Promise.all([settled, registry.list()]) };
+      return startup;
     },
     stop: () => {
       stopped = true;

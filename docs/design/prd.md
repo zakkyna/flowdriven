@@ -69,7 +69,7 @@ Situation. They write flows as files (flow format 1.2) with the SDK, test them a
 - G4. Honest status and honest "done".
 - G5. Everything stays on the person's Mac.
 - G6. English by default with Bahasa Indonesia, and a one-file path for more languages.
-- G7. Open source: AGPL-3.0 core, MIT SDK and flow format.
+- G7. Open source under MIT: the app, the SDK and the flow format.
 
 ### 3.2 Non-goals
 
@@ -731,7 +731,7 @@ Numbers marked "target" are the drafter's proposals. Other numbers come from the
 
 | Id | Requirement | Source |
 |---|---|---|
-| NF-45 | The core is AGPL-3.0. The SDK, the flow format, the adapter interface and the test kit are MIT. The marketplace server is closed. | spec S1 |
+| NF-45 | The app, the SDK, the flow format, the adapter interface and the test kit are MIT (owner, 2026-12-19). The marketplace server is closed. | spec S1 |
 | NF-46 | Only packages on `tools/checks/allowlist.json` are used. | AGENTS.md |
 | NF-47 | Flows are plain files the person can read. Reports export as Markdown. | spec |
 | NF-53 | Contributing is easy both by hand and with AI agents: a README quickstart, `CONTRIBUTING.md` for people who code by hand, `AGENTS.md` as the rule set for AI agents, and `docs/translating.md` for languages (B-31, `contributing-plan.md`). | owner |

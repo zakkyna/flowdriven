@@ -78,6 +78,17 @@ test("B-22.T9(a) start checks outside input and trigger references in every leaf
   expect(outsideAtStart(triggered, [], { kind: "manual" })).toBe(false);
 });
 
+test("R-29 outsideAtStart marks steps told all outside answers", async () => {
+  const { outsideAtStart } = await import("./capability.ts");
+  const manifest = FlowManifest.parse({
+    ...flow,
+    touches: [],
+    inputs: [{ id: "client", label: "Client", type: "text", required: true }],
+    steps: [{ id: "work", do: "worker", instructions: "Write a letter", checks: [] }],
+  });
+  expect(outsideAtStart(manifest, ["client"])).toBe(true);
+});
+
 test.each([
   ["a removed write", [], [], false],
   ["a moved write", [{ ...write, place: { ...write.place, value: "new" } }], ["write"], false],

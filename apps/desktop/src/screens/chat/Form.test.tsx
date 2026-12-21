@@ -3,11 +3,11 @@ import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import { renderApp } from "../../test/render";
 
-function seedForm(card: Extract<CardView, { type: "form" }>, zone?: string) {
+function seedForm(card: Extract<CardView, { type: "form" }>, zone?: string, language: "en" | "id" = "en") {
   return renderApp("#/chat/c1", {
     scenario: "story-v2",
     permission: "on",
-    language: "en",
+    language,
     zone,
     setup(client) {
       const chat = client.state.chats.find((c) => c.chat.id === "c1");
@@ -109,6 +109,79 @@ test("date field shows shortDate across zones and submits edited text when chang
     }),
   );
 });
+
+test("outside form values are described until edited", async () => {
+  seedForm({
+    type: "form",
+    state: "open",
+    flowId: "example.fill-timesheet",
+    name: "Fill timesheet",
+    questionId: "q1",
+    fields: [
+      { inputId: "customer", label: "Customer", type: "text", required: true, value: "Acme", outside: true },
+      { inputId: "notes", label: "Notes", type: "text", required: false, value: "Mine" },
+    ],
+  });
+  const customer = await screen.findByLabelText("Customer");
+  const note = screen.getByText(
+    "This came from an email or a web page. Read it first: once you send the form, it counts as your own words.",
+  );
+  expect(customer.getAttribute("aria-describedby")).toContain(note.id);
+  expect(screen.getByLabelText("Notes (optional)").getAttribute("aria-describedby")).toBeNull();
+  fireEvent.change(customer, { target: { value: "Reviewed" } });
+  expect(
+    screen.queryByText(
+      "This came from an email or a web page. Read it first: once you send the form, it counts as your own words.",
+    ),
+  ).toBeNull();
+  fireEvent.change(customer, { target: { value: "Acme" } });
+  expect(
+    screen.getByText(
+      "This came from an email or a web page. Read it first: once you send the form, it counts as your own words.",
+    ),
+  ).toBeTruthy();
+});
+
+test.each([
+  ["en", "Fill timesheet"],
+  ["id", "Isi timesheet"],
+] as const)(
+  "the outside note comes back when the shown words are typed again (%s)",
+  async (language, name) => {
+    seedForm(
+      {
+        type: "form",
+        state: "open",
+        flowId: "example.fill-timesheet",
+        name,
+        questionId: "q1",
+        fields: [
+          { inputId: "day", label: "Day", type: "date", required: true, value: "2026-11-19", outside: true },
+          {
+            inputId: "time",
+            label: "Time",
+            type: "duration",
+            required: true,
+            value: "1h 30m",
+            outside: true,
+          },
+        ],
+      },
+      "Asia/Jakarta",
+      language,
+    );
+    for (const label of ["Day", "Time"]) {
+      const field = (await screen.findByLabelText(label)) as HTMLInputElement;
+      const shown = field.value;
+      expect(shown).not.toBe("2026-11-19");
+      expect(field.getAttribute("aria-describedby")).toMatch(/-outside$/);
+      fireEvent.change(field, { target: { value: `${shown}x` } });
+      expect(field.getAttribute("aria-describedby")).toBeNull();
+      fireEvent.change(field, { target: { value: shown } });
+      expect(field.getAttribute("aria-describedby")).toMatch(/-outside$/);
+    }
+  },
+);
 
 test("runner-returned FieldProblem items render alert icon, error sentence, and focus first invalid field", async () => {
   const { client } = seedForm({

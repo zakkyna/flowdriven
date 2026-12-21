@@ -1,4 +1,5 @@
 import { dirname } from "node:path";
+import { parseManifest } from "@flowdriven/sdk";
 import { afterEach, expect, test, vi } from "vitest";
 import { createFakeBrain } from "../test-helpers/fake-brain.ts";
 import { createServiceHarness } from "../test-helpers/service-harness.ts";
@@ -595,6 +596,127 @@ test("B-13.T28 change summary is limited to the change card's 200 characters", (
     ok: false,
     reason: "shape",
   });
+});
+
+const draftAnswer = (part: object) => ({
+  intent: "make_flow",
+  reply: "",
+  language: "en",
+  draft: {
+    name: "Flow",
+    summary: "Summary",
+    steps: ["Step"],
+    inputs: [],
+    result: { kind: "chat" },
+    schedule: { type: "manual" },
+    touches: [],
+    ...part,
+  },
+});
+const changeAnswer = (change: object) => ({
+  intent: "improve_flow",
+  flow: "Flow",
+  reply: "",
+  language: "en",
+  change,
+});
+const touchWith = (sentence: string, id = "list") => ({ id, sentence, tool: "Bash", place: "ls" });
+const draftSchema = INTENT_JSON_SCHEMA.properties.draft.properties;
+const changeSchema = INTENT_JSON_SCHEMA.properties.change.properties;
+
+test.each<[string, number, number, (text: string) => object]>([
+  ["name", 1, draftSchema.name.maxLength, (name) => draftAnswer({ name })],
+  ["step", 1, draftSchema.steps.items.maxLength, (step) => draftAnswer({ steps: [step] })],
+  ["assumption", 1, draftSchema.assumptions.items.maxLength, (text) => draftAnswer({ assumptions: [text] })],
+  ...(["label", "ask", "example"] as const).map((key): [string, number, number, (text: string) => object] => [
+    `input ${key}`,
+    0,
+    draftSchema.inputs.items.properties[key].maxLength,
+    (text) => draftAnswer({ inputs: [{ id: "x", label: "X", type: "text", [key]: text }] }),
+  ]),
+  [
+    "touch sentence",
+    1,
+    draftSchema.touches.items.properties.sentence.maxLength,
+    (text) => draftAnswer({ touches: [touchWith(text)] }),
+  ],
+  [
+    "added step",
+    1,
+    changeSchema.addSteps.items.properties.title.maxLength,
+    (title) => changeAnswer({ addSteps: [{ title }] }),
+  ],
+  [
+    "removed step",
+    1,
+    changeSchema.removeSteps.items.maxLength,
+    (title) => changeAnswer({ removeSteps: [title] }),
+  ],
+  ...(["addTouches", "replaceTouches"] as const).map(
+    (key): [string, number, number, (text: string) => object] => [
+      `${key} sentence`,
+      1,
+      changeSchema[key].items.properties.sentence.maxLength,
+      (text) => changeAnswer({ [key]: [touchWith(text)] }),
+    ],
+  ),
+])("R-17 the reader and the answer format agree on the length of: %s", (_, min, max, answer) => {
+  for (const length of [min, max])
+    expect(parseIntent(answer("x".repeat(length))).ok, `${length} characters`).toBe(true);
+  expect(parseIntent(answer("x".repeat(max + 1)))).toMatchObject({ ok: false, reason: "shape" });
+  if (min) expect(parseIntent(answer(""))).toMatchObject({ ok: false, reason: "shape" });
+});
+
+test.each<[string, number, (count: number) => object]>([
+  ["steps", draftSchema.steps.maxItems, (count) => ({ steps: Array(count).fill("Step") })],
+  ["inputs", draftSchema.inputs.maxItems, (count) => ({ inputs: Array(count).fill({}) })],
+  ["assumptions", draftSchema.assumptions.maxItems, (count) => ({ assumptions: Array(count).fill("One") })],
+  [
+    "touches",
+    draftSchema.touches.maxItems,
+    (count) => ({ touches: Array.from({ length: count }, (_, i) => touchWith("List", `list-${i}`)) }),
+  ],
+])("R-17 the reader and the answer format agree on the number of: %s", (_, max, part) => {
+  expect(parseIntent(draftAnswer(part(max))).ok).toBe(true);
+  expect(parseIntent(draftAnswer(part(max + 1)))).toMatchObject({ ok: false, reason: "shape" });
+});
+
+test("R-27 the form for a new flow asks for questions that a flow file can hold", () => {
+  const form = draftSchema.inputs.items;
+  const flowWith = (input: object) =>
+    parseManifest({
+      format: "flowdriven-flow/1.2",
+      id: "local.letter",
+      name: "Letter",
+      version: "1.0.0",
+      license: "UNLICENSED",
+      kind: "light",
+      steps: [{ id: "step-1", do: "worker", instructions: "Write", checks: [{ type: "user" }] }],
+      inputs: [input],
+    }).ok;
+  const choices = [{ key: "friendly", label: "Friendly" }];
+  for (const type of form.properties.type.enum) {
+    const input = { id: "client_name", label: "Client", type, required: true, ask: "Who?", example: "Sari" };
+    expect(flowWith(type === "choice" ? { ...input, choices } : input), type).toBe(true);
+  }
+  // What the form refuses, a flow file refuses too.
+  expect(form.additionalProperties).toBe(false);
+  expect(form.required).toEqual(["id", "label", "type", "required"]);
+  for (const wrong of [
+    { id: "x", label: "X", type: "string" },
+    { id: "x", label: "X", type: "choice" },
+    { id: "x", label: "X", type: "text", choices },
+    { id: "client-name", label: "X", type: "text" },
+    { id: "x", label: "", type: "text" },
+    { id: "x", label: "X", type: "text", options: ["A"] },
+    { id: "x", label: "X", type: "choice", choices: ["Friendly"] },
+    { id: "x", label: "X", type: "choice", choices: [{ key: "Very Friendly", label: "Very friendly" }] },
+  ])
+    expect(flowWith(wrong), JSON.stringify(wrong)).toBe(false);
+  for (const { pattern } of [form.properties.id, form.properties.choices.items.properties.key])
+    expect(
+      ["client_name", "a1", "client-name", "Very Friendly", "1a"].map((id) => new RegExp(pattern).test(id)),
+    ).toEqual([true, true, false, false, false]);
 });
 
 test.each([

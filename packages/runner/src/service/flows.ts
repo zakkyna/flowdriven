@@ -5,7 +5,15 @@ import { isInside, resolveDeep } from "../claude/paths.ts";
 import { fold } from "../folders/extra.ts";
 import { pinnedPlace } from "../rules/folder-place.ts";
 import { pinsFor, type SkillHash } from "../skills/pins.ts";
-import type { RuleInput, Store, WaitingQuestion } from "../storage.ts";
+import type {
+  Confirmation,
+  FlowRow,
+  RuleInput,
+  RuleRow,
+  StartRow,
+  Store,
+  WaitingQuestion,
+} from "../storage.ts";
 import { toFlowDetail } from "./map-flow.ts";
 
 export function checkConfirmable(
@@ -40,6 +48,100 @@ export function checkConfirmable(
   return { touches, selected };
 }
 
+export function fixedTouchIdsForFlow(store: Store, row: FlowRow): readonly string[] | undefined {
+  const draftId =
+    row.savedBy?.kind === "save_flow" || row.savedBy?.kind === "save_change"
+      ? row.savedBy.draftId
+      : undefined;
+  if (!draftId) return undefined;
+  const draft = store.getDraft(draftId);
+  if (draft) return draft.fixedTouchIds ?? [];
+  const detail = store
+    .listAudit()
+    .find(
+      (entry) =>
+        entry.kind === "flow_saved" &&
+        entry.detail !== null &&
+        typeof entry.detail === "object" &&
+        !Array.isArray(entry.detail) &&
+        entry.detail.draftId === draftId &&
+        entry.detail.flowId === row.id &&
+        entry.detail.hash === row.hash,
+    )?.detail;
+  return detail && typeof detail === "object" && !Array.isArray(detail) && Array.isArray(detail.onItsOwn)
+    ? detail.onItsOwn.filter((id): id is string => typeof id === "string")
+    : [];
+}
+
+export function codexOfferTouchIdsForFlow(store: Store, row: FlowRow): readonly string[] {
+  const confirmation = store.getConfirmation(row.id);
+  return confirmation?.hash === row.hash ? (confirmation.codexOfferTouchIds ?? []) : [];
+}
+
+export function auditCodexOfferRule(
+  store: Store,
+  rule: RuleRow,
+  source: { chatId: string } & ({ startId: string } | { draftId: string }),
+) {
+  store.appendAudit({
+    at: rule.createdAt,
+    kind: "rule_created",
+    detail: {
+      ruleId: rule.id,
+      flowId: rule.flowId,
+      touchId: rule.touchId,
+      effect: rule.effect,
+      placeKind: rule.place.kind,
+      by: "confirm",
+      via: "codex_offer",
+      ...source,
+    },
+  });
+}
+
+export function createRuleFromCodexOffer(
+  store: Store,
+  row: FlowRow,
+  manifest: FlowManifest,
+  touchId: string,
+  confirmation: Confirmation,
+  at: string,
+  source: { chatId: string; start: StartRow; offeredFolder?: string },
+) {
+  const { chatId, start } = source;
+  if (start.agent?.agent !== "codex" || confirmation.hash !== row.hash)
+    throw new RunnerError("conflict", "Permission offer changed.", { reason: "card_stale" });
+  const fileParentOffer =
+    confirmation.codexOfferTouchIds?.includes(touchId) &&
+    "touches" in manifest &&
+    manifest.touches?.some((touch) => touch.id === touchId && touch.effect === "local_write");
+  const { selected } = checkConfirmable(
+    manifest,
+    [touchId],
+    fileParentOffer ? [touchId] : fixedTouchIdsForFlow(store, row),
+  );
+  const touch = selected[0];
+  if (!touch?.place)
+    throw new RunnerError("not_allowed", "Place is not fixed.", { reason: "place_not_fixed" });
+  const place = pinnedPlace(touch.place, confirmation.pins.folders);
+  if (
+    touch.effect === "local_write" &&
+    (!source.offeredFolder || resolveDeep(place.value) !== source.offeredFolder)
+  )
+    throw new RunnerError("conflict", "Permission offer changed.", { reason: "card_stale" });
+  const rule = store.makeRule({
+    flowId: row.id,
+    touchId,
+    effect: touch.effect,
+    place,
+    sentence: touch.sentence,
+    createdAt: at,
+    createdBy: "confirm",
+    confirmationHash: row.hash,
+  });
+  auditCodexOfferRule(store, rule, { chatId, startId: start.id });
+}
+
 export function createFlowHandlers(
   store: Store,
   now: () => Date,
@@ -56,6 +158,7 @@ export function createFlowHandlers(
     confirm(
       input: FlowsConfirmInput,
       by: "confirm_dialog" | "save_change" = "confirm_dialog",
+      codexOffers?: { eligible: string[]; accepted: string[] },
     ): FlowsConfirmOutput {
       const head = store.getFlowHead(input.flowId);
       const row = store.getFlow(input.flowId, input.hash);
@@ -69,32 +172,13 @@ export function createFlowHandlers(
         throw new RunnerError("conflict", "Flow changed.", { reason: "hash_mismatch" });
       if (!row) throw new RunnerError("not_found", "Flow version not found.");
       const manifest = FlowManifest.parse(row.manifest);
-      const draftId =
-        row.savedBy?.kind === "save_flow" || row.savedBy?.kind === "save_change"
-          ? row.savedBy.draftId
-          : undefined;
-      const saveAudit =
-        draftId && !store.getDraft(draftId)
-          ? store
-              .listAudit()
-              .find(
-                (entry) =>
-                  entry.kind === "flow_saved" &&
-                  entry.detail !== null &&
-                  typeof entry.detail === "object" &&
-                  !Array.isArray(entry.detail) &&
-                  entry.detail.draftId === draftId &&
-                  entry.detail.flowId === input.flowId &&
-                  entry.detail.hash === input.hash,
-              )
-          : undefined;
-      const detail = saveAudit?.detail;
-      const savedIds =
-        detail && typeof detail === "object" && !Array.isArray(detail) && Array.isArray(detail.onItsOwn)
-          ? detail.onItsOwn.filter((id): id is string => typeof id === "string")
-          : [];
-      const fixedTouchIds = draftId ? (store.getDraft(draftId)?.fixedTouchIds ?? savedIds) : undefined;
-      const { touches, selected } = checkConfirmable(manifest, input.onItsOwn, fixedTouchIds);
+      const fixedTouchIds = fixedTouchIdsForFlow(store, row);
+      const changeOffers = by === "save_change" ? codexOffers : undefined;
+      const { touches, selected } = checkConfirmable(
+        manifest,
+        input.onItsOwn,
+        changeOffers?.accepted.length ? [...(fixedTouchIds ?? []), ...changeOffers.accepted] : fixedTouchIds,
+      );
       const folders = manifest.requirements.filter((r) => r.type === "path");
       if (folders.some((r) => !input.pins?.[r.id]))
         throw new RunnerError("invalid_input", "Folder pin is missing.", { reason: "pins_missing" });
@@ -190,6 +274,7 @@ export function createFlowHandlers(
           at,
           by,
           onItsOwn: input.onItsOwn,
+          ...(changeOffers?.eligible.length ? { codexOfferTouchIds: changeOffers.eligible } : {}),
           pins: {
             skills:
               by === "save_change"

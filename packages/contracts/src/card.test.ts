@@ -34,6 +34,26 @@ test("B-01.T26 draft steps reject invalid and unknown fields", () => {
       .success,
   ).toBe(false);
 });
+test("DraftView long step, assumption and change texts accept 4000 characters", () => {
+  const longText = "x".repeat(4000);
+  const value = {
+    ...draft,
+    steps: [{ title: longText, asksFirst: false }],
+    assumptions: [longText],
+    changes: [{ sign: "+", text: longText }],
+  };
+  expect(c.DraftView.safeParse(value).success).toBe(true);
+  expect(
+    c.DraftView.safeParse({ ...value, steps: [{ title: "x".repeat(4001), asksFirst: false }] }).success,
+  ).toBe(false);
+  expect(c.DraftView.safeParse({ ...value, assumptions: ["x".repeat(4001)] }).success).toBe(false);
+  expect(c.DraftView.safeParse({ ...value, changes: [{ sign: "+", text: "x".repeat(4001) }] }).success).toBe(
+    false,
+  );
+  expect(c.DraftView.safeParse({ ...value, steps: [{ title: "", asksFirst: false }] }).success).toBe(false);
+  expect(c.DraftView.safeParse({ ...value, assumptions: [""] }).success).toBe(false);
+  expect(c.DraftView.safeParse({ ...value, changes: [{ sign: "+", text: "" }] }).success).toBe(false);
+});
 test("TC-CON-18 card action union", () => {
   const empty = [
     "start",
@@ -211,4 +231,19 @@ test("B-01.T23 form carries the question", () => {
     fields: [{ inputId: "x", label: "X", type: "text", required: true, ask: "What?" }],
   };
   expect(c.CardView.parse(card)).toEqual(card);
+});
+
+test("form fields may mark text copied from outside", () => {
+  const card = {
+    state: "open",
+    type: "form",
+    flowId: "f",
+    name: "Flow",
+    questionId: "q",
+    fields: [{ inputId: "x", label: "X", type: "text", required: true, outside: true }],
+  };
+  expect(c.CardView.parse(card)).toEqual(card);
+  expect(c.CardView.safeParse({ ...card, fields: [{ ...card.fields[0], outside: false }] }).success).toBe(
+    false,
+  );
 });

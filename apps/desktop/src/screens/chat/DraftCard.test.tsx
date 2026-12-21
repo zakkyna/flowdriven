@@ -206,6 +206,45 @@ function seedDraftChat(
   });
 }
 
+test("R-8 the draft offers Codex permission for the full folder before Save", async () => {
+  const { client } = renderApp("#/chat/codex-draft", {
+    scenario: "story-v2",
+    setup(client) {
+      seedDraftChat(client, "codex-draft", invoiceDraft());
+      const message = client.state.chats.at(-1)?.messages[0];
+      if (!message) throw new Error("Missing draft");
+      message.chips = [
+        {
+          kind: "suggestion",
+          index: 0,
+          label: { key: "chat.codexAllowWrite", params: { place: "~/fd-try/out" } },
+        },
+      ];
+    },
+  });
+  const card = (await screen.findByRole("heading", { name: "Invoice collector", level: 3 })).closest(
+    "article",
+  );
+  if (!card) throw new Error("Missing card");
+  expect(
+    within(card).getByText(
+      "Codex can't stop to ask before it writes or runs a command. To run this flow on Codex, allow the action below. This rule applies whichever agent runs the flow.",
+    ),
+  ).toBeTruthy();
+  const allow = within(card).getByRole("button", {
+    name: "Let this flow write in ~/fd-try/out on its own",
+  });
+  const save = within(card).getByRole("button", { name: "Save flow" });
+  expect(allow.compareDocumentPosition(save) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  fireEvent.click(allow);
+  expect(client.calls.find((call) => call.operation === "chats.act")?.input).toEqual({
+    chatId: "codex-draft",
+    messageId: "msg-draft-1",
+    action: "suggestion",
+    values: { chip: 0 },
+  });
+});
+
 test("TC-j22-07 B-13.T22 draft card is readable and shows saved and replaced states", async () => {
   renderApp("#/chat/chat-make-1", {
     scenario: "story-v2",
@@ -757,4 +796,39 @@ test("B-13.T29 draft shows action and place for a never-prefixed allowed touch",
   expect(await screen.findByText("Writes files")).toBeTruthy();
   expect(screen.getByText("Changes files")).toBeTruthy();
   expect(screen.getByText("~/fd-walk-test/in")).toBeTruthy();
+});
+
+test("R-30 draft shows input asks and choice labels under the existing detail", async () => {
+  renderApp("#/chat/c-r30", {
+    scenario: "story-v2",
+    setup(client) {
+      seedDraftChat(
+        client,
+        "c-r30",
+        invoiceDraft({
+          inputs: [
+            {
+              id: "tone",
+              label: "Tone",
+              ask: "How should it sound?",
+              type: "choice",
+              choices: [
+                { key: "friendly", label: "Friendly" },
+                { key: "formal", label: "Formal" },
+              ],
+              required: true,
+              remember: false,
+              line: "asks",
+            },
+            { id: "plain", label: "Plain", type: "text", required: true, remember: false, line: "asks" },
+          ],
+        }),
+      );
+    },
+  });
+  const card = await screen.findByRole("article");
+  expect(within(card).getByText("Tone: Asks you")).toBeTruthy();
+  expect(within(card).getByText("How should it sound?")).toBeTruthy();
+  expect(within(card).getByText("Friendly, Formal")).toBeTruthy();
+  expect(within(card).getByText("Plain: Asks you")).toBeTruthy();
 });

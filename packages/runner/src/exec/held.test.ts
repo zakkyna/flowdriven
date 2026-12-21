@@ -1,5 +1,148 @@
 import { expect, test } from "vitest";
-import { heldPayload } from "./held.ts";
+import { callGrant, digestCall } from "../connectors/grants.ts";
+import { openSqliteStore } from "../sqlite-store.ts";
+import type { ApprovalRow } from "../storage.ts";
+import { approvedCallsOf, heldPayload, madeCallsOf, ranBefore } from "./held.ts";
+
+const write = (id: string, value: string, changes: Partial<ApprovalRow> = {}): ApprovalRow => ({
+  id,
+  kind: "risky_action",
+  runId: "r",
+  stepId: "s",
+  itemKey: "i",
+  summary: "Write",
+  payload: "Write",
+  approves: [callGrant("Write", "Write", digestCall("Write", { value }))],
+  onExpiry: "fail",
+  createdAt: "now",
+  expiresAt: "later",
+  state: "approved",
+  grantTool: "Write",
+  call: { tool: "Write", input: { value } },
+  ...changes,
+});
+async function approvals(rows: { row: ApprovalRow; used?: boolean }[]) {
+  const store = await openSqliteStore(":memory:");
+  for (const { row, used } of rows) {
+    const key = {
+      runId: row.runId,
+      stepId: row.stepId ?? "",
+      itemKey: row.itemKey,
+      tool: "Write",
+      digest: digestCall("Write", row.call?.input ?? null),
+      kind: "approve" as const,
+      createdAt: "now",
+      approvalId: row.id,
+    };
+    store.createApproval(row);
+    store.putCallGrant(key);
+    if (used) store.useGrant(key, "later");
+  }
+  return store;
+}
+const first = { tool: "Write", input: { value: "first" } };
+const second = { tool: "Write", input: { value: "second" } };
+
+test("R-9 an approval that waits is approved, one that was used is made", async () => {
+  const store = await approvals([{ row: write("1", "first"), used: true }, { row: write("2", "second") }]);
+  expect(madeCallsOf(store, "r", "s", "i")).toEqual([first]);
+  expect(approvedCallsOf(store, "r", "s", "i")).toEqual([second]);
+  store.close();
+});
+
+test("R-9 a call approved again after it ran is listed once, as approved only", async () => {
+  const store = await approvals([{ row: write("1", "first"), used: true }, { row: write("2", "first") }]);
+  expect(approvedCallsOf(store, "r", "s", "i")).toEqual([first]);
+  expect(madeCallsOf(store, "r", "s", "i")).toEqual([]);
+  store.useGrant(
+    {
+      runId: "r",
+      stepId: "s",
+      itemKey: "i",
+      tool: "Write",
+      digest: digestCall("Write", first.input),
+      kind: "approve",
+      createdAt: "",
+    },
+    "later",
+  );
+  expect(approvedCallsOf(store, "r", "s", "i")).toEqual([]);
+  expect(madeCallsOf(store, "r", "s", "i")).toEqual([first]);
+  store.close();
+});
+
+test("R-9 another run, step or item, and an older row with another grant key, are not listed", async () => {
+  const store = await approvals([
+    { row: write("1", "first", { runId: "other" }), used: true },
+    { row: write("2", "first", { stepId: "other" }), used: true },
+    { row: write("3", "first", { itemKey: "other" }), used: true },
+    { row: write("4", "second", { grantTool: undefined }), used: true },
+  ]);
+  expect(madeCallsOf(store, "r", "s", "i")).toEqual([]);
+  expect(approvedCallsOf(store, "r", "s", "i")).toEqual([]);
+  expect(madeCallsOf(store, "r", "s", "other")).toEqual([first]);
+  store.close();
+});
+const asks = (value: string, changes: Partial<ApprovalRow> = {}) => {
+  const row = write("next", value, changes);
+  return { runId: "r", stepId: row.stepId, itemKey: row.itemKey, grant: row.approves[0] ?? "" };
+};
+const edited = {
+  state: "approved_edited",
+  editedDigest: digestCall("Write", { value: "my words" }),
+} as const;
+test.each([
+  ["the same call", write("1", "first"), "first", asks("first"), true],
+  ["the same call that still waits", write("1", "first"), undefined, asks("first"), false],
+  ["another text", write("1", "first"), "first", asks("second"), false],
+  ["another item", write("1", "first"), "first", asks("first", { itemKey: "other" }), false],
+  ["another step", write("1", "first"), "first", asks("first", { stepId: "other" }), false],
+  ["the text the person changed then", write("1", "first", edited), "my words", asks("first"), true],
+  ["the person's own text", write("1", "first", edited), "my words", asks("my words"), true],
+  ["a later try that failed", write("1", "first", { alreadyRan: true }), undefined, asks("first"), true],
+  [
+    "a later try of another item",
+    write("1", "first", { alreadyRan: true }),
+    undefined,
+    asks("first", { itemKey: "other" }),
+    false,
+  ],
+])("R-24 %s", async (_label, row, ran, next, expected) => {
+  const store = await openSqliteStore(":memory:");
+  store.createApproval(row);
+  if (ran) {
+    const key = {
+      runId: "r",
+      stepId: "s",
+      itemKey: "i",
+      tool: "Write",
+      digest: digestCall("Write", { value: ran }),
+      kind: "approve" as const,
+      createdAt: "now",
+      approvalId: row.id,
+    };
+    store.putCallGrant(key);
+    store.useGrant(key, "later");
+    expect(ranBefore(store, next)).toBe(expected);
+    store.noteGrantResult(key, "ok");
+    expect(ranBefore(store, next)).toBe(expected);
+  } else expect(ranBefore(store, next)).toBe(expected);
+  store.close();
+});
+test("R-24 a call that is known to have failed did not run", async () => {
+  const store = await approvals([{ row: write("1", "first"), used: true }]);
+  const key = {
+    runId: "r",
+    stepId: "s",
+    itemKey: "i",
+    tool: "Write",
+    kind: "approve" as const,
+    createdAt: "",
+  };
+  store.noteGrantResult({ ...key, digest: digestCall("Write", first.input) }, "failed");
+  expect(ranBefore(store, asks("first"))).toBe(false);
+  store.close();
+});
 
 test("TC-SR1-12 shows a non-ASCII domain in ASCII", () => {
   const address = `sam@b${String.fromCodePoint(0xfc)}cher.example.test`;

@@ -1,4 +1,5 @@
 import type { TypedValue } from "../inputs/types.ts";
+import { stepName } from "./draft-files.ts";
 
 export type AssistantLine = {
   key: string;
@@ -500,7 +501,7 @@ type ChangeTouch = {
   rule?: string;
 };
 type ChangeBase = {
-  steps: { title?: string }[];
+  steps: { title?: string; instructions?: string }[];
   touches: ChangeTouch[];
   rules: { touchId: string; effect: string; place: { kind: string; value: string }; state: string }[];
 };
@@ -512,7 +513,9 @@ export function buildChangeCard(
 ) {
   const changes: { sign: "+" | "-" | "~"; stepTitle?: string; touchId?: string }[] = [];
   if (change.summary) changes.push({ sign: "~", stepTitle: change.summary });
-  for (const title of change.removeSteps ?? []) changes.push({ sign: "-", stepTitle: title });
+  // A name removes every step that has it, and each of them gets its own line.
+  for (const name of new Set(change.removeSteps))
+    for (const step of base.steps) if (stepName(step) === name) changes.push({ sign: "-", stepTitle: name });
   for (const step of change.addSteps ?? []) changes.push({ sign: "+", stepTitle: step.title });
   for (const id of change.removeTouches ?? []) changes.push({ sign: "-", touchId: id });
   for (const touch of change.replaceTouches ?? []) changes.push({ sign: "~", touchId: touch.id });

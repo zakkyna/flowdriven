@@ -84,3 +84,26 @@ test("TC-ENG-18 pending approval survives recovery without a grant", async () =>
     }),
   ).toBeUndefined();
 });
+
+test("resuming an interrupted step clears a saved spending worker result", async () => {
+  const c = await setup(flow(true), { steps: { a: { text: "ok" } } });
+  stores.push(c.store);
+  const run = await c.engine.startRun("local.recovery", { project: "/tmp" });
+  c.store.updateRun(run.id, { state: "interrupted" });
+  const step = c.store.getStep(run.id, "a");
+  if (!step) throw new Error("missing step");
+  c.store.upsertStep({
+    ...step,
+    state: "interrupted",
+    spendingPause: {
+      remainingMs: 1000,
+      failures: [],
+      worker: { text: "saved", outputs: {}, completedChecks: {} },
+    },
+  });
+  const harness = scriptedHarness({ steps: { a: { text: "ok" } } });
+  const engine = createEngine({ store: c.store, harness, now: c.clock.now });
+  await engine.resumeRun(run.id);
+  expect(harness.calls).toHaveLength(1);
+  expect(c.store.getStep(run.id, "a")?.spendingPause).toBeUndefined();
+});

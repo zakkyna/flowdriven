@@ -8,6 +8,7 @@ type Options = {
   canUseLast: boolean;
   remembered: readonly RememberedInputRow[];
   given?: Record<string, unknown>;
+  outsideInputs?: readonly string[];
 };
 
 export function display(decl: InputDeclV12, value: TypedValue): string {
@@ -44,7 +45,13 @@ export function display(decl: InputDeclV12, value: TypedValue): string {
   return Array.isArray(value.value) ? value.value.join(", ") : String(value.value);
 }
 
-export function buildForm(flow: Flow, result: FillResult, questionId: string) {
+/** A field that was filled from outside text says so: the person has to read it before it counts as theirs. */
+export function buildForm(
+  flow: Flow,
+  result: FillResult,
+  questionId: string,
+  outsideInputs: readonly string[] = [],
+) {
   return {
     type: "form" as const,
     state: "open" as const,
@@ -53,7 +60,7 @@ export function buildForm(flow: Flow, result: FillResult, questionId: string) {
     questionId,
     fields: flow.inputs.map((raw) => {
       const decl = normalizeDecl(raw);
-      const value = result.values[decl.id];
+      const value = decl.type === "secret_ref" ? undefined : result.values[decl.id];
       return {
         inputId: decl.id,
         label: decl.label,
@@ -62,7 +69,8 @@ export function buildForm(flow: Flow, result: FillResult, questionId: string) {
         ...(decl.ask ? { ask: decl.ask } : {}),
         ...(decl.example ? { example: decl.example } : {}),
         ...(decl.choices ? { choices: decl.choices } : {}),
-        ...(value && decl.type !== "secret_ref" ? { value: display(decl, value) } : {}),
+        ...(value ? { value: display(decl, value) } : {}),
+        ...(value && outsideInputs.includes(decl.id) ? { outside: true as const } : {}),
       };
     }),
   };
@@ -72,7 +80,7 @@ export function buildAsk(flow: Flow, result: FillResult, options: Options) {
   const decls = flow.inputs.map(normalizeDecl);
   const absent = new Set([...result.missing, ...result.invalid.map((entry) => entry.inputId)]);
   if (decls.some((decl) => absent.has(decl.id) && (decl.type === "file" || decl.type === "folder")))
-    return buildForm(flow, result, options.questionId);
+    return buildForm(flow, result, options.questionId, options.outsideInputs);
   const remembered: string[] = [];
   const known = decls.flatMap((decl) => {
     const value = result.values[decl.id];
