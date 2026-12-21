@@ -165,6 +165,27 @@ function modelDisplayName(catalog: CatalogEntry[], agentId: string, modelId: str
   return modelId;
 }
 
+/** A button that lets Codex do one action of a flow without asking. Two actions can have the same words. */
+function codexOffer(item: unknown) {
+  const chip = ChipView.safeParse(item);
+  if (!chip.success || chip.data.kind !== "suggestion" || !("key" in chip.data.label)) return undefined;
+  const { key, params } = chip.data.label;
+  if (key !== "chat.codexAllowWrite" && key !== "chat.codexAllowCommand") return undefined;
+  return { index: chip.data.index, key, place: params?.place, words: JSON.stringify([key, params?.place]) };
+}
+
+/** Two files that Codex writes in one folder need one permission, so they get one button. */
+function shownChips(chips: NonNullable<MessageRow["chips"]>) {
+  const seen = new Set<string>();
+  return chips.filter((item) => {
+    const words = codexOffer(item)?.words;
+    if (words === undefined) return true;
+    const first = !seen.has(words);
+    seen.add(words);
+    return first;
+  });
+}
+
 export function createChatHandlers({
   store,
   brain,
@@ -684,7 +705,7 @@ export function createChatHandlers({
       ...(row.values === undefined ? {} : { values: row.values }),
       ...(row.result === undefined ? {} : { result: row.result }),
       ...(card === undefined ? {} : { card }),
-      ...(row.chips === undefined ? {} : { chips: row.chips }),
+      ...(row.chips === undefined ? {} : { chips: shownChips(row.chips) }),
       ...(row.language === undefined ? {} : { language: row.language }),
     };
   };
@@ -5141,10 +5162,8 @@ export function createChatHandlers({
           .find((item) => item.kind === "suggestion" && item.index === act.values.chip);
         if (!chip || chip.kind !== "suggestion")
           throw new RunnerError("invalid_input", "Unknown action.", { reason: "unknown_action" });
-        if (
-          "key" in chip.label &&
-          ["chat.codexAllowWrite", "chat.codexAllowCommand"].includes(chip.label.key)
-        ) {
+        const clicked = codexOffer(chip);
+        if (clicked) {
           const draftId = cardMsg.card && "draftId" in cardMsg.card ? cardMsg.card.draftId : undefined;
           const draft = typeof draftId === "string" ? store.getDraft(draftId) : undefined;
           const isDraft = cardMsg.card?.type === "draft" || cardMsg.card?.type === "change";
@@ -5188,82 +5207,74 @@ export function createChatHandlers({
           }
           if (resolveRunAgent(store, "chat", { chatId: chat.id }).agent !== "codex")
             throw new RunnerError("conflict", "Run agent changed.", { reason: "card_stale" });
-          const offeredFolder = cardMsg.codexOfferedFolders?.[chip.index];
           const parsed = parseManifest(
             draft ? parseFlowYaml(draft.files["flow.yaml"] ?? "") : flow?.manifest,
           );
-          const touch =
-            parsed.ok && "touches" in parsed.manifest ? parsed.manifest.touches?.[chip.index] : undefined;
-          if (!parsed.ok || !touch?.place)
+          if (!parsed.ok)
             throw new RunnerError("not_allowed", "Place is not fixed.", { reason: "place_not_fixed" });
           const { manifest } = parsed;
           const onItsOwn = draft?.lists.onItsOwn ?? activeTouches(store.listRules(), manifest.id);
-          const offer = codexPermissionOffer(manifest, [touch.id], confirmation?.pins.folders);
-          const current = offer.chips[0];
-          const folder = offer.codexOfferedFolders[chip.index];
-          if (
-            !codexPermissionTouches(manifest, onItsOwn).some((item) => item.id === touch.id) ||
-            current?.label.key !== chip.label.key ||
-            current.label.params.place !== chip.label.params?.place ||
-            (chip.label.key === "chat.codexAllowWrite" && folder !== offeredFolder) ||
-            (draft && !draft.lists.asksFirst.includes(touch.id))
-          )
-            throw new RunnerError("conflict", "Permission offer changed.", { reason: "card_stale" });
+          // The screen shows one button for these actions, so one click answers for all of them.
+          const same = (cardMsg.chips ?? []).flatMap((item) => {
+            const offer = codexOffer(item);
+            return offer?.words === clicked.words ? [offer] : [];
+          });
+          const allowed = same.map(({ index, key, place }) => {
+            const touch = "touches" in manifest ? manifest.touches?.[index] : undefined;
+            if (!touch?.place)
+              throw new RunnerError("not_allowed", "Place is not fixed.", { reason: "place_not_fixed" });
+            const offeredFolder = cardMsg.codexOfferedFolders?.[index];
+            const offer = codexPermissionOffer(manifest, [touch.id], confirmation?.pins.folders);
+            const current = offer.chips[0];
+            const folder = offer.codexOfferedFolders[index];
+            if (
+              !codexPermissionTouches(manifest, onItsOwn).some((item) => item.id === touch.id) ||
+              current?.label.key !== key ||
+              current.label.params.place !== place ||
+              (key === "chat.codexAllowWrite" && folder !== offeredFolder) ||
+              (draft && !draft.lists.asksFirst.includes(touch.id))
+            )
+              throw new RunnerError("conflict", "Permission offer changed.", { reason: "card_stale" });
+            return { touchId: touch.id, folder, offeredFolder };
+          });
+          const allowedIds = allowed.map(({ touchId }) => touchId);
           const at = now().toISOString();
           const posted: string[] = [];
           store.transaction(() => {
             if (draft) {
-              checkConfirmable(
-                manifest,
-                [touch.id],
-                [...(draft.fixedTouchIds ?? []), ...(draft.codexFileParentOfferTouchIds ?? [])],
-              );
+              checkConfirmable(manifest, allowedIds, [
+                ...(draft.fixedTouchIds ?? []),
+                ...(draft.codexFileParentOfferTouchIds ?? []),
+              ]);
               store.putDraft({
                 ...draft,
                 updatedAt: at,
-                codexOfferTouchIds: [...(draft.codexOfferTouchIds ?? []), touch.id],
-                ...(folder
-                  ? { codexAcceptedFolders: { ...draft.codexAcceptedFolders, [touch.id]: folder } }
-                  : {}),
+                codexOfferTouchIds: [...(draft.codexOfferTouchIds ?? []), ...allowedIds],
+                codexAcceptedFolders: allowed.reduce(
+                  (folders, { touchId, folder }) => (folder ? { ...folders, [touchId]: folder } : folders),
+                  draft.codexAcceptedFolders,
+                ),
                 lists: {
                   ...draft.lists,
-                  onItsOwn: [...onItsOwn, touch.id],
-                  asksFirst: draft.lists.asksFirst.filter((id) => id !== touch.id),
+                  onItsOwn: [...onItsOwn, ...allowedIds],
+                  asksFirst: draft.lists.asksFirst.filter((id) => !allowedIds.includes(id)),
                 },
               });
             } else if (start && flow && confirmation) {
-              createRuleFromCodexOffer(store, flow, manifest, touch.id, confirmation, at, {
-                start,
-                chatId: chat.id,
-                offeredFolder,
-              });
+              for (const { touchId, offeredFolder } of allowed)
+                createRuleFromCodexOffer(store, flow, manifest, touchId, confirmation, at, {
+                  start,
+                  chatId: chat.id,
+                  offeredFolder,
+                });
             }
             const remainingChips =
-              cardMsg.chips?.filter((item) => {
-                const parsed = ChipView.safeParse(item);
-                return (
-                  !parsed.success || parsed.data.kind !== "suggestion" || parsed.data.index !== chip.index
-                );
-              }) ?? [];
+              cardMsg.chips?.filter((item) => codexOffer(item)?.words !== clicked.words) ?? [];
             store.putMessage({
               ...cardMsg,
               chips: remainingChips,
             });
-            if (
-              !draft &&
-              start &&
-              flow &&
-              confirmation &&
-              !remainingChips.some((item) => {
-                const parsed = ChipView.safeParse(item);
-                return (
-                  parsed.success &&
-                  parsed.data.kind === "suggestion" &&
-                  "key" in parsed.data.label &&
-                  ["chat.codexAllowWrite", "chat.codexAllowCommand"].includes(parsed.data.label.key)
-                );
-              })
-            ) {
+            if (!draft && start && flow && confirmation && !remainingChips.some((item) => codexOffer(item))) {
               const id = newId("msg");
               const currentFlow = store.getFlow(start.flowId, start.flowHash);
               if (!currentFlow) throw new RunnerError("not_found", "Flow not found.");

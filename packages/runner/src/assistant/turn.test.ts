@@ -14011,6 +14011,135 @@ test("R-18 accepting the last Codex refusal permission offers the flow to run", 
   }
 });
 
+test.each(["refusal", "refusal with one file already allowed", "draft"] as const)(
+  "R-31 two files in one folder get one button, and it allows both: %s",
+  async (where) => {
+    const home = dirname(tempPath());
+    for (const name of ["in", "out", "other"]) mkdirSync(join(home, "fd-try", name), { recursive: true });
+    const h = await createServiceHarness(dirname(tempPath()), {
+      brain: createFakeBrain([
+        {
+          answer: {
+            intent: "make_flow",
+            language: "en",
+            reply: "Ready",
+            draft: {
+              name: "Two lists",
+              summary: "Writes two lists and a log.",
+              steps: ["Read and write"],
+              inputs: [],
+              result: { kind: "chat" },
+              schedule: { type: "manual" },
+              touches: [
+                { id: "read", sentence: "Reads the notes", tool: "Glob", place: "folder:~/fd-try/in" },
+                { id: "titles", sentence: "Writes titles.md", tool: "Write", place: "folder:~/fd-try/out" },
+                { id: "log", sentence: "Writes log.md", tool: "Write", place: "folder:~/fd-try/other" },
+                { id: "people", sentence: "Writes people.md", tool: "Write", place: "folder:~/fd-try/out" },
+              ],
+            },
+          },
+        },
+        {
+          answer: {
+            intent: "run",
+            flows: [{ flowId: "local.two-lists", values: {} }],
+            reply: "",
+            language: "en",
+          },
+        },
+      ]),
+      agents: { catalog: AGENT_CATALOG },
+      env: { HOME: home, PATH: "/usr/bin:/bin" },
+    });
+    const codex = { agent: "codex", model: "gpt-6.1-sol" };
+    const claude = { agent: "claude-code", model: "claude-sonnet-5-5" };
+    try {
+      seedCodexTier(h);
+      h.store.putSetting("mainAgent", where === "draft" ? codex : claude);
+      const makeChat = (await h.call("chats.create", {})) as { chatId: string };
+      await sendAndWait(
+        h,
+        makeChat.chatId,
+        "Read ~/fd-try/in, write ~/fd-try/out/titles.md and ~/fd-try/out/people.md, and a log to ~/fd-try/other/log.md",
+      );
+      const draft = h.store.listMessages(makeChat.chatId).find((message) => message.card?.type === "draft");
+      if (!draft) throw new Error("Missing draft");
+      let [chatId, messageId] = [makeChat.chatId, draft.id];
+      if (where !== "draft") {
+        await h.call("chats.act", { chatId, messageId, action: "save_flow" });
+        h.store.putSetting("mainAgent", codex);
+        chatId = ((await h.call("chats.create", {})) as { chatId: string }).chatId;
+        await sendAndWait(h, chatId, "Run Two lists");
+        messageId = h.store.listMessages(chatId).at(-1)?.id ?? "";
+      }
+      const buttons = async () => {
+        const view = (await h.call("chats.get", { chatId })) as ChatView;
+        return (view.messages.find((message) => message.id === messageId)?.chips ?? []).flatMap((chip) =>
+          chip.kind === "suggestion" && "key" in chip.label
+            ? [{ index: chip.index, place: chip.label.params?.place }]
+            : [],
+        );
+      };
+      const click = async (place: string) => {
+        const button = (await buttons()).find((item) => item.place === place);
+        if (!button) throw new Error(`No button for ${place}`);
+        const values = { chip: button.index };
+        return (await h.call("chats.act", { chatId, messageId, action: "suggestion", values })) as {
+          posted: string[];
+        };
+      };
+      const allowed = () =>
+        where === "draft"
+          ? h.store
+              .getDraft((draft.card as unknown as { draftId: string }).draftId)
+              ?.lists.onItsOwn.toSorted()
+          : h.store
+              .listRules()
+              .filter((rule) => rule.flowId === "local.two-lists")
+              .map((rule) => rule.touchId)
+              .toSorted();
+      const before = allowed() ?? [];
+      expect((await buttons()).map(({ place }) => place)).toEqual(["~/fd-try/out", "~/fd-try/other"]);
+
+      if (where === "refusal with one file already allowed") {
+        const flow = h.store.getFlow("local.two-lists");
+        const pins = h.store.getConfirmation("local.two-lists")?.pins.folders ?? {};
+        const folder = Object.values(pins).find((pin) => pin.path.endsWith("/out"));
+        if (!flow || !folder) throw new Error("Missing flow");
+        h.store.makeRule({
+          flowId: flow.id,
+          touchId: "people",
+          effect: "local_write",
+          place: { kind: "folder", value: folder.path, label: "~/fd-try/out" },
+          sentence: "Writes people.md",
+          createdAt: h.clock.now().toISOString(),
+          createdBy: "confirm",
+          confirmationHash: flow.hash,
+        });
+        await expect(click("~/fd-try/out")).rejects.toMatchObject({ code: "conflict" });
+        expect(allowed()).toEqual([...before, "people"].toSorted());
+        return;
+      }
+      expect((await click("~/fd-try/out")).posted).toEqual([]);
+      expect(allowed()).toEqual([...before, "people", "titles"].toSorted());
+      expect((await buttons()).map(({ place }) => place)).toEqual(["~/fd-try/other"]);
+      expect((await click("~/fd-try/other")).posted).toHaveLength(where === "draft" ? 0 : 1);
+      expect(allowed()).toEqual([...before, "log", "people", "titles"].toSorted());
+      expect(await buttons()).toEqual([]);
+      if (where === "draft") {
+        const { draftId } = draft.card as unknown as { draftId: string };
+        expect(h.store.getDraft(draftId)?.lists.asksFirst).toEqual([]);
+        await h.call("chats.act", { chatId, messageId, action: "save_flow" });
+        expect(h.store.listRules().map((rule) => rule.touchId)).toEqual(
+          expect.arrayContaining(["log", "people", "titles"]),
+        );
+      }
+    } finally {
+      await h.close();
+    }
+  },
+);
+
 test.each([
   ["imported", "import", true, false],
   ["custom", "chat", false, true],
