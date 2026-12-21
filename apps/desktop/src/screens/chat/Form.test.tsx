@@ -110,6 +110,32 @@ test("date field shows shortDate across zones and submits edited text when chang
   );
 });
 
+test("outside form values are described until edited", async () => {
+  seedForm({
+    type: "form",
+    state: "open",
+    flowId: "example.fill-timesheet",
+    name: "Fill timesheet",
+    questionId: "q1",
+    fields: [
+      { inputId: "customer", label: "Customer", type: "text", required: true, value: "Acme", outside: true },
+      { inputId: "notes", label: "Notes", type: "text", required: false, value: "Mine" },
+    ],
+  });
+  const customer = await screen.findByLabelText("Customer");
+  const note = screen.getByText(
+    "This came from an email or a web page. Read it first: once you send the form, it counts as your own words.",
+  );
+  expect(customer.getAttribute("aria-describedby")).toContain(note.id);
+  expect(screen.getByLabelText("Notes (optional)").getAttribute("aria-describedby")).toBeNull();
+  fireEvent.change(customer, { target: { value: "Reviewed" } });
+  expect(
+    screen.queryByText(
+      "This came from an email or a web page. Read it first: once you send the form, it counts as your own words.",
+    ),
+  ).toBeNull();
+});
+
 test("runner-returned FieldProblem items render alert icon, error sentence, and focus first invalid field", async () => {
   const { client } = seedForm({
     type: "form",

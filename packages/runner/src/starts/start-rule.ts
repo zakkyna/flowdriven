@@ -1049,6 +1049,7 @@ export function createStartRule(deps: StartRuleDeps) {
             canUseLast: canUseLast(decls, remembered),
             remembered,
             given: typedGiven,
+            outsideInputs: questionOutsideInputs,
           });
           const card =
             built.type === "inputs_ask" && source !== "chat"

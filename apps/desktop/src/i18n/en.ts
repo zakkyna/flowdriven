@@ -490,6 +490,8 @@ const en = {
       chooseFileAndFillIn: "Choose the file and fill in the details.",
       useForm: "Use a form",
       formInstructions: "Change anything, then Start.",
+      formOutside:
+        "This came from an email or a web page. Read it first: once you send the form, it counts as your own words.",
       formAllRequired: "All fields are needed.",
       choose: "Choose",
       optionalLabel: "{label} (optional)",

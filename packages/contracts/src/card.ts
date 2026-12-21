@@ -185,6 +185,7 @@ export const CardView = z.discriminatedUnion("type", [
           label: display,
           type: InputType,
           required: z.boolean(),
+          outside: z.literal(true).optional(),
           ask: display.optional(),
           value: text.optional(),
           choices: choices.optional(),

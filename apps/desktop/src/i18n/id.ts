@@ -492,6 +492,8 @@ export default {
       chooseFileAndFillIn: "Pilih file dan isi detailnya.",
       useForm: "Pakai form",
       formInstructions: "Ubah yang perlu, lalu pilih Mulai.",
+      formOutside:
+        "Isian ini berasal dari email atau halaman web. Baca dulu: setelah formulir dikirim, isian ini dianggap tulisan Anda sendiri.",
       formAllRequired: "Semua kolom perlu diisi.",
       choose: "Pilih",
       optionalLabel: "{label} (boleh kosong)",

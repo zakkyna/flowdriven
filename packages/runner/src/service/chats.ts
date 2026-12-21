@@ -1,5 +1,5 @@
-import { statSync } from "node:fs";
-import { dirname, extname } from "node:path";
+import { readdirSync, statSync } from "node:fs";
+import { basename, dirname, extname } from "node:path";
 import {
   CardView,
   ChatAct,
@@ -1465,6 +1465,7 @@ export function createChatHandlers({
             canUseLast: canUseLast(entry.inputs, entry.remembered),
             remembered: entry.remembered,
             given: entry.typedGiven,
+            outsideInputs: entry.outsideInputs,
           },
         );
         store.putQuestion({
@@ -1658,6 +1659,7 @@ export function createChatHandlers({
           canUseLast: canUseLast(inputs, remembered),
           remembered,
           given: nextGiven,
+          outsideInputs: nextOutsideInputs,
         });
         const at = now().toISOString();
         const { outsideInputs: _oldOutside, ...questionBase } = question ?? {};
@@ -2990,7 +2992,7 @@ export function createChatHandlers({
                 /(?<![\p{L}\p{N}/])(?:~\/|\/)[^\s"'\x60<>]+/gu,
               )) {
                 if (
-                  /^ +(?:[^/\n~]{0,60}[^\s/~]\/)+[^\s/]*\.\p{L}/u.test(
+                  /^[^\S\n]+(?:[^/\n~]{0,60}[^\s/~]\/)+[^/\n]{0,60}\.\p{L}/u.test(
                     (message.text ?? "").slice(match.index + match[0].length),
                   )
                 )
@@ -3008,7 +3010,13 @@ export function createChatHandlers({
                   continue;
                 }
                 const parent = dirname(ref);
-                if (resolveExtraFolder(parent, { home, dataDir, volumes }).ok) fileParents.add(parent);
+                const folder = resolveExtraFolder(parent, { home, dataDir, volumes });
+                if (!folder.ok) continue;
+                try {
+                  // "~/Clients/Acme Ltd" is typed without quotes: then "Acme" is only half of a name.
+                  if (readdirSync(folder.path).some((name) => name.startsWith(`${basename(ref)} `))) continue;
+                } catch {}
+                fileParents.add(parent);
               }
             }
             const fixedTouchIds = draft.touches
@@ -5054,7 +5062,12 @@ export function createChatHandlers({
           remembered: store.listRemembered(flow.id),
           ctx: inputContext(question),
         });
-        const form = buildForm({ id: flow.id, name: manifest.name, inputs }, filled, question.id);
+        const form = buildForm(
+          { id: flow.id, name: manifest.name, inputs },
+          filled,
+          question.id,
+          question.outsideInputs,
+        );
         const at = now().toISOString();
         const id = newId("msg");
         store.transaction(() => {
@@ -5219,24 +5232,34 @@ export function createChatHandlers({
             const offer = codexOffer(item);
             return offer?.words === clicked.words ? [offer] : [];
           });
-          const allowed = same.map(({ index, key, place }) => {
-            const touch = "touches" in manifest ? manifest.touches?.[index] : undefined;
-            if (!touch?.place)
-              throw new RunnerError("not_allowed", "Place is not fixed.", { reason: "place_not_fixed" });
-            const offeredFolder = cardMsg.codexOfferedFolders?.[index];
-            const offer = codexPermissionOffer(manifest, [touch.id], confirmation?.pins.folders);
-            const current = offer.chips[0];
-            const folder = offer.codexOfferedFolders[index];
-            if (
-              !codexPermissionTouches(manifest, onItsOwn).some((item) => item.id === touch.id) ||
-              current?.label.key !== key ||
-              current.label.params.place !== place ||
-              (key === "chat.codexAllowWrite" && folder !== offeredFolder) ||
-              (draft && !draft.lists.asksFirst.includes(touch.id))
-            )
-              throw new RunnerError("conflict", "Permission offer changed.", { reason: "card_stale" });
-            return { touchId: touch.id, folder, offeredFolder };
-          });
+          const alreadyAllowed = new Set(draft ? onItsOwn : activeTouches(store.listRules(), manifest.id));
+          const allowed = same
+            .map(({ index, key, place }) => {
+              const touch = "touches" in manifest ? manifest.touches?.[index] : undefined;
+              if (!touch?.place)
+                throw new RunnerError("not_allowed", "Place is not fixed.", { reason: "place_not_fixed" });
+              const offeredFolder = cardMsg.codexOfferedFolders?.[index];
+              const offer = codexPermissionOffer(manifest, [touch.id], confirmation?.pins.folders);
+              const current = offer.chips[0];
+              const folder = offer.codexOfferedFolders[index];
+              const draftFolderMatches =
+                !draft || key !== "chat.codexAllowWrite" || draft.lists.asksFirst.includes(touch.id)
+                  ? true
+                  : draft.codexAcceptedFolders?.[touch.id] === folder;
+              if (alreadyAllowed.has(touch.id) && draftFolderMatches) return undefined;
+              if (
+                !codexPermissionTouches(manifest, onItsOwn).some((item) => item.id === touch.id) ||
+                current?.label.key !== key ||
+                current.label.params.place !== place ||
+                (key === "chat.codexAllowWrite" && folder !== offeredFolder) ||
+                (draft && !draft.lists.asksFirst.includes(touch.id))
+              )
+                throw new RunnerError("conflict", "Permission offer changed.", { reason: "card_stale" });
+              return { touchId: touch.id, folder, offeredFolder };
+            })
+            .filter((item): item is NonNullable<typeof item> => item !== undefined);
+          if (!allowed.length)
+            throw new RunnerError("conflict", "Permission offer changed.", { reason: "card_stale" });
           const allowedIds = allowed.map(({ touchId }) => touchId);
           const at = now().toISOString();
           const posted: string[] = [];

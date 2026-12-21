@@ -3290,6 +3290,56 @@ test("TC-INP-20 use_form keeps the question and fills known values", async () =>
   }
 });
 
+test.each(["use_form", "a question about a file", "a chain", "a start from another place"] as const)(
+  "R-33 a form marks the answers that came from someone else: %s",
+  async (way) => {
+    const flowId = "example.fill-timesheet";
+    const values = { duration: "2 hours" };
+    const { h, chatId } = await inputsCase([
+      way === "a chain"
+        ? {
+            intent: "run_chain",
+            flows: [
+              { flowId: "example.build-apk", values: {} },
+              { flowId, values },
+            ],
+            reply: "",
+            language: "en",
+          }
+        : { ...inputStart, values },
+    ]);
+    try {
+      const flow = h.store.getFlow(flowId);
+      if (!flow) throw new Error("Missing flow");
+      const manifest = flow.manifest as { inputs: unknown[] };
+      const file = { id: "source", type: "file", label: "File", required: true, remember: false };
+      if (way !== "use_form")
+        h.store.putFlow({ ...flow, manifest: { ...manifest, inputs: [...manifest.inputs, file] } });
+      if (way === "a start from another place") {
+        const outcome = h.service.starts.request(flowId, "chat", {
+          chatId,
+          inputs: { duration: { type: "duration", value: 120 } },
+          outsideInputs: ["duration"],
+        });
+        expect(outcome.outcome).toBe("asked");
+      } else await sendAndWait(h, chatId, "Fill the timesheet, 2 hours", true);
+      if (way === "use_form") {
+        const ask = h.store.listMessages(chatId).find((message) => message.card?.type === "inputs_ask");
+        if (!ask) throw new Error("Missing question");
+        await h.call("chats.act", { chatId, messageId: ask.id, action: "use_form" });
+      }
+      const forms = h.store.listMessages(chatId).flatMap(({ card }) => (card?.type === "form" ? [card] : []));
+      const fields = (
+        forms.at(-1) as unknown as { fields: { inputId: string; value?: string; outside?: true }[] }
+      ).fields;
+      expect(fields.filter((field) => field.outside).map((field) => field.inputId)).toEqual(["duration"]);
+      expect(fields.find((field) => field.inputId === "date")?.value).toBeDefined();
+    } finally {
+      await h.close();
+    }
+  },
+);
+
 test("TC-INP-27 secret references never enter the card or storage", async () => {
   const fake = "sk-" + "q".repeat(24);
   const { h, chatId } = await inputsCase([
@@ -14011,134 +14061,157 @@ test("R-18 accepting the last Codex refusal permission offers the flow to run", 
   }
 });
 
-test.each(["refusal", "refusal with one file already allowed", "draft"] as const)(
-  "R-31 two files in one folder get one button, and it allows both: %s",
-  async (where) => {
-    const home = dirname(tempPath());
-    for (const name of ["in", "out", "other"]) mkdirSync(join(home, "fd-try", name), { recursive: true });
-    const h = await createServiceHarness(dirname(tempPath()), {
-      brain: createFakeBrain([
-        {
-          answer: {
-            intent: "make_flow",
-            language: "en",
-            reply: "Ready",
-            draft: {
-              name: "Two lists",
-              summary: "Writes two lists and a log.",
-              steps: ["Read and write"],
-              inputs: [],
-              result: { kind: "chat" },
-              schedule: { type: "manual" },
-              touches: [
-                { id: "read", sentence: "Reads the notes", tool: "Glob", place: "folder:~/fd-try/in" },
-                { id: "titles", sentence: "Writes titles.md", tool: "Write", place: "folder:~/fd-try/out" },
-                { id: "log", sentence: "Writes log.md", tool: "Write", place: "folder:~/fd-try/other" },
-                { id: "people", sentence: "Writes people.md", tool: "Write", place: "folder:~/fd-try/out" },
-              ],
-            },
+test.each([
+  "refusal",
+  "refusal with one file already allowed",
+  "refusal with both files already allowed",
+  "draft",
+] as const)("R-31 two files in one folder get one button, and it allows both: %s", async (where) => {
+  const home = dirname(tempPath());
+  for (const name of ["in", "out", "other"]) mkdirSync(join(home, "fd-try", name), { recursive: true });
+  const h = await createServiceHarness(dirname(tempPath()), {
+    brain: createFakeBrain([
+      {
+        answer: {
+          intent: "make_flow",
+          language: "en",
+          reply: "Ready",
+          draft: {
+            name: "Two lists",
+            summary: "Writes two lists and a log.",
+            steps: ["Read and write"],
+            inputs: [],
+            result: { kind: "chat" },
+            schedule: { type: "manual" },
+            touches: [
+              { id: "read", sentence: "Reads the notes", tool: "Glob", place: "folder:~/fd-try/in" },
+              { id: "titles", sentence: "Writes titles.md", tool: "Write", place: "folder:~/fd-try/out" },
+              { id: "log", sentence: "Writes log.md", tool: "Write", place: "folder:~/fd-try/other" },
+              { id: "people", sentence: "Writes people.md", tool: "Write", place: "folder:~/fd-try/out" },
+            ],
           },
         },
-        {
-          answer: {
-            intent: "run",
-            flows: [{ flowId: "local.two-lists", values: {} }],
-            reply: "",
-            language: "en",
-          },
+      },
+      {
+        answer: {
+          intent: "run",
+          flows: [{ flowId: "local.two-lists", values: {} }],
+          reply: "",
+          language: "en",
         },
-      ]),
-      agents: { catalog: AGENT_CATALOG },
-      env: { HOME: home, PATH: "/usr/bin:/bin" },
-    });
-    const codex = { agent: "codex", model: "gpt-6.1-sol" };
-    const claude = { agent: "claude-code", model: "claude-sonnet-5-5" };
-    try {
-      seedCodexTier(h);
-      h.store.putSetting("mainAgent", where === "draft" ? codex : claude);
-      const makeChat = (await h.call("chats.create", {})) as { chatId: string };
-      await sendAndWait(
-        h,
-        makeChat.chatId,
-        "Read ~/fd-try/in, write ~/fd-try/out/titles.md and ~/fd-try/out/people.md, and a log to ~/fd-try/other/log.md",
+      },
+    ]),
+    agents: { catalog: AGENT_CATALOG },
+    env: { HOME: home, PATH: "/usr/bin:/bin" },
+  });
+  const codex = { agent: "codex", model: "gpt-6.1-sol" };
+  const claude = { agent: "claude-code", model: "claude-sonnet-5-5" };
+  try {
+    seedCodexTier(h);
+    h.store.putSetting("mainAgent", where === "draft" ? codex : claude);
+    const makeChat = (await h.call("chats.create", {})) as { chatId: string };
+    await sendAndWait(
+      h,
+      makeChat.chatId,
+      "Read ~/fd-try/in, write ~/fd-try/out/titles.md and ~/fd-try/out/people.md, and a log to ~/fd-try/other/log.md",
+    );
+    const draft = h.store.listMessages(makeChat.chatId).find((message) => message.card?.type === "draft");
+    if (!draft) throw new Error("Missing draft");
+    let [chatId, messageId] = [makeChat.chatId, draft.id];
+    if (where !== "draft") {
+      await h.call("chats.act", { chatId, messageId, action: "save_flow" });
+      h.store.putSetting("mainAgent", codex);
+      chatId = ((await h.call("chats.create", {})) as { chatId: string }).chatId;
+      await sendAndWait(h, chatId, "Run Two lists");
+      messageId = h.store.listMessages(chatId).at(-1)?.id ?? "";
+    }
+    const buttons = async () => {
+      const view = (await h.call("chats.get", { chatId })) as ChatView;
+      return (view.messages.find((message) => message.id === messageId)?.chips ?? []).flatMap((chip) =>
+        chip.kind === "suggestion" && "key" in chip.label
+          ? [{ index: chip.index, place: chip.label.params?.place }]
+          : [],
       );
-      const draft = h.store.listMessages(makeChat.chatId).find((message) => message.card?.type === "draft");
-      if (!draft) throw new Error("Missing draft");
-      let [chatId, messageId] = [makeChat.chatId, draft.id];
-      if (where !== "draft") {
-        await h.call("chats.act", { chatId, messageId, action: "save_flow" });
-        h.store.putSetting("mainAgent", codex);
-        chatId = ((await h.call("chats.create", {})) as { chatId: string }).chatId;
-        await sendAndWait(h, chatId, "Run Two lists");
-        messageId = h.store.listMessages(chatId).at(-1)?.id ?? "";
-      }
-      const buttons = async () => {
-        const view = (await h.call("chats.get", { chatId })) as ChatView;
-        return (view.messages.find((message) => message.id === messageId)?.chips ?? []).flatMap((chip) =>
-          chip.kind === "suggestion" && "key" in chip.label
-            ? [{ index: chip.index, place: chip.label.params?.place }]
-            : [],
-        );
+    };
+    const click = async (place: string) => {
+      const button = (await buttons()).find((item) => item.place === place);
+      if (!button) throw new Error(`No button for ${place}`);
+      const values = { chip: button.index };
+      return (await h.call("chats.act", { chatId, messageId, action: "suggestion", values })) as {
+        posted: string[];
       };
-      const click = async (place: string) => {
-        const button = (await buttons()).find((item) => item.place === place);
-        if (!button) throw new Error(`No button for ${place}`);
-        const values = { chip: button.index };
-        return (await h.call("chats.act", { chatId, messageId, action: "suggestion", values })) as {
-          posted: string[];
-        };
-      };
-      const allowed = () =>
-        where === "draft"
-          ? h.store
-              .getDraft((draft.card as unknown as { draftId: string }).draftId)
-              ?.lists.onItsOwn.toSorted()
-          : h.store
-              .listRules()
-              .filter((rule) => rule.flowId === "local.two-lists")
-              .map((rule) => rule.touchId)
-              .toSorted();
-      const before = allowed() ?? [];
-      expect((await buttons()).map(({ place }) => place)).toEqual(["~/fd-try/out", "~/fd-try/other"]);
+    };
+    const allowed = () =>
+      where === "draft"
+        ? h.store.getDraft((draft.card as unknown as { draftId: string }).draftId)?.lists.onItsOwn.toSorted()
+        : h.store
+            .listRules()
+            .filter((rule) => rule.flowId === "local.two-lists")
+            .map((rule) => rule.touchId)
+            .toSorted();
+    const before = allowed() ?? [];
+    expect((await buttons()).map(({ place }) => place)).toEqual(["~/fd-try/out", "~/fd-try/other"]);
 
-      if (where === "refusal with one file already allowed") {
-        const flow = h.store.getFlow("local.two-lists");
-        const pins = h.store.getConfirmation("local.two-lists")?.pins.folders ?? {};
-        const folder = Object.values(pins).find((pin) => pin.path.endsWith("/out"));
-        if (!flow || !folder) throw new Error("Missing flow");
+    if (where === "refusal with one file already allowed") {
+      const flow = h.store.getFlow("local.two-lists");
+      const pins = h.store.getConfirmation("local.two-lists")?.pins.folders ?? {};
+      const folder = Object.values(pins).find((pin) => pin.path.endsWith("/out"));
+      if (!flow || !folder) throw new Error("Missing flow");
+      h.store.makeRule({
+        flowId: flow.id,
+        touchId: "people",
+        effect: "local_write",
+        place: { kind: "folder", value: folder.path, label: "~/fd-try/out" },
+        sentence: "Writes people.md",
+        createdAt: h.clock.now().toISOString(),
+        createdBy: "confirm",
+        confirmationHash: flow.hash,
+      });
+      expect((await click("~/fd-try/out")).posted).toEqual([]);
+      expect(allowed()).toEqual([...before, "people", "titles"].toSorted());
+      expect((await buttons()).map(({ place }) => place)).toEqual(["~/fd-try/other"]);
+      return;
+    }
+    if (where === "refusal with both files already allowed") {
+      const flow = h.store.getFlow("local.two-lists");
+      const folder = Object.values(h.store.getConfirmation("local.two-lists")?.pins.folders ?? {}).find(
+        (pin) => pin.path.endsWith("/out"),
+      );
+      if (!flow || !folder) throw new Error("Missing flow");
+      for (const touchId of ["people", "titles"]) {
         h.store.makeRule({
           flowId: flow.id,
-          touchId: "people",
+          touchId,
           effect: "local_write",
           place: { kind: "folder", value: folder.path, label: "~/fd-try/out" },
-          sentence: "Writes people.md",
+          sentence: `Writes ${touchId}.md`,
           createdAt: h.clock.now().toISOString(),
           createdBy: "confirm",
           confirmationHash: flow.hash,
         });
-        await expect(click("~/fd-try/out")).rejects.toMatchObject({ code: "conflict" });
-        expect(allowed()).toEqual([...before, "people"].toSorted());
-        return;
       }
-      expect((await click("~/fd-try/out")).posted).toEqual([]);
+      await expect(click("~/fd-try/out")).rejects.toMatchObject({ code: "conflict" });
       expect(allowed()).toEqual([...before, "people", "titles"].toSorted());
-      expect((await buttons()).map(({ place }) => place)).toEqual(["~/fd-try/other"]);
-      expect((await click("~/fd-try/other")).posted).toHaveLength(where === "draft" ? 0 : 1);
-      expect(allowed()).toEqual([...before, "log", "people", "titles"].toSorted());
-      expect(await buttons()).toEqual([]);
-      if (where === "draft") {
-        const { draftId } = draft.card as unknown as { draftId: string };
-        expect(h.store.getDraft(draftId)?.lists.asksFirst).toEqual([]);
-        await h.call("chats.act", { chatId, messageId, action: "save_flow" });
-        expect(h.store.listRules().map((rule) => rule.touchId)).toEqual(
-          expect.arrayContaining(["log", "people", "titles"]),
-        );
-      }
-    } finally {
-      await h.close();
+      return;
     }
-  },
-);
+    expect((await click("~/fd-try/out")).posted).toEqual([]);
+    expect(allowed()).toEqual([...before, "people", "titles"].toSorted());
+    expect((await buttons()).map(({ place }) => place)).toEqual(["~/fd-try/other"]);
+    expect((await click("~/fd-try/other")).posted).toHaveLength(where === "draft" ? 0 : 1);
+    expect(allowed()).toEqual([...before, "log", "people", "titles"].toSorted());
+    expect(await buttons()).toEqual([]);
+    if (where === "draft") {
+      const { draftId } = draft.card as unknown as { draftId: string };
+      expect(h.store.getDraft(draftId)?.lists.asksFirst).toEqual([]);
+      await h.call("chats.act", { chatId, messageId, action: "save_flow" });
+      expect(h.store.listRules().map((rule) => rule.touchId)).toEqual(
+        expect.arrayContaining(["log", "people", "titles"]),
+      );
+    }
+  } finally {
+    await h.close();
+  }
+});
 
 test.each([
   ["imported", "import", true, false],
@@ -14889,17 +14962,27 @@ test.each([
   ["Write the list to ~/Clients/J.K. Smith/list.md", "~/Clients", false],
   ["Write the list to ~/Clients/J.K. Smith", "~/Clients", false],
   ["Write the list to ~/Clients/acme.co Ltd/list.md", "~/Clients", false],
+  ["Write the list to ~/Clients/acme.com Ltd", "~/Clients", false],
+  ["Write the list to ~/Clients/beta.io Ltd/client list.md", "~/Clients", false],
+  ["Write the list to ~/Clients/beta.io\tLtd/list.md", "~/Clients", false],
+  ["Write the list to ~/Clients/St.Mary School", "~/Clients", false],
   ["Write the list to ~/Reports/v1.2 final/list.md", "~/Reports", false],
   ["Write the list in ~/Reports/v1.2", "~/Reports", false],
   ["Write the list to ~/Reports/list.md. Then stop.", "~/Reports", true],
   ["Write ~/Reports/list.md and ~/Other/plan.md", "~/Reports", true],
+  ["Write a log to ~/Reports/log.md and tell me", "~/Reports", true],
   ["Write the list to ~/Reports/list.md, please", "~/Reports", true],
 ] as const)(
   "R-30 no button for a folder that is wider than the path the person typed: %s",
   async (text, folder, offer) => {
     const home = dirname(tempPath());
-    mkdirSync(join(home, "Clients/J.K. Smith"), { recursive: true });
-    mkdirSync(join(home, "Reports/v1.2 final"), { recursive: true });
+    for (const name of [
+      "Clients/J.K. Smith",
+      "Clients/acme.com Ltd",
+      "Clients/St.Mary School",
+      "Reports/v1.2 final",
+    ])
+      mkdirSync(join(home, name), { recursive: true });
     mkdirSync(join(home, "Other"), { recursive: true });
     const h = await createServiceHarness(dirname(tempPath()), {
       brain: createFakeBrain([

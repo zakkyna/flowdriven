@@ -126,6 +126,7 @@ export function Form({
           const problem = problems.find((p) => p.inputId === field.inputId);
           const line = problem && problemLine({ ...field, ...problem });
           const value = values[field.inputId] ?? "";
+          const showOutside = field.outside === true && !edited.includes(field.inputId);
           const duration = /^(?:(\d+)h)?\s*(?:(\d+)m)?$/.exec(value);
           const formatted =
             field.type === "date"
@@ -144,7 +145,10 @@ export function Form({
             id: fieldId,
             value: shownValue,
             "aria-invalid": problem ? true : undefined,
-            "aria-describedby": problem ? `${fieldId}-error` : undefined,
+            "aria-describedby":
+              [problem ? `${fieldId}-error` : undefined, showOutside ? `${fieldId}-outside` : undefined]
+                .filter(Boolean)
+                .join(" ") || undefined,
             placeholder: field.example ? t("inputs.formExample", { example: field.example }) : undefined,
             onChange: (
               event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>,
@@ -193,6 +197,11 @@ export function Form({
                 <p className={styles.error} id={`${fieldId}-error`}>
                   <Icon name="alert" />
                   {t(line.key as TranslationKey, line.params)}
+                </p>
+              )}
+              {showOutside && (
+                <p className={styles.note} id={`${fieldId}-outside`}>
+                  {t("chat.formOutside")}
                 </p>
               )}
             </div>

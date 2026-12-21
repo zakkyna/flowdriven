@@ -232,3 +232,18 @@ test("B-01.T23 form carries the question", () => {
   };
   expect(c.CardView.parse(card)).toEqual(card);
 });
+
+test("form fields may mark text copied from outside", () => {
+  const card = {
+    state: "open",
+    type: "form",
+    flowId: "f",
+    name: "Flow",
+    questionId: "q",
+    fields: [{ inputId: "x", label: "X", type: "text", required: true, outside: true }],
+  };
+  expect(c.CardView.parse(card)).toEqual(card);
+  expect(c.CardView.safeParse({ ...card, fields: [{ ...card.fields[0], outside: false }] }).success).toBe(
+    false,
+  );
+});
