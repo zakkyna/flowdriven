@@ -1,0 +1,57 @@
+.groups {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 0 0 16px;
+}
+
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.groupHeading {
+  margin: 0;
+  padding: 4px 10px;
+  color: var(--text-muted);
+  font-size: var(--text-s);
+  font-weight: 500;
+}
+
+.list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.chatLink {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: var(--radius-s);
+  color: var(--text);
+  font-size: var(--text-s);
+  text-decoration: none;
+}
+
+.chatLink:hover {
+  background: var(--surface-hover);
+}
+
+.chatLink[aria-current="page"] {
+  background: var(--surface-selected);
+}
+
+.chatTitle {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

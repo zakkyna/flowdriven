@@ -1,8 +1,9 @@
 import { homedir } from "node:os";
-import { FlowCapabilities, RunnerError } from "@flowdriven/contracts";
+import { FlowCapabilities, RunnerError } from "@flowdriven/contracts/v1";
 import { FlowManifest, parseTemplate } from "@flowdriven/sdk";
 import { visible } from "../claude/text.ts";
 import { CONNECTORS, type ConnectorEntry, catalogEntry } from "../connectors/catalog.ts";
+import { effectiveLimits } from "../exec/limits.ts";
 import { isExtraRef, resolveExtraFolder } from "../folders/extra.ts";
 import { COST, capabilitySentence, needsAllow, routeAll } from "../router/route.ts";
 import type { HarnessFacts } from "../router/types.ts";
@@ -181,13 +182,13 @@ export function createCapabilities(o: {
     });
     const blocked = allowIsBlocked(manifest, rows, catalog);
     const hasTriggers = manifest.triggers.some((trigger) => trigger.kind !== "manual");
-    const maxItems = manifest.limits?.max_items ?? (hasTriggers ? 20 : undefined);
+    const maxItems = effectiveLimits(manifest).items;
     return FlowCapabilities.parse({
       flowId,
       hash: row.hash,
       rows,
       caps: {
-        maxRunsPerDay: manifest.limits?.max_runs_per_day ?? 24,
+        maxRunsPerDay: effectiveLimits(manifest).dailyRuns,
         ...(maxItems === undefined ? {} : { maxItems }),
       },
       hasTriggers,

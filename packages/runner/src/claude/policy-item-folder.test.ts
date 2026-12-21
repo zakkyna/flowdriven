@@ -71,7 +71,7 @@ test("a per_item folder is <granted folder>/<item key>, created with mode 0700, 
   const folder = join(t.home, "work", "job1");
   expect(p.cwd).toBe(folder);
   expect(p.workFolder).toBe(folder);
-  expect(p.folders).toEqual([{ path: folder, write: true }]);
+  expect(p.folders).toEqual([{ path: folder, write: true, pinned: true }]); // B-13.T11(b)
   expect(p.commands?.patterns).toEqual(["git status"]);
   expect(statSync(folder).mode & 0o777).toBe(0o700);
 });

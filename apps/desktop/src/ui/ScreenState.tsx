@@ -1,5 +1,5 @@
-import type { RunnerError } from "@flowdriven/contracts";
 import type { ReactElement } from "react";
+import { useLanguage } from "../shell/language";
 import { Button } from "./Button";
 import { Page } from "./Page";
 export function ScreenState({
@@ -14,9 +14,10 @@ export function ScreenState({
   title: string;
   description?: string;
   loading: boolean;
-  error: RunnerError | undefined;
+  error: { message: string } | undefined;
   reload: () => void;
 }): ReactElement {
+  const { t } = useLanguage();
   return (
     <Page screen={screen} ready={false} title={title} description={description}>
       {loading ? (
@@ -25,7 +26,7 @@ export function ScreenState({
         <>
           <p role="alert">{error?.message}</p>
           <Button variant="quiet" onClick={reload}>
-            Try again
+            {t("welcome.tryAgain")}
           </Button>
         </>
       )}

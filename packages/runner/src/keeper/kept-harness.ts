@@ -5,10 +5,15 @@ import {
   type JudgeRequest,
   type StepRequest,
 } from "../harness.ts";
+import { CostNotReportedError } from "../service/spending.ts";
 import type { ExitClass } from "../states.ts";
 import type { UsageEventRow } from "../storage.ts";
 import { KeeperAbortError } from "./keeper.ts";
 import type { Keeper, Slot, Ticket } from "./types.ts";
+
+export class SpendingPausedError extends Error {
+  override name = "SpendingPausedError";
+}
 
 type Deps = {
   inner: HarnessAdapter;
@@ -25,6 +30,8 @@ type Deps = {
     harnessId: string;
     connectors: number;
   }) => number;
+  checkBeforeCall?: () => boolean | Promise<boolean>;
+  billingAtStart?: () => UsageEventRow["billing"];
   record: (row: UsageEventRow) => void;
 };
 export function createKeptHarness(deps: Deps): HarnessAdapter {
@@ -65,10 +72,17 @@ export function createKeptHarness(deps: Deps): HarnessAdapter {
     });
     resume?.();
     const startedAt = deps.nowMs();
+    let billing: UsageEventRow["billing"];
     let started = false;
     let call: CallInfo | undefined;
     let exit: ExitClass = "failed";
     try {
+      if (req.signal.aborted) throw new KeeperAbortError();
+      const allowed = deps.checkBeforeCall?.();
+      if (allowed !== undefined && !(typeof allowed === "boolean" ? allowed : await allowed))
+        throw new CostNotReportedError();
+      if (req.signal.aborted) throw new KeeperAbortError();
+      billing = deps.billingAtStart?.();
       const result = await invoke((pid) => {
         started = true;
         slot.attach(pid);
@@ -95,6 +109,7 @@ export function createKeptHarness(deps: Deps): HarnessAdapter {
             attempt: "attempt" in req ? req.attempt : 0,
             kind,
             harness: inner.id,
+            ...(billing === undefined ? {} : { billing }),
             models: call?.models ?? [],
             turns: call?.turns ?? 0,
             wallMs: call?.wallMs ?? Math.max(0, deps.nowMs() - startedAt),
@@ -145,6 +160,73 @@ export function createKeptHarness(deps: Deps): HarnessAdapter {
         throw e;
       }
     },
+    ...(inner.chat
+      ? {
+          chat: async (req) => {
+            let slot: Slot;
+            let releaseAfterUsage = false;
+            try {
+              slot = await keeper.acquire(
+                {
+                  runId: `chat:${req.chatId}:${req.messageId}`,
+                  stepId: "chat",
+                  itemKey: "",
+                  kind: "worker",
+                  harnessId: inner.id,
+                  cls: 0,
+                  underWay: false,
+                  runStartedAt: deps.at(),
+                  weightMb: deps.weight({
+                    flowId: "",
+                    stepId: "chat",
+                    kind: "worker",
+                    harnessId: inner.id,
+                    connectors: 0,
+                  }),
+                },
+                req.signal,
+                req.onWait,
+              );
+            } catch (e) {
+              if (e instanceof KeeperAbortError)
+                return { exit: "interrupted" as const, text: "", noCall: true as const };
+              throw e;
+            }
+            try {
+              if (req.signal.aborted || req.canCall?.() === false)
+                return { exit: "interrupted" as const, text: "", noCall: true as const };
+              const allowed = deps.checkBeforeCall?.();
+              if (allowed !== undefined && !(typeof allowed === "boolean" ? allowed : await allowed))
+                throw new CostNotReportedError();
+              if (req.signal.aborted || req.canCall?.() === false)
+                return { exit: "interrupted" as const, text: "", noCall: true as const };
+              if (req.deferSlotRelease) {
+                req.deferSlotRelease(() => slot.release());
+                releaseAfterUsage = true;
+              }
+              req.onAdmitted?.();
+              const result = await inner.chat?.({
+                ...req,
+                onStart: (pid) => {
+                  slot.attach(pid);
+                  req.onStart?.(pid);
+                },
+              });
+              if (!result) throw new Error("Chat adapter unavailable");
+              if (result.call) keeper.noteLimits(inner.id, result.call.limits);
+              if (result.exit === "quota") {
+                const reset = result.call?.limits.find(
+                  (limit) => limit.status === "rejected" && limit.resetsAt !== undefined,
+                )?.resetsAt;
+                keeper.noteRefused(inner.id, reset === undefined ? undefined : reset * 1000);
+              } else if (result.exit === "ok") keeper.noteSuccess(inner.id, slot.admittedMs);
+              return result;
+            } finally {
+              if (!releaseAfterUsage) slot.release();
+            }
+          },
+        }
+      : {}),
     replan: (req) => inner.replan(req),
     probe: (req) => inner.probe(req),
     stop: () => {

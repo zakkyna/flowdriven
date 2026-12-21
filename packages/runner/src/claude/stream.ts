@@ -154,6 +154,7 @@ export type Tripwire = { check(event: StreamEvent): { tripped: false } | { tripp
 export function createTripwire(
   allowedIds: ReadonlySet<string>,
   chrome?: { ids: ReadonlySet<string>; posted: ReadonlyMap<string, string> },
+  chatSchema = false,
 ): Tripwire {
   const names = new Map<string, string>();
   return {
@@ -169,7 +170,11 @@ export function createTripwire(
           typeof block.name === "string"
         )
           names.set(block.id, block.name);
-        if (event.type === "user" && block.type === "tool_result" && block.is_error !== true) {
+        if (
+          event.type === "user" &&
+          block.type === "tool_result" &&
+          (chatSchema || block.is_error !== true)
+        ) {
           const id = block.tool_use_id;
           if (typeof id === "string" && chrome?.ids.has(id)) {
             const content = block.content;
@@ -184,6 +189,7 @@ export function createTripwire(
               return { tripped: true, tool: names.get(id) ?? "unknown" };
             continue;
           }
+          if (chatSchema && typeof id === "string" && names.get(id) === "StructuredOutput") continue;
           if (typeof id !== "string" || !allowedIds.has(id))
             return { tripped: true, tool: typeof id === "string" ? (names.get(id) ?? "unknown") : "unknown" };
         }

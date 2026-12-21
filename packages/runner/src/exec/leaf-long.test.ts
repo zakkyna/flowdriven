@@ -3,6 +3,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import type { Store } from "../storage.ts";
 import { setup } from "../test-helpers/engine.ts";
 import { oneStepFlow } from "../test-helpers/flows.ts";
+import { WAIT } from "../test-helpers/wait.ts";
 
 const stores: Store[] = [];
 afterEach(() => {
@@ -28,7 +29,7 @@ test("a step with a 150-minute limit that ran out is not tried again and the ste
   vi.useFakeTimers();
   const c = await ready("150m");
   const run = c.engine.beginStart("local.long", { project: tmpdir() });
-  await vi.waitFor(() => expect(c.harness.calls).toHaveLength(1));
+  await vi.waitFor(() => expect(c.harness.calls).toHaveLength(1), WAIT);
   await vi.advanceTimersByTimeAsync(150 * 60_000);
   const result = await run.settled;
   const note = "This step ran for its whole time limit of 150 minutes, so FlowDriven does not try it again.";
@@ -47,9 +48,9 @@ test("a step with the default 30-minute limit that ran out is tried again as bef
   vi.useFakeTimers();
   const c = await ready();
   const run = c.engine.beginStart("local.long", { project: tmpdir() });
-  await vi.waitFor(() => expect(c.harness.calls).toHaveLength(1));
+  await vi.waitFor(() => expect(c.harness.calls).toHaveLength(1), WAIT);
   await vi.advanceTimersByTimeAsync(30 * 60_000);
-  await vi.waitFor(() => expect(c.harness.calls).toHaveLength(2));
+  await vi.waitFor(() => expect(c.harness.calls).toHaveLength(2), WAIT);
   await vi.advanceTimersByTimeAsync(30 * 60_000);
   expect((await run.settled).state).toBe("blocked");
   expect(c.harness.calls).toHaveLength(2);
@@ -59,8 +60,8 @@ test("the step row keeps its time limit in limitMs", { timeout: 20_000 }, async 
   vi.useFakeTimers();
   const c = await ready("150m");
   const run = c.engine.beginStart("local.long", { project: tmpdir() });
-  await vi.waitFor(() => expect(c.store.getStep(run.run.id, "a")?.limitMs).toBe(150 * 60_000));
-  await vi.waitFor(() => expect(c.harness.calls).toHaveLength(1));
+  await vi.waitFor(() => expect(c.store.getStep(run.run.id, "a")?.limitMs).toBe(150 * 60_000), WAIT);
+  await vi.waitFor(() => expect(c.harness.calls).toHaveLength(1), WAIT);
   await vi.advanceTimersByTimeAsync(150 * 60_000);
   await run.settled;
 });
@@ -73,11 +74,11 @@ test("keepAwake gets the child's pid for a step over 30 minutes, and is not call
   for (const duration of ["150m", "30m"]) {
     const c = await ready(duration, keepAwake);
     const run = c.engine.beginStart("local.long", { project: tmpdir() });
-    await vi.waitFor(() => expect(c.harness.calls).toHaveLength(1));
+    await vi.waitFor(() => expect(c.harness.calls).toHaveLength(1), WAIT);
     c.harness.calls.at(0)?.onStart?.(42);
     await vi.advanceTimersByTimeAsync(duration === "150m" ? 150 * 60_000 : 30 * 60_000);
     if (duration === "30m") {
-      await vi.waitFor(() => expect(c.harness.calls).toHaveLength(2));
+      await vi.waitFor(() => expect(c.harness.calls).toHaveLength(2), WAIT);
       await vi.advanceTimersByTimeAsync(30 * 60_000);
     }
     await run.settled;

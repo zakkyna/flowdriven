@@ -1,0 +1,202 @@
+.group {
+  width: 560px;
+  max-width: 100%;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-l);
+  padding: var(--space-4);
+  margin-top: var(--space-3);
+  background: var(--surface-panel);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.group:has(.running) {
+  border-color: color-mix(in srgb, var(--current-a) 45%, var(--border));
+}
+
+.run {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.run + .run {
+  border-top: 1px solid var(--border);
+  margin-top: 14px;
+  padding-top: 14px;
+}
+
+.startWords {
+  margin: 0 0 var(--space-2);
+  font-size: var(--text-s);
+  color: var(--text-muted);
+}
+
+.head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.flowName {
+  font-weight: 700;
+  min-width: 0;
+}
+
+.agent {
+  margin: var(--space-1) 0 0;
+  color: var(--text-muted);
+  font-size: var(--text-s);
+}
+
+.track {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 24px;
+  margin: 16px 0 8px;
+}
+
+.trackLine {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  height: 2px;
+  background: var(--border);
+}
+
+.trackLit {
+  position: relative;
+  height: 100%;
+  background: var(--current);
+}
+
+.trackWaiting .trackLit {
+  background: var(--wait);
+}
+
+.trackComet {
+  position: absolute;
+  width: 20px;
+  max-width: 100%;
+  height: 4px;
+  top: -1px;
+  border-radius: 999px;
+  background: var(--current-b);
+  animation: comet 1.8s linear infinite;
+}
+
+.node {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  flex: none;
+  border: 2px solid var(--border-strong);
+  border-radius: 50%;
+  background: var(--surface-panel);
+  color: var(--on-accent);
+}
+
+.nodeDone {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.nodeActive {
+  border-color: var(--current-ring);
+  outline: 4px solid var(--glow);
+  outline-offset: 0;
+}
+
+.trackRunning .nodeActive {
+  animation: current-pulse 1.8s ease-in-out infinite;
+}
+
+.trackWaiting .nodeActive {
+  background: var(--wait);
+  border-color: var(--wait);
+  color: var(--surface-panel);
+  outline: 4px solid var(--wait-soft);
+}
+
+.trackBad .nodeActive {
+  background: var(--bad);
+  border-color: var(--bad);
+  color: var(--surface-panel);
+  outline: 4px solid var(--bad-soft);
+}
+
+.trackStopped .nodeActive {
+  background: var(--surface-selected);
+  border-color: var(--text-muted);
+  outline-color: transparent;
+}
+
+.step,
+.report,
+.muted,
+.cause,
+.behindRow {
+  margin: var(--space-2) 0 0;
+}
+
+.step,
+.muted {
+  color: var(--text-muted);
+}
+
+.cause {
+  color: var(--bad);
+}
+
+.behindRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  margin-top: var(--space-3);
+}
+
+@keyframes current-pulse {
+  50% {
+    outline-width: 7px;
+  }
+}
+
+@keyframes comet {
+  from {
+    left: 0;
+  }
+  to {
+    left: calc(100% - 20px);
+  }
+}
+
+@media (max-width: 480px) {
+  .group {
+    padding: var(--space-3);
+  }
+  .head {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .trackComet,
+  .trackRunning .nodeActive {
+    animation: none;
+  }
+}
