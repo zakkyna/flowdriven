@@ -30,7 +30,7 @@ A short page with:
   - the network: FlowDriven sends nothing of its own; the only network action it starts is the agent's official installer, which Set up runs only after you choose Set up;
   - Codex's reach: until FlowDriven has checked it, a Codex step may read files outside the folders a flow names (`threat-model.md` section 9);
 - where to go next: `CONTRIBUTING.md`, `AGENTS.md`, `docs/design/README.md`, `docs/translating.md`;
-- licences: AGPL-3.0 for the app, MIT for the SDK, the flow format and the adapter kit.
+- licence: MIT for the app, the SDK, the flow format and the adapter kit.
 
 ### `CONTRIBUTING.md` (new), for people who code by hand
 
