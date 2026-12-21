@@ -21,6 +21,7 @@ export type CheckContext = {
   signal: AbortSignal;
   runCommand: CommandRunner;
   completedChecks?: Partial<Record<number, CheckOutcome>>;
+  judgeNotes?: string[];
 };
 export async function runChecks(checks: Check[], ctx: CheckContext): Promise<CheckOutcome[]> {
   const outcomes = ctx.completedChecks ?? {};
@@ -122,7 +123,7 @@ export async function runChecks(checks: Check[], ctx: CheckContext): Promise<Che
               runId: ctx.runId,
               stepId: ctx.stepId,
               itemKey: ctx.itemKey,
-              rubric,
+              rubric: [rubric, ...(ctx.judgeNotes ?? [])].join("\n\n"),
               output: typeof value === "string" ? value : JSON.stringify(value),
               signal: ctx.signal,
             }),

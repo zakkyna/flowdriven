@@ -21,6 +21,7 @@ import { validChoicePayload } from "../service/choice-payload.ts";
 import { toDecision } from "../service/map-decision.ts";
 import { AgentSignedOutError, CostNotReportedError } from "../service/spending.ts";
 import type { ApprovalRow, RunNote, RunRow, StepRow, Store } from "../storage.ts";
+import { answersText, judgeNotes, toldAllAnswers } from "./answers.ts";
 import {
   checkDeletedFiles,
   deletedFilesBlock,
@@ -182,6 +183,8 @@ export async function runLeaf(
     block(e instanceof Error ? e.message : "Invalid instructions");
     return "halt";
   }
+  const answers = toldAllAnswers(step, manifest) ? answersText(manifest, run.inputs) : undefined;
+  if (answers) instructions = `${instructions}\n\n${answers}`;
   const spendingPause = row.spendingPause;
   const stepNotes =
     step.do === "builtin" || spendingPause?.worker
@@ -332,7 +335,7 @@ export async function runLeaf(
           row.attempts.pop();
           break;
         }
-        instructions = plan.instructions;
+        instructions = answers ? `${plan.instructions}\n\n${answers}` : plan.instructions;
       }
       const anotherWayText = anotherWayOf(store, run.id, step.id, itemKey);
       let result: StepResult;
@@ -706,6 +709,7 @@ export async function runLeaf(
             filesFolder: result.workFolder,
             files: new Map(Object.entries(flow.files)),
             declaredOutputs: step.outputs.map((o) => o.id),
+            judgeNotes: judgeNotes(step, answers),
             output: { text: result.text, values: outputs },
             bind: (text) => interpolate(text, scope),
             harness: {

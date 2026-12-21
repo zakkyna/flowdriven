@@ -13790,7 +13790,7 @@ test.each(["a message", "a pasted mail", "a chain", "flows together"] as const)(
             {
               id: "work",
               do: "worker",
-              instructions: "Write the report and log.",
+              instructions: "Write the ${inputs.period} report and log.",
               checks: [{ type: "contains", pattern: "done" }],
             },
           ],
@@ -13896,6 +13896,43 @@ test.each(["a message", "a pasted mail", "a chain", "flows together"] as const)(
     }
   },
 );
+
+test.each([
+  ["typed", false],
+  ["in a pasted mail", true],
+] as const)("R-29 Codex is told an answer %s only when it came from the person", async (_label, pasted) => {
+  const h = await createServiceHarness(dirname(tempPath()), {
+    brain: createFakeBrain([
+      {
+        answer: {
+          intent: "run",
+          flows: [{ flowId: "local.letter", values: { client: "Bakery Sari" } }],
+          reply: "",
+          language: "en",
+        },
+      },
+    ]),
+    agents: { catalog: AGENT_CATALOG },
+  });
+  try {
+    seedCodexTier(h);
+    const { chatId } = (await h.call("chats.create", {})) as { chatId: string };
+    seedConfirmedFlow(h, "local.letter", "Letter", {
+      inputs: [{ id: "client", type: "text", label: "Client", required: true }],
+    });
+    await sendAndWait(h, chatId, "Run Letter for Bakery Sari", pasted);
+    const asked = h.store.listMessages(chatId).at(-1);
+    expect(asked?.card?.type === "ask_run").toBe(pasted);
+    if (asked && pasted) await h.call("chats.act", { chatId, messageId: asked.id, action: "run" });
+    expect(h.store.listRuns().map(({ inputs }) => inputs)).toEqual(pasted ? [] : [{ client: "Bakery Sari" }]);
+    const refused = h.store
+      .listMessages(chatId)
+      .filter((message) => message.line?.key === "chat.agentCannotRunFlow");
+    expect(refused.map(({ chips }) => chips)).toEqual(pasted ? [undefined] : []);
+  } finally {
+    await h.close();
+  }
+});
 
 test("R-18 accepting the last Codex refusal permission offers the flow to run", async () => {
   const home = dirname(tempPath());

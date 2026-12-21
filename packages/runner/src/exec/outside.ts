@@ -6,6 +6,7 @@ import {
   templateExpressions,
 } from "@flowdriven/sdk";
 import type { RunRow, StepRow } from "../storage.ts";
+import { toldAllAnswers } from "./answers.ts";
 import { ownedNow } from "./own-text.ts";
 
 const STATUS_KEYS = new Set(["status", "passed", "failed", "skipped"]);
@@ -119,6 +120,7 @@ export function stepTakesOutsideText(
   itemKey: string,
   rows: StepRow[],
 ): boolean {
+  if (run.outsideInputs?.length && toldAllAnswers(step, manifest)) return true;
   const texts = [...("instructions" in step ? [step.instructions] : []), ...checkTexts(step.checks)];
   return texts.some((text) => takesOutsideText(text, step.id, manifest, run, itemKey, rows));
 }
