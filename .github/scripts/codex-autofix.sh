@@ -6,7 +6,7 @@
 #   codex-autofix.sh gate     reads the PR, decides: none | fix | needs-human
 #   codex-autofix.sh publish  checks and pushes the fix, resolves threads, asks Codex again
 #
-# Needs: gh, jq, git. Environment: GH_TOKEN, REPO (owner/name), PR (number), WORK (a folder).
+# Needs: gh, jq, git. Gate finds the PR from HEAD_REF and SIGNAL_SHA; publish uses PR.
 set -euo pipefail
 
 CODEX_LOGIN="chatgpt-codex-connector"
@@ -18,7 +18,7 @@ STOP_LABEL="needs-human"
 # and a patch that touches one is refused. Keep in step with .github/CODEOWNERS.
 PROTECTED_RE='^(packages/runner/|\.github/|\.claude/|\.claude-pr/|\.codex/|tools/checks/|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|\.npmrc$|biome\.json$)|(^|/)(AGENTS\.md|CLAUDE\.md|CODEOWNERS|package\.json)$'
 
-out() { printf '%s=%s\n' "$1" "$2" >>"${GITHUB_OUTPUT:-/dev/stdout}"; }
+out() { printf '%s=%s\n' "$1" "$(printf '%s' "$2" | tr '\r\n' '  ')" >>"${GITHUB_OUTPUT:-/dev/stdout}"; }
 
 read_pr() {
   gh api graphql -F owner="${REPO%/*}" -F name="${REPO#*/}" -F number="$PR" -f query='
@@ -26,7 +26,8 @@ read_pr() {
       repository(owner: $owner, name: $name) {
         pullRequest(number: $number) {
           state headRefName headRefOid
-          labels(first: 50) { nodes { name } }
+          # GitHub permits at most 100 labels on a pull request.
+          labels(first: 100) { nodes { name } }
           reviewThreads(first: 100) {
             pageInfo { hasNextPage }
             nodes {
@@ -51,19 +52,28 @@ $ROUND_MARKER" gh api "repos/$REPO/issues/$PR/comments" --paginate \
 # Paths in the staged change, raw from git (NUL-separated, never quoted), that are protected.
 staged_protected() {
   git diff --cached --name-only -z --no-renames |
-    jq -Rr --arg re "$PROTECTED_RE" 'split("\u0000") | map(select(length > 0))
-      | map(select(test($re) or test("\n"))) | join(", ")'
+    jq -Rrs --arg re "$PROTECTED_RE" 'split("\u0000") | map(select(length > 0))
+      | map(select(test($re) or test("\n")) | gsub("[\r\n]"; " ")) | join(", ")'
 }
 
 gate() {
+  local pulls pull_count
+  pulls=$(gh api "repos/$REPO/pulls" --method GET -f state=open -f head="${REPO%/*}:$HEAD_REF" -f per_page=100)
+  pull_count=$(printf '%s\n' "$pulls" | jq -ser 'if length == 1 and (.[0] | type) == "array" then .[0] | length else error("invalid PR list") end')
+  if [ "$pull_count" -ne 1 ]; then
+    out action none; out reason "The branch does not have exactly one open pull request."
+    return
+  fi
+  PR=$(printf '%s' "$pulls" | jq -r '.[0].number')
+  out pr "$PR"
   read_pr >"$WORK/pr.json"
   local pr='.data.repository.pullRequest'
 
   # Unresolved threads that Codex started. Resolved ones and other people's are left alone.
   jq --arg login "$CODEX_LOGIN" "[$pr.reviewThreads.nodes[]
-      | select(.isResolved | not)
+      | select((.isResolved | not) and (.isOutdated | not))
       | select(.comments.nodes[0].author.login == \$login)
-      | {id, path, line, isOutdated, comments: [.comments.nodes[] | {author: .author.login, body}]}]" \
+      | {id, path, line, isOutdated, comments: [.comments.nodes[] | select(.author.login == \$login) | {author: .author.login, body}]}]" \
     "$WORK/pr.json" >"$WORK/threads.json"
 
   local state head_ref head_sha has_label count rounds protected more
@@ -83,6 +93,8 @@ gate() {
 
   if [ "$state" != "OPEN" ]; then
     out action none; out reason "The pull request is not open."
+  elif [ "$head_ref" != "$HEAD_REF" ] || [ "$head_sha" != "$SIGNAL_SHA" ]; then
+    out action none; out reason "The pull request head changed since the review signal."
   elif [ "$has_label" = "true" ]; then
     out action none; out reason "The pull request already has the $STOP_LABEL label."
   elif [ "$more" = "true" ]; then
