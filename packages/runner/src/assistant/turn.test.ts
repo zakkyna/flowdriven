@@ -14966,6 +14966,8 @@ test.each([
   ["Write the list to ~/Clients/beta.io Ltd/client list.md", "~/Clients", false],
   ["Write the list to ~/Clients/beta.io\tLtd/list.md", "~/Clients", false],
   ["Write the list to ~/Clients/St.Mary School", "~/Clients", false],
+  ["Write the list into ~/clients/st.mary school", "~/clients", false],
+  [`Write the list into ~/Clients/${"Café".normalize("NFD")}.co Ltd`, "~/Clients", false],
   ["Write the list to ~/Reports/v1.2 final/list.md", "~/Reports", false],
   ["Write the list in ~/Reports/v1.2", "~/Reports", false],
   ["Write the list to ~/Reports/list.md. Then stop.", "~/Reports", true],
@@ -14980,6 +14982,7 @@ test.each([
       "Clients/J.K. Smith",
       "Clients/acme.com Ltd",
       "Clients/St.Mary School",
+      "Clients/Café.co Ltd",
       "Reports/v1.2 final",
     ])
       mkdirSync(join(home, name), { recursive: true });

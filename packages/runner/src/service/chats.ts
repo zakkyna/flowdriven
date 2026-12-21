@@ -3014,7 +3014,10 @@ export function createChatHandlers({
                 if (!folder.ok) continue;
                 try {
                   // "~/Clients/Acme Ltd" is typed without quotes: then "Acme" is only half of a name.
-                  if (readdirSync(folder.path).some((name) => name.startsWith(`${basename(ref)} `))) continue;
+                  // A Mac disk reads capitals and both forms of an accent as one name.
+                  const plain = (name: string) => name.normalize("NFC").toLowerCase();
+                  const half = plain(`${basename(ref)} `);
+                  if (readdirSync(folder.path).some((name) => plain(name).startsWith(half))) continue;
                 } catch {}
                 fileParents.add(parent);
               }
