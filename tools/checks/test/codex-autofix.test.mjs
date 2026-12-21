@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
@@ -16,7 +16,7 @@ const thread = {
   isOutdated: false,
   comments: {
     nodes: [
-      { author: { login: bot }, body: "finding" },
+      { author: { login: bot, __typename: "Bot" }, body: "finding" },
       { author: { login: "other" }, body: "reply" },
     ],
   },
@@ -52,6 +52,7 @@ function fixture(fn) {
     command(repo, "git", ["push", "-q", "origin", "HEAD:refs/heads/feature"]);
     const pr = {
       state: "OPEN",
+      baseRefName: "main",
       headRefName: "feature",
       headRefOid: sha,
       labels: { nodes: [] },
@@ -61,7 +62,7 @@ function fixture(fn) {
     const fake = join(bin, "gh");
     writeFileSync(
       fake,
-      `#!/usr/bin/env node\nconst fs = require('node:fs');\nconst d = JSON.parse(fs.readFileSync(process.env.FIXTURE));\nconst a = process.argv.slice(2);\nif (a[0] === 'api' && a[1] === 'graphql' && a.some(x => x.includes('query($owner'))) console.log(JSON.stringify({data:{repository:{pullRequest:d.pr}}}));\nelse if (a[0] === 'api' && a[1] === 'graphql') fs.appendFileSync(process.env.LOG, JSON.stringify(a)+'\\n');\nelse if (a[0] === 'api' && a[1].includes('/pulls')) console.log(JSON.stringify(d.pulls));\nelse if (a[0] === 'api' && a[1].includes('/comments')) console.log(d.rounds);\nelse fs.appendFileSync(process.env.LOG, JSON.stringify(a)+'\\n');\n`,
+      `#!/usr/bin/env node\nconst fs = require('node:fs');\nconst d = JSON.parse(fs.readFileSync(process.env.FIXTURE));\nconst a = process.argv.slice(2);\nif (a[0] === 'api' && a[1] === 'graphql' && a.some(x => x.includes('query($owner'))) console.log(JSON.stringify({data:{repository:{pullRequest:d.pr}}}));\nelse if (a[0] === 'api' && a[1] === 'graphql') fs.appendFileSync(process.env.LOG, JSON.stringify(a)+'\\n');\nelse if (a[0] === 'api' && a[1].includes('/pulls')) console.log(JSON.stringify(d.pulls));\nelse if (a[0] === 'api' && a[1].includes('/comments')) console.log(d.comments ? d.comments.filter(x => x.startsWith(process.env.ROUND_PREFIX)).length : d.rounds);\nelse fs.appendFileSync(process.env.LOG, JSON.stringify(a)+'\\n');\n`,
     );
     chmodSync(fake, 0o755);
     const env = {
@@ -73,12 +74,14 @@ function fixture(fn) {
       REPO: "owner/repo",
       PR: "7",
       WORK: work,
+      FIX_DIR: work,
       HEAD_REF: "feature",
       HEAD_SHA: sha,
       SIGNAL_SHA: sha,
       ROUND: "1",
       DEFAULT_BRANCH: "main",
     };
+    writeFileSync(env.LOG, "");
     function run(mode) {
       writeFileSync(env.FIXTURE, JSON.stringify(data));
       writeFileSync(env.GITHUB_OUTPUT, "");
@@ -193,12 +196,138 @@ test("publish does not push when head moved", () =>
     assert.match(x.run("publish"), /outcome=needs-human/);
     assert.equal(command(x.dir, "git", ["--git-dir", x.bare, "rev-parse", "refs/heads/feature"]), x.sha);
   }));
+test("gate requires a bot and the default base", () => {
+  fixture((x) => {
+    x.data.pr.reviewThreads.nodes = [
+      { ...thread, comments: { nodes: [{ author: { login: bot, __typename: "User" }, body: "x" }] } },
+    ];
+    assert.match(x.run("gate"), /action=none/);
+  });
+  fixture((x) => {
+    x.data.pr.baseRefName = "other";
+    assert.match(x.run("gate"), /action=none/);
+  });
+});
+test("publish refuses protected paths regardless of case or depth", () => {
+  for (const name of ["package.json", "PKG/CLAUDE.LOCAL.MD", "nested/vitest.config.ts"])
+    fixture((x) => {
+      patch(x, name);
+      assert.match(x.run("publish"), /outcome=needs-human/);
+    });
+});
+test("publish ignores injected thread IDs and sanitizes notes", () =>
+  fixture((x) => {
+    patch(x, "normal");
+    writeFileSync(join(x.work, "threads.json"), JSON.stringify([{ id: "T2" }]));
+    writeFileSync(
+      join(x.work, "result.json"),
+      JSON.stringify({ threads: [{ id: "T2", status: "not_fixed", note: "@".repeat(1200) }] }),
+    );
+    assert.match(x.run("publish"), /outcome=needs-human/);
+    assert.ok(!readFileSync(x.env.LOG, "utf8").includes("T2"));
+  }));
+test("publish ignores an unknown answer even when a valid answer is present", () =>
+  fixture((x) => {
+    patch(x, "normal");
+    writeFileSync(
+      join(x.work, "result.json"),
+      JSON.stringify({
+        threads: [
+          { id: "T1", status: "not_fixed", note: "Known" },
+          { id: "UNKNOWN", status: "not_fixed", note: "Unknown" },
+        ],
+      }),
+    );
+    assert.match(x.run("publish"), /outcome=needs-human/);
+    const log = readFileSync(x.env.LOG, "utf8");
+    assert.match(log, /T1/);
+    assert.doesNotMatch(log, /UNKNOWN/);
+  }));
+test("publish stops for a label, a closed PR, and the default head", () => {
+  for (const change of [
+    (x) => {
+      x.data.pr.labels.nodes = [{ name: "needs-human" }];
+    },
+    (x) => {
+      x.data.pr.state = "CLOSED";
+    },
+    (x) => {
+      x.env.HEAD_REF = "main";
+    },
+  ])
+    fixture((x) => {
+      patch(x, "normal");
+      change(x);
+      assert.match(x.run("publish"), /outcome=(none|needs-human)/);
+      assert.equal(command(x.repo, "git", ["rev-parse", "HEAD"]), x.sha);
+    });
+});
+test("publish rejects a symbolic link", () =>
+  fixture((x) => {
+    patch(x, "normal");
+    symlinkSync("base", join(x.repo, "link"));
+    command(x.repo, "git", ["add", "link"]);
+    writeFileSync(
+      join(x.work, "autofix.patch"),
+      execFileSync("git", ["diff", "--cached", "--binary"], { cwd: x.repo }),
+    );
+    command(x.repo, "git", ["reset", "--hard", "-q"]);
+    assert.match(x.run("publish"), /outcome=needs-human/);
+  }));
+test("publish sanitizes and limits notes", () =>
+  fixture((x) => {
+    patch(x, "normal");
+    writeFileSync(
+      join(x.work, "result.json"),
+      JSON.stringify({ threads: [{ id: "T1", status: "not_fixed", note: "@".repeat(1200) }] }),
+    );
+    assert.match(x.run("publish"), /outcome=needs-human/);
+    const args = readFileSync(x.env.LOG, "utf8")
+      .trim()
+      .split("\n")
+      .map(JSON.parse)
+      .find((a) => a.some((v) => v.includes("addPullRequestReviewThreadReply")));
+    const body = args.find((v) => v.startsWith("body="));
+    assert.ok(!body.includes("@"));
+    assert.equal(body.split(": ")[1].length, 1000);
+  }));
+test("gate counts the actual review request posted by publish", () =>
+  fixture((x) => {
+    patch(x, "normal");
+    assert.match(x.run("publish"), /outcome=rereview/);
+    const args = readFileSync(x.env.LOG, "utf8")
+      .trim()
+      .split("\n")
+      .map(JSON.parse)
+      .find((a) => a[0] === "pr" && a[1] === "comment");
+    x.data.comments = [args[args.indexOf("--body") + 1]];
+    x.data.pr.headRefOid = x.env.SIGNAL_SHA = command(x.repo, "git", ["rev-parse", "HEAD"]);
+    assert.match(x.run("gate"), /round=2/);
+  }));
 test("workflow security boundaries", () => {
   const signal = readFileSync(join(root, ".github/workflows/codex-review-signal.yml"), "utf8");
   const workflow = readFileSync(join(root, ".github/workflows/codex-autofix.yml"), "utf8");
   assert.doesNotMatch(signal, /secrets\./);
   assert.match(workflow, /on:\s*\n\s*workflow_run:/);
-  assert.doesNotMatch(workflow, /on:\s*\n\s*pull_request/);
+  for (const [text, expected] of [
+    [workflow, ["workflow_run"]],
+    [signal, ["pull_request_review", "pull_request_review_comment"]],
+  ]) {
+    const triggers = text.split(/^on:\s*$/m)[1].split(/^\S/m)[0];
+    assert.deepEqual(
+      [...triggers.matchAll(/^ {2}([\w]+):/gm)].map((m) => m[1]),
+      expected,
+    );
+  }
+  assert.match(workflow, /environment: codex-autofix-push/);
+  assert.match(workflow, /if: needs\.fix\.result == 'success' && vars\.CODEX_AUTOFIX_ENABLED == 'true'/);
+  assert.match(
+    workflow,
+    /head_repository\.full_name == github\.repository && github\.event\.workflow_run\.head_branch != ''/,
+  );
+  assert.match(workflow, /format\('run-\{0\}', github\.run_id\)/);
+  assert.match(signal, /github\.event\.sender\.type == 'Bot'/);
+  assert.match(workflow, /path: \${{ runner\.temp }}\/autofix-fix/);
   for (const text of [signal, workflow]) {
     for (const line of text.split("\n"))
       if (/\buses:/.test(line)) assert.match(line, /@[a-f0-9]{40}(?:\s|$)/);
@@ -212,7 +341,7 @@ test("workflow security boundaries", () => {
     }
   }
   for (const job of workflow.split(/^ {2}(?=\w+:\s*$)/m))
-    if (/secrets\./.test(job)) assert.match(job, /environment: codex-autofix/);
+    if (/secrets\./.test(job)) assert.match(job, /environment: codex-autofix(?:-push)?/);
   const fix = workflow.split(/^ {2}fix:\s*$/m)[1].split(/^ {2}publish:\s*$/m)[0];
   assert.doesNotMatch(fix, /github\.token|CODEX_AUTOFIX_PUSH_TOKEN/);
 });

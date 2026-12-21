@@ -12,7 +12,7 @@ on:
 permissions: {}
 
 concurrency:
-  group: codex-autofix-${{ github.event.workflow_run.head_branch }}
+  group: codex-autofix-${{ github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.head_branch != '' && format('branch-{0}', github.event.workflow_run.head_branch) || format('run-{0}', github.run_id) }}
   cancel-in-progress: false
 
 jobs:
@@ -49,6 +49,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           HEAD_REF: ${{ github.event.workflow_run.head_branch }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           SIGNAL_SHA: ${{ github.event.workflow_run.head_sha }}
           WORK: ${{ runner.temp }}/autofix
         run: |
@@ -173,9 +174,9 @@ jobs:
           retention-days: 7
 
   publish:
-    environment: codex-autofix
+    environment: codex-autofix-push
     needs: [gate, fix]
-    if: needs.fix.result == 'success'
+    if: needs.fix.result == 'success' && vars.CODEX_AUTOFIX_ENABLED == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -210,13 +211,8 @@ jobs:
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: codex-threads
-          path: ${{ runner.temp }}/autofix
-
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
           name: codex-autofix
-          path: ${{ runner.temp }}/autofix
+          path: ${{ runner.temp }}/autofix-fix
 
       - name: Push, resolve, ask Codex again
         id: publish
@@ -225,11 +221,14 @@ jobs:
           REPO: ${{ github.repository }}
           PR: ${{ needs.gate.outputs.pr }}
           WORK: ${{ runner.temp }}/autofix
+          FIX_DIR: ${{ runner.temp }}/autofix-fix
           HEAD_REF: ${{ needs.gate.outputs.head_ref }}
           HEAD_SHA: ${{ needs.gate.outputs.head_sha }}
           ROUND: ${{ needs.gate.outputs.round }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-        run: bash .autofix-trusted/.github/scripts/codex-autofix.sh publish
+        run: |
+          mkdir -p "$WORK"
+          bash .autofix-trusted/.github/scripts/codex-autofix.sh publish
 
   report:
     needs: [gate, fix, publish]

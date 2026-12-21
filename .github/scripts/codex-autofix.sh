@@ -16,7 +16,7 @@ STOP_LABEL="needs-human"
 
 # Paths the autofix never edits. A Codex finding on one of them stops the loop for a person,
 # and a patch that touches one is refused. Keep in step with .github/CODEOWNERS.
-PROTECTED_RE='^(packages/runner/|\.github/|\.claude/|\.claude-pr/|\.codex/|tools/checks/|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|\.npmrc$|biome\.json$)|(^|/)(AGENTS\.md|CLAUDE\.md|CODEOWNERS|package\.json)$'
+PROTECTED_RE='(^|/)(packages/runner|\.github|\.claude|\.claude-pr|\.codex|\.agents|tools/checks)(/|$)|(^|/)(\.mcp\.json|agents\.md|agents\.override\.md|claude\.md|claude\.local\.md|codeowners|\.gitattributes|\.gitmodules|vitest\.config\.[^/]+|vite\.config\.[^/]+|tsconfig[^/]*\.json|biome\.jsonc?|package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|\.npmrc)$'
 
 out() { printf '%s=%s\n' "$1" "$(printf '%s' "$2" | tr '\r\n' '  ')" >>"${GITHUB_OUTPUT:-/dev/stdout}"; }
 
@@ -25,14 +25,14 @@ read_pr() {
     query($owner: String!, $name: String!, $number: Int!) {
       repository(owner: $owner, name: $name) {
         pullRequest(number: $number) {
-          state headRefName headRefOid
+          state headRefName headRefOid baseRefName
           # GitHub permits at most 100 labels on a pull request.
           labels(first: 100) { nodes { name } }
           reviewThreads(first: 100) {
             pageInfo { hasNextPage }
             nodes {
               id isResolved isOutdated path line
-              comments(first: 20) { nodes { author { login } body } }
+              comments(first: 20) { nodes { author { login __typename } body } }
             }
           }
         }
@@ -53,12 +53,23 @@ $ROUND_MARKER" gh api "repos/$REPO/issues/$PR/comments" --paginate \
 staged_protected() {
   git diff --cached --name-only -z --no-renames |
     jq -Rrs --arg re "$PROTECTED_RE" 'split("\u0000") | map(select(length > 0))
-      | map(select(test($re) or test("\n")) | gsub("[\r\n]"; " ")) | join(", ")'
+      | map(select(test($re; "i") or test("\n")) | gsub("[\r\n]"; " ")) | join(", ")'
+}
+
+select_threads() {
+  local pr='.data.repository.pullRequest'
+  # Unresolved threads that Codex started. Resolved ones and other people's are left alone.
+  jq --arg login "$CODEX_LOGIN" "[$pr.reviewThreads.nodes[]
+      | select((.isResolved | not) and (.isOutdated | not))
+      | select((.comments.nodes[0].author.login == \$login and .comments.nodes[0].author.__typename == \"Bot\"))
+      | {id, path, line, isOutdated, comments: [.comments.nodes[] | select(.author.login == \$login and .author.__typename == \"Bot\") | {author: .author.login, body}]}]" \
+    "$1" >"$WORK/threads.json"
+
 }
 
 gate() {
   local pulls pull_count
-  pulls=$(gh api "repos/$REPO/pulls" --method GET -f state=open -f head="${REPO%/*}:$HEAD_REF" -f per_page=100)
+  pulls=$(gh api "repos/$REPO/pulls" --method GET -f state=open -f base="$DEFAULT_BRANCH" -f head="${REPO%/*}:$HEAD_REF" -f per_page=100)
   pull_count=$(printf '%s\n' "$pulls" | jq -ser 'if length == 1 and (.[0] | type) == "array" then .[0] | length else error("invalid PR list") end')
   if [ "$pull_count" -ne 1 ]; then
     out action none; out reason "The branch does not have exactly one open pull request."
@@ -69,12 +80,7 @@ gate() {
   read_pr >"$WORK/pr.json"
   local pr='.data.repository.pullRequest'
 
-  # Unresolved threads that Codex started. Resolved ones and other people's are left alone.
-  jq --arg login "$CODEX_LOGIN" "[$pr.reviewThreads.nodes[]
-      | select((.isResolved | not) and (.isOutdated | not))
-      | select(.comments.nodes[0].author.login == \$login)
-      | {id, path, line, isOutdated, comments: [.comments.nodes[] | select(.author.login == \$login) | {author: .author.login, body}]}]" \
-    "$WORK/pr.json" >"$WORK/threads.json"
+  select_threads "$WORK/pr.json"
 
   local state head_ref head_sha has_label count rounds protected more
   state=$(jq -r "$pr.state" "$WORK/pr.json")
@@ -84,14 +90,14 @@ gate() {
   count=$(jq 'length' "$WORK/threads.json")
   more=$(jq "$pr.reviewThreads.pageInfo.hasNextPage" "$WORK/pr.json")
   rounds=$(count_rounds)
-  protected=$(jq -r --arg re "$PROTECTED_RE" '[.[] | select(.path | test($re)) | .path] | unique | join(", ")' \
+  protected=$(jq -r --arg re "$PROTECTED_RE" '[.[] | select(.path | test($re; "i")) | .path] | unique | join(", ")' \
     "$WORK/threads.json")
 
   out head_ref "$head_ref"
   out head_sha "$head_sha"
   out count "$count"
 
-  if [ "$state" != "OPEN" ]; then
+  if [ "$state" != "OPEN" ] || [ "$(jq -r "$pr.baseRefName" "$WORK/pr.json")" != "$DEFAULT_BRANCH" ]; then
     out action none; out reason "The pull request is not open."
   elif [ "$head_ref" != "$HEAD_REF" ] || [ "$head_sha" != "$SIGNAL_SHA" ]; then
     out action none; out reason "The pull request head changed since the review signal."
@@ -119,8 +125,7 @@ gql_thread() {
 }
 
 publish() {
-  # Inputs from earlier jobs, all in $WORK: threads.json (from gate), result.json (Claude's
-  # structured output), autofix.patch (git diff of the fix). HEAD_SHA, HEAD_REF and ROUND are set.
+  # The fix artifact is isolated in $FIX_DIR; the fresh PR and selected threads stay in $WORK.
   local stop=""
 
   # Read the pull request again: the owner may have stopped it, or pushed, while Claude worked.
@@ -139,8 +144,15 @@ publish() {
     return
   fi
 
-  # Only ids that the gate selected count; anything else in Claude's answer is ignored.
-  jq -n --slurpfile t "$WORK/threads.json" --slurpfile r "$WORK/result.json" '
+  if [ "$(jq -r "$now.baseRefName" "$WORK/pr-now.json")" != "$DEFAULT_BRANCH" ] ||
+    [ "$(jq -r "$now.headRefName" "$WORK/pr-now.json")" != "$HEAD_REF" ] ||
+    [ "$(jq -r "$now.reviewThreads.pageInfo.hasNextPage" "$WORK/pr-now.json")" != "false" ]; then
+    out outcome needs-human; out reason "The pull request changed while the autofix ran."
+    return
+  fi
+  select_threads "$WORK/pr-now.json"
+  # Only ids that the fresh PR read selected count; anything else in Claude's answer is ignored.
+  jq -n --slurpfile t "$WORK/threads.json" --slurpfile r "$FIX_DIR/result.json" '
       ($t[0] | map(.id)) as $ids
       | [($r[0].threads // [])[] | select(.id as $id | $ids | index($id))]' >"$WORK/answers.json"
   local fixed not_fixed unanswered
@@ -150,11 +162,14 @@ publish() {
     '[$t[0][].id] - [$a[0][].id] | length')
 
   local changed=0
-  if [ -s "$WORK/autofix.patch" ] && [ -n "$fixed" ]; then
+  if [ -s "$FIX_DIR/autofix.patch" ] && [ -n "$fixed" ]; then
     local bad
-    git apply --index "$WORK/autofix.patch"
+    git apply --index "$FIX_DIR/autofix.patch"
     # Fails closed: if the check itself fails, set -e stops the job before anything is pushed.
     bad=$(staged_protected)
+    if git diff --cached --raw --no-renames | grep -E '^:([0-9]{6} )?(120000|160000) |^:(120000|160000) ' >/dev/null; then
+      bad="${bad:+$bad, }symbolic link or submodule"
+    fi
     if [ -n "$bad" ]; then
       git reset -q --hard
       out outcome needs-human
@@ -179,7 +194,7 @@ publish() {
 
   for id in $not_fixed; do
     local note
-    note=$(jq -r --arg id "$id" 'map(select(.id == $id))[0].note // "" | .[0:600]' "$WORK/answers.json")
+    note=$(jq -r --arg id "$id" 'map(select(.id == $id))[0].note // "" | gsub("@"; "(at)") | .[0:1000]' "$WORK/answers.json")
     gql_thread 'mutation($id: ID!, $body: String!) {
         addPullRequestReviewThreadReply(input: {pullRequestReviewThreadId: $id, body: $body}) { comment { id } } }' \
       -f id="$id" -f body="Autofix left this open for a person: $note"
