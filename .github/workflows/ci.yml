@@ -4,6 +4,9 @@ name: CI
 
 on:
   pull_request:
+    # "edited" too: a result for the old target branch says nothing about the new one. It also
+    # fires for a new title or text. Do not filter those out: GitHub counts a skipped check as passed.
+    types: [opened, synchronize, reopened, edited]
   push:
     branches: [main]
 

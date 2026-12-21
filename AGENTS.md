@@ -82,7 +82,7 @@ Run from the repository root with Node 24.14.0 or later and pnpm 10.9.0.
   - A review by a session or model that did not write the change is finished, and every finding is fixed or answered in the pull request. A change to the runner, approvals, sandbox limits, flow hashing or signature checks also has its security review.
   - It holds only work from the owner's sessions. The owner merges anyone else's pull request.
   - No decision of the owner is still open in it: a licence, money, a secret, a repository setting, a release, or anything under Ask first.
-  Then mark it ready and merge it with a merge commit.
+  Then mark it ready and merge exactly the commit you checked: `gh pr merge <number> --merge --match-head-commit <sha>`.
 - Commit messages are English and imperative, and disclose AI help with an `Assisted-by:` trailer (a harness's own `Co-authored-by:` trailer counts).
 - Record decisions in the plan or the commit message, not in commits of their own.
 - Handoff rules for plan tasks:
