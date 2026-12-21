@@ -580,6 +580,7 @@ const en = {
     flows: {
       commandNote: "A command can also change or delete files.",
       asksYouFor: "It asks you for",
+      defaultAnswer: "If you do not answer: {value}",
       skillChanged: "The skill {skill} changed",
       flowRunning: "This flow is running. Stop it first.",
       aiAgent: "AI agent",

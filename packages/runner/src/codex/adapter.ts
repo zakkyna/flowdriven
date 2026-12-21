@@ -250,6 +250,8 @@ export function createCodexAdapter(
       if (writable.length) {
         try {
           before = recordFolders(writable);
+          for (const [path, stamp] of input.madeFiles ?? [])
+            if (fileStamp(path) !== stamp) input.madeFiles?.delete(path);
         } catch (error) {
           if (error instanceof FolderRecordLimit) throw error;
           return {

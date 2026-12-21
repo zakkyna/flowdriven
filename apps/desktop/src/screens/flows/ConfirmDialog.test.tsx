@@ -219,10 +219,19 @@ test("R-23 confirm dialog shows input questions and choice labels", async () => 
       const flow = client.state.flows.find((item) => item.summary.id === "example.fill-timesheet");
       if (!flow) throw new Error("missing fill-timesheet flow");
       flow.inputs = [
-        { id: "client", label: "Client name", type: "text", required: true, remember: false, line: "asks" },
+        {
+          id: "client",
+          label: "Client name",
+          type: "text",
+          required: true,
+          remember: false,
+          line: "asks",
+          default: { kind: "value", value: "Acme" },
+        },
         {
           id: "report",
           label: "Report type",
+          default: { kind: "today" },
           type: "choice",
           choices: [
             { key: "short", label: "Short" },
@@ -244,6 +253,8 @@ test("R-23 confirm dialog shows input questions and choice labels", async () => 
   if (section) {
     expect(within(section).getByText("Client name")).toBeTruthy();
     expect(within(section).getByText("Report type: Short, Long")).toBeTruthy();
+    expect(within(section).getByText("If you do not answer: Acme")).toBeTruthy();
+    expect(within(section).getByText("If you do not answer: Today")).toBeTruthy();
   }
 });
 

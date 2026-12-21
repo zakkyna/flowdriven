@@ -1,7 +1,10 @@
 import { FlowDetail, FlowSummary, ScheduleSpec } from "@flowdriven/contracts";
 import { FlowManifest as SdkManifest, type Trigger } from "@flowdriven/sdk";
 import { flowState } from "../flow-state.ts";
+import { display } from "../inputs/ask.ts";
+import { normalizeDecl } from "../inputs/parse.ts";
 import { canUseLast } from "../inputs/remember.ts";
+import type { TypedValue } from "../inputs/types.ts";
 import { displayFolderPlace, pinnedPlace } from "../rules/folder-place.ts";
 import { placeTouches } from "../rules/standing.ts";
 import { changedPins, type SkillHash } from "../skills/pins.ts";
@@ -192,7 +195,10 @@ export function toFlowDetail(
                 ? { kind: "today" }
                 : i.default === "now" && i.type === "time"
                   ? { kind: "now" }
-                  : { kind: "value", value: String(i.default) },
+                  : {
+                      kind: "value",
+                      value: display(normalizeDecl(i), { type: i.type, value: i.default } as TypedValue),
+                    },
           }),
     };
   });

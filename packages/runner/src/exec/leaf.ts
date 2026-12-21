@@ -182,7 +182,9 @@ export async function runLeaf(
     block(e instanceof Error ? e.message : "Invalid instructions");
     return "halt";
   }
-  const answers = toldAllAnswers(step, manifest) ? answersText(manifest, run.inputs) : undefined;
+  const answers = toldAllAnswers(step, manifest)
+    ? answersText(manifest, run.inputs, run.outsideInputs ?? [])
+    : undefined;
   if (answers) instructions = `${instructions}\n\n${answers}`;
   const spendingPause = row.spendingPause;
   const stepNotes =

@@ -9,6 +9,7 @@ import { Icon } from "../../ui/icons";
 import { Badge, ToneIcon } from "../../ui/StatusBadge";
 import { useToast } from "../../ui/Toast";
 import { TouchLine } from "../../ui/TouchLine";
+import { defaultWords } from "../flows/defaultWords";
 import styles from "./DraftCard.module.css";
 import { MessageChips } from "./MessageChips";
 import { neverList } from "./neverList";
@@ -18,13 +19,7 @@ function InputNeedItem({ input }: { input: InputView }): ReactElement {
   const { t } = useLanguage();
   let detail: string;
   if (input.default) {
-    const defaultValue =
-      input.default.kind === "today"
-        ? t("schedule.today")
-        : input.default.kind === "now"
-          ? t("schedule.nextFreeTime")
-          : input.default.value;
-    detail = t("flows.default", { value: defaultValue });
+    detail = t("flows.default", { value: defaultWords(input.default, t) });
   } else if (input.remembered !== undefined) {
     detail = `${t("flows.rememberedAnswer")} ${input.remembered}`;
   } else if (input.required) {

@@ -582,6 +582,7 @@ export default {
     flows: {
       commandNote: "Sebuah perintah juga bisa mengubah atau menghapus file.",
       asksYouFor: "Yang ditanyakan ke Anda",
+      defaultAnswer: "Kalau tidak dijawab: {value}",
       skillChanged: "Skill {skill} berubah",
       flowRunning: "Flow ini sedang berjalan. Hentikan terlebih dahulu.",
       aiAgent: "Agen AI",

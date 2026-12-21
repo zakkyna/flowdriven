@@ -9,6 +9,7 @@ import { ToneIcon } from "../../ui/StatusBadge";
 import { useToast } from "../../ui/Toast";
 import { TouchLine } from "../../ui/TouchLine";
 import styles from "./ConfirmDialog.module.css";
+import { defaultWords } from "./defaultWords";
 
 function canMoveTouch(touch: TouchView, neverSet: ReadonlySet<string>): boolean {
   if (touch.alwaysAsks || neverSet.has(touch.id) || touch.declared === "not_allowed") return false;
@@ -200,6 +201,14 @@ function ConfirmDialogBody({
                     {input.ask?.trim() && input.ask.trim() !== input.label.trim() && (
                       <p className={styles.note}>
                         <SafeText text={input.ask} links="text" />
+                      </p>
+                    )}
+                    {input.default && (
+                      <p className={styles.note}>
+                        <SafeText
+                          text={t("flows.defaultAnswer", { value: defaultWords(input.default, t) })}
+                          links="text"
+                        />
                       </p>
                     )}
                   </li>
