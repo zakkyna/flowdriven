@@ -107,4 +107,4 @@ pnpm check
 
 ## Licences
 
-The app is AGPL-3.0. The SDK, flow format and adapter kit are MIT.
+FlowDriven is open source under the [MIT License](LICENSE): the app, the SDK, the flow format and the adapter kit.
